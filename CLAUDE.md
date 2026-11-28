@@ -29,8 +29,9 @@ own tab (the view is never tiled). The master is the pane in the first tab of
 the first workspace. The main screen is the board (`src/client/shell/board.rs`):
 master's live terminal fills most of it, and a rail beside it holds one compact
 card per subagent, sorted by urgency. Cards show the agent's current activity
-and any pending question. Finished agents fold into one line, and a ticker on
-the bottom row reports status changes.
+and any pending question. Every agent keeps a row at all times, finished ones
+included, and details only use what is left. A ticker on the bottom row reports
+status changes.
 
 Master never goes full screen, by any route. The board keeps master focused,
 so the streamed surface is master's box, its PTY has exactly that size (the

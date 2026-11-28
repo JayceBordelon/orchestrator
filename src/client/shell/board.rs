@@ -78,7 +78,8 @@ pub(super) struct BoardLayout {
 /// (beside it on wide screens, below it otherwise) and the bottom row belongs
 /// to the ticker. That row stays reserved while the ticker is quiet, so
 /// master's terminal is not resized by news.
-pub(super) fn board_layout(area: Rect, has_rail: bool) -> BoardLayout {
+pub(super) fn board_layout(area: Rect, subagents: usize) -> BoardLayout {
+    let has_rail = subagents > 0;
     let header = Rect::new(area.x, area.y, area.width, u16::from(area.height > 0));
     let ticker = if has_rail && area.height >= 8 {
         Rect::new(area.x, area.bottom() - 1, area.width, 1)
@@ -107,8 +108,10 @@ pub(super) fn board_layout(area: Rect, has_rail: bool) -> BoardLayout {
             Rect::new(body.right() - width, body.y, width, body.height),
         )
     } else {
-        let height =
-            (body.height * 2 / 5).clamp(6, body.height.saturating_sub(MIN_BOX_HEIGHT).max(6));
+        // Tall enough for a row per agent, while master keeps two fifths.
+        let wanted = (body.height * 2 / 5)
+            .max((subagents.min(u16::MAX as usize - 2) as u16 + 2).min(body.height * 3 / 5));
+        let height = wanted.clamp(6, body.height.saturating_sub(MIN_BOX_HEIGHT).max(6));
         let height = height.min(body.height);
         (
             Rect::new(body.x, body.y, body.width, body.height - height + 1),
@@ -248,10 +251,6 @@ fn urgency(status: Option<crate::api::schema::AgentStatus>) -> u8 {
         Some(AgentStatus::Unknown) | None => 2,
         Some(AgentStatus::Idle | AgentStatus::Done) => 3,
     }
-}
-
-fn finished(status: Option<crate::api::schema::AgentStatus>) -> bool {
-    urgency(status) == 3
 }
 
 /// The name the user knows an agent by: the name master started it with,
@@ -480,7 +479,7 @@ impl ClientShellState {
         let snapshot = self.snapshot.as_deref().filter(|_| self.board_shown())?;
         Some(board_layout(
             Rect::new(0, 0, cols, rows),
-            snapshot.panes.len() > 1,
+            snapshot.panes.len().saturating_sub(1),
         ))
     }
 
@@ -1422,10 +1421,43 @@ fn draw_edge(buffer: &mut Buffer, x: u16, y: u16, arms: u8, style: Style) {
     cell.set_symbol(edge_symbol(joined)).set_style(style);
 }
 
-/// The agents rail: one card per subagent, most urgent first. Busy and
-/// blocked agents get a card with their activity, a blocked one also its
-/// question and options. Finished agents fold into a single line unless
-/// selected. The selected card also shows the tail of its screen.
+/// Rows for each card in the rail. Every agent keeps its title row, and the
+/// rest goes to details: the selected card first, as far as it fits, then the
+/// others in order when all of theirs fits. Spare rows become gaps. Only with
+/// more agents than rows is the list a window, which follows the selection.
+/// Returns the first card shown, the rows of each shown card, and whether a
+/// blank row separates them.
+fn rail_rows(wanted: &[u16], selected: Option<usize>, height: u16) -> (usize, Vec<u16>, bool) {
+    let space = height as usize;
+    if wanted.len() > space {
+        // The last row says how many are out of view.
+        let shown = space.saturating_sub(1);
+        let start = selected
+            .map_or(0, |selected| (selected + 1).saturating_sub(shown))
+            .min(wanted.len() - shown);
+        return (start, vec![1; shown], false);
+    }
+    let mut rows = vec![1u16; wanted.len()];
+    let mut spare = height - wanted.len() as u16;
+    if let Some(selected) = selected {
+        let extra = wanted[selected].saturating_sub(1).min(spare);
+        rows[selected] += extra;
+        spare -= extra;
+    }
+    for (index, wanted) in wanted.iter().enumerate() {
+        let extra = wanted.saturating_sub(rows[index]);
+        if extra <= spare {
+            rows[index] += extra;
+            spare -= extra;
+        }
+    }
+    let gaps = spare as usize + 1 >= wanted.len();
+    (0, rows, gaps)
+}
+
+/// The agents rail: every subagent, most urgent first, each with its name and
+/// status. As room allows a card adds its activity, a blocked one its question
+/// and options, and the selected one the tail of its screen.
 fn render_rail(
     buffer: &mut Buffer,
     rect: Rect,
@@ -1462,16 +1494,10 @@ fn render_rail(
         .into_iter()
         .map(|index| card_for(board, snapshot, index))
         .collect::<Vec<_>>();
-    let (folded, shown): (Vec<&Card>, Vec<&Card>) = cards
-        .iter()
-        .partition(|card| finished(card.status) && card.index != board.selected);
-    let mut y = inner.y;
-    let mut hidden = 0usize;
-    for (position, card) in shown.iter().enumerate() {
-        let selected = card.index == board.selected;
-        // A question already shows what matters, so only other selected
-        // cards add the tail of their screen.
-        let preview = if selected && card.question.is_none() {
+    // A question already shows what matters, so only other selected cards
+    // add the tail of their screen.
+    let preview_of = |card: &Card| {
+        if card.index == board.selected && card.question.is_none() {
             board
                 .previews
                 .get(&card.pane_id)
@@ -1479,22 +1505,28 @@ fn render_rail(
                 .unwrap_or_default()
         } else {
             Vec::new()
-        };
-        let question_rows = card
-            .question
-            .as_ref()
-            .map_or(0, |question| question.options.len() + 2);
-        let preview_rows = preview.len().min(SELECTED_PREVIEW_ROWS);
-        let rows = 2 + question_rows + preview_rows;
-        // Keep one row for the fold line or the overflow note.
-        let reserve = u16::from(!folded.is_empty() || position + 1 < shown.len());
-        if y + rows as u16 > bottom.saturating_sub(reserve) && position > 0 {
-            hidden = shown.len() - position;
-            break;
         }
+    };
+    let wanted = cards
+        .iter()
+        .map(|card| {
+            let question = card
+                .question
+                .as_ref()
+                .map_or(0, |question| question.options.len() + 1);
+            (2 + question + preview_of(card).len().min(SELECTED_PREVIEW_ROWS)) as u16
+        })
+        .collect::<Vec<_>>();
+    let selected_card = cards.iter().position(|card| card.index == board.selected);
+    let (start, heights, gaps) = rail_rows(&wanted, selected_card, inner.height);
+    let mut y = inner.y;
+    for (card, rows) in cards[start..].iter().zip(&heights) {
+        let selected = card.index == board.selected;
+        let preview = preview_of(card);
+        let end = (y + rows).min(bottom);
         let top = y;
         if selected {
-            for row in top..(top + rows as u16).min(bottom) {
+            for row in top..end {
                 put(
                     buffer,
                     inner.x,
@@ -1568,7 +1600,7 @@ fn render_rail(
         }
         y += 1;
         // Second row: the question, or what the agent is doing.
-        if let Some(question) = &card.question {
+        if let Some(question) = card.question.as_ref().filter(|_| y < end) {
             let prompt = question
                 .prompt
                 .as_deref()
@@ -1585,7 +1617,7 @@ fn render_rail(
             );
             y += 1;
             for (number, option) in question.options.iter().enumerate() {
-                if y >= bottom {
+                if y >= end {
                     break;
                 }
                 let x = put(
@@ -1608,7 +1640,7 @@ fn render_rail(
                 );
                 y += 1;
             }
-            if y < bottom {
+            if y < end {
                 let hint = if selected {
                     format!("press 1-{} to answer", question.options.len())
                 } else if board.selected > 0 {
@@ -1626,7 +1658,7 @@ fn render_rail(
                 );
                 y += 1;
             }
-        } else if y < bottom {
+        } else if y < end {
             let activity = card.activity.as_deref().unwrap_or("starting…");
             put(
                 buffer,
@@ -1639,9 +1671,11 @@ fn render_rail(
             y += 1;
         }
         // The selected card also shows the tail of its screen.
-        let start = preview.len().saturating_sub(preview_rows);
+        let start = preview
+            .len()
+            .saturating_sub(SELECTED_PREVIEW_ROWS.min((end - y) as usize));
         for line in &preview[start..] {
-            if y >= bottom {
+            if y >= end {
                 break;
             }
             draw_styled_line(
@@ -1655,45 +1689,18 @@ fn render_rail(
             y += 1;
         }
         hits.push((Rect::new(inner.x, top, inner.width, y - top), card.index));
-        if y < bottom {
-            y += 1;
-        }
+        y += u16::from(gaps);
     }
-    if hidden > 0 && y < bottom {
+    let hidden = cards.len() - heights.len();
+    if hidden > 0 {
         put(
             buffer,
             left,
-            y,
+            bottom - 1,
             width,
             &format!("+{hidden} more · ⇥ to cycle"),
             Style::default().fg(palette.overlay0),
         );
-        y += 1;
-    }
-    if !folded.is_empty() && y < bottom {
-        let names = folded
-            .iter()
-            .map(|card| card.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let line_y = bottom - 1;
-        let x = put(
-            buffer,
-            left,
-            line_y,
-            width,
-            &format!("✓ {} finished ", folded.len()),
-            Style::default().fg(palette.teal),
-        );
-        put(
-            buffer,
-            x,
-            line_y,
-            (left + width).saturating_sub(x),
-            &format!("· {names}"),
-            Style::default().fg(palette.overlay0),
-        );
-        hits.push((Rect::new(inner.x, line_y, inner.width, 1), folded[0].index));
     }
 }
 
@@ -2472,7 +2479,7 @@ mod tests {
                     board.pane_ids = pane_ids;
                     let area = Rect::new(0, 0, cols, rows);
                     let mut buffer = Buffer::empty(area);
-                    let layout = board_layout(area, count > 0);
+                    let layout = board_layout(area, count);
                     let live = variant % 3 == 2;
                     render_board(
                         &mut buffer,
@@ -2502,7 +2509,7 @@ mod tests {
     #[test]
     fn master_takes_the_screen_and_the_rail_shares_its_border() {
         let area = Rect::new(0, 0, 130, 34);
-        let alone = board_layout(area, false);
+        let alone = board_layout(area, 0);
         assert_eq!(alone.master.width, 130, "flush to both edges");
         assert!(alone.rail.is_empty());
         assert_eq!(
@@ -2510,13 +2517,13 @@ mod tests {
             (1, 34),
             "master runs from under the header to the last row"
         );
-        let wide = board_layout(area, true);
+        let wide = board_layout(area, 3);
         assert_eq!(wide.rail.x + 1, wide.master.right(), "rail beside master");
         assert!(
             wide.master.width > wide.rail.width * 2,
             "master gets most of it"
         );
-        let narrow = board_layout(Rect::new(0, 0, 80, 40), true);
+        let narrow = board_layout(Rect::new(0, 0, 80, 40), 3);
         assert_eq!(
             narrow.rail.y + 1,
             narrow.master.bottom(),
@@ -2605,7 +2612,7 @@ mod tests {
     }
 
     #[test]
-    fn rail_puts_blocked_agents_first_and_folds_finished_ones() {
+    fn rail_puts_blocked_agents_first_and_keeps_finished_ones_in_view() {
         use crate::api::schema::AgentStatus;
         let mut snapshot = snapshot_with(4, "task");
         let statuses = [
@@ -2627,7 +2634,7 @@ mod tests {
 
         let palette = ClientShellConfig::from_config(&crate::config::Config::default()).palette;
         let mut buffer = Buffer::empty(Rect::new(0, 0, 130, 34));
-        let layout = board_layout(buffer.area, true);
+        let layout = board_layout(buffer.area, 4);
         render_board(
             &mut buffer,
             &layout,
@@ -2645,7 +2652,101 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(text.contains("✓ 2 finished"), "{text}");
+        for name in ["2 ✳", "3 ⬢", "4 ✳", "5 ⬢"] {
+            assert!(text.contains(name), "{name} is missing:\n{text}");
+        }
+        assert!(text.contains("✓ done") && text.contains("idle"), "{text}");
+        assert!(!text.contains("finished"), "nothing folds: {text}");
+    }
+
+    /// Every agent has a row and can be clicked, whatever it is doing,
+    /// whichever card is selected and however much the others have to say.
+    #[test]
+    fn every_agent_is_on_screen_at_all_times() {
+        let palette = ClientShellConfig::from_config(&crate::config::Config::default()).palette;
+        let question = "Pick one\n❯ 1. A\n  2. B\n  3. C\n  4. D\n  5. E\n";
+        let long = (0..50).map(|n| format!("line {n}\n")).collect::<String>();
+        for (cols, rows) in [(80, 24), (90, 24), (120, 30), (200, 60)] {
+            for count in [1usize, 3, 6, 9] {
+                let snapshot = snapshot_with(count, "task");
+                for selected in 0..=count {
+                    let mut board = ClientBoardView {
+                        selected,
+                        pane_ids: std::iter::once("pane_1".to_owned())
+                            .chain((0..count).map(|index| format!("sub_{index}")))
+                            .collect(),
+                        ..ClientBoardView::default()
+                    };
+                    for index in 0..count {
+                        let text = if index % 4 == 1 { question } else { &long };
+                        board.previews.insert(format!("sub_{index}"), text.into());
+                    }
+                    let area = Rect::new(0, 0, cols, rows);
+                    let layout = board_layout(area, count);
+                    let mut buffer = Buffer::empty(area);
+                    let boxes = render_board(
+                        &mut buffer,
+                        &layout,
+                        &board,
+                        &snapshot,
+                        &palette,
+                        false,
+                        true,
+                    );
+                    let context = format!("{cols}x{rows} {count} agents, {selected} selected");
+                    for index in 1..=count {
+                        let (rect, _) = boxes
+                            .iter()
+                            .find(|(_, hit)| *hit == index)
+                            .unwrap_or_else(|| panic!("{context}: agent {index} is missing"));
+                        let title = (rect.x..rect.right())
+                            .map(|x| buffer[(x, rect.y)].symbol())
+                            .collect::<String>();
+                        assert!(
+                            title.contains(&format!("{} ", index + 1)),
+                            "{context}: {title:?}"
+                        );
+                    }
+                    for (at, (rect, _)) in boxes.iter().enumerate().skip(1) {
+                        assert!(
+                            rect.bottom() < layout.rail.bottom(),
+                            "{context}: card {at} leaves the rail"
+                        );
+                        for (other, _) in &boxes[at + 1..] {
+                            assert!(
+                                rect.intersection(*other).is_empty(),
+                                "{context}: cards overlap"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rail_rows_keep_every_agent_and_only_then_add_details() {
+        assert_eq!(
+            rail_rows(&[8, 2, 2], None, 20),
+            (0, vec![8, 2, 2], true),
+            "room for all"
+        );
+        assert_eq!(
+            rail_rows(&[8, 2, 2], None, 6),
+            (0, vec![1, 2, 2], false),
+            "a question that does not fit whole waits"
+        );
+        assert_eq!(
+            rail_rows(&[8, 2, 2], Some(0), 6),
+            (0, vec![4, 1, 1], false),
+            "the selected card comes first"
+        );
+        assert_eq!(rail_rows(&[2; 4], None, 4), (0, vec![1; 4], false));
+        // More agents than rows: the window follows the selection.
+        assert_eq!(rail_rows(&[2; 9], None, 4), (0, vec![1; 3], false));
+        assert_eq!(rail_rows(&[2; 9], Some(5), 4), (3, vec![1; 3], false));
+        assert_eq!(rail_rows(&[2; 9], Some(8), 4), (6, vec![1; 3], false));
+        assert_eq!(rail_rows(&[2; 2], None, 1), (0, vec![], false));
     }
 
     #[test]
@@ -3045,7 +3146,7 @@ mod tests {
             for count in [0usize, 1, 8] {
                 let state = board_state(count);
                 let size = state.surface_size(cols, rows);
-                let layout = board_layout(Rect::new(0, 0, cols, rows), count > 0);
+                let layout = board_layout(Rect::new(0, 0, cols, rows), count);
                 let inside = layout.master;
                 assert_eq!(
                     (size.cols, size.rows),
@@ -3117,7 +3218,7 @@ mod tests {
                 size.rows as usize,
                 "{context}: every row ends on screen"
             );
-            let layout = board_layout(Rect::new(0, 0, cols, rows), count > 0);
+            let layout = board_layout(Rect::new(0, 0, cols, rows), count);
             let boxes = [layout.master, layout.rail]
                 .into_iter()
                 .filter(|rect| !rect.is_empty())
