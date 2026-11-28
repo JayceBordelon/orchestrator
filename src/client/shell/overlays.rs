@@ -30,7 +30,6 @@ pub(crate) struct OverlayRender {
     pub(crate) release_notes_scrollbar: Rect,
     pub(crate) release_notes_scroll_metrics: Option<crate::pane::ScrollMetrics>,
     pub(crate) release_notes_max_scroll: usize,
-    pub(crate) board_boxes: Vec<(Rect, usize)>,
     pub(crate) cursor: Option<crate::protocol::CursorState>,
 }
 
@@ -43,13 +42,12 @@ pub(crate) fn render_client_overlay(
     k: &LiveKeybindConfig,
     p: &Palette,
 ) -> Option<OverlayRender> {
-    // Popups dim the screen behind them. The board is the screen itself.
+    // Popups dim the screen behind them.
     if !matches!(
         o,
         ClientShellOverlay::Navigator(_)
             | ClientShellOverlay::ContextMenu(_)
             | ClientShellOverlay::GlobalMenu(_)
-            | ClientShellOverlay::Board(_)
     ) {
         for y in b.area.y..b.area.bottom() {
             for x in b.area.x..b.area.right() {
@@ -82,7 +80,6 @@ pub(crate) fn render_client_overlay(
         ClientShellOverlay::WorktreeRemove(v) => {
             worktree_overlays::render_worktree_remove_overlay(b, v, p)
         }
-        ClientShellOverlay::Board(v) => super::super::board::render_board(b, v, s, p),
         ClientShellOverlay::ContextMenu(_) | ClientShellOverlay::GlobalMenu(_) => None,
     }
 }

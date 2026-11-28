@@ -293,7 +293,6 @@ pub(super) enum ClientShellOverlayKind {
     ContextMenu,
     GlobalMenu,
     Settings,
-    Board,
 }
 
 #[derive(Debug)]
@@ -598,7 +597,6 @@ pub(super) enum ClientShellOverlay {
     ContextMenu(ClientContextMenuOverlay),
     GlobalMenu(ClientGlobalMenuOverlay),
     Settings(ClientSettingsOverlay),
-    Board(super::board::ClientBoardOverlay),
 }
 
 impl ClientShellOverlay {
@@ -617,7 +615,6 @@ impl ClientShellOverlay {
             Self::ContextMenu(_) => ClientShellOverlayKind::ContextMenu,
             Self::GlobalMenu(_) => ClientShellOverlayKind::GlobalMenu,
             Self::Settings(_) => ClientShellOverlayKind::Settings,
-            Self::Board(_) => ClientShellOverlayKind::Board,
         }
     }
 }
@@ -771,6 +768,8 @@ pub(super) struct ClientInputContext {
     pub(super) popup_terminal_id: Option<String>,
     pub(super) popup_pending: bool,
     pub(super) retained_selection: bool,
+    /// Keys drive the board's rail instead of a pane.
+    pub(super) board_rail: bool,
 }
 
 type ClientInputLeases = crate::input::InputLeaseTable<u8, ClientInputContext, ClientInputTarget>;
@@ -886,8 +885,7 @@ pub(crate) struct ClientShellState {
     /// layout code paths and their tests keep working, and switched on by
     /// the client entrypoint.
     pub(crate) board: bool,
-    /// The user zoomed into a pane, so the board stays closed until asked.
-    pub(super) board_zoomed: bool,
+    pub(super) board_view: super::board::ClientBoardView,
     pub(super) sidebar_section_split: f32,
     pub(super) sidebar_section_split_manual: bool,
     pub(super) agent_panel_sort_manual: bool,
@@ -1063,7 +1061,7 @@ impl ClientShellState {
             sidebar_width,
             sidebar_width_manual: preferences.sidebar_width.is_some(),
             board: false,
-            board_zoomed: false,
+            board_view: super::board::ClientBoardView::default(),
             sidebar_section_split,
             sidebar_section_split_manual: preferences.sidebar_section_split.is_some(),
             agent_panel_sort_manual: preferences.agent_panel_sort.is_some(),
@@ -1236,6 +1234,9 @@ impl ClientShellState {
     }
 
     pub(super) fn layout(&self, cols: u16, rows: u16) -> ClientShellLayout {
+        if let Some(layout) = self.board_shell_layout(cols, rows) {
+            return layout;
+        }
         self.config.layout(
             cols,
             rows,
@@ -1259,6 +1260,7 @@ impl ClientShellState {
         self.pane_surface = None;
         self.pending_pane_surface = None;
         self.input_leases = ClientInputLeases::default();
+        self.board_view = super::board::ClientBoardView::default();
         self.popup_terminal_id = None;
         self.chrome_drag = None;
         self.workspace_press = None;
@@ -1603,7 +1605,9 @@ impl ClientShellState {
                 Some(_) => {}
             }
         }
+        let board_was_on_master = self.board_on_master();
         self.snapshot = Some(snapshot);
+        self.sync_board_focus(board_was_on_master);
         self.reconcile_pending_workspace_highlight();
         let pending_surface = self.pending_pane_surface.take();
         if let Some(surface) = pending_surface {

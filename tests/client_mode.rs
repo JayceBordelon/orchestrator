@@ -1496,6 +1496,18 @@ fn configured_window_title_tracks_all_tokens_and_focused_osc_only() {
         .expect("tab id")
         .to_string();
 
+    // vcer's board keeps master focused, so view the new pane as a user would:
+    // zoom into it by its number.
+    thread::sleep(Duration::from_millis(500));
+    client
+        ._master
+        .as_ref()
+        .expect("client master")
+        .take_writer()
+        .expect("client writer")
+        .write_all(b"\x022")
+        .expect("zoom into the new pane");
+
     for request in [
         serde_json::json!({
             "id": "rename-workspace",

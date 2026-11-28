@@ -27,16 +27,23 @@ Tracing targets follow the bin name, so log filters use `vcer=`, not `herdr=`.
 One master pane, subagents fan out. `pane.split` opens the new pane as its
 own tab (the view is never tiled). The master is the pane in the first tab of
 the first workspace. The main screen is the board (`src/client/shell/board.rs`):
-master's transcript fills most of it, and a rail beside it holds one compact
+master's live terminal fills most of it, and a rail beside it holds one compact
 card per subagent, sorted by urgency. Cards show the agent's current activity
-and any pending question, which digits answer. Finished agents fold into one
-line, and a ticker on the bottom row reports status changes. There is no
-input line: digits answer the selected card with `pane.send_text`, and Enter
-or ctrl+b plus a number zooms into a pane to type there. The board is
-an overlay the client entrypoint switches on (`ClientShellState::board`), so
-upstream's classic layout code and its tests run without it. Keep that code
-upstream-shaped. The client only streams the focused pane, so the board polls
-`pane.read`.
+and any pending question. Finished agents fold into one line, and a ticker on
+the bottom row reports status changes.
+
+Master never goes full screen, by any route. The board keeps master focused,
+so the streamed surface is master's box, its PTY has exactly that size (the
+program reflows itself), and keys and pastes take the normal path to it.
+`board_shown` enforces this: the board is up whenever the focus is on master's
+tab. ctrl+b tab moves the keys to the rail (digits answer with
+`pane.send_text`, Enter zooms, Esc or typing returns to master), ctrl+b plus a
+number zooms into an agent, and ctrl+b space returns from a zoom.
+
+The board is part of the layout, not an overlay, and the client entrypoint
+switches it on (`ClientShellState::board`), so upstream's classic layout code
+and its tests run without it. Keep that code upstream-shaped. The client only
+streams the focused pane, so cards poll `pane.read`.
 
 Agents running inside vcer learn this model from `skills/herdr/SKILL.md`
 (printed by `vcer --skill`, compiled into the binary). Update it whenever the

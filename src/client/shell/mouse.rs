@@ -694,10 +694,6 @@ impl ClientShellState {
             self.navigate_workspace_id = None;
             outcome.repaint = true;
         }
-        if matches!(self.overlay, Some(ClientShellOverlay::Board(_))) {
-            self.handle_board_mouse(mouse, outcome);
-            return;
-        }
         if self.board
             && self.overlay.is_none()
             && mouse.kind == MouseEventKind::Down(MouseButton::Left)
@@ -1028,6 +1024,9 @@ impl ClientShellState {
             && super::contains(self.hits.notification_toast, point)
         {
             self.focus_visible_notification(outcome);
+            return;
+        }
+        if self.handle_board_mouse(mouse, outcome) {
             return;
         }
         if self.handle_mobile_mouse(mouse, outcome) {

@@ -1,10 +1,12 @@
-//! The board, vcer's main screen. Master's transcript takes most of it, and
-//! every subagent is a compact status card in a rail beside it: what it is
-//! doing, how long, and any question it is waiting on, sorted by urgency.
-//! Digits answer the selected agent's question. The client only
-//! streams the focused pane, so the board polls each pane's visible screen
-//! with `pane.read`. Zooming into an agent closes the board and shows its
-//! raw terminal under a one line header.
+//! The board, vcer's main screen. Master's live terminal takes most of it and
+//! always has a rail beside it: one compact status card per subagent, with
+//! what it is doing, how long, and any question it is waiting on, sorted by
+//! urgency. Master never takes the whole screen. The board keeps master
+//! focused, so its surface is the one the client streams, and keys and pastes
+//! go straight to it. The prefix moves to the rail, where digits answer the
+//! selected agent's question and Enter zooms into it. Cards poll each pane's
+//! visible screen with `pane.read`. Zooming into an agent shows its raw
+//! terminal under a one line header.
 
 use super::*;
 use crossterm::event::{KeyCode, MouseButton, MouseEventKind};
@@ -18,19 +20,35 @@ const SIDE_BY_SIDE_WIDTH: u16 = 90;
 const TICKER_WINDOW: std::time::Duration = std::time::Duration::from_secs(90);
 /// Options shown for a pending question. Digits 1 to 9 answer them.
 const MAX_OPTIONS: usize = 9;
+/// Input typed while master is being focused is kept this long.
+const HELD_INPUT_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long to wait before asking for master's focus again.
+const FOCUS_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
 /// Screen lines shown under the selected card.
 const SELECTED_PREVIEW_ROWS: usize = 6;
 
-#[derive(Debug, Default)]
-pub(super) struct ClientBoardOverlay {
+/// Board state. It outlives zooming, so cards keep their clocks and screens.
+#[derive(Default)]
+pub(super) struct ClientBoardView {
     /// Master first, then every other pane in tab order. Indices into this
     /// list are stable while the rail re-sorts by urgency.
     pub(super) pane_ids: Vec<String>,
-    /// The highlighted pane, as an index into `pane_ids`. Digits answer its
-    /// question and Enter zooms into it.
+    /// The highlighted pane, as an index into `pane_ids`. At 0 keys go to
+    /// master. On a card, digits answer its question and Enter zooms into it.
     pub(super) selected: usize,
     pub(super) previews: HashMap<String, String>,
-    prefix_pending: bool,
+    /// The user zoomed into an agent. The board still shows until the focus
+    /// really leaves master's tab.
+    zoomed: bool,
+    /// The agent a zoom is waiting to see focused.
+    zoom_target: Option<String>,
+    /// The size last announced for master's terminal.
+    sized: Option<ClientSurfaceSize>,
+    /// When master's focus was last asked for.
+    focus_requested: Option<std::time::Instant>,
+    /// Input typed before master's focus arrived. The server only accepts
+    /// input for the tab this client views.
+    held: Vec<(std::time::Instant, crate::protocol::ClientPaneInputEvent)>,
     next_poll: Option<std::time::Instant>,
     /// When each agent entered its current status, for the elapsed clock.
     since: HashMap<String, (crate::api::schema::AgentStatus, std::time::Instant)>,
@@ -56,12 +74,13 @@ pub(super) struct BoardLayout {
     rail: Rect,
 }
 
-/// Header on top, and the ticker on the bottom row while something recent
-/// happened. Master fills the rest, sharing one border with the rail: beside
-/// it on wide screens, below it otherwise.
-pub(super) fn board_layout(area: Rect, has_rail: bool, ticker: bool) -> BoardLayout {
+/// Header on top, then master. With a rail, master shares one border with it
+/// (beside it on wide screens, below it otherwise) and the bottom row belongs
+/// to the ticker. That row stays reserved while the ticker is quiet, so
+/// master's terminal is not resized by news.
+pub(super) fn board_layout(area: Rect, has_rail: bool) -> BoardLayout {
     let header = Rect::new(area.x, area.y, area.width, u16::from(area.height > 0));
-    let ticker = if ticker && area.height >= 8 {
+    let ticker = if has_rail && area.height >= 8 {
         Rect::new(area.x, area.bottom() - 1, area.width, 1)
     } else {
         Rect::default()
@@ -104,6 +123,19 @@ pub(super) fn board_layout(area: Rect, has_rail: bool, ticker: bool) -> BoardLay
     }
 }
 
+/// Master's terminal inside its box: no border, one padding column each side.
+fn master_content(master: Rect) -> Rect {
+    if master.width < 2 || master.height < 2 {
+        return Rect::default();
+    }
+    Rect::new(
+        master.x + 2,
+        master.y + 1,
+        master.width.saturating_sub(4),
+        master.height - 2,
+    )
+}
+
 fn agent_icon(agent: &crate::protocol::ClientShellAgent) -> Option<&'static str> {
     match agent.agent.as_deref()? {
         "claude" => Some("✳"),
@@ -112,19 +144,33 @@ fn agent_icon(agent: &crate::protocol::ClientShellAgent) -> Option<&'static str>
     }
 }
 
-/// The main session is the pane in the first tab of the first workspace.
-fn master_pane_id(snapshot: &ClientShellSnapshot) -> Option<&str> {
+/// The main session lives in the first tab of the first workspace.
+fn master_tab_id(snapshot: &ClientShellSnapshot) -> Option<&str> {
     let workspace = snapshot.workspaces.iter().min_by_key(|ws| ws.number)?;
-    let tab = snapshot
+    snapshot
         .tabs
         .iter()
         .filter(|tab| tab.workspace_id == workspace.workspace_id)
-        .min_by_key(|tab| tab.number)?;
+        .min_by_key(|tab| tab.number)
+        .map(|tab| tab.tab_id.as_str())
+}
+
+fn master_pane_id(snapshot: &ClientShellSnapshot) -> Option<&str> {
+    let tab_id = master_tab_id(snapshot)?;
     snapshot
         .panes
         .iter()
-        .find(|pane| pane.tab_id == tab.tab_id)
+        .find(|pane| pane.tab_id == tab_id)
         .map(|pane| pane.pane_id.as_str())
+}
+
+fn in_master_tab(snapshot: &ClientShellSnapshot, pane_id: &str) -> bool {
+    let master = master_tab_id(snapshot);
+    master.is_some()
+        && snapshot
+            .panes
+            .iter()
+            .any(|pane| pane.pane_id == pane_id && Some(pane.tab_id.as_str()) == master)
 }
 
 /// "master" for the main session, otherwise the task the agent reports in
@@ -229,7 +275,7 @@ fn display_name(snapshot: &ClientShellSnapshot, pane_id: &str) -> String {
     }
 }
 
-fn card_for(board: &ClientBoardOverlay, snapshot: &ClientShellSnapshot, index: usize) -> Card {
+fn card_for(board: &ClientBoardView, snapshot: &ClientShellSnapshot, index: usize) -> Card {
     let pane_id = board.pane_ids[index].clone();
     let agent = snapshot
         .agents
@@ -267,7 +313,7 @@ fn card_for(board: &ClientBoardOverlay, snapshot: &ClientShellSnapshot, index: u
 }
 
 /// Subagent indices in rail order: most urgent first, then tab order.
-fn rail_order(board: &ClientBoardOverlay, snapshot: &ClientShellSnapshot) -> Vec<usize> {
+fn rail_order(board: &ClientBoardView, snapshot: &ClientShellSnapshot) -> Vec<usize> {
     let mut order = (1..board.pane_ids.len()).collect::<Vec<_>>();
     let status = |index: usize| {
         snapshot
@@ -400,43 +446,259 @@ impl ClientShellState {
         panes.into_iter().map(|pane| pane.pane_id.clone()).collect()
     }
 
-    pub(super) fn open_board(&mut self, outcome: &mut ClientShellInput) {
-        self.board_zoomed = false;
-        if !matches!(self.overlay, Some(ClientShellOverlay::Board(_))) {
-            self.overlay = Some(ClientShellOverlay::Board(ClientBoardOverlay::default()));
-        }
-        self.poll_board(std::time::Instant::now(), outcome);
-        outcome.repaint = true;
+    /// Whether master's tab is the one this client views.
+    pub(super) fn board_on_master(&self) -> bool {
+        self.snapshot.as_deref().is_some_and(|snapshot| {
+            snapshot.focused_tab_id.is_some()
+                && snapshot.focused_tab_id.as_deref() == master_tab_id(snapshot)
+        })
     }
 
-    /// Opens the board whenever nothing else is on screen and the user has
-    /// not zoomed into a pane, then keeps its previews fresh.
-    pub(crate) fn tick_board(&mut self, now: std::time::Instant, outcome: &mut ClientShellInput) {
-        if self.board && self.overlay.is_none() && !self.board_zoomed && self.snapshot.is_some() {
-            self.open_board(outcome);
+    /// The board is on screen unless the user zoomed into an agent and that
+    /// agent really has the focus. With master focused it always is, whatever
+    /// moved the focus there, so no route can show master full screen.
+    pub(super) fn board_shown(&self) -> bool {
+        self.board
+            && self.snapshot.as_deref().is_some_and(|snapshot| {
+                !self.board_view.zoomed
+                    || snapshot.focused_tab_id.is_none()
+                    || self.board_on_master()
+            })
+    }
+
+    /// Keys drive the rail rather than master.
+    pub(super) fn board_rail_active(&self) -> bool {
+        self.board_shown() && self.board_view.selected > 0
+    }
+
+    /// Hands the keys back to master. True when the rail had them.
+    pub(super) fn leave_board_rail(&mut self) -> bool {
+        self.board_shown() && std::mem::take(&mut self.board_view.selected) > 0
+    }
+
+    pub(super) fn board_layout_in(&self, cols: u16, rows: u16) -> Option<BoardLayout> {
+        let snapshot = self.snapshot.as_deref().filter(|_| self.board_shown())?;
+        Some(board_layout(
+            Rect::new(0, 0, cols, rows),
+            snapshot.panes.len() > 1,
+        ))
+    }
+
+    /// While the board is up, the streamed surface is master's box.
+    pub(super) fn board_shell_layout(&self, cols: u16, rows: u16) -> Option<ClientShellLayout> {
+        let layout = self.board_layout_in(cols, rows)?;
+        Some(ClientShellLayout {
+            sidebar: Rect::default(),
+            tab_bar: Rect::default(),
+            mobile_header: Rect::default(),
+            pane_surface: master_content(layout.master),
+        })
+    }
+
+    /// Whether the streamed surface is master's, rather than one left over
+    /// from an agent while the focus moves.
+    pub(super) fn board_surface_live(&self) -> bool {
+        match (self.snapshot.as_deref(), self.pane_surface.as_ref()) {
+            (Some(snapshot), Some(surface)) => surface
+                .panes
+                .iter()
+                .any(|pane| in_master_tab(snapshot, &pane.pane_id)),
+            _ => false,
+        }
+    }
+
+    /// Row patches skip composition, so they must not draw past master's box
+    /// or bring back the cursor while the rail has the keys.
+    pub(super) fn board_blocks_surface_patch(&self) -> bool {
+        if !self.board_shown() {
+            return false;
+        }
+        let (cols, rows) = self.last_composed_size.unwrap_or_default();
+        let area = self.layout(cols, rows).pane_surface;
+        self.board_view.selected > 0
+            || !self.board_surface_live()
+            || self.pane_surface.as_ref().is_some_and(|surface| {
+                surface.frame.width > area.width || surface.frame.height > area.height
+            })
+    }
+
+    /// Master is never zoomed, whichever control asks for it.
+    pub(super) fn board_blocks_method(&self, method: &crate::api::schema::Method) -> bool {
+        let crate::api::schema::Method::PaneZoom(params) = method else {
+            return false;
+        };
+        self.board
+            && match (params.pane_id.as_deref(), self.snapshot.as_deref()) {
+                (Some(pane_id), Some(snapshot)) => in_master_tab(snapshot, pane_id),
+                _ => self.board_on_master(),
+            }
+    }
+
+    /// Master's focus is still on its way, so input cannot reach it yet.
+    pub(super) fn board_holds_input(&self) -> bool {
+        self.board_shown() && !self.board_on_master()
+    }
+
+    pub(super) fn hold_board_input(&mut self, event: crate::protocol::ClientPaneInputEvent) {
+        self.board_view
+            .held
+            .push((std::time::Instant::now(), event));
+    }
+
+    /// Delivers held input once master has the focus, and drops what waited
+    /// too long.
+    pub(super) fn flush_board_input(&mut self, outcome: &mut ClientShellInput) {
+        if self.board_view.held.is_empty() {
             return;
         }
+        if self.board_on_master() {
+            let Some(pane_id) = self.focused_pane_id() else {
+                return;
+            };
+            for (_, event) in std::mem::take(&mut self.board_view.held) {
+                super::push_target_event(ClientInputTarget::Pane(pane_id.clone()), event, outcome);
+            }
+            return;
+        }
+        self.board_view
+            .held
+            .retain(|(at, _)| at.elapsed() < HELD_INPUT_WINDOW);
+    }
+
+    /// Follows panes coming and going, keeping the selection on its pane.
+    fn sync_board_panes(&mut self) {
+        let pane_ids = self.board_pane_ids();
+        let board = &mut self.board_view;
+        if board.pane_ids == pane_ids {
+            return;
+        }
+        let selected = board.pane_ids.get(board.selected).cloned();
+        board
+            .previews
+            .retain(|pane_id, _| pane_ids.contains(pane_id));
+        board.selected = selected
+            .and_then(|selected| pane_ids.iter().position(|pane_id| *pane_id == selected))
+            .unwrap_or(0);
+        board.pane_ids = pane_ids;
+    }
+
+    /// Follows the focus after a snapshot. A zoom ends when the focus comes
+    /// back to master, or when its agent goes away before it arrived.
+    pub(super) fn sync_board_focus(&mut self, was_on_master: bool) {
+        if self.board {
+            self.sync_board_panes();
+        }
+        let Some(snapshot) = self.snapshot.as_deref().filter(|_| self.board) else {
+            return;
+        };
+        let view = &mut self.board_view;
+        if let Some(target) = view.zoom_target.as_deref() {
+            if snapshot.focused_pane_id.as_deref() == Some(target) {
+                view.zoom_target = None;
+            } else if !snapshot.panes.iter().any(|pane| pane.pane_id == target) {
+                view.zoom_target = None;
+                view.zoomed = false;
+            }
+        }
+        if self.board_on_master()
+            && !was_on_master
+            && self.board_view.zoomed
+            && self.board_view.zoom_target.is_none()
+        {
+            self.board_view.zoomed = false;
+            self.board_view.selected = 0;
+        }
+    }
+
+    /// Asks for master's focus when something else took it.
+    fn focus_master(&mut self, now: std::time::Instant, outcome: &mut ClientShellInput) {
+        if self.board_view.zoomed || self.board_on_master() {
+            self.board_view.focus_requested = None;
+            return;
+        }
+        let waiting = self
+            .board_view
+            .focus_requested
+            .is_some_and(|at| now.saturating_duration_since(at) < FOCUS_RETRY);
+        if waiting
+            || self.popup_pending
+            || self.popup_terminal_id.is_some()
+            || !self.endpoint_is_online(&self.active_endpoint_id)
+        {
+            return;
+        }
+        let Some(pane_id) = self
+            .snapshot
+            .as_deref()
+            .and_then(master_pane_id)
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        self.board_view.focus_requested = Some(now);
+        self.push_endpoint_method(
+            crate::api::schema::Method::PaneFocus(crate::api::schema::PaneTarget { pane_id }),
+            outcome,
+        );
+    }
+
+    /// Back to the board from a zoomed agent, with the keys on master.
+    pub(super) fn open_board(&mut self, outcome: &mut ClientShellInput) {
+        let now = std::time::Instant::now();
+        self.board_view.zoomed = false;
+        self.board_view.zoom_target = None;
+        self.board_view.focus_requested = None;
+        self.board_view.selected = 0;
+        self.focus_master(now, outcome);
+        self.poll_board(now, outcome);
+        outcome.repaint = true;
+        outcome.resize = true;
+    }
+
+    /// Announces master's box to the server whenever it changes, so master's
+    /// terminal has exactly the columns and rows on screen and the program in
+    /// it wraps its own text. Covers the board appearing, the rail coming and
+    /// going, and switching machines, whatever brought them about.
+    fn announce_master_size(&mut self, outcome: &mut ClientShellInput) {
+        let Some((cols, rows)) = self.last_composed_size else {
+            return;
+        };
+        let size = self.surface_size(cols, rows);
+        if self.board_view.sized != Some(size) {
+            self.board_view.sized = Some(size);
+            outcome.resize = true;
+        }
+    }
+
+    /// Keeps master focused and the cards fresh while the board is up.
+    pub(crate) fn tick_board(&mut self, now: std::time::Instant, outcome: &mut ClientShellInput) {
+        self.flush_board_input(outcome);
+        if !self.board_shown() {
+            self.board_view.sized = None;
+            return;
+        }
+        self.announce_master_size(outcome);
         let working = self.snapshot.as_deref().is_some_and(|snapshot| {
             snapshot
                 .agents
                 .iter()
                 .any(|agent| agent.agent_status == crate::api::schema::AgentStatus::Working)
         });
-        let Some(ClientShellOverlay::Board(board)) = self.overlay.as_mut() else {
-            return;
-        };
-        board.now = Some(now);
+        let view = &mut self.board_view;
+        view.now = Some(now);
         if working {
-            board.frame = board.frame.wrapping_add(1);
+            view.frame = view.frame.wrapping_add(1);
             outcome.repaint = true;
         }
-        if board.next_poll.is_none_or(|at| at <= now) {
+        let due = view.next_poll.is_none_or(|at| at <= now);
+        self.focus_master(now, outcome);
+        if due {
             self.poll_board(now, outcome);
         }
     }
 
     fn poll_board(&mut self, now: std::time::Instant, outcome: &mut ClientShellInput) {
-        let pane_ids = self.board_pane_ids();
+        let pane_ids = self.board_view.pane_ids.clone();
         let statuses = self.snapshot.as_deref().map_or_else(Vec::new, |snapshot| {
             snapshot
                 .agents
@@ -450,9 +712,7 @@ impl ClientShellState {
                 })
                 .collect::<Vec<_>>()
         });
-        let Some(ClientShellOverlay::Board(board)) = self.overlay.as_mut() else {
-            return;
-        };
+        let board = &mut self.board_view;
         board.next_poll = Some(now + POLL_INTERVAL);
         board.now = Some(now);
         board
@@ -490,17 +750,6 @@ impl ClientShellState {
         board
             .events
             .retain(|event| now.saturating_duration_since(event.at) < TICKER_WINDOW);
-        if board.pane_ids != pane_ids {
-            let selected = board.pane_ids.get(board.selected).cloned();
-            board
-                .previews
-                .retain(|pane_id, _| pane_ids.contains(pane_id));
-            board.selected = selected
-                .and_then(|selected| pane_ids.iter().position(|pane_id| *pane_id == selected))
-                .unwrap_or(0);
-            board.pane_ids = pane_ids.clone();
-            outcome.repaint = true;
-        }
         for pane_id in pane_ids {
             let in_flight = self.pending_requests.values().any(|pending| {
                 matches!(&pending.kind, PendingEndpointKind::BoardRead { pane_id: pending } if *pending == pane_id)
@@ -529,9 +778,7 @@ impl ClientShellState {
         pane_id: &str,
         result: Result<crate::api::schema::ResponseResult, ClientShellEndpointError>,
     ) -> bool {
-        let Some(ClientShellOverlay::Board(board)) = self.overlay.as_mut() else {
-            return false;
-        };
+        let board = &mut self.board_view;
         let Ok(crate::api::schema::ResponseResult::PaneRead { read }) = result else {
             return false;
         };
@@ -542,161 +789,236 @@ impl ClientShellState {
         true
     }
 
-    /// The board has nowhere to type, so pasted text is dropped instead of
-    /// reaching a pane the user cannot see.
-    pub(super) fn insert_board_text(&mut self, _text: &str) -> bool {
-        let Some(ClientShellOverlay::Board(board)) = self.overlay.as_mut() else {
-            return false;
-        };
-        board.prefix_pending = false;
-        true
+    /// Tab walks master, then the rail in its urgency order, so the agent
+    /// that needs the user is always one step away.
+    fn cycle_board(&mut self, step: isize, outcome: &mut ClientShellInput) {
+        let board = &mut self.board_view;
+        let mut order = vec![0];
+        if let Some(snapshot) = self.snapshot.as_deref() {
+            order.extend(rail_order(board, snapshot));
+        }
+        let at = order
+            .iter()
+            .position(|index| *index == board.selected)
+            .unwrap_or(0);
+        board.selected = order[(at as isize + step).rem_euclid(order.len() as isize) as usize];
+        outcome.repaint = true;
     }
 
-    /// Tab and the arrows move the selection, digits answer its question and
-    /// Enter zooms into it. The prefix still reaches every prefix binding,
-    /// with digits and space zooming into boxes. Other keys do nothing.
+    fn cycle_step(key: &crate::input::TerminalKey) -> Option<isize> {
+        let shift = key
+            .modifiers
+            .contains(crossterm::event::KeyModifiers::SHIFT);
+        match key.code {
+            KeyCode::BackTab | KeyCode::Up => Some(-1),
+            KeyCode::Tab if shift => Some(-1),
+            KeyCode::Tab | KeyCode::Down => Some(1),
+            _ => None,
+        }
+    }
+
+    /// Keys while a rail card is selected: Tab and the arrows move, digits
+    /// answer its question, Enter zooms into it and Esc returns to master.
+    /// Plain typing goes back to master (false, so the caller forwards it).
+    /// Chords are dropped rather than reach a terminal without the cursor.
     pub(super) fn route_board_key(
         &mut self,
         key: &crate::input::TerminalKey,
         outcome: &mut ClientShellInput,
     ) -> bool {
-        let Some(ClientShellOverlay::Board(board)) = self.overlay.as_mut() else {
+        if !self.board_rail_active() {
             return false;
-        };
+        }
         outcome.repaint = true;
-        if board.prefix_pending {
-            board.prefix_pending = false;
-            let selected = board.selected;
-            match key.code {
-                KeyCode::Char(digit @ '1'..='9') => {
-                    self.zoom_board(digit as usize - '1' as usize, outcome);
-                }
-                KeyCode::Char(' ') => self.zoom_board(selected, outcome),
-                KeyCode::Esc => {}
-                _ => {
-                    if let Some(binding) =
-                        crate::input::resolve_prefix_binding(&self.config.keybinds.keybinds, key)
-                    {
-                        self.record_binding(binding, outcome);
-                    }
-                }
+        if let Some(step) = Self::cycle_step(key) {
+            self.cycle_board(step, outcome);
+            return true;
+        }
+        let selected = self.board_view.selected;
+        match key.code {
+            KeyCode::Enter => {
+                self.zoom_board(selected, outcome);
+                return true;
             }
-            return true;
+            KeyCode::Esc => {
+                self.board_view.selected = 0;
+                return true;
+            }
+            KeyCode::Char(_)
+                if key
+                    .modifiers
+                    .difference(crossterm::event::KeyModifiers::SHIFT)
+                    .is_empty() => {}
+            _ => return true,
         }
-        if self.config.keybinds.matches_prefix(key) {
-            board.prefix_pending = true;
-            return true;
-        }
-        // Tab walks master, then the rail in its urgency order, so the agent
-        // that needs the user is always one Tab away.
-        let cycle =
-            |board: &ClientBoardOverlay, snapshot: Option<&ClientShellSnapshot>, step: isize| {
-                let mut order = vec![0];
-                if let Some(snapshot) = snapshot {
-                    order.extend(rail_order(board, snapshot));
-                }
-                let at = order
-                    .iter()
-                    .position(|index| *index == board.selected)
-                    .unwrap_or(0);
-                order[(at as isize + step).rem_euclid(order.len() as isize) as usize]
-            };
-        let snapshot = self.snapshot.as_deref();
         if let KeyCode::Char(digit @ '1'..='9') = key.code {
-            let answer = snapshot
-                .filter(|_| board.selected > 0)
-                .map(|snapshot| card_for(board, snapshot, board.selected))
-                .and_then(|card| card.question.map(|question| (card.pane_id, question)))
-                .filter(|(_, question)| (digit as usize - '0' as usize) <= question.options.len());
-            if let Some((pane_id, _)) = answer {
-                self.push_endpoint_method_with_kind(
-                    crate::api::schema::Method::PaneSendText(
-                        crate::api::schema::PaneSendTextParams {
-                            pane_id,
-                            text: digit.to_string(),
-                        },
-                    ),
-                    PendingEndpointKind::Generic,
-                    outcome,
-                );
+            let question = self
+                .snapshot
+                .as_deref()
+                .filter(|_| selected < self.board_view.pane_ids.len())
+                .map(|snapshot| card_for(&self.board_view, snapshot, selected))
+                .and_then(|card| card.question.map(|question| (card.pane_id, question)));
+            if let Some((pane_id, question)) = question {
+                // A number past the last option is a slip, not text for master.
+                if (digit as usize - '0' as usize) <= question.options.len() {
+                    self.push_endpoint_method_with_kind(
+                        crate::api::schema::Method::PaneSendText(
+                            crate::api::schema::PaneSendTextParams {
+                                pane_id,
+                                text: digit.to_string(),
+                            },
+                        ),
+                        PendingEndpointKind::Generic,
+                        outcome,
+                    );
+                }
                 return true;
             }
         }
-        match key.code {
-            KeyCode::Tab | KeyCode::Down => board.selected = cycle(board, snapshot, 1),
-            KeyCode::BackTab | KeyCode::Up => board.selected = cycle(board, snapshot, -1),
-            KeyCode::Enter => {
-                let selected = board.selected;
-                self.zoom_board(selected, outcome);
+        self.board_view.selected = 0;
+        false
+    }
+
+    /// Keys after the prefix on the board: Tab and the arrows move between
+    /// master and the rail, and digits zoom into an agent by its number.
+    pub(super) fn route_board_prefix_key(
+        &mut self,
+        key: &crate::input::TerminalKey,
+        outcome: &mut ClientShellInput,
+    ) -> bool {
+        if !self.board_shown() {
+            return false;
+        }
+        if let Some(step) = Self::cycle_step(key) {
+            self.cycle_board(step, outcome);
+            return true;
+        }
+        if let KeyCode::Char(digit @ '1'..='9') = key.code {
+            self.zoom_board(digit as usize - '1' as usize, outcome);
+            return true;
+        }
+        false
+    }
+
+    /// Bindings that would move the focus move the board's selection instead.
+    pub(super) fn route_board_action(
+        &mut self,
+        action: crate::input::KeybindAction,
+        outcome: &mut ClientShellInput,
+    ) -> bool {
+        use crate::input::KeybindAction;
+        if !self.board_shown() {
+            return false;
+        }
+        match action {
+            KeybindAction::Board if self.board_view.selected > 0 => {
+                self.board_view.selected = 0;
+                outcome.repaint = true;
             }
-            _ => {}
+            KeybindAction::Board
+            | KeybindAction::NextTab
+            | KeybindAction::NextAgent
+            | KeybindAction::CyclePaneNext => self.cycle_board(1, outcome),
+            KeybindAction::PreviousTab
+            | KeybindAction::PreviousAgent
+            | KeybindAction::CyclePanePrevious => self.cycle_board(-1, outcome),
+            KeybindAction::SwitchTab(index) => self.zoom_board(index, outcome),
+            KeybindAction::Zoom | KeybindAction::LastPane => {}
+            _ => return false,
         }
         true
     }
 
+    /// Zooms into an agent from the rail. Master only takes the keys.
     pub(super) fn zoom_board(&mut self, index: usize, outcome: &mut ClientShellInput) {
-        let Some(ClientShellOverlay::Board(board)) = self.overlay.as_ref() else {
+        let Some(pane_id) = self.board_view.pane_ids.get(index).cloned() else {
             return;
         };
-        let Some(pane_id) = board.pane_ids.get(index).cloned() else {
+        outcome.repaint = true;
+        let Some(snapshot) = self.snapshot.as_deref() else {
             return;
         };
+        if index == 0 || in_master_tab(snapshot, &pane_id) {
+            self.board_view.selected = 0;
+            return;
+        }
         let endpoint_id = self.active_endpoint_id.clone();
-        if self.focus_or_activate(
+        if !self.focus_or_activate(
             endpoint_id,
-            ClientEndpointFocusTarget::Pane(pane_id),
+            ClientEndpointFocusTarget::Pane(pane_id.clone()),
             outcome,
         ) {
-            self.board_zoomed = true;
-            self.overlay = None;
+            return;
         }
-        outcome.repaint = true;
+        self.board_view.zoomed = true;
+        self.board_view.zoom_target =
+            (self.focused_pane_id().as_deref() != Some(pane_id.as_str())).then_some(pane_id);
+        outcome.resize |= !self.board_shown();
     }
 
-    /// A click selects a box, and a click on the selected box zooms into it.
+    /// A click on a card selects it and a second one zooms into it. A click
+    /// on master gives it the keys and goes on to its terminal. True when the
+    /// event was the board's alone.
     pub(super) fn handle_board_mouse(
         &mut self,
         mouse: crossterm::event::MouseEvent,
         outcome: &mut ClientShellInput,
-    ) {
-        if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
-            return;
+    ) -> bool {
+        if !self.board_shown()
+            || self.overlay.is_some()
+            || matches!(
+                mouse.kind,
+                MouseEventKind::Up(_) | MouseEventKind::Drag(_) | MouseEventKind::Moved
+            )
+        {
+            return false;
         }
         let point = (mouse.column, mouse.row);
-        let Some(index) = self
+        // Cards before master, which is the first box.
+        let hit = self
             .hits
             .board_boxes
             .iter()
+            .rev()
             .find(|(rect, _)| super::contains(*rect, point))
-            .map(|(_, index)| *index)
-        else {
-            return;
-        };
-        let Some(ClientShellOverlay::Board(board)) = self.overlay.as_mut() else {
-            return;
-        };
-        if board.selected == index {
-            self.zoom_board(index, outcome);
-        } else {
-            board.selected = index;
-            outcome.repaint = true;
+            .map(|(_, index)| *index);
+        let clicked = mouse.kind == MouseEventKind::Down(MouseButton::Left);
+        match hit {
+            Some(0) => {
+                if clicked {
+                    outcome.repaint |= self.leave_board_rail();
+                }
+                false
+            }
+            Some(index) if clicked && self.board_view.selected == index => {
+                self.zoom_board(index, outcome);
+                true
+            }
+            Some(index) if clicked => {
+                self.board_view.selected = index;
+                outcome.repaint = true;
+                true
+            }
+            _ => true,
         }
     }
 }
 
+/// Draws the board and returns what can be clicked, master's box first. With
+/// `live`, master's content is left for its streamed surface.
 pub(super) fn render_board(
     buffer: &mut Buffer,
-    board: &ClientBoardOverlay,
+    layout: &BoardLayout,
+    board: &ClientBoardView,
     snapshot: &ClientShellSnapshot,
     palette: &Palette,
-) -> Option<super::render::OverlayRender> {
+    prefix: bool,
+    live: bool,
+) -> Vec<(Rect, usize)> {
     let area = buffer.area;
-    let mut rendered = super::render::OverlayRender {
-        area,
-        ..super::render::OverlayRender::default()
-    };
+    let mut boxes = Vec::new();
     if area.is_empty() {
-        return Some(rendered);
+        return boxes;
     }
     for y in area.y..area.bottom() {
         for x in area.x..area.right() {
@@ -713,8 +1035,7 @@ pub(super) fn render_board(
         .iter()
         .filter(|event| now.saturating_duration_since(event.at) < TICKER_WINDOW)
         .collect::<Vec<_>>();
-    let layout = board_layout(area, board.pane_ids.len() > 1, !recent.is_empty());
-    render_board_header(buffer, layout.header, snapshot, board, palette);
+    render_board_header(buffer, layout.header, snapshot, board, palette, prefix);
 
     // Frames first, the selected one last so its accent outline stays whole
     // where the two share a border. Titles and content go on top afterwards.
@@ -750,21 +1071,23 @@ pub(super) fn render_board(
         }
     }
     if let Some(master) = board.pane_ids.first() {
-        render_box(buffer, layout.master, 0, board, snapshot, master, palette);
-        rendered.board_boxes.push((layout.master, 0));
-    }
-    if !layout.rail.is_empty() {
-        render_rail(
+        render_box(
             buffer,
-            layout.rail,
+            layout.master,
+            0,
             board,
             snapshot,
+            master,
             palette,
-            &mut rendered.board_boxes,
+            live,
         );
+        boxes.push((layout.master, 0));
+    }
+    if !layout.rail.is_empty() {
+        render_rail(buffer, layout.rail, board, snapshot, palette, &mut boxes);
     }
     render_ticker(buffer, layout.ticker, &recent, board.frame, palette);
-    Some(rendered)
+    boxes
 }
 
 /// Draws one row of untrusted text, never past `max_width` columns.
@@ -829,7 +1152,7 @@ fn elapsed_label(since: std::time::Duration) -> String {
 /// Status pill text and color: a spinner and clock while working, a loud
 /// marker when the agent needs the user, quiet words otherwise.
 fn status_pill(
-    board: &ClientBoardOverlay,
+    board: &ClientBoardView,
     pane_id: &str,
     status: Option<crate::api::schema::AgentStatus>,
     palette: &Palette,
@@ -875,14 +1198,15 @@ fn compact_pill(pill: &str) -> String {
     }
 }
 
-/// The top bar: wordmark, how many agents, live counts, and the zoom hint.
-/// The hint drops first, then counts from the right.
+/// The top bar: wordmark, how many agents, live counts, and the key hint.
+/// The hint shortens, then drops, then counts drop from the right.
 fn render_board_header(
     buffer: &mut Buffer,
     row: Rect,
     snapshot: &ClientShellSnapshot,
-    board: &ClientBoardOverlay,
+    board: &ClientBoardView,
     palette: &Palette,
+    prefix: bool,
 ) {
     use crate::api::schema::AgentStatus;
     if row.is_empty() {
@@ -919,15 +1243,24 @@ fn render_board_header(
             right.push((format!("● {n} {label}"), Style::default().fg(color).bg(bg)));
         }
     }
-    let hint = if board.prefix_pending {
-        "1-9 zoom  ·  space zoom here"
+    // The last hint is the short form for narrow screens.
+    let hints: &[&str] = if subagents == 0 {
+        &["typing to master"]
+    } else if prefix {
+        &["⇥ agents  ·  2-9 zoom  ·  1 master", "⇥ agents"]
+    } else if board.selected > 0 {
+        &[
+            "⇥ switch  ·  ⏎ zoom in  ·  esc master",
+            "⏎ zoom  ·  esc master",
+        ]
     } else {
-        "⇥ switch  ·  ⏎ zoom in"
+        &[
+            "typing to master  ·  ⌃b ⇥ agents  ·  ⌃b 2-9 zoom",
+            "⌃b ⇥ agents  ·  ⌃b 2-9 zoom",
+            "⌃b ⇥ agents",
+        ]
     };
-    let hint = (
-        hint.to_owned(),
-        Style::default().fg(palette.overlay0).bg(bg),
-    );
+    let hint_style = Style::default().fg(palette.overlay0).bg(bg);
 
     let brand = " ◆ vcer ";
     let brand_style = Style::default()
@@ -953,17 +1286,23 @@ fn render_board_header(
     );
 
     // Right side, built from the edge inward with two spaces between parts.
-    let mut parts = right;
-    parts.push(hint);
-    loop {
-        let total: usize = parts
+    let fits = |parts: &[(String, Style)]| {
+        let total = parts
             .iter()
             .map(|(text, _)| width_of(text) + 3)
             .sum::<usize>()
             + 1;
-        if parts.is_empty() || (left_end as usize) + 2 + total <= row.right() as usize {
+        parts.is_empty() || (left_end as usize) + 2 + total <= row.right() as usize
+    };
+    let mut parts = right;
+    for hint in hints {
+        parts.push(((*hint).to_owned(), hint_style));
+        if fits(&parts) {
             break;
         }
+        parts.pop();
+    }
+    while !fits(&parts) {
         parts.pop();
     }
     let total: usize = parts
@@ -1090,7 +1429,7 @@ fn draw_edge(buffer: &mut Buffer, x: u16, y: u16, arms: u8, style: Style) {
 fn render_rail(
     buffer: &mut Buffer,
     rect: Rect,
-    board: &ClientBoardOverlay,
+    board: &ClientBoardView,
     snapshot: &ClientShellSnapshot,
     palette: &Palette,
     hits: &mut Vec<(Rect, usize)>,
@@ -1272,8 +1611,10 @@ fn render_rail(
             if y < bottom {
                 let hint = if selected {
                     format!("press 1-{} to answer", question.options.len())
-                } else {
+                } else if board.selected > 0 {
                     "⇥ select to answer".to_owned()
+                } else {
+                    "⌃b ⇥ to answer".to_owned()
                 };
                 put(
                     buffer,
@@ -1416,15 +1757,18 @@ fn render_ticker(
 }
 
 /// `╭─ 1  ✳ headline ───────── ⠹ working 2m ─╮` over the agent's own screen,
-/// in its own colors, newest line at the bottom.
+/// in its own colors, newest line at the bottom. A live box only gets its
+/// title, since the streamed surface fills it.
+#[allow(clippy::too_many_arguments)]
 fn render_box(
     buffer: &mut Buffer,
     rect: Rect,
     index: usize,
-    board: &ClientBoardOverlay,
+    board: &ClientBoardView,
     snapshot: &ClientShellSnapshot,
     pane_id: &str,
     palette: &Palette,
+    live: bool,
 ) {
     let selected = index == board.selected;
     let (icon, headline, status) = box_identity(snapshot, pane_id);
@@ -1434,7 +1778,6 @@ fn render_box(
     if rect.width < 2 || rect.height < 2 {
         return;
     }
-    let inner = Rect::new(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 2);
 
     // Title row inside the top border.
     let (pill, pill_style) = status_pill(board, pane_id, status, palette);
@@ -1516,13 +1859,8 @@ fn render_box(
     }
 
     // Content: the pane's own screen, padded one column each side.
-    let content = Rect::new(
-        inner.x + 1,
-        inner.y,
-        inner.width.saturating_sub(2),
-        inner.height,
-    );
-    if content.is_empty() {
+    let content = master_content(rect);
+    if live || content.is_empty() {
         return;
     }
     let base = Style::default().fg(palette.text).bg(bg);
@@ -1549,6 +1887,11 @@ fn render_box(
         );
         return;
     }
+    // A screen polled at another size wraps here until the live one arrives.
+    let lines = lines
+        .iter()
+        .flat_map(|line| wrap_line(line, content.width as usize))
+        .collect::<Vec<_>>();
     let rows = content.height as usize;
     let start = lines.len().saturating_sub(rows);
     let shown = &lines[start..];
@@ -1734,6 +2077,45 @@ fn preview_lines(text: &str) -> Vec<StyledLine> {
         lines.pop();
     }
     lines
+}
+
+/// Breaks one row into rows of at most `width` columns, keeping its styles.
+fn wrap_line(line: &StyledLine, width: usize) -> Vec<StyledLine> {
+    let mut rows = vec![StyledLine::default()];
+    let mut used = 0usize;
+    let width = width.max(1);
+    // Padding past the last word is not text, so it starts no new row.
+    let mut left = line.plain.trim_end().chars().count();
+    for (text, style) in &line.spans {
+        let mut run = String::new();
+        for ch in text.chars() {
+            if left == 0 {
+                break;
+            }
+            left -= 1;
+            let ch_width = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+            if used + ch_width > width && used > 0 {
+                if let Some(row) = rows.last_mut() {
+                    if !run.is_empty() {
+                        row.spans.push((std::mem::take(&mut run), *style));
+                    }
+                }
+                rows.push(StyledLine::default());
+                used = 0;
+            }
+            if let Some(row) = rows.last_mut() {
+                row.plain.push(ch);
+            }
+            run.push(ch);
+            used += ch_width;
+        }
+        if let Some(row) = rows.last_mut() {
+            if !run.is_empty() {
+                row.spans.push((run, *style));
+            }
+        }
+    }
+    rows
 }
 
 /// Draws styled runs over `base`, cut to `max_width` with a trailing `…`.
@@ -1996,11 +2378,9 @@ mod tests {
             .collect()
     }
 
-    fn board(state: &ClientShellState) -> &ClientBoardOverlay {
-        match state.overlay.as_ref() {
-            Some(ClientShellOverlay::Board(board)) => board,
-            _ => panic!("board should be open"),
-        }
+    fn board(state: &ClientShellState) -> &ClientBoardView {
+        assert!(state.board_shown(), "board should be on screen");
+        &state.board_view
     }
 
     /// Content must never overwrite a box border, spill into the padding
@@ -2072,10 +2452,10 @@ mod tests {
                     let snapshot = snapshot_with(count, headline);
                     let mut pane_ids = vec!["pane_1".to_owned()];
                     pane_ids.extend((0..count).map(|index| format!("sub_{index}")));
-                    let mut board = ClientBoardOverlay {
+                    let mut board = ClientBoardView {
                         selected: variant % pane_ids.len(),
                         now: Some(now),
-                        ..ClientBoardOverlay::default()
+                        ..ClientBoardView::default()
                     };
                     if variant % 2 == 1 {
                         board.events.push(BoardEvent {
@@ -2092,9 +2472,23 @@ mod tests {
                     board.pane_ids = pane_ids;
                     let area = Rect::new(0, 0, cols, rows);
                     let mut buffer = Buffer::empty(area);
-                    render_board(&mut buffer, &board, &snapshot, &palette);
+                    let layout = board_layout(area, count > 0);
+                    let live = variant % 3 == 2;
+                    render_board(
+                        &mut buffer,
+                        &layout,
+                        &board,
+                        &snapshot,
+                        &palette,
+                        variant % 2 == 0,
+                        live,
+                    );
+                    let content = master_content(layout.master);
+                    assert!(
+                        content.is_empty() || content.intersection(layout.master) == content,
+                        "master's terminal stays inside its box: {content:?}"
+                    );
                     let context = format!("{cols}x{rows} subagents={count} headline={variant}");
-                    let layout = board_layout(area, count > 0, !board.events.is_empty());
                     let boxes = [layout.master, layout.rail]
                         .into_iter()
                         .filter(|rect| rect.width >= 2 && rect.height >= 2)
@@ -2108,7 +2502,7 @@ mod tests {
     #[test]
     fn master_takes_the_screen_and_the_rail_shares_its_border() {
         let area = Rect::new(0, 0, 130, 34);
-        let alone = board_layout(area, false, false);
+        let alone = board_layout(area, false);
         assert_eq!(alone.master.width, 130, "flush to both edges");
         assert!(alone.rail.is_empty());
         assert_eq!(
@@ -2116,22 +2510,21 @@ mod tests {
             (1, 34),
             "master runs from under the header to the last row"
         );
-        let wide = board_layout(area, true, false);
+        let wide = board_layout(area, true);
         assert_eq!(wide.rail.x + 1, wide.master.right(), "rail beside master");
         assert!(
             wide.master.width > wide.rail.width * 2,
             "master gets most of it"
         );
-        let narrow = board_layout(Rect::new(0, 0, 80, 40), true, false);
+        let narrow = board_layout(Rect::new(0, 0, 80, 40), true);
         assert_eq!(
             narrow.rail.y + 1,
             narrow.master.bottom(),
             "rail below master"
         );
-        let ticker = board_layout(area, true, true);
-        assert_eq!(ticker.ticker.y, 33, "ticker takes the last row");
-        assert_eq!(ticker.master.bottom(), 33);
-        assert_eq!(ticker.rail.bottom(), 33);
+        assert_eq!(wide.ticker.y, 33, "ticker takes the last row");
+        assert_eq!(wide.master.bottom(), 33);
+        assert_eq!(wide.rail.bottom(), 33);
     }
 
     /// The screens from a real run: Claude Code working, done, and waiting
@@ -2224,17 +2617,26 @@ mod tests {
         for (agent, status) in snapshot.agents.iter_mut().zip(statuses) {
             agent.agent_status = status;
         }
-        let board = ClientBoardOverlay {
+        let board = ClientBoardView {
             pane_ids: ["pane_1", "sub_0", "sub_1", "sub_2", "sub_3"]
                 .map(String::from)
                 .to_vec(),
-            ..ClientBoardOverlay::default()
+            ..ClientBoardView::default()
         };
         assert_eq!(rail_order(&board, &snapshot), vec![3, 2, 1, 4]);
 
         let palette = ClientShellConfig::from_config(&crate::config::Config::default()).palette;
         let mut buffer = Buffer::empty(Rect::new(0, 0, 130, 34));
-        render_board(&mut buffer, &board, &snapshot, &palette);
+        let layout = board_layout(buffer.area, true);
+        render_board(
+            &mut buffer,
+            &layout,
+            &board,
+            &snapshot,
+            &palette,
+            false,
+            false,
+        );
         let text = (0..34)
             .map(|y| {
                 (0..130)
@@ -2255,18 +2657,18 @@ mod tests {
             snapshot.agents[0].agent_status = AgentStatus::Blocked;
             state.set_snapshot(Box::new(snapshot));
         }
-        if let Some(ClientShellOverlay::Board(board)) = state.overlay.as_mut() {
-            board.previews.insert(
-                "sub_0".into(),
-                "Which file?\n❯ 1. Board.rs\n  2. Peek history\n  3. Agent skill\n".into(),
-            );
-        }
-        let outcome = press(&mut state, KeyCode::Char('2'));
-        assert!(
-            sent_methods(&outcome).is_empty(),
-            "master selected: digits do nothing"
+        state.board_view.previews.insert(
+            "sub_0".into(),
+            "Which file?\n❯ 1. Board.rs\n  2. Peek history\n  3. Agent skill\n".into(),
         );
-        press(&mut state, KeyCode::Tab);
+        let outcome = press(&mut state, KeyCode::Char('2'));
+        assert!(sent_methods(&outcome).is_empty());
+        assert_eq!(
+            typed_into(&outcome),
+            vec!["pane_1"],
+            "with the keys on master a digit is typing"
+        );
+        press_prefix(&mut state, KeyCode::Tab);
         assert_eq!(
             board(&state).selected,
             1,
@@ -2280,6 +2682,7 @@ mod tests {
         ));
         let outcome = press(&mut state, KeyCode::Char('7'));
         assert!(sent_methods(&outcome).is_empty(), "no option 7");
+        assert!(typed_into(&outcome).is_empty(), "and no stray 7 in master");
     }
 
     #[test]
@@ -2320,62 +2723,483 @@ mod tests {
         }
     }
 
-    #[test]
-    fn board_opens_on_its_own_and_stays_closed_after_zooming() {
-        let mut state = board_state(2);
-        assert_eq!(board(&state).pane_ids, vec!["pane_1", "sub_0", "sub_1"]);
-        press(&mut state, KeyCode::Enter);
-        assert!(state.overlay.is_none(), "enter zooms in");
-        assert!(state.board_zoomed);
+    /// Every pane that got terminal input, in order.
+    fn typed_into(outcome: &ClientShellInput) -> Vec<&str> {
+        outcome
+            .requests
+            .iter()
+            .filter_map(|request| match request {
+                ClientMessage::ClientShellPaneInput { pane_id, .. } => Some(pane_id.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn press_prefix(state: &mut ClientShellState, code: KeyCode) -> ClientShellInput {
+        state.handle_raw_events(crate::raw_input::parse_framed_input(b"\x02"));
+        press(state, code)
+    }
+
+    /// The server moves this client's focus.
+    fn focus(state: &mut ClientShellState, pane_id: &str) {
+        let mut snapshot = state.snapshot.as_deref().expect("snapshot").clone();
+        let tab_id = snapshot
+            .panes
+            .iter()
+            .find(|pane| pane.pane_id == pane_id)
+            .map(|pane| pane.tab_id.clone());
+        snapshot.focused_pane_id = Some(pane_id.to_owned());
+        snapshot.focused_tab_id = tab_id;
+        snapshot.revision += 1;
+        let mut surface = super::super::tests::surface();
+        surface.projection_revision = snapshot.revision;
+        surface.panes[0].pane_id = pane_id.to_owned();
+        state.set_snapshot(Box::new(snapshot));
+        state.set_pane_surface(surface);
+    }
+
+    fn focused_by(outcome: &ClientShellInput) -> Vec<&str> {
+        sent_methods(outcome)
+            .into_iter()
+            .filter_map(|method| match method {
+                crate::api::schema::Method::PaneFocus(target) => Some(target.pane_id.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn click(state: &mut ClientShellState, column: u16, row: u16) -> ClientShellInput {
+        let mouse = |kind| {
+            RawInputEvent::Mouse(crossterm::event::MouseEvent {
+                kind,
+                column,
+                row,
+                modifiers: KeyModifiers::empty(),
+            })
+        };
+        state.handle_raw_events(vec![
+            mouse(MouseEventKind::Down(MouseButton::Left)),
+            mouse(MouseEventKind::Up(MouseButton::Left)),
+        ])
+    }
+
+    /// The rail is on screen and master's terminal sits in the left box.
+    fn assert_master_in_place(state: &mut ClientShellState, context: &str) {
         let mut outcome = ClientShellInput::default();
         state.tick_board(std::time::Instant::now(), &mut outcome);
+        assert!(state.board_shown(), "{context}: board on screen");
+        let layout = state.board_layout_in(120, 30).expect("board layout");
+        assert!(!layout.rail.is_empty(), "{context}: rail visible");
+        let surface = state.layout(120, 30).pane_surface;
         assert!(
-            state.overlay.is_none(),
-            "a zoomed pane keeps the board closed"
+            surface.right() <= layout.rail.x + 1 && surface.width < 90,
+            "{context}: master stops at the rail, not {surface:?}"
         );
-        state.compose(120, 30).expect("zoomed frame");
+        state.compose(120, 30).expect("board frame");
         assert!(
-            !state.hits.board_return.is_empty(),
-            "zoom header offers the way back"
+            state.hits.board_return.is_empty(),
+            "{context}: no zoom header"
         );
-        assert!(state.hits.agents.is_empty(), "no sidebar on the board");
+        assert!(
+            state.hits.board_boxes.iter().any(|(_, index)| *index > 0),
+            "{context}: cards are drawn"
+        );
     }
 
     #[test]
-    fn typing_and_pasting_on_the_board_reach_no_pane() {
+    fn no_key_click_or_command_takes_master_full_screen() {
+        use crate::input::{KeybindAction, KeybindMatch};
+        let keys: &[(&str, &[u8])] = &[
+            ("enter", b"\r"),
+            ("prefix space", b"\x02 "),
+            ("prefix space twice", b"\x02 \x02 "),
+            ("prefix 1", b"\x021"),
+            ("prefix z", b"\x02z"),
+            ("prefix tab then back", b"\x02\t\x1b[Z\r"),
+        ];
+        for (label, bytes) in keys {
+            let mut state = board_state(2);
+            let outcome = state.handle_raw_events(crate::raw_input::parse_framed_input(bytes));
+            assert!(focused_by(&outcome).is_empty(), "{label}: no focus change");
+            assert!(
+                !sent_methods(&outcome)
+                    .iter()
+                    .any(|method| matches!(method, crate::api::schema::Method::PaneZoom(_))),
+                "{label}: no pane zoom"
+            );
+            assert!(!state.board_view.zoomed, "{label}: not zoomed");
+            assert_master_in_place(&mut state, label);
+        }
+
+        let mut state = board_state(2);
+        let master = state.layout(120, 30).pane_surface;
+        for (column, row) in [
+            (master.x, master.y),
+            (master.x, master.y),
+            (master.x + 1, master.y - 1),
+            (master.x + 20, master.y + 10),
+            (master.x + 20, master.y + 10),
+        ] {
+            click(&mut state, column, row);
+            assert_master_in_place(&mut state, "clicking master, again and again");
+        }
+
+        for action in [
+            KeybindAction::Zoom,
+            KeybindAction::SwitchTab(0),
+            KeybindAction::LastPane,
+            KeybindAction::Board,
+            KeybindAction::Board,
+        ] {
+            let mut state = board_state(2);
+            let mut outcome = ClientShellInput::default();
+            state.record_binding(KeybindMatch::Action(action), &mut outcome);
+            assert!(
+                sent_methods(&outcome).is_empty(),
+                "{action:?} sends nothing"
+            );
+            assert_master_in_place(&mut state, "a binding");
+        }
+
+        // The pane menu's zoom, with or without naming the pane.
+        for pane_id in [Some("pane_1".to_owned()), None] {
+            let mut state = board_state(2);
+            let mut outcome = ClientShellInput::default();
+            state.push_endpoint_method(
+                crate::api::schema::Method::PaneZoom(crate::api::schema::PaneZoomParams {
+                    pane_id,
+                    mode: crate::api::schema::PaneZoomMode::Toggle,
+                }),
+                &mut outcome,
+            );
+            assert!(sent_methods(&outcome).is_empty(), "master is never zoomed");
+        }
+    }
+
+    /// Other clients, the CLI, prefix 1 in a zoomed agent and closing that
+    /// agent all end with the server focusing master.
+    #[test]
+    fn focus_landing_on_master_brings_the_board_back() {
+        let mut state = board_state(2);
+        press_prefix(&mut state, KeyCode::Char('2'));
+        focus(&mut state, "sub_0");
+        assert!(!state.board_shown(), "zoomed into the agent");
+        focus(&mut state, "pane_1");
+        assert_master_in_place(&mut state, "focus moved to master");
+        assert!(!state.board_view.zoomed);
+
+        // A later focus change is not a zoom, so master is asked for again.
+        focus(&mut state, "sub_1");
+        assert!(state.board_shown(), "the board stays");
+        let mut outcome = ClientShellInput::default();
+        state.tick_board(std::time::Instant::now(), &mut outcome);
+        assert_eq!(focused_by(&outcome), vec!["pane_1"]);
+        state.tick_board(std::time::Instant::now(), &mut outcome);
+        assert_eq!(focused_by(&outcome), vec!["pane_1"], "asked once");
+        let frame = state.compose(120, 30).expect("frame");
+        assert!(frame.cursor.is_none(), "no cursor on a leftover surface");
+        assert!(state.hits.panes.is_empty(), "nor any mouse target");
+    }
+
+    #[test]
+    fn a_zoom_that_never_arrives_leaves_the_board_up() {
+        let mut state = board_state(2);
+        let outcome = press_prefix(&mut state, KeyCode::Char('3'));
+        assert_eq!(focused_by(&outcome), vec!["sub_1"]);
+        assert_master_in_place(&mut state, "zoom still in flight");
+        let mut snapshot = state.snapshot.as_deref().expect("snapshot").clone();
+        snapshot.panes.retain(|pane| pane.pane_id != "sub_1");
+        state.set_snapshot(Box::new(snapshot));
+        assert!(!state.board_view.zoomed, "the agent closed first");
+    }
+
+    #[test]
+    fn typing_and_pasting_on_the_board_reach_master_in_place() {
         let mut state = board_state(1);
         for code in [
             KeyCode::Char('h'),
+            KeyCode::Char('1'),
             KeyCode::Char(' '),
+            KeyCode::Enter,
+            KeyCode::Tab,
+            KeyCode::Up,
             KeyCode::Backspace,
             KeyCode::Esc,
         ] {
             let outcome = press(&mut state, code);
-            assert!(sent_methods(&outcome).is_empty(), "{code:?} sent nothing");
+            assert_eq!(typed_into(&outcome), vec!["pane_1"], "{code:?}");
+            assert!(sent_methods(&outcome).is_empty(), "{code:?} no request");
         }
-        assert!(
-            state.insert_board_text("pasted"),
-            "the board swallows a paste"
-        );
-        assert!(
-            matches!(state.overlay, Some(ClientShellOverlay::Board(_))),
-            "the board stays open"
-        );
+        let outcome = state.handle_raw_events(vec![RawInputEvent::Paste("pasted".into())]);
+        assert!(matches!(
+            &outcome.requests[..],
+            [ClientMessage::ClientShellPaneInput { pane_id, events }]
+                if pane_id == "pane_1"
+                    && events[..]
+                        == [crate::protocol::ClientPaneInputEvent::Paste("pasted".into())]
+        ));
+        // The prefix twice is the way to send it to master.
+        let outcome = state.handle_raw_events(crate::raw_input::parse_framed_input(b"\x02\x02"));
+        assert_eq!(typed_into(&outcome), vec!["pane_1"]);
+        assert_master_in_place(&mut state, "after typing");
 
-        press(&mut state, KeyCode::Down);
-        assert_eq!(board(&state).selected, 1, "down moves to the rail");
-        press(&mut state, KeyCode::Up);
-        assert_eq!(board(&state).selected, 0, "up moves back to master");
+        let frame = state.compose(120, 30).expect("board frame");
+        let surface = state.layout(120, 30).pane_surface;
+        let cursor = frame.cursor.as_ref().expect("master's cursor");
+        assert_eq!((cursor.x, cursor.y), (surface.x + 1, surface.y + 1));
+        let buffer = frame.to_ratatui_buffer().expect("buffer");
+        let row = (0..4)
+            .map(|x| buffer[(surface.x + x, surface.y)].symbol())
+            .collect::<String>();
+        assert_eq!(row, "LIVE", "the live terminal, not a polled copy");
     }
 
     #[test]
-    fn prefix_digits_zoom_and_other_prefix_bindings_still_work() {
+    fn the_prefix_reaches_the_rail_and_typing_returns_to_master() {
         let mut state = board_state(2);
-        state.handle_raw_events(crate::raw_input::parse_framed_input(b"\x022"));
+        press_prefix(&mut state, KeyCode::Tab);
+        let first = board(&state).selected;
+        assert!(first > 0, "prefix tab selects a card");
         assert!(
-            state.overlay.is_none() && state.board_zoomed,
-            "prefix 2 zooms into box 2"
+            state.compose(120, 30).expect("frame").cursor.is_none(),
+            "master's cursor hides while the rail has the keys"
         );
+        assert!(typed_into(&press(&mut state, KeyCode::Down)).is_empty());
+        assert_ne!(board(&state).selected, first, "arrows move in the rail");
+        assert!(typed_into(&press(&mut state, KeyCode::Esc)).is_empty());
+        assert_eq!(board(&state).selected, 0, "esc returns to master");
+
+        press_prefix(&mut state, KeyCode::Char(' '));
+        assert!(board(&state).selected > 0, "prefix space goes to the rail");
+        let outcome = state.handle_raw_events(crate::raw_input::parse_framed_input(b"\x03"));
+        assert!(
+            typed_into(&outcome).is_empty(),
+            "ctrl+c in the rail does not interrupt master"
+        );
+        let outcome = press(&mut state, KeyCode::Char('h'));
+        assert_eq!(typed_into(&outcome), vec!["pane_1"]);
+        assert_eq!(board(&state).selected, 0, "typing went back to master");
+
+        press_prefix(&mut state, KeyCode::Tab);
+        let outcome = state.handle_raw_events(vec![RawInputEvent::Paste("x".into())]);
+        assert_eq!(typed_into(&outcome), vec!["pane_1"]);
+        assert_eq!(board(&state).selected, 0, "so does a paste");
+    }
+
+    #[test]
+    fn the_header_says_how_to_reach_the_rail() {
+        let header = |state: &mut ClientShellState| {
+            let frame = state.compose(120, 30).expect("frame");
+            let buffer = frame.to_ratatui_buffer().expect("buffer");
+            (0..120)
+                .map(|x| buffer[(x, 0)].symbol().to_owned())
+                .collect::<String>()
+        };
+        let mut state = board_state(2);
+        assert!(header(&mut state).contains("⌃b ⇥ agents"));
+        state.handle_raw_events(crate::raw_input::parse_framed_input(b"\x02"));
+        assert!(header(&mut state).contains("2-9 zoom  ·  1 master"));
+        press(&mut state, KeyCode::Tab);
+        assert!(header(&mut state).contains("esc master"));
+    }
+
+    #[test]
+    fn input_waits_for_masters_focus_instead_of_getting_lost() {
+        let mut state = board_state(1);
+        press_prefix(&mut state, KeyCode::Char('2'));
+        focus(&mut state, "sub_0");
+        let outcome = press_prefix(&mut state, KeyCode::Char(' '));
+        assert_eq!(focused_by(&outcome), vec!["pane_1"]);
+        assert!(state.board_shown(), "the board is back at once");
+        assert!(typed_into(&press(&mut state, KeyCode::Char('a'))).is_empty());
+        let outcome = state.handle_raw_events(vec![RawInputEvent::Paste("b".into())]);
+        assert!(typed_into(&outcome).is_empty(), "nothing reaches the agent");
+        focus(&mut state, "pane_1");
+        let outcome = press(&mut state, KeyCode::Char('c'));
+        match &outcome.requests[..] {
+            [ClientMessage::ClientShellPaneInput { pane_id, events }] => {
+                assert_eq!(pane_id, "pane_1");
+                assert_eq!(events.len(), 3, "a, b and c in order");
+                assert!(matches!(
+                    &events[1],
+                    crate::protocol::ClientPaneInputEvent::Paste(text) if text == "b"
+                ));
+            }
+            other => panic!("expected one batch for master, got {other:?}"),
+        }
+    }
+
+    /// Master's terminal is exactly its box, so nothing it draws is cut off.
+    #[test]
+    fn masters_terminal_is_sized_to_its_box_at_every_window_size() {
+        for (cols, rows) in [
+            (30, 12),
+            (64, 20),
+            (80, 24),
+            (89, 30),
+            (90, 30),
+            (120, 30),
+            (130, 34),
+            (220, 60),
+        ] {
+            for count in [0usize, 1, 8] {
+                let state = board_state(count);
+                let size = state.surface_size(cols, rows);
+                let layout = board_layout(Rect::new(0, 0, cols, rows), count > 0);
+                let inside = layout.master;
+                assert_eq!(
+                    (size.cols, size.rows),
+                    (inside.width - 4, inside.height - 2),
+                    "{cols}x{rows} with {count} subagents"
+                );
+                if count > 0 && cols >= SIDE_BY_SIDE_WIDTH {
+                    assert!(
+                        2 + size.cols < layout.rail.x,
+                        "{cols}x{rows}: columns end before the rail"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_live_screen_is_drawn_whole_after_resizes_and_rail_changes() {
+        let mut state = board_state(0);
+        let mut resized = 0;
+        for (cols, rows, count) in [
+            (100, 28, 0usize),
+            (120, 30, 2),
+            (80, 24, 2),
+            (200, 50, 2),
+            (200, 50, 0),
+            (70, 20, 1),
+        ] {
+            let context = format!("{cols}x{rows} with {count} subagents");
+            let mut snapshot = snapshot_with(count, "task");
+            snapshot.revision = state.snapshot.as_deref().expect("snapshot").revision + 1;
+            let revision = snapshot.revision;
+            state.set_snapshot(Box::new(snapshot));
+            state.last_composed_size = Some((cols, rows));
+            let mut outcome = ClientShellInput::default();
+            state.tick_board(std::time::Instant::now(), &mut outcome);
+            assert!(outcome.resize, "{context}: the server hears the new size");
+            resized += 1;
+            let mut outcome = ClientShellInput::default();
+            state.tick_board(std::time::Instant::now(), &mut outcome);
+            assert!(!outcome.resize, "{context}: once");
+
+            // The program fills the size it was given, edge to edge.
+            let size = state.surface_size(cols, rows);
+            let line = "x".repeat(size.cols as usize - 1) + "$";
+            let screen = Buffer::with_lines(vec![line; size.rows as usize]);
+            let mut surface = super::super::tests::surface();
+            surface.projection_revision = revision;
+            surface.surface_revision = revision;
+            surface.frame = FrameData::from_ratatui_buffer_with_hyperlinks(&screen, None, &[]);
+            let rect = crate::protocol::SurfaceRect {
+                x: 0,
+                y: 0,
+                width: size.cols,
+                height: size.rows,
+            };
+            surface.panes[0].rect = rect;
+            surface.panes[0].inner_rect = rect;
+            state.set_pane_surface(surface);
+            let frame = state.compose(cols, rows).expect("frame");
+            let buffer = frame.to_ratatui_buffer().expect("buffer");
+            let text = buffer
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            assert_eq!(
+                text.matches('$').count(),
+                size.rows as usize,
+                "{context}: every row ends on screen"
+            );
+            let layout = board_layout(Rect::new(0, 0, cols, rows), count > 0);
+            let boxes = [layout.master, layout.rail]
+                .into_iter()
+                .filter(|rect| !rect.is_empty())
+                .collect::<Vec<_>>();
+            assert_layout(&buffer, &boxes, &context);
+        }
+        assert_eq!(resized, 6);
+    }
+
+    #[test]
+    fn a_screen_polled_at_another_size_wraps_instead_of_being_cut() {
+        let line = |text: &str| parse_ansi(text).remove(0);
+        let rows = |text: &str, width| {
+            wrap_line(&line(text), width)
+                .into_iter()
+                .map(|row| row.plain)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rows("abcdefgh", 3), vec!["abc", "def", "gh"]);
+        assert_eq!(rows("界界界", 5), vec!["界界", "界"]);
+        assert_eq!(rows("ab      ", 3), vec!["ab"], "padding adds no rows");
+        let styled = wrap_line(&line("\u{1b}[31mabcd\u{1b}[0mef"), 3);
+        assert_eq!(styled.len(), 2);
+        assert_eq!(styled[1].spans.len(), 2, "styles survive the break");
+
+        // Until the live screen arrives, the box shows every character.
+        let mut state = board_state(1);
+        let mut snapshot = state.snapshot.as_deref().expect("snapshot").clone();
+        snapshot.revision += 1;
+        snapshot.focused_pane_id = Some("sub_0".into());
+        snapshot.focused_tab_id = Some("tab_sub_0".into());
+        let mut surface = super::super::tests::surface();
+        surface.projection_revision = snapshot.revision;
+        surface.panes[0].pane_id = "sub_0".into();
+        state.set_snapshot(Box::new(snapshot));
+        state.set_pane_surface(surface);
+        state
+            .board_view
+            .previews
+            .insert("pane_1".into(), "w".repeat(250) + "END");
+        let frame = state.compose(120, 30).expect("frame");
+        let buffer = frame.to_ratatui_buffer().expect("buffer");
+        let text = buffer
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(text.matches('w').count() >= 250);
+        assert!(text.contains("END"));
+    }
+
+    #[test]
+    fn zooming_shows_the_agent_with_a_way_back() {
+        let mut state = board_state(2);
+        assert_eq!(board(&state).pane_ids, vec!["pane_1", "sub_0", "sub_1"]);
+        press_prefix(&mut state, KeyCode::Tab);
+        let selected = board(&state).pane_ids[board(&state).selected].clone();
+        let outcome = press(&mut state, KeyCode::Enter);
+        assert_eq!(focused_by(&outcome), vec![selected.as_str()]);
+        focus(&mut state, &selected);
+        assert!(!state.board_shown(), "enter zooms into the card's agent");
+        let mut outcome = ClientShellInput::default();
+        state.tick_board(std::time::Instant::now(), &mut outcome);
+        assert!(focused_by(&outcome).is_empty(), "the zoom holds");
+        state.compose(120, 30).expect("zoomed frame");
+        let back = state.hits.board_return;
+        assert!(!back.is_empty(), "zoom header offers the way back");
+        assert!(state.hits.agents.is_empty(), "no sidebar on the board");
+        assert_eq!(state.layout(120, 30).pane_surface.width, 120);
+        let outcome = press(&mut state, KeyCode::Char('x'));
+        assert_eq!(typed_into(&outcome), vec![selected.as_str()]);
+        click(&mut state, back.x + 1, back.y);
+        assert!(state.board_shown(), "the header leads back");
+        assert_eq!(board(&state).selected, 0, "with the keys on master");
+    }
+
+    #[test]
+    fn prefix_digits_zoom_into_agents_and_other_bindings_still_work() {
+        let mut state = board_state(2);
+        let outcome = state.handle_raw_events(crate::raw_input::parse_framed_input(b"\x022"));
+        assert_eq!(focused_by(&outcome), vec!["sub_0"]);
+        assert!(state.board_view.zoomed, "prefix 2 zooms into box 2");
 
         let mut state = board_state(2);
         state.handle_raw_events(crate::raw_input::parse_framed_input(b"\x02?"));
@@ -2388,7 +3212,7 @@ mod tests {
     /// Ghostty and other kitty keyboard terminals encode ctrl+b and space
     /// differently from legacy terminals, and also report key releases.
     #[test]
-    fn prefix_space_toggles_the_board_in_legacy_and_kitty_keyboard_modes() {
+    fn prefix_space_returns_to_the_board_in_legacy_and_kitty_keyboard_modes() {
         let encodings: [(&str, &[u8]); 3] = [
             ("legacy", b"\x02 "),
             ("kitty", b"\x1b[98;5u\x1b[32u"),
@@ -2399,32 +3223,35 @@ mod tests {
         ];
         for (label, bytes) in encodings {
             let mut state = board_state(1);
-            press(&mut state, KeyCode::Enter);
-            assert!(state.overlay.is_none(), "{label}: zoomed in first");
+            press_prefix(&mut state, KeyCode::Char('2'));
+            focus(&mut state, "sub_0");
+            assert!(!state.board_shown(), "{label}: zoomed in first");
             state.handle_raw_events(crate::raw_input::parse_framed_input(bytes));
             assert!(
-                matches!(state.overlay, Some(ClientShellOverlay::Board(_))),
+                state.board_shown(),
                 "{label}: prefix then space returns to the board"
             );
         }
     }
 
     #[test]
-    fn clicking_selects_a_box_and_clicking_it_again_zooms_in() {
+    fn clicking_a_card_selects_it_and_clicking_it_again_zooms_in() {
         let mut state = board_state(2);
         let (rect, index) = state.hits.board_boxes[1];
-        let click = |state: &mut ClientShellState| {
-            state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: rect.x + 2,
-                row: rect.y,
-                modifiers: KeyModifiers::empty(),
-            })]);
-        };
-        click(&mut state);
+        let outcome = click(&mut state, rect.x + 2, rect.y);
+        assert!(focused_by(&outcome).is_empty());
         assert_eq!(board(&state).selected, index);
-        click(&mut state);
-        assert!(state.overlay.is_none() && state.board_zoomed);
+        // Master takes the keys back, and only a card can be zoomed into.
+        let master = state.layout(120, 30).pane_surface;
+        click(&mut state, master.x + 1, master.y + 1);
+        assert_eq!(board(&state).selected, 0);
+        click(&mut state, rect.x + 2, rect.y);
+        let outcome = click(&mut state, rect.x + 2, rect.y);
+        assert_eq!(
+            focused_by(&outcome),
+            vec![board(&state).pane_ids[index].as_str()]
+        );
+        assert!(state.board_view.zoomed);
     }
 
     #[test]
@@ -2492,9 +3319,9 @@ mod tests {
         use crate::api::schema::AgentStatus;
         let palette = ClientShellConfig::from_config(&crate::config::Config::default()).palette;
         let now = std::time::Instant::now();
-        let mut board = ClientBoardOverlay {
+        let mut board = ClientBoardView {
             now: Some(now),
-            ..ClientBoardOverlay::default()
+            ..ClientBoardView::default()
         };
         board.since.insert(
             "a".into(),

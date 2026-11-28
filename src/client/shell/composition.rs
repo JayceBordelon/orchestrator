@@ -185,6 +185,8 @@ impl ClientShellState {
             return None;
         }
         let layout = self.layout(cols, rows);
+        let board = self.board_layout_in(cols, rows);
+        let board_live = board.is_some() && self.board_surface_live();
         if self.last_tab_bar_width != Some(layout.tab_bar.width) {
             self.last_tab_bar_width = Some(layout.tab_bar.width);
             self.reveal_focused_tab = true;
@@ -223,6 +225,17 @@ impl ClientShellState {
                 reveal_navigation_workspace: &mut self.reveal_navigation_workspace,
             },
         );
+        if let Some(board) = &board {
+            self.hits.board_boxes = super::board::render_board(
+                &mut buffer,
+                board,
+                &self.board_view,
+                snapshot,
+                &self.config.palette,
+                self.mode == ClientShellMode::Prefix,
+                board_live,
+            );
+        }
         self.hits.panes = surface
             .panes
             .iter()
@@ -295,6 +308,10 @@ impl ClientShellState {
         if !self.config.mouse_capture {
             self.hits.pane_splits.clear();
         }
+        if board.is_some() && !board_live {
+            self.hits.panes.clear();
+            self.hits.pane_splits.clear();
+        }
         let mode_bar_area = if layout.mobile_header.is_empty()
             && self.config.tab_bar_position == TabBarPositionConfig::Bottom
             && !layout.tab_bar.is_empty()
@@ -306,7 +323,11 @@ impl ClientShellState {
         let mobile_navigate_panel = !layout.mobile_header.is_empty()
             && self.mode == ClientShellMode::Navigate
             && self.endpoint_error.is_none();
-        let mode_bar = if mobile_navigate_panel || self.overlay.is_some() {
+        // The board's header already shows what the prefix does.
+        let board_prefix = board.is_some()
+            && self.mode == ClientShellMode::Prefix
+            && self.endpoint_error.is_none();
+        let mode_bar = if mobile_navigate_panel || self.overlay.is_some() || board_prefix {
             None
         } else {
             render::render_mode_bar(
@@ -331,9 +352,16 @@ impl ClientShellState {
             let start = usize::from(bar.y) * usize::from(frame.width) + usize::from(bar.x);
             frame.cells[start..start + usize::from(bar.width)].to_vec()
         });
-        blit_pane_surface(&mut frame, &surface.frame, layout.pane_surface);
-        restore_mode_bar(&mut frame, mode_bar, mode_bar_cells.as_deref());
         let mut occlusion = crate::kitty_graphics::surface::Occlusion::default();
+        if board.is_none() || board_live {
+            blit_pane_surface(&mut frame, &surface.frame, layout.pane_surface);
+        } else {
+            occlusion.cover(Rect::new(0, 0, cols, rows));
+        }
+        if board.is_some() && self.board_view.selected > 0 {
+            frame.cursor = None;
+        }
+        restore_mode_bar(&mut frame, mode_bar, mode_bar_cells.as_deref());
         let has_selection = self
             .selection
             .as_ref()
@@ -666,7 +694,6 @@ impl ClientShellState {
                 self.hits.navigator_popup = rendered.navigator_popup;
                 self.hits.navigator_search = rendered.navigator_search;
                 self.hits.navigator_rows = rendered.navigator_rows;
-                self.hits.board_boxes = rendered.board_boxes;
                 self.hits.navigator_scrollbar = rendered.navigator_scrollbar;
                 self.hits.navigator_scroll_metrics = rendered.navigator_scroll_metrics;
                 self.hits.worktree_search = rendered.worktree_search;

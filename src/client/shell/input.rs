@@ -223,6 +223,7 @@ impl ClientShellState {
     pub(crate) fn handle_raw_events(&mut self, events: Vec<RawInputEvent>) -> ClientShellInput {
         let mut outcome = ClientShellInput::default();
         let mut host_palette_changed = false;
+        self.flush_board_input(&mut outcome);
         if !events.is_empty() && self.endpoint_error.take().is_some() {
             self.endpoint_error_deadline = None;
             outcome.repaint = true;
@@ -562,7 +563,6 @@ impl ClientShellState {
         matches!(
             self.overlay.as_ref(),
             Some(ClientShellOverlay::Rename(_))
-                | Some(ClientShellOverlay::Board(_))
                 | Some(ClientShellOverlay::WorktreeCreate(
                     ClientWorktreeCreateOverlay {
                         creating: false,
@@ -677,7 +677,10 @@ impl ClientShellState {
                     outcome.repaint = true;
                     return None;
                 }
-                self.focused_pane_id().map(ClientInputTarget::Pane)
+                if self.route_board_key(key, outcome) {
+                    return None;
+                }
+                self.pane_key_target(key)
             }
             ClientShellMode::Prefix => {
                 let return_mode = if self.copy_mode.as_ref().is_some_and(|copy_mode| {
@@ -690,9 +693,14 @@ impl ClientShellState {
                 if self.config.keybinds.matches_prefix(key) {
                     self.mode = return_mode;
                     outcome.repaint = true;
-                    return self.focused_pane_id().map(ClientInputTarget::Pane);
+                    return self.pane_key_target(key);
                 }
                 if key.code == KeyCode::Esc {
+                    self.mode = return_mode;
+                    outcome.repaint = true;
+                    return None;
+                }
+                if self.route_board_prefix_key(key, outcome) {
                     self.mode = return_mode;
                     outcome.repaint = true;
                     return None;
@@ -1078,7 +1086,20 @@ impl ClientShellState {
                 .selection
                 .as_ref()
                 .is_some_and(crate::selection::Selection::is_visible),
+            board_rail: self.board_rail_active(),
         }
+    }
+
+    /// Where a key bound for the focused terminal goes. On the board that is
+    /// master, and the key waits while the focus change is still in flight.
+    fn pane_key_target(&mut self, key: &crate::input::TerminalKey) -> Option<ClientInputTarget> {
+        if self.board_holds_input() {
+            if let Some(event) = ClientPaneInputEvent::from_terminal_key(key.clone()) {
+                self.hold_board_input(event);
+            }
+            return None;
+        }
+        self.focused_pane_id().map(ClientInputTarget::Pane)
     }
 
     pub(super) fn focused_pane_id(&self) -> Option<String> {
@@ -1112,7 +1133,11 @@ impl ClientShellState {
                 terminal_id,
             ));
         }
-        if self.popup_pending || self.overlay.is_some() || self.mode != ClientShellMode::Terminal {
+        if self.popup_pending
+            || self.overlay.is_some()
+            || self.mode != ClientShellMode::Terminal
+            || self.board_holds_input()
+        {
             return None;
         }
         self.focused_pane_id()
@@ -1178,7 +1203,16 @@ impl ClientShellState {
         }
     }
 
-    fn push_focused_pane_event(&self, event: ClientPaneInputEvent, outcome: &mut ClientShellInput) {
+    fn push_focused_pane_event(
+        &mut self,
+        event: ClientPaneInputEvent,
+        outcome: &mut ClientShellInput,
+    ) {
+        outcome.repaint |= self.leave_board_rail();
+        if self.board_holds_input() {
+            self.hold_board_input(event);
+            return;
+        }
         if let Some(pane_id) = self.focused_pane_id() {
             super::push_target_event(ClientInputTarget::Pane(pane_id), event, outcome);
         }

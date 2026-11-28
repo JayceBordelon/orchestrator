@@ -20,6 +20,9 @@ impl ClientShellState {
                 self.persist_chrome_preferences(outcome);
             }
             crate::input::KeybindMatch::Action(action) => {
+                if self.route_board_action(action, outcome) {
+                    return;
+                }
                 if self.workspace_preview_action_blocked()
                     && matches!(
                         action,
@@ -44,13 +47,9 @@ impl ClientShellState {
                     return;
                 }
                 if action == crate::input::KeybindAction::Board {
-                    if matches!(self.overlay, Some(ClientShellOverlay::Board(_))) {
-                        self.overlay = None;
-                        self.board_zoomed = true;
-                        outcome.repaint = true;
-                        return;
+                    if self.board {
+                        self.open_board(outcome);
                     }
-                    self.open_board(outcome);
                     return;
                 }
                 if action == crate::input::KeybindAction::OpenNavigator {
@@ -368,6 +367,9 @@ impl ClientShellState {
         kind: PendingEndpointKind,
         outcome: &mut ClientShellInput,
     ) -> bool {
+        if self.board_blocks_method(&method) {
+            return false;
+        }
         let changes_focus = match &method {
             crate::api::schema::Method::WorkspaceFocus(_)
             | crate::api::schema::Method::TabFocus(_)
