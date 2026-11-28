@@ -30,8 +30,9 @@ the first workspace. The main screen is the board (`src/client/shell/board.rs`):
 master's transcript fills most of it, and a rail beside it holds one compact
 card per subagent, sorted by urgency. Cards show the agent's current activity
 and any pending question, which digits answer. Finished agents fold into one
-line, and a ticker above the input reports status changes. The input line
-sends `agent.prompt` to agents and `pane.send_text` to shells. The board is
+line, and a ticker on the bottom row reports status changes. There is no
+input line: digits answer the selected card with `pane.send_text`, and Enter
+or ctrl+b plus a number zooms into a pane to type there. The board is
 an overlay the client entrypoint switches on (`ClientShellState::board`), so
 upstream's classic layout code and its tests run without it. Keep that code
 upstream-shaped. The client only streams the focused pane, so the board polls
