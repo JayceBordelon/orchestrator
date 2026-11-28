@@ -74,29 +74,23 @@ pub(super) struct BoardLayout {
     rail: Rect,
 }
 
-/// Header on top, then master. With a rail, master shares one border with it
-/// (beside it on wide screens, below it otherwise) and the bottom row belongs
-/// to the ticker. That row stays reserved while the ticker is quiet, so
-/// master's terminal is not resized by news.
+/// Header on top, then master down to the last row. With a rail, master
+/// shares one border with it: beside it on wide screens, below it otherwise.
+/// The ticker sits on the rail's bottom border, so news takes no row of its
+/// own and never resizes master's terminal.
 pub(super) fn board_layout(area: Rect, subagents: usize) -> BoardLayout {
     let has_rail = subagents > 0;
     let header = Rect::new(area.x, area.y, area.width, u16::from(area.height > 0));
-    let ticker = if has_rail && area.height >= 8 {
-        Rect::new(area.x, area.bottom() - 1, area.width, 1)
-    } else {
-        Rect::default()
-    };
-    let reserved = 1 + ticker.height;
     let body = Rect::new(
         area.x,
         area.y + 1,
         area.width,
-        area.height.saturating_sub(reserved),
+        area.height.saturating_sub(1),
     );
     if !has_rail {
         return BoardLayout {
             header,
-            ticker,
+            ticker: Rect::default(),
             master: body,
             rail: Rect::default(),
         };
@@ -117,6 +111,11 @@ pub(super) fn board_layout(area: Rect, subagents: usize) -> BoardLayout {
             Rect::new(body.x, body.y, body.width, body.height - height + 1),
             Rect::new(body.x, body.bottom() - height, body.width, height),
         )
+    };
+    let ticker = if rail.width > 4 && rail.height > 2 {
+        Rect::new(rail.x + 1, rail.bottom() - 1, rail.width - 2, 1)
+    } else {
+        Rect::default()
     };
     BoardLayout {
         header,
@@ -1716,7 +1715,7 @@ fn render_ticker(
     if row.is_empty() {
         return;
     }
-    let mut x = row.x + 2;
+    let mut x = row.x + 1;
     for event in events.iter().rev() {
         let (glyph, verb, color) = match event.status {
             AgentStatus::Blocked => ("●", "needs you", palette.red),
@@ -1725,9 +1724,12 @@ fn render_ticker(
             _ => continue,
         };
         let text = format!("{glyph} {} {verb}", event.name);
-        if (x + width_of(&text) as u16) > row.right().saturating_sub(1) {
+        // One space each side keeps the text off the border line.
+        let end = x as usize + width_of(&text) + 2;
+        if end > row.right().saturating_sub(1) as usize {
             break;
         }
+        x = put(buffer, x, row.y, 1, " ", Style::default());
         x = put(
             buffer,
             x,
@@ -1757,9 +1759,11 @@ fn render_ticker(
             x,
             row.y,
             row.right().saturating_sub(x),
-            "   ",
+            " ",
             Style::default(),
         );
+        // A bit of border between events.
+        x += 1;
     }
 }
 
@@ -2529,9 +2533,20 @@ mod tests {
             narrow.master.bottom(),
             "rail below master"
         );
-        assert_eq!(wide.ticker.y, 33, "ticker takes the last row");
-        assert_eq!(wide.master.bottom(), 33);
-        assert_eq!(wide.rail.bottom(), 33);
+        assert_eq!(
+            (
+                wide.master.bottom(),
+                wide.rail.bottom(),
+                narrow.rail.bottom()
+            ),
+            (34, 34, 40),
+            "nothing is left empty under the boxes"
+        );
+        assert_eq!(
+            (wide.ticker.y, wide.ticker.x > wide.rail.x),
+            (33, true),
+            "the ticker sits on the rail's bottom border"
+        );
     }
 
     /// The screens from a real run: Claude Code working, done, and waiting
@@ -2803,6 +2818,25 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].name, "quick-count");
         assert_eq!(events[0].status, AgentStatus::Done);
+    }
+
+    #[test]
+    fn ticker_news_sits_on_the_rails_border_without_resizing_master() {
+        let mut state = board_state(2);
+        let size = state.surface_size(120, 30);
+        state.board_view.events.push(BoardEvent {
+            name: "asker".into(),
+            status: crate::api::schema::AgentStatus::Blocked,
+            at: std::time::Instant::now(),
+        });
+        assert_eq!(state.surface_size(120, 30), size);
+        let frame = state.compose(120, 30).expect("frame");
+        let buffer = frame.to_ratatui_buffer().expect("buffer");
+        let last = (0..120)
+            .map(|x| buffer[(x, 29)].symbol())
+            .collect::<String>();
+        assert!(last.contains("─ ● asker needs you ─"), "{last:?}");
+        assert!(last.starts_with('╰') && last.ends_with('╯'), "{last:?}");
     }
 
     /// Overlays dim the screen behind them, which once grayed out the whole
