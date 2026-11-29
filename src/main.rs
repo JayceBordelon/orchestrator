@@ -25,6 +25,7 @@ mod detect;
 mod events;
 mod fork_identity;
 use ghostty_vt as ghostty;
+mod handoff;
 mod handoff_runtime;
 mod input;
 mod integration;
@@ -635,6 +636,8 @@ fn main() -> io::Result<()> {
         println!("       build pane <subcommand> ...");
         println!("       build session <subcommand> ...");
         println!("       build integration <subcommand> ...");
+        println!("       build handoff <subcommand> ...");
+        println!("       build skill <install|print> teardown");
         println!();
         println!("Common commands:");
         for (command, description) in [

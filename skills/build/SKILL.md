@@ -199,6 +199,12 @@ Use `--format ansi` when colors and terminal styling are evidence. Otherwise use
 
 If a larger recent read still does not reveal the completed response, ask the agent to write it as Markdown in a temporary directory and reply only with the file path, then read that file on the same machine. Use this only as a fallback; do not request file output in the initial prompt.
 
+## End the runtime and hand off
+
+`/teardown` is the only way an agent may end the runtime, and only master may run it, when the user asks. It waits for every agent, writes a handoff for the next session and then shuts everything down. If you are not master, do not run any part of it: finish your task, leave your result where master can read it, and stop. `build skill print teardown` prints it.
+
+Handoffs live in one directory per machine (`build handoff path`). `build handoff list` and `build handoff latest` only read. Do not consume a handoff you were not asked to pick up. The next fresh launch prompts its master with the newest unused one and marks it used.
+
 ## Safety and coordination rules
 
 - Use `--no-focus` for background work unless the user asked to switch context.

@@ -46,7 +46,9 @@ pub(super) fn command() -> Command {
         .subcommand(terminal_command())
         .subcommand(session_command())
         .subcommand(integration_command())
-        .subcommand(plugin_command());
+        .subcommand(plugin_command())
+        .subcommand(super::handoff::handoff_command())
+        .subcommand(super::handoff::skill_command());
     configure_help(command, 0)
 }
 
