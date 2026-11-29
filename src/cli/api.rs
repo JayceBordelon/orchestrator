@@ -55,7 +55,7 @@ fn api_schema(args: &[String]) -> std::io::Result<i32> {
 
 fn api_snapshot(args: &[String]) -> std::io::Result<i32> {
     if !args.is_empty() {
-        eprintln!("usage: vcer api snapshot");
+        eprintln!("usage: build api snapshot");
         return Ok(2);
     }
 
@@ -89,7 +89,7 @@ fn schema_summary_text() -> std::io::Result<String> {
     schemas.sort();
 
     Ok(format!(
-        "vcer API schema\nprotocol: {}\nschema_version: {}\nschemas: {}\n\nUse `vcer api schema --json` to print the full schema.\nUse `vcer api schema --output PATH` to write it to a file.\n",
+        "build API schema\nprotocol: {}\nschema_version: {}\nschemas: {}\n\nUse `build api schema --json` to print the full schema.\nUse `build api schema --output PATH` to write it to a file.\n",
         protocol,
         schema_version,
         schemas.join(", ")
@@ -97,13 +97,13 @@ fn schema_summary_text() -> std::io::Result<String> {
 }
 
 fn print_api_help() {
-    eprintln!("vcer api commands:");
-    eprintln!("  vcer api snapshot");
-    eprintln!("  vcer api schema [--json | --output PATH]");
+    eprintln!("build api commands:");
+    eprintln!("  build api snapshot");
+    eprintln!("  build api schema [--json | --output PATH]");
 }
 
 fn print_api_schema_help() {
-    eprintln!("usage: vcer api schema [--json | --output PATH]");
+    eprintln!("usage: build api schema [--json | --output PATH]");
 }
 
 #[cfg(test)]
@@ -111,8 +111,8 @@ mod tests {
     #[test]
     fn schema_summary_text_stays_human_sized() {
         let text = super::schema_summary_text().unwrap();
-        assert!(text.contains("vcer API schema"));
-        assert!(text.contains("Use `vcer api schema --json`"));
+        assert!(text.contains("build API schema"));
+        assert!(text.contains("Use `build api schema --json`"));
         assert!(text.len() < 400);
     }
 }

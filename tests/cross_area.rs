@@ -27,7 +27,7 @@ fn unique_test_dir() -> PathBuf {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     PathBuf::from(format!(
-        "/tmp/vcer-cross-area-test-{}-{nanos}",
+        "/tmp/build-cross-area-test-{}-{nanos}",
         std::process::id()
     ))
 }
@@ -99,10 +99,14 @@ fn spawn_server_with_path(
     api_socket_path: &Path,
     path_override: Option<&Path>,
 ) -> SpawnedHerdr {
-    fs::create_dir_all(config_home.join("vcer")).unwrap();
+    fs::create_dir_all(config_home.join("build")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     register_runtime_dir(runtime_dir);
-    fs::write(config_home.join("vcer/config.toml"), "onboarding = false\n").unwrap();
+    fs::write(
+        config_home.join("build/config.toml"),
+        "onboarding = false\n",
+    )
+    .unwrap();
 
     let pair = native_pty_system()
         .openpty(PtySize {
@@ -113,7 +117,7 @@ fn spawn_server_with_path(
         })
         .unwrap();
 
-    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_vcer"));
+    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
     support::isolate_herdr_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_STATE_HOME", runtime_dir.join("state"));
@@ -152,7 +156,7 @@ fn spawn_client_process(
         })
         .unwrap();
 
-    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_vcer"));
+    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
     support::isolate_herdr_test_process(&mut cmd);
     cmd.arg("client");
     cmd.env("HERDR_DISABLE_SOUND", "1");
@@ -477,8 +481,8 @@ fn cross_area_detach_and_reattach_preserves_state() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("vcer.sock");
-    let client_socket = runtime_dir.join("vcer-client.sock");
+    let api_socket = runtime_dir.join("build.sock");
+    let client_socket = runtime_dir.join("build-client.sock");
 
     let server = spawn_server(&config_home, &runtime_dir, &api_socket);
     wait_for_socket(&api_socket, Duration::from_secs(10));
@@ -489,7 +493,7 @@ fn cross_area_detach_and_reattach_preserves_state() {
     client_shell_handshake(&mut client_a, CURRENT_PROTOCOL, 100, 30).expect("shell handshake");
     assert!(wait_for_frame(&mut client_a, Duration::from_secs(2)));
 
-    // Use vcer: create a workspace and write output into its pane.
+    // Use build: create a workspace and write output into its pane.
     let create = workspace_create(&api_socket, "cross-ssh-state");
     let workspace_id = create["result"]["workspace"]["workspace_id"]
         .as_str()
@@ -551,8 +555,8 @@ fn cross_area_agent_process_survives_detach_and_reattach() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("vcer.sock");
-    let client_socket = runtime_dir.join("vcer-client.sock");
+    let api_socket = runtime_dir.join("build.sock");
+    let client_socket = runtime_dir.join("build-client.sock");
 
     let bin_dir = base.join("bin");
     fs::create_dir_all(&bin_dir).unwrap();
@@ -655,8 +659,8 @@ fn cross_area_client_and_api_workspace_views_are_consistent() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("vcer.sock");
-    let client_socket = runtime_dir.join("vcer-client.sock");
+    let api_socket = runtime_dir.join("build.sock");
+    let client_socket = runtime_dir.join("build-client.sock");
 
     let server = spawn_server(&config_home, &runtime_dir, &api_socket);
     wait_for_socket(&api_socket, Duration::from_secs(10));
@@ -709,8 +713,8 @@ fn cross_area_two_clients_shared_view_and_single_detach_stability() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("vcer.sock");
-    let client_socket = runtime_dir.join("vcer-client.sock");
+    let api_socket = runtime_dir.join("build.sock");
+    let client_socket = runtime_dir.join("build-client.sock");
 
     let server = spawn_server(&config_home, &runtime_dir, &api_socket);
     wait_for_socket(&api_socket, Duration::from_secs(10));
@@ -781,8 +785,8 @@ fn cross_area_server_kill_then_restart_and_reconnect() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("vcer.sock");
-    let client_socket = runtime_dir.join("vcer-client.sock");
+    let api_socket = runtime_dir.join("build.sock");
+    let client_socket = runtime_dir.join("build-client.sock");
 
     let mut server = spawn_server(&config_home, &runtime_dir, &api_socket);
     wait_for_socket(&api_socket, Duration::from_secs(10));

@@ -881,7 +881,7 @@ pub(crate) struct ClientShellState {
     pub(super) sidebar_collapsed_manual: bool,
     pub(super) sidebar_width: u16,
     pub(super) sidebar_width_manual: bool,
-    /// The agent board is vcer's main screen. Off by default so classic
+    /// The agent board is build's main screen. Off by default so classic
     /// layout code paths and their tests keep working, and switched on by
     /// the client entrypoint.
     pub(crate) board: bool,

@@ -26,7 +26,7 @@ fn unique_test_dir() -> PathBuf {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     PathBuf::from(format!(
-        "/tmp/vcer-autodetect-test-{}-{nanos}",
+        "/tmp/build-autodetect-test-{}-{nanos}",
         std::process::id()
     ))
 }
@@ -87,10 +87,14 @@ fn spawn_server(
     api_socket_path: &Path,
     _client_socket_path: &Path,
 ) -> SpawnedHerdr {
-    fs::create_dir_all(config_home.join("vcer")).unwrap();
+    fs::create_dir_all(config_home.join("build")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     register_runtime_dir(runtime_dir);
-    fs::write(config_home.join("vcer/config.toml"), "onboarding = false\n").unwrap();
+    fs::write(
+        config_home.join("build/config.toml"),
+        "onboarding = false\n",
+    )
+    .unwrap();
 
     let pair = native_pty_system()
         .openpty(PtySize {
@@ -101,7 +105,7 @@ fn spawn_server(
         })
         .unwrap();
 
-    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_vcer"));
+    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
     support::isolate_herdr_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
@@ -121,17 +125,21 @@ fn spawn_server(
     }
 }
 
-/// Spawn `vcer` (no subcommand) — the auto-detect launch path.
+/// Spawn `build` (no subcommand) — the auto-detect launch path.
 fn spawn_herdr_auto(
     config_home: &Path,
     runtime_dir: &Path,
     api_socket_path: &Path,
     _client_socket_path: &Path,
 ) -> SpawnedHerdr {
-    fs::create_dir_all(config_home.join("vcer")).unwrap();
+    fs::create_dir_all(config_home.join("build")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     register_runtime_dir(runtime_dir);
-    fs::write(config_home.join("vcer/config.toml"), "onboarding = false\n").unwrap();
+    fs::write(
+        config_home.join("build/config.toml"),
+        "onboarding = false\n",
+    )
+    .unwrap();
 
     let pair = native_pty_system()
         .openpty(PtySize {
@@ -142,7 +150,7 @@ fn spawn_herdr_auto(
         })
         .unwrap();
 
-    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_vcer"));
+    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
     support::isolate_herdr_test_process(&mut cmd);
     // No subcommand → auto-detect launch.
     cmd.env("XDG_CONFIG_HOME", config_home);
@@ -194,7 +202,7 @@ fn wait_for_log_contains(path: &Path, needle: &str, timeout: Duration) {
 }
 
 fn run_cli(socket_path: &Path, args: &[&str]) -> std::process::Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_vcer"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_build-cli"));
     command.args(args);
     command.env("HERDR_SOCKET_PATH", socket_path);
     command.output().unwrap()
@@ -243,13 +251,13 @@ fn session_attach_without_terminal_leaves_no_session() {
     register_runtime_dir(&runtime_dir);
     let name = "no-tty";
     let app_dir = if cfg!(debug_assertions) {
-        "vcer-dev"
+        "build-dev"
     } else {
-        "vcer"
+        "build"
     };
     let session_dir = config_home.join(app_dir).join("sessions").join(name);
     let run = |args: &[&str]| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_vcer"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_build-cli"));
         command
             .args(args)
             .env("XDG_CONFIG_HOME", &config_home)
@@ -298,7 +306,7 @@ fn session_attach_without_terminal_leaves_no_session() {
     assert_eq!(before.stdout, after.stdout, "session inventory changed");
 }
 
-/// Running `vcer` with no server present starts a server
+/// Running `build` with no server present starts a server
 /// and attaches as client.
 #[test]
 fn auto_detect_no_server_spawns_server_and_attaches() {
@@ -306,8 +314,8 @@ fn auto_detect_no_server_spawns_server_and_attaches() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("vcer.sock");
-    let client_socket = runtime_dir.join("vcer-client.sock");
+    let api_socket = runtime_dir.join("build.sock");
+    let client_socket = runtime_dir.join("build-client.sock");
 
     // Ensure no server is running initially.
     assert!(
@@ -319,8 +327,8 @@ fn auto_detect_no_server_spawns_server_and_attaches() {
         "client socket should not exist initially"
     );
 
-    // Run `vcer` (no subcommand) — should auto-detect, spawn server, attach as client.
-    let vcer = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
+    // Run `build` (no subcommand) — should auto-detect, spawn server, attach as client.
+    let build = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
 
     // Wait for both sockets to appear (server was spawned).
     wait_for_socket(&api_socket, Duration::from_secs(10));
@@ -338,16 +346,16 @@ fn auto_detect_no_server_spawns_server_and_attaches() {
         .expect("should connect to client socket (server is listening)");
 
     // Verify the client process is running.
-    let client_pid = vcer.child.process_id().expect("client should have PID");
+    let client_pid = build.child.process_id().expect("client should have PID");
     assert!(
         process_exists(client_pid),
         "client process should be running"
     );
 
-    cleanup_spawned_herdr(vcer, base);
+    cleanup_spawned_herdr(build, base);
 }
 
-/// Running `vcer` with a server already running attaches
+/// Running `build` with a server already running attaches
 /// as client directly (no second server).
 #[test]
 fn auto_detect_server_running_attaches_directly() {
@@ -355,8 +363,8 @@ fn auto_detect_server_running_attaches_directly() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("vcer.sock");
-    let client_socket = runtime_dir.join("vcer-client.sock");
+    let api_socket = runtime_dir.join("build.sock");
+    let client_socket = runtime_dir.join("build-client.sock");
 
     // Start a server explicitly.
     let server = spawn_server(&config_home, &runtime_dir, &api_socket, &client_socket);
@@ -368,7 +376,7 @@ fn auto_detect_server_running_attaches_directly() {
     // Verify server is running.
     assert!(process_exists(server_pid), "server should be running");
 
-    // Run `vcer` (no subcommand) — should detect the running server and attach.
+    // Run `build` (no subcommand) — should detect the running server and attach.
     let client = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
 
     // Wait a moment for the client to attach.
@@ -407,11 +415,11 @@ fn auto_detect_socket_path_consistency() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("vcer.sock");
-    let client_socket = runtime_dir.join("vcer-client.sock");
+    let api_socket = runtime_dir.join("build.sock");
+    let client_socket = runtime_dir.join("build-client.sock");
 
-    // Run `vcer` with custom socket paths.
-    let vcer = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
+    // Run `build` with custom socket paths.
+    let build = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
 
     // Wait for both sockets to appear at the custom paths.
     wait_for_socket(&api_socket, Duration::from_secs(10));
@@ -439,7 +447,7 @@ fn auto_detect_socket_path_consistency() {
     let _stream = UnixStream::connect(&client_socket)
         .expect("should connect to client socket at custom path");
 
-    cleanup_spawned_herdr(vcer, base);
+    cleanup_spawned_herdr(build, base);
 }
 
 /// CLI subcommands work through the server's JSON API socket.
@@ -449,15 +457,15 @@ fn cli_subcommands_work_through_server() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("vcer.sock");
-    let client_socket = runtime_dir.join("vcer-client.sock");
+    let api_socket = runtime_dir.join("build.sock");
+    let client_socket = runtime_dir.join("build-client.sock");
 
     // Start a server.
     let server = spawn_server(&config_home, &runtime_dir, &api_socket, &client_socket);
     wait_for_socket(&api_socket, Duration::from_secs(10));
     wait_for_socket(&client_socket, Duration::from_secs(10));
 
-    // Test `vcer workspace list` through the server's API socket.
+    // Test `build workspace list` through the server's API socket.
     let output = run_cli(&api_socket, &["workspace", "list"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
@@ -471,7 +479,7 @@ fn cli_subcommands_work_through_server() {
         "workspace list output should contain 'result': {stdout}"
     );
 
-    // Test `vcer pane list` through the server's API socket.
+    // Test `build pane list` through the server's API socket.
     let output = run_cli(&api_socket, &["pane", "list"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
@@ -488,17 +496,17 @@ fn cli_subcommands_work_through_server() {
 }
 
 /// Verify that the server spawned by auto-detect
-/// persists after the client exits, and a new `vcer` can reattach.
+/// persists after the client exits, and a new `build` can reattach.
 #[test]
 fn auto_detect_server_persists_and_reattaches() {
     let _lock = test_lock();
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("vcer.sock");
-    let client_socket = runtime_dir.join("vcer-client.sock");
+    let api_socket = runtime_dir.join("build.sock");
+    let client_socket = runtime_dir.join("build-client.sock");
 
-    // Run `vcer` — auto-detect spawns server + attaches client.
+    // Run `build` — auto-detect spawns server + attaches client.
     let mut client1 = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
     wait_for_socket(&api_socket, Duration::from_secs(10));
     wait_for_socket(&client_socket, Duration::from_secs(10));
@@ -533,7 +541,7 @@ fn auto_detect_server_persists_and_reattaches() {
         "client socket should still exist after client exit"
     );
 
-    // Run `vcer` again — should detect the running server and reattach.
+    // Run `build` again — should detect the running server and reattach.
     let client2 = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
     thread::sleep(Duration::from_millis(500));
 
@@ -567,12 +575,12 @@ fn auto_detect_default_socket_path_from_config_dir() {
     // Don't set HERDR_SOCKET_PATH or HERDR_CLIENT_SOCKET_PATH.
     // The default paths should come from the app config directory, not XDG_RUNTIME_DIR.
     let app_dir_name = if cfg!(debug_assertions) {
-        "vcer-dev"
+        "build-dev"
     } else {
-        "vcer"
+        "build"
     };
-    let api_socket = config_home.join(app_dir_name).join("vcer.sock");
-    let client_socket = config_home.join(app_dir_name).join("vcer-client.sock");
+    let api_socket = config_home.join(app_dir_name).join("build.sock");
+    let client_socket = config_home.join(app_dir_name).join("build-client.sock");
 
     // Spawn server with XDG_RUNTIME_DIR set to a different directory to prove it is ignored.
     fs::create_dir_all(config_home.join(app_dir_name)).unwrap();
@@ -593,7 +601,7 @@ fn auto_detect_default_socket_path_from_config_dir() {
         })
         .unwrap();
 
-    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_vcer"));
+    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
     support::isolate_herdr_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", &config_home);
@@ -639,22 +647,22 @@ fn auto_detect_writes_client_and_server_logs_to_separate_files() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("vcer.sock");
-    let client_socket = runtime_dir.join("vcer-client.sock");
+    let api_socket = runtime_dir.join("build.sock");
+    let client_socket = runtime_dir.join("build-client.sock");
 
     let spawned = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
     wait_for_socket(&api_socket, Duration::from_secs(10));
     wait_for_socket(&client_socket, Duration::from_secs(10));
 
     let app_dir_name = if cfg!(debug_assertions) {
-        "vcer-dev"
+        "build-dev"
     } else {
-        "vcer"
+        "build"
     };
     let log_dir = config_home.join(app_dir_name);
-    let client_log = log_dir.join("vcer-client.log");
-    let server_log = log_dir.join("vcer-server.log");
-    let monolith_log = log_dir.join("vcer.log");
+    let client_log = log_dir.join("build-client.log");
+    let server_log = log_dir.join("build-server.log");
+    let monolith_log = log_dir.join("build.log");
 
     wait_for_log_contains(
         &client_log,
@@ -670,7 +678,7 @@ fn auto_detect_writes_client_and_server_logs_to_separate_files() {
     let monolith_content = fs::read_to_string(&monolith_log).unwrap_or_default();
     assert!(
         !monolith_content.contains("subsystem=\"client\""),
-        "persistent client logs should not land in vcer.log: {monolith_content}"
+        "persistent client logs should not land in build.log: {monolith_content}"
     );
 
     cleanup_spawned_herdr(spawned, base);
@@ -682,8 +690,8 @@ fn auto_detect_respects_nested_guard_before_auto_attach() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("vcer.sock");
-    let client_socket = runtime_dir.join("vcer-client.sock");
+    let api_socket = runtime_dir.join("build.sock");
+    let client_socket = runtime_dir.join("build-client.sock");
 
     let server = spawn_server(&config_home, &runtime_dir, &api_socket, &client_socket);
     wait_for_socket(&api_socket, Duration::from_secs(10));
@@ -703,7 +711,7 @@ fn auto_detect_respects_nested_guard_before_auto_attach() {
         .map(|workspaces| workspaces.len())
         .unwrap_or(0);
 
-    let output = Command::new(env!("CARGO_BIN_EXE_vcer"))
+    let output = Command::new(env!("CARGO_BIN_EXE_build-cli"))
         .env("XDG_CONFIG_HOME", &config_home)
         .env("XDG_RUNTIME_DIR", &runtime_dir)
         .env("HERDR_SOCKET_PATH", &api_socket)
@@ -718,7 +726,7 @@ fn auto_detect_respects_nested_guard_before_auto_attach() {
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("nested vcer is disabled by default"),
+        stderr.contains("nested build is disabled by default"),
         "stderr should mention nested-launch guard: {stderr}"
     );
 

@@ -8,20 +8,20 @@ use serde::Serialize;
 use crate::client::endpoint::{EndpointCatalog, ProfileId, MAX_LABEL_BYTES};
 
 const HELP: &str = "Usage:
-  vcer machine list [--json]
-  vcer machine status [<label-or-id>] [--json]
-  vcer machine reconnect <label-or-id>
-  vcer machine add <ssh-target> [--label <label>] [--remote-session <name>]
-  vcer machine rename <profile-id> --label <label>
-  vcer machine remove <profile-id>
-  vcer machine enable <profile-id>
-  vcer machine disable <profile-id>
+  build machine list [--json]
+  build machine status [<label-or-id>] [--json]
+  build machine reconnect <label-or-id>
+  build machine add <ssh-target> [--label <label>] [--remote-session <name>]
+  build machine rename <profile-id> --label <label>
+  build machine remove <profile-id>
+  build machine enable <profile-id>
+  build machine disable <profile-id>
 
-Add prepares the remote vcer installation and starts its server before saving.
+Add prepares the remote build installation and starts its server before saving.
 Missing or incompatible installations require approval in an interactive terminal.
-Changes apply automatically to open local vcer clients.
+Changes apply automatically to open local build clients.
 Removing or disabling a machine leaves its remote sessions running.
-Saved machines contain only a label, SSH target, explicit vcer session, and enabled state.
+Saved machines contain only a label, SSH target, explicit build session, and enabled state.
 SSH credentials and key material remain owned by OpenSSH.";
 
 #[derive(Serialize)]
@@ -60,7 +60,7 @@ fn list(args: &[String]) -> std::io::Result<i32> {
         [] => false,
         [flag] if flag == "--json" => true,
         _ => {
-            eprintln!("usage: vcer machine list [--json]");
+            eprintln!("usage: build machine list [--json]");
             return Ok(2);
         }
     };
@@ -115,7 +115,7 @@ fn status(args: &[String]) -> std::io::Result<i32> {
         } else if !arg.starts_with('-') && selector.is_none() {
             selector = Some(arg.as_str());
         } else {
-            eprintln!("usage: vcer machine status [<label-or-id>] [--json]");
+            eprintln!("usage: build machine status [<label-or-id>] [--json]");
             return Ok(2);
         }
     }
@@ -179,7 +179,7 @@ fn status(args: &[String]) -> std::io::Result<i32> {
 fn reconnect(args: &[String]) -> std::io::Result<i32> {
     use std::io::IsTerminal;
     let [selector] = args else {
-        eprintln!("usage: vcer machine reconnect <label-or-id>");
+        eprintln!("usage: build machine reconnect <label-or-id>");
         return Ok(2);
     };
     let catalog = load_catalog()?;
@@ -191,7 +191,7 @@ fn reconnect(args: &[String]) -> std::io::Result<i32> {
         }
     };
     if !std::io::stdin().is_terminal() {
-        eprintln!("reconnect requires an interactive terminal; use vcer machine status for noninteractive checks");
+        eprintln!("reconnect requires an interactive terminal; use build machine status for noninteractive checks");
         return Ok(2);
     }
     let mut authentication = crate::remote::ssh_authentication_command(&profile.target)?;
@@ -201,7 +201,7 @@ fn reconnect(args: &[String]) -> std::io::Result<i32> {
     }
     crate::remote::check_saved_ssh(&profile.target, &profile.session)?;
     println!(
-        "Machine {} is reachable. Open vcer clients retry within 30 seconds.",
+        "Machine {} is reachable. Open build clients retry within 30 seconds.",
         profile.id
     );
     Ok(0)
@@ -251,7 +251,7 @@ fn parse_add_args(args: &[String]) -> Result<AddArgs, String> {
         }
     }
     let target = target.ok_or_else(|| {
-        "usage: vcer machine add <ssh-target> [--label <label>] [--remote-session <name>]"
+        "usage: build machine add <ssh-target> [--label <label>] [--remote-session <name>]"
             .to_owned()
     })?;
     Ok(AddArgs {
@@ -386,7 +386,7 @@ fn add(args: &[String]) -> std::io::Result<i32> {
             .store(&metadata);
     }
     println!("Saved SSH machine {id}. Remote server is ready.");
-    println!("Open vcer clients connect automatically.");
+    println!("Open build clients connect automatically.");
     Ok(0)
 }
 
@@ -470,11 +470,11 @@ fn render_remote_session_picker(
 fn rename(args: &[String]) -> std::io::Result<i32> {
     let args = super::expand_equals_args(args, &["--label"]);
     let [raw_id, flag, label] = args.as_slice() else {
-        eprintln!("usage: vcer machine rename <profile-id> --label <label>");
+        eprintln!("usage: build machine rename <profile-id> --label <label>");
         return Ok(2);
     };
     if flag != "--label" {
-        eprintln!("usage: vcer machine rename <profile-id> --label <label>");
+        eprintln!("usage: build machine rename <profile-id> --label <label>");
         return Ok(2);
     }
     let id = match ProfileId::parse(raw_id.clone()) {
@@ -502,7 +502,7 @@ fn rename(args: &[String]) -> std::io::Result<i32> {
 }
 
 fn remove(args: &[String]) -> std::io::Result<i32> {
-    let Some(id) = one_profile_id(args, "usage: vcer machine remove <profile-id>")? else {
+    let Some(id) = one_profile_id(args, "usage: build machine remove <profile-id>")? else {
         return Ok(2);
     };
     let mut catalog = load_catalog()?;
@@ -536,7 +536,7 @@ fn remove(args: &[String]) -> std::io::Result<i32> {
 
 fn set_enabled(args: &[String], enabled: bool) -> std::io::Result<i32> {
     let action = if enabled { "enable" } else { "disable" };
-    let usage = format!("usage: vcer machine {action} <profile-id>");
+    let usage = format!("usage: build machine {action} <profile-id>");
     let Some(id) = one_profile_id(args, &usage)? else {
         return Ok(2);
     };

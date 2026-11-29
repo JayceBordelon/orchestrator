@@ -357,7 +357,7 @@ pub struct KeysConfig {
     pub workspace_picker: BindingConfig,
     /// Open the session navigator. Default: "prefix+g"
     pub goto: BindingConfig,
-    /// Toggle the agent board, vcer's main screen. Default: "prefix+space"
+    /// Toggle the agent board, build's main screen. Default: "prefix+space"
     pub board: BindingConfig,
     /// Move workspace selection up in navigate mode. Default: "up".
     pub navigate_workspace_up: BindingConfig,

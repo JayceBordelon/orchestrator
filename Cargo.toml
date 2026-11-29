@@ -1,5 +1,5 @@
 [package]
-name = "herdr"
+name = "build-cli"
 version = "0.9.5"
 edition = "2021"
 build = "build.rs"
@@ -21,7 +21,7 @@ include = [
 ]
 
 [[bin]]
-name = "vcer"
+name = "build-cli"
 path = "src/main.rs"
 
 [workspace]

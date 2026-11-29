@@ -147,7 +147,7 @@ fn push_synopses(path: &str, command: &Command, lines: &mut Vec<String>) {
 
 /// The command list a bare group prints, derived from the group's declarations.
 pub(crate) fn group_commands(group: &Command) -> String {
-    let path = format!("vcer {}", group.get_name());
+    let path = format!("build {}", group.get_name());
     let mut lines = vec![format!("{path} commands:")];
     let mut synopses = Vec::new();
     push_synopses(&path, group, &mut synopses);
@@ -163,7 +163,7 @@ pub(crate) fn group_request(
 ) -> Result<Request, ParseError> {
     let group_name = group.get_name().to_owned();
     parse(
-        group.bin_name(format!("vcer {group_name}")),
+        group.bin_name(format!("build {group_name}")),
         args,
         |matches| {
             let (name, matches) = matches
@@ -841,7 +841,7 @@ mod tests {
             );
         assert_eq!(
             group_commands(&group),
-            "vcer group commands:\n  vcer group label <id> [<LABEL>...] [--clear]\n  vcer group nested numbers [--seq N] [--pattern TEXT]\n  vcer group pick (--seq N | --pattern TEXT)"
+            "build group commands:\n  build group label <id> [<LABEL>...] [--clear]\n  build group nested numbers [--seq N] [--pattern TEXT]\n  build group pick (--seq N | --pattern TEXT)"
         );
     }
 

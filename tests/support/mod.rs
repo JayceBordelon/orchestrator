@@ -14,7 +14,7 @@ static RUNTIME_DIR_REGISTRY: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new()
 static INIT: Once = Once::new();
 static CLEANUP_GUARD: OnceLock<CleanupGuard> = OnceLock::new();
 const WATCHDOG_SCAN_INTERVAL: Duration = Duration::from_secs(1);
-const RUNTIME_OWNER_MARKER: &str = ".vcer-test-owner-pid";
+const RUNTIME_OWNER_MARKER: &str = ".build-test-owner-pid";
 pub const CURRENT_PROTOCOL: u32 = 22;
 pub const CURRENT_ENDPOINT_PROTOCOL_GENERATION: u32 = 1;
 pub const SERVER_MESSAGE_SERVER_SHUTDOWN: u32 = 3;
@@ -41,7 +41,7 @@ pub fn register_spawned_herdr_pid(pid: Option<u32>) {
     registry.insert(pid);
 }
 
-/// Asks a spawned vcer process to exit. portable-pty's `kill` sends SIGHUP,
+/// Asks a spawned build process to exit. portable-pty's `kill` sends SIGHUP,
 /// which the server deliberately ignores.
 pub fn stop_spawned_herdr(child: &mut (dyn portable_pty::Child + Send + Sync)) {
     match child.process_id() {
@@ -631,7 +631,7 @@ fn start_global_watchdog() {
         thread::sleep(WATCHDOG_SCAN_INTERVAL);
 
         if let Err(err) = cleanup_servers_with_missing_runtime_dir() {
-            eprintln!("vcer test cleanup watchdog error: {err}");
+            eprintln!("build test cleanup watchdog error: {err}");
         }
     });
 }
@@ -778,7 +778,7 @@ fn is_test_herdr_binary(path: &Path) -> bool {
     // custom target directories; binary identity alone never grants ownership.
     static TEST_BINARY: OnceLock<Option<PathBuf>> = OnceLock::new();
     TEST_BINARY
-        .get_or_init(|| fs::canonicalize(env!("CARGO_BIN_EXE_vcer")).ok())
+        .get_or_init(|| fs::canonicalize(env!("CARGO_BIN_EXE_build-cli")).ok())
         .as_deref()
         .is_some_and(|binary| path == binary)
 }
@@ -874,7 +874,7 @@ mod tests {
             .unwrap_or_default()
             .as_nanos();
         std::env::temp_dir().join(format!(
-            "vcer-watchdog-scoping-{label}-{}-{unique}",
+            "build-watchdog-scoping-{label}-{}-{unique}",
             std::process::id()
         ))
     }
@@ -919,7 +919,7 @@ mod tests {
 
     #[test]
     fn test_binary_matcher_accepts_cargo_test_binary() {
-        let binary = std::fs::canonicalize(env!("CARGO_BIN_EXE_vcer"))
+        let binary = std::fs::canonicalize(env!("CARGO_BIN_EXE_build-cli"))
             .expect("Cargo-built binary must exist");
         assert!(
             is_test_herdr_binary(&binary),
@@ -929,14 +929,14 @@ mod tests {
 
     #[test]
     fn test_binary_matcher_rejects_other_binaries() {
-        let nested_build = Path::new(env!("CARGO_MANIFEST_DIR")).join("other/target/debug/vcer");
-        let sibling_build = Path::new(env!("CARGO_BIN_EXE_vcer"))
+        let nested_build = Path::new(env!("CARGO_MANIFEST_DIR")).join("other/target/debug/build");
+        let sibling_build = Path::new(env!("CARGO_BIN_EXE_build-cli"))
             .parent()
             .unwrap()
-            .join("other-build/vcer");
+            .join("other-build/build");
         for binary in [
-            Path::new("/home/can/.local/bin/vcer"),
-            Path::new("/tmp/other-checkout/target/debug/vcer"),
+            Path::new("/home/can/.local/bin/build"),
+            Path::new("/tmp/other-checkout/target/debug/build"),
             nested_build.as_path(),
             sibling_build.as_path(),
         ] {

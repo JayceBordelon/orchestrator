@@ -35,10 +35,10 @@ fn parse_status_args(args: &[String]) -> Option<(StatusScope, bool)> {
         None => Some((StatusScope::Full, false)),
         Some("--json") if args.len() == 1 => Some((StatusScope::Full, true)),
         Some("server") => {
-            parse_status_scope_args(args, StatusScope::Server, "vcer status server [--json]")
+            parse_status_scope_args(args, StatusScope::Server, "build status server [--json]")
         }
         Some("client") => {
-            parse_status_scope_args(args, StatusScope::Client, "vcer status client [--json]")
+            parse_status_scope_args(args, StatusScope::Client, "build status client [--json]")
         }
         Some("help" | "--help" | "-h") => {
             if args.len() > 1 {
@@ -401,10 +401,10 @@ fn current_exe_label() -> String {
 }
 
 fn print_status_help() {
-    eprintln!("vcer status commands:");
-    eprintln!("  vcer status [--json]         show local client and running server status");
-    eprintln!("  vcer status server [--json]  show running server status");
-    eprintln!("  vcer status client [--json]  show local client binary status");
+    eprintln!("build status commands:");
+    eprintln!("  build status [--json]         show local client and running server status");
+    eprintln!("  build status server [--json]  show running server status");
+    eprintln!("  build status client [--json]  show local client binary status");
 }
 
 #[cfg(test)]

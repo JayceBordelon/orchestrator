@@ -605,7 +605,7 @@ impl App {
         );
         if version_check_enabled {
             let update_tx = event_tx.clone();
-            if let Err(err) = crate::thread_spawn::spawn_named("vcer-update-check", move || {
+            if let Err(err) = crate::thread_spawn::spawn_named("build-update-check", move || {
                 crate::update::auto_update(update_tx)
             }) {
                 tracing::warn!(err = %err, "failed to spawn update check thread");
@@ -613,7 +613,7 @@ impl App {
         }
         if manifest_check_enabled {
             let manifest_update_tx = event_tx.clone();
-            if let Err(err) = crate::thread_spawn::spawn_named("vcer-manifest-check", move || {
+            if let Err(err) = crate::thread_spawn::spawn_named("build-manifest-check", move || {
                 crate::detect::manifest_update::auto_update(manifest_update_tx)
             }) {
                 tracing::warn!(err = %err, "failed to spawn agent manifest check thread");
@@ -947,7 +947,7 @@ impl App {
                 != self.startup_per_agent_delay
         {
             diagnostics.push(
-                "session.startup_per_agent_delay_ms changes require restarting vcer; kept current setting"
+                "session.startup_per_agent_delay_ms changes require restarting build; kept current setting"
                     .into(),
             );
         }
@@ -958,7 +958,7 @@ impl App {
             && config.kitty_graphics_enabled() != self.state.kitty_graphics_enabled
         {
             diagnostics.push(
-                "terminal.kitty_graphics changes require restarting vcer; kept current setting"
+                "terminal.kitty_graphics changes require restarting build; kept current setting"
                     .into(),
             );
         }
@@ -1102,7 +1102,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("vcer-{name}-{}-{stamp}", std::process::id()))
+        std::env::temp_dir().join(format!("build-{name}-{}-{stamp}", std::process::id()))
     }
 
     fn config_env_lock() -> &'static Mutex<()> {
@@ -1111,7 +1111,7 @@ mod tests {
 
     fn temp_config_path(name: &str) -> std::path::PathBuf {
         let unique = format!(
-            "vcer-{name}-{}-{}",
+            "build-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1380,7 +1380,7 @@ mod tests {
             app.event_tx
                 .try_send(AppEvent::UpdateReady {
                     version: format!("2.0.{i}"),
-                    install_command: "vcer install".into(),
+                    install_command: "build install".into(),
                 })
                 .unwrap();
         }
@@ -1402,7 +1402,7 @@ mod tests {
             app.event_tx
                 .try_send(AppEvent::UpdateReady {
                     version: format!("3.0.{i}"),
-                    install_command: "vcer install".into(),
+                    install_command: "build install".into(),
                 })
                 .unwrap();
         }
@@ -1619,7 +1619,7 @@ mod tests {
         crate::release_notes::save_pending("99.99.99", "### Changed\n- One").unwrap();
         app.handle_internal_event(AppEvent::UpdateReady {
             version: "99.99.99".into(),
-            install_command: "vcer update".into(),
+            install_command: "build update".into(),
         });
 
         assert_eq!(
@@ -1848,7 +1848,7 @@ mod tests {
         assert_eq!(
             report.diagnostics,
             vec![
-                "terminal.kitty_graphics changes require restarting vcer; kept current setting"
+                "terminal.kitty_graphics changes require restarting build; kept current setting"
                     .to_owned()
             ]
         );
@@ -1869,7 +1869,7 @@ mod tests {
         assert_eq!(report.status, crate::config::ConfigReloadStatus::Partial);
         assert_eq!(app.startup_per_agent_delay, Duration::from_millis(100));
         assert_eq!(report.diagnostics, vec![
-            "session.startup_per_agent_delay_ms changes require restarting vcer; kept current setting"
+            "session.startup_per_agent_delay_ms changes require restarting build; kept current setting"
         ]);
 
         let report = app.apply_live_config(&config, &[], &["session".into()], false);
@@ -2028,7 +2028,7 @@ mod tests {
         );
         assert_eq!(
             app.state.config_diagnostic.as_deref(),
-            Some("config.toml; vcer config check")
+            Some("config.toml; build config check")
         );
 
         std::env::remove_var(crate::config::CONFIG_PATH_ENV_VAR);
@@ -2090,7 +2090,7 @@ mod tests {
         assert_eq!(app.state.pane_borders, target_pane_borders);
         assert_eq!(
             app.state.config_diagnostic.as_deref(),
-            Some("config.toml has unknown keys; vcer config check")
+            Some("config.toml has unknown keys; build config check")
         );
 
         std::env::remove_var(crate::config::CONFIG_PATH_ENV_VAR);
@@ -2219,7 +2219,7 @@ mod tests {
             .config_diagnostic
             .as_deref()
             .is_some_and(|message| {
-                message == "config.toml invalid; keeping current config; vcer config check"
+                message == "config.toml invalid; keeping current config; build config check"
             }));
         assert!(app.state.toast.is_none());
 
@@ -2440,8 +2440,8 @@ mod tests {
     #[test]
     fn workspace_creation_in_navigate_mode_uses_selected_workspace_seed_cwd() {
         let mut app = test_app();
-        let mut first = Workspace::test_new("vcer");
-        first.identity_cwd = std::path::PathBuf::from("/tmp/vcer");
+        let mut first = Workspace::test_new("build");
+        first.identity_cwd = std::path::PathBuf::from("/tmp/build");
         let mut second = Workspace::test_new("pion");
         second.identity_cwd = std::path::PathBuf::from("/tmp/pion");
 
@@ -2461,10 +2461,10 @@ mod tests {
     fn new_terminal_cwd_follow_uses_source_cwd() {
         let cwd = creation::resolve_new_terminal_cwd(
             &crate::config::NewTerminalCwdConfig::Follow,
-            Some(std::path::PathBuf::from("/tmp/vcer-source")),
+            Some(std::path::PathBuf::from("/tmp/build-source")),
         );
 
-        assert_eq!(cwd, std::path::PathBuf::from("/tmp/vcer-source"));
+        assert_eq!(cwd, std::path::PathBuf::from("/tmp/build-source"));
     }
 
     #[test]
@@ -2482,11 +2482,11 @@ mod tests {
     #[test]
     fn new_terminal_cwd_path_uses_configured_path() {
         let cwd = creation::resolve_new_terminal_cwd(
-            &crate::config::NewTerminalCwdConfig::Path("/tmp/vcer-fixed".into()),
-            Some(std::path::PathBuf::from("/tmp/vcer-source")),
+            &crate::config::NewTerminalCwdConfig::Path("/tmp/build-fixed".into()),
+            Some(std::path::PathBuf::from("/tmp/build-source")),
         );
 
-        assert_eq!(cwd, std::path::PathBuf::from("/tmp/vcer-fixed"));
+        assert_eq!(cwd, std::path::PathBuf::from("/tmp/build-fixed"));
     }
 
     #[test]
@@ -3155,17 +3155,17 @@ mod tests {
         let mut parent = Workspace::test_new("api-pane-close-parent");
         parent.worktree_space = Some(crate::workspace::WorktreeSpaceMembership {
             key: "repo-key".into(),
-            label: "vcer".into(),
-            repo_root: "/repo/vcer".into(),
-            checkout_path: "/repo/vcer".into(),
+            label: "build".into(),
+            repo_root: "/repo/build".into(),
+            checkout_path: "/repo/build".into(),
             is_linked_worktree: false,
         });
         let mut child = Workspace::test_new("api-pane-close-child");
         child.worktree_space = Some(crate::workspace::WorktreeSpaceMembership {
             key: "repo-key".into(),
-            label: "vcer".into(),
-            repo_root: "/repo/vcer".into(),
-            checkout_path: "/repo/vcer-child".into(),
+            label: "build".into(),
+            repo_root: "/repo/build".into(),
+            checkout_path: "/repo/build-child".into(),
             is_linked_worktree: true,
         });
         app.state.workspaces = vec![parent, child];
@@ -3512,7 +3512,7 @@ mod tests {
             app.event_tx
                 .try_send(AppEvent::UpdateReady {
                     version: format!("9.9.{i}"),
-                    install_command: "vcer update".into(),
+                    install_command: "build update".into(),
                 })
                 .unwrap();
         }

@@ -69,7 +69,7 @@ impl ClientContextMenuOverlay {
                     item("Zoom", Action::Zoom),
                     item(
                         if *right_click_passthrough {
-                            "Use vcer right-click menu"
+                            "Use build right-click menu"
                         } else {
                             "Send right-clicks to pane"
                         },

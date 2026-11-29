@@ -31,9 +31,9 @@ impl SessionConfig {
 
     fn session_dir(&self, name: &str) -> PathBuf {
         let app_dir = if cfg!(debug_assertions) {
-            "vcer-dev"
+            "build-dev"
         } else {
-            "vcer"
+            "build"
         };
         self.root.join(app_dir).join("sessions").join(name)
     }
@@ -46,7 +46,7 @@ impl SessionConfig {
     }
 
     fn delete(&self, name: &str) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_vcer"))
+        Command::new(env!("CARGO_BIN_EXE_build-cli"))
             .args(["session", "delete", name, "--json"])
             .env("XDG_CONFIG_HOME", &self.root)
             .env_remove("HERDR_SESSION")
@@ -149,7 +149,7 @@ fn delete_session_distinguishes_case_sensitive_siblings() {
 fn delete_session_preserves_running_session() {
     let config = SessionConfig::new();
     let dir = config.create_session("Foo");
-    let _listener = std::os::unix::net::UnixListener::bind(dir.join("vcer.sock")).unwrap();
+    let _listener = std::os::unix::net::UnixListener::bind(dir.join("build.sock")).unwrap();
 
     let output = config.delete("Foo");
 

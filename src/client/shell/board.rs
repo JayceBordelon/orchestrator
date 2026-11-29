@@ -1,4 +1,4 @@
-//! The board, vcer's main screen. Master's live terminal takes most of it and
+//! The board, build's main screen. Master's live terminal takes most of it and
 //! always has a rail beside it: one compact status card per subagent, with
 //! what it is doing, how long, and any question it is waiting on, sorted by
 //! urgency. Master never takes the whole screen. The board keeps master
@@ -1210,7 +1210,7 @@ fn render_board_header(
     if row.is_empty() {
         return;
     }
-    // The terminal's own background, so vcer reads as part of it.
+    // The terminal's own background, so build reads as part of it.
     let bg = ratatui::style::Color::Reset;
     for x in row.x..row.right() {
         buffer[(x, row.y)]
@@ -1260,7 +1260,7 @@ fn render_board_header(
     };
     let hint_style = Style::default().fg(palette.overlay0).bg(bg);
 
-    let brand = " ◆ vcer ";
+    let brand = " ◆ build ";
     let brand_style = Style::default()
         .fg(palette.accent)
         .bg(bg)
@@ -1783,7 +1783,7 @@ fn render_box(
 ) {
     let selected = index == board.selected;
     let (icon, headline, status) = box_identity(snapshot, pane_id);
-    // The terminal's own background, so vcer reads as part of it.
+    // The terminal's own background, so build reads as part of it.
     let bg = ratatui::style::Color::Reset;
     let rect = rect.intersection(buffer.area);
     if rect.width < 2 || rect.height < 2 {
@@ -2182,7 +2182,7 @@ pub(super) fn render_zoom_header(
     if row.is_empty() {
         return;
     }
-    // The terminal's own background, so vcer reads as part of it.
+    // The terminal's own background, so build reads as part of it.
     let bg = ratatui::style::Color::Reset;
     for x in row.x..row.right() {
         buffer[(x, row.y)]
@@ -2328,7 +2328,7 @@ mod tests {
         }
     }
 
-    /// Master plus `count` subagents, each in its own tab, as vcer lays out.
+    /// Master plus `count` subagents, each in its own tab, as build lays out.
     fn snapshot_with(count: usize, headline: &str) -> ClientShellSnapshot {
         let mut snapshot = super::super::tests::snapshot();
         for index in 0..count {
@@ -2585,7 +2585,7 @@ mod tests {
             "  2. Peek history",
             "     The peek history file or feature",
             "  3. Agent skill",
-            "     skills/herdr/SKILL.md, the skill agents read via vcer --skill",
+            "     skills/herdr/SKILL.md, the skill agents read via build --skill",
             "  4. Type something.",
             "────────────────────────",
             "  5. Chat about this",

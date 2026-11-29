@@ -16,12 +16,12 @@ fn closed_pipe_writer() -> Stdio {
 }
 
 fn run_with_closed_stdout(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_vcer"))
+    Command::new(env!("CARGO_BIN_EXE_build-cli"))
         .args(args)
         .stdout(closed_pipe_writer())
         .stderr(Stdio::piped())
         .output()
-        .expect("run vcer CLI")
+        .expect("run build CLI")
 }
 
 fn assert_quiet_sigpipe(output: Output) {

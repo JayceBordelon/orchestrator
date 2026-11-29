@@ -6,8 +6,8 @@ const NESTED_HERDR_MESSAGES: [&str; 6] = [
     "inception detected. we need to go deeper... said no one ever.",
     "recursion is a pathway to many abilities some consider to be... unnatural.",
     "you were so preoccupied with whether you could, you didn't stop to think if you should. — dr. malcolm",
-    "recursive vcering is disabled. somewhere, a call stack breathes a sigh of relief.",
-    "recursive descent denied. there is, in fact, such a thing as too much vcer.",
+    "recursive building is disabled. somewhere, a call stack breathes a sigh of relief.",
+    "recursive descent denied. there is, in fact, such a thing as too much build.",
     "recursion detected. base case not found. aborting.",
 ];
 
@@ -31,6 +31,7 @@ mod integration;
 mod ipc;
 mod kitty_graphics;
 mod layout;
+mod legacy_migration;
 mod logging;
 mod metadata_tokens;
 mod noninteractive_process;
@@ -65,8 +66,8 @@ mod update;
 mod workspace;
 mod worktree;
 
-const DEFAULT_CONFIG: &str = r##"# vcer configuration
-# Place this file at ~/.config/vcer/config.toml
+const DEFAULT_CONFIG: &str = r##"# build configuration
+# Place this file at ~/.config/build/config.toml
 
 # Show first-run notification setup on startup.
 # Missing also shows onboarding; set false after you've chosen.
@@ -78,7 +79,7 @@ const DEFAULT_CONFIG: &str = r##"# vcer configuration
 #                  vesper
 # name = "catppuccin"
 
-# Follow host terminal light/dark appearance and switch vcer UI themes.
+# Follow host terminal light/dark appearance and switch build UI themes.
 # Existing manual behavior is unchanged unless this is true.
 # auto_switch = false
 # dark_name = "catppuccin"
@@ -115,19 +116,19 @@ const DEFAULT_CONFIG: &str = r##"# vcer configuration
 
 # CWD policy for new panes, tabs, and workspaces when no explicit --cwd is provided.
 # Use "follow" to inherit the source pane/workspace, "home" for $HOME,
-# "current" for vcer's process directory, or a fixed path such as "~/Projects".
+# "current" for build's process directory, or a fixed path such as "~/Projects".
 # new_cwd = "follow"
 
 # Render pane images in Kitty graphics-compatible outer terminals.
 # kitty_graphics = true
 
 [update]
-# Update channel used by background version checks and `vcer update`.
+# Update channel used by background version checks and `build update`.
 # Stable builds default to "stable". Windows preview builds default to "preview"
 # so existing preview installs stay there until explicitly switched.
 # channel = "stable"
 
-# Check herdr.dev for new vcer versions in the background.
+# Check herdr.dev for new build versions in the background.
 # version_check = true
 
 # Check herdr.dev for remote agent-detection manifest updates in the background.
@@ -164,7 +165,7 @@ const DEFAULT_CONFIG: &str = r##"# vcer configuration
 # previous_agent = ""     # optional, unset by default
 # next_agent = ""         # optional, unset by default
 # focus_agent = ""        # optional indexed binding, e.g. "prefix+alt+1..9"
-# remote_image_paste = "ctrl+v" # only active in vcer --remote; empty disables raw-key image paste
+# remote_image_paste = "ctrl+v" # only active in build --remote; empty disables raw-key image paste
 # new_tab = "prefix+c"
 # rename_tab = "prefix+shift+t"
 # previous_tab = "prefix+p"
@@ -252,11 +253,11 @@ const DEFAULT_CONFIG: &str = r##"# vcer configuration
 # Collapsed sidebar presentation: "compact" keeps the narrow status rail, "hidden" uses zero width.
 # sidebar_collapsed_mode = "compact"
 
-# Terminal width at or below which vcer uses the mobile single-column layout.
+# Terminal width at or below which build uses the mobile single-column layout.
 # Increase this for foldables, tablets, or wide phone terminals.
 # mobile_width_threshold = 64
 
-# Capture mouse input for vcer's mouse UI.
+# Capture mouse input for build's mouse UI.
 # Set false to let the terminal handle normal clicks, such as Cmd-clicking URLs.
 # Pane apps like lazygit and btop can still receive mouse when they request it.
 # mouse_capture = true
@@ -267,16 +268,16 @@ const DEFAULT_CONFIG: &str = r##"# vcer configuration
 # copy_on_select = true
 
 # Host cursor policy: "auto", "native", or "drawn".
-# "auto" draws vcer's own cursor on native Windows builds and WSL to avoid ConPTY cursor flicker, and uses the native terminal cursor elsewhere.
-# "native" always uses the outer terminal cursor. "drawn" always draws vcer's cursor as terminal cell content.
+# "auto" draws build's own cursor on native Windows builds and WSL to avoid ConPTY cursor flicker, and uses the native terminal cursor elsewhere.
+# "native" always uses the outer terminal cursor. "drawn" always draws build's cursor as terminal cell content.
 # host_cursor = "auto"
 
-# Optional modifier that forwards right-click hold/drag gestures to pane apps instead of opening vcer's pane menu.
+# Optional modifier that forwards right-click hold/drag gestures to pane apps instead of opening build's pane menu.
 # Empty/off disables this. Shift is intentionally unsupported because terminals commonly reserve Shift+mouse.
 # right_click_passthrough_modifier = ""
 
 # Force a full redraw when the outer terminal regains focus.
-# Set false to reduce visible flashing when switching back to vcer.
+# Set false to reduce visible flashing when switching back to build.
 # Trade-off: rare host terminal surface corruption may persist until the next full redraw.
 # redraw_on_focus_gained = true
 
@@ -322,14 +323,14 @@ const DEFAULT_CONFIG: &str = r##"# vcer configuration
 
 # Ordered status entries at the right edge of the desktop tab bar.
 # Supported types: zoom, hostname, datetime, text, and command.
-# Hostname, datetime, and command entries resolve on the vcer server.
+# Hostname, datetime, and command entries resolve on the build server.
 # tab_bar_right = []
 # tab_bar_right_separator = " "
 
-# Title vcer writes to the terminal it runs in, which is what window managers
+# Title build writes to the terminal it runs in, which is what window managers
 # show in title, tab, and group bars. Tokens are {hostname}, {workspace}, {tab},
 # {pane}, and {terminal_title}; {{ and }} are literal braces.
-# The title renders on the vcer server, so {hostname} names the host the panes
+# The title renders on the build server, so {hostname} names the host the panes
 # run on even when attaching from a remote client.
 # Set to "" to leave the outer terminal title alone.
 # window_title = "{hostname}: {workspace}"
@@ -398,24 +399,24 @@ const DEFAULT_CONFIG: &str = r##"# vcer configuration
 
 [session]
 # Resume supported AI-agent panes into their native conversation sessions after
-# a vcer server restart. Requires official integrations that report session refs.
+# a build server restart. Requires official integrations that report session refs.
 # resume_agents_on_restore = true
 # Milliseconds between automatic agent restores; 0 starts them without spacing.
 # startup_per_agent_delay_ms = 100
 
 [remote]
-# Whether vcer manages the ssh config used for `vcer --remote`.
-# When true (default), vcer runs remote ssh through a generated config that
+# Whether build manages the ssh config used for `build --remote`.
+# When true (default), build runs remote ssh through a generated config that
 # includes your ~/.ssh/config first and adds ServerAliveInterval/
 # ServerAliveCountMax as fallbacks (so any keepalive values you set yourself
-# still win) to survive idle network/NAT timeouts. vcer also uses a private
+# still win) to survive idle network/NAT timeouts. build also uses a private
 # per-attach OpenSSH control socket to reuse the first authenticated connection.
 # Set false to run plain ssh against your ssh config unchanged — this does not
-# force keepalive or multiplexing off, it only stops vcer from adding its own.
+# force keepalive or multiplexing off, it only stops build from adding its own.
 # manage_ssh_config = true
 
 [experimental]
-# Allow launching vcer from inside a vcer-managed pane.
+# Allow launching build from inside a build-managed pane.
 # allow_nested = false
 # Save recent pane screen history across full server restarts.
 pane_history = false
@@ -472,7 +473,7 @@ fn random_nested_message() -> &'static str {
 
 fn exit_if_nested_disabled(config: &config::Config) {
     if should_block_nested(config) {
-        eprintln!("\x1b[1merror:\x1b[0m nested vcer is disabled by default.");
+        eprintln!("\x1b[1merror:\x1b[0m nested build is disabled by default.");
         eprintln!("see configuration if you want to enable it.");
         eprintln!();
         eprintln!("\x1b[2m\"{}\"\x1b[0m", random_nested_message());
@@ -512,11 +513,12 @@ fn finish_cli(outcome: io::Result<cli::CommandOutcome>) -> io::Result<()> {
 
 fn main() -> io::Result<()> {
     fork_identity::detach_from_stock_herdr_env();
+    legacy_migration::migrate_legacy_settings();
     let raw_args: Vec<String> = match args_as_utf8(std::env::args_os()) {
         Ok(args) => args,
         Err(err) => {
             eprintln!("error: {err}");
-            eprintln!("run 'vcer --help' for usage");
+            eprintln!("run 'build --help' for usage");
             std::process::exit(2);
         }
     };
@@ -531,7 +533,7 @@ fn main() -> io::Result<()> {
         Ok(args) => args,
         Err(err) => {
             eprintln!("error: {err}");
-            eprintln!("run 'vcer --help' for usage");
+            eprintln!("run 'build --help' for usage");
             std::process::exit(2);
         }
     };
@@ -539,7 +541,7 @@ fn main() -> io::Result<()> {
         Ok(parsed) => parsed,
         Err(err) => {
             eprintln!("error: {err}");
-            eprintln!("run 'vcer --help' for usage");
+            eprintln!("run 'build --help' for usage");
             std::process::exit(2);
         }
     };
@@ -554,7 +556,7 @@ fn main() -> io::Result<()> {
         })
     {
         eprintln!("error: --remote can only be used with the default launch command");
-        eprintln!("run 'vcer --help' for usage");
+        eprintln!("run 'build --help' for usage");
         std::process::exit(2);
     }
 
@@ -589,7 +591,7 @@ fn main() -> io::Result<()> {
             }
             Err(err) => {
                 eprintln!("{err}");
-                eprintln!("usage: vcer update [--handoff]");
+                eprintln!("usage: build update [--handoff]");
                 std::process::exit(2);
             }
         };
@@ -608,93 +610,93 @@ fn main() -> io::Result<()> {
 
     if args.iter().any(|a| a == "--help" || a == "-h") {
         platform::begin_cli_output();
-        println!("vcer: terminal workspace manager for AI coding agents");
+        println!("build: terminal workspace manager for AI coding agents");
         println!();
-        println!("Usage: vcer [options]");
-        println!("       vcer --session <name> [options]");
-        println!("       vcer --machine <label-or-id> <command>");
-        println!("       vcer --remote <ssh-target> [--session <name>]");
-        println!("       vcer session attach <name>");
-        println!("       vcer completion zsh");
-        println!("       vcer update [--handoff]");
-        println!("       vcer channel set <stable|preview>");
-        println!("       vcer machine <subcommand> ...");
-        println!("       vcer server stop");
-        println!("       vcer server reload-config");
-        println!("       vcer api <subcommand> ...");
-        println!("       vcer completion <shell>");
-        println!("       vcer config <subcommand> ...");
-        println!("       vcer channel <subcommand> ...");
-        println!("       vcer workspace <subcommand> ...");
-        println!("       vcer worktree <subcommand> ...");
-        println!("       vcer tab <subcommand> ...");
-        println!("       vcer notification <subcommand> ...");
-        println!("       vcer agent <subcommand> ...");
-        println!("       vcer pane <subcommand> ...");
-        println!("       vcer session <subcommand> ...");
-        println!("       vcer integration <subcommand> ...");
+        println!("Usage: build [options]");
+        println!("       build --session <name> [options]");
+        println!("       build --machine <label-or-id> <command>");
+        println!("       build --remote <ssh-target> [--session <name>]");
+        println!("       build session attach <name>");
+        println!("       build completion zsh");
+        println!("       build update [--handoff]");
+        println!("       build channel set <stable|preview>");
+        println!("       build machine <subcommand> ...");
+        println!("       build server stop");
+        println!("       build server reload-config");
+        println!("       build api <subcommand> ...");
+        println!("       build completion <shell>");
+        println!("       build config <subcommand> ...");
+        println!("       build channel <subcommand> ...");
+        println!("       build workspace <subcommand> ...");
+        println!("       build worktree <subcommand> ...");
+        println!("       build tab <subcommand> ...");
+        println!("       build notification <subcommand> ...");
+        println!("       build agent <subcommand> ...");
+        println!("       build pane <subcommand> ...");
+        println!("       build session <subcommand> ...");
+        println!("       build integration <subcommand> ...");
         println!();
         println!("Common commands:");
         for (command, description) in [
-            ("vcer", "Launch or attach to the persistent session"),
+            ("build", "Launch or attach to the persistent session"),
             (
-                "vcer status [server|client]",
+                "build status [server|client]",
                 "Show local client and running server status",
             ),
-            ("vcer update", "Download and install the latest version"),
-            ("vcer completion zsh", "Generate shell completions for zsh"),
+            ("build update", "Download and install the latest version"),
+            ("build completion zsh", "Generate shell completions for zsh"),
             (
-                "vcer server stop",
+                "build server stop",
                 "Stop the running server via the API socket",
             ),
             (
-                "vcer channel set <stable|preview>",
+                "build channel set <stable|preview>",
                 "Choose the stable or preview update channel",
             ),
             (
-                "vcer server reload-config",
+                "build server reload-config",
                 "Reload config.toml in the running server",
             ),
             (
-                "vcer config reset-keys",
+                "build config reset-keys",
                 "Back up config.toml and remove custom keybindings",
             ),
             (
-                "vcer channel <subcommand>",
+                "build channel <subcommand>",
                 "Manage the stable or preview update channel",
             ),
-            ("vcer machine <subcommand>", "Manage saved SSH machines"),
+            ("build machine <subcommand>", "Manage saved SSH machines"),
             (
-                "vcer api <subcommand>",
+                "build api <subcommand>",
                 "Inspect socket API metadata and live runtime state",
             ),
             (
-                "vcer workspace <subcommand>",
+                "build workspace <subcommand>",
                 "Workspace helpers over the socket API",
             ),
             (
-                "vcer worktree <subcommand>",
+                "build worktree <subcommand>",
                 "Git worktree helpers over the socket API",
             ),
-            ("vcer tab <subcommand>", "Tab helpers over the socket API"),
+            ("build tab <subcommand>", "Tab helpers over the socket API"),
             (
-                "vcer notification <subcommand>",
+                "build notification <subcommand>",
                 "Notification helpers over the socket API",
             ),
             (
-                "vcer agent <subcommand>",
+                "build agent <subcommand>",
                 "Agent/terminal helpers over the socket API",
             ),
             (
-                "vcer pane <subcommand>",
+                "build pane <subcommand>",
                 "Pane control helpers over the socket API",
             ),
             (
-                "vcer session <subcommand>",
+                "build session <subcommand>",
                 "Manage named persistent sessions",
             ),
             (
-                "vcer integration <subcommand>",
+                "build integration <subcommand>",
                 "Manage built-in agent integrations",
             ),
         ] {
@@ -702,12 +704,12 @@ fn main() -> io::Result<()> {
         }
         println!();
         println!("Advanced commands:");
-        println!("  {:<32} Run as headless server", "vcer server");
+        println!("  {:<32} Run as headless server", "build server");
         println!();
         println!("Options:");
         println!("  --session <name>    Use or create a named persistent session");
         println!("  --machine <label-or-id>  Run an API command on a saved SSH machine");
-        println!("  --remote <target>   Attach through SSH to a remote vcer server");
+        println!("  --remote <target>   Attach through SSH to a remote build server");
         println!("  --remote-keybindings <local|server>");
         println!("                      Keybindings for --remote app attach (default: local)");
         println!("  --handoff           Opt into live handoff for update or remote attach");
@@ -764,7 +766,7 @@ fn main() -> io::Result<()> {
         let arg_name = arg.split_once('=').map(|(name, _)| name).unwrap_or(arg);
         if arg.starts_with('-') && !known_flags.contains(&arg_name) {
             eprintln!("unknown option: {arg}");
-            eprintln!("run 'vcer --help' for usage");
+            eprintln!("run 'build --help' for usage");
             std::process::exit(2);
         }
         if !arg.starts_with('-')
@@ -786,7 +788,7 @@ fn main() -> io::Result<()> {
             .contains(&arg.as_str())
         {
             eprintln!("unknown command: {arg}");
-            eprintln!("run 'vcer --help' for usage");
+            eprintln!("run 'build --help' for usage");
             std::process::exit(2);
         }
     }
@@ -807,7 +809,7 @@ fn main() -> io::Result<()> {
     let saved_federation =
         client::endpoint::EndpointCatalog::load().is_ok_and(|catalog| catalog.has_enabled_ssh());
     if let Err(err) = server::autodetect::auto_detect_launch(saved_federation) {
-        eprintln!("vcer: {err}");
+        eprintln!("build: {err}");
         std::process::exit(1);
     }
     Ok(())
@@ -857,7 +859,7 @@ mod tests {
     fn nested_message_strings_no_longer_repeat_herdr_prefix() {
         assert!(NESTED_HERDR_MESSAGES
             .iter()
-            .all(|message| !message.starts_with("vcer:")));
+            .all(|message| !message.starts_with("build:")));
     }
 
     #[cfg(unix)]
@@ -874,17 +876,17 @@ mod tests {
 
     #[test]
     fn args_as_utf8_passes_through_valid_arguments() {
-        let args = ["vcer", "pane", "get", "pane-1"].map(std::ffi::OsString::from);
+        let args = ["build", "pane", "get", "pane-1"].map(std::ffi::OsString::from);
         assert_eq!(
             args_as_utf8(args).unwrap(),
-            ["vcer", "pane", "get", "pane-1"]
+            ["build", "pane", "get", "pane-1"]
         );
     }
 
     #[test]
     fn args_as_utf8_reports_the_offending_argument_instead_of_panicking() {
         let args = vec![
-            std::ffi::OsString::from("vcer"),
+            std::ffi::OsString::from("build"),
             std::ffi::OsString::from("pane"),
             invalid_utf8_arg(),
         ];

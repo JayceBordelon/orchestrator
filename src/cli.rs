@@ -41,14 +41,14 @@ pub(crate) mod workspace_bindings;
 pub(crate) mod worktree;
 
 const TERMINAL_SESSION_OBSERVE_USAGE: &str =
-    "usage: vcer terminal session observe <target> [--cols N] [--rows N]";
+    "usage: build terminal session observe <target> [--cols N] [--rows N]";
 const TERMINAL_SESSION_CONTROL_USAGE: &str =
-    "usage: vcer terminal session control <target> [--takeover] [--cols N] [--rows N]";
+    "usage: build terminal session control <target> [--takeover] [--cols N] [--rows N]";
 pub(crate) const AGENT_HELP_FOOTER: &str = concat!(
     "Are you an AI? Use these resources ONLY IF your task specifically asks you to:\n",
-    "  Control vcer panes, agents, or workspaces:\n",
-    "    SKIP if a vcer skill is already in your context. Otherwise run: vcer --skill\n",
-    "  Help a human understand or set up vcer, or debug a problem with it:\n",
+    "  Control build panes, agents, or workspaces:\n",
+    "    SKIP if a build skill is already in your context. Otherwise run: build --skill\n",
+    "  Help a human understand or set up build, or debug a problem with it:\n",
     "    read the source and docs: https://github.com/JayceBordelon/herdr",
 );
 
@@ -175,7 +175,7 @@ fn run_channel_command(args: &[String]) -> std::io::Result<i32> {
 
 fn channel_set(args: &[String]) -> std::io::Result<i32> {
     let Some(channel) = parse_channel_set_arg(args) else {
-        eprintln!("usage: vcer channel set <stable|preview>");
+        eprintln!("usage: build channel set <stable|preview>");
         return Ok(2);
     };
 
@@ -219,7 +219,7 @@ fn channel_set(args: &[String]) -> std::io::Result<i32> {
     }
     std::fs::write(&path, updated)?;
     println!(
-        "vcer update channel set to {channel} in {}.",
+        "build update channel set to {channel} in {}.",
         path.display()
     );
 
@@ -236,7 +236,7 @@ fn channel_set(args: &[String]) -> std::io::Result<i32> {
     crate::platform::end_cli_output();
     if let Err(err) = crate::update::self_update(crate::update::SelfUpdateOptions::default()) {
         eprintln!("update failed: {err}");
-        eprintln!("Run `vcer update` to retry.");
+        eprintln!("Run `build update` to retry.");
         return Ok(1);
     }
 
@@ -279,9 +279,9 @@ fn channel_set_install_action(
 }
 
 fn print_channel_help() {
-    eprintln!("vcer channel commands:");
-    eprintln!("  vcer channel show                  print the configured update channel");
-    eprintln!("  vcer channel set <stable|preview>  choose the update channel");
+    eprintln!("build channel commands:");
+    eprintln!("  build channel show                  print the configured update channel");
+    eprintln!("  build channel set <stable|preview>  choose the update channel");
 }
 
 fn run_config_command(args: &[String]) -> std::io::Result<i32> {
@@ -308,11 +308,11 @@ fn config_check(args: &[String]) -> std::io::Result<i32> {
     match args {
         [] => {}
         [flag] if matches!(flag.as_str(), "help" | "--help" | "-h") => {
-            eprintln!("usage: vcer config check");
+            eprintln!("usage: build config check");
             return Ok(0);
         }
         _ => {
-            eprintln!("usage: vcer config check");
+            eprintln!("usage: build config check");
             return Ok(2);
         }
     }
@@ -332,7 +332,7 @@ fn config_check(args: &[String]) -> std::io::Result<i32> {
 
 fn config_reset_keys(args: &[String]) -> std::io::Result<i32> {
     if !args.is_empty() {
-        eprintln!("usage: vcer config reset-keys");
+        eprintln!("usage: build config reset-keys");
         return Ok(2);
     }
 
@@ -397,8 +397,8 @@ fn config_reset_keys(args: &[String]) -> std::io::Result<i32> {
         "Removed [keys], [keys.indexed], and [[keys.command]] from {}.",
         path.display()
     );
-    println!("Built-in v2 keybindings will apply after vcer restarts or reloads config.");
-    println!("If a vcer server is running, run `vcer server reload-config` to apply this now.");
+    println!("Built-in v2 keybindings will apply after build restarts or reloads config.");
+    println!("If a build server is running, run `build server reload-config` to apply this now.");
     println!(
         "To restore: cp {} {}",
         backup_path.display(),
@@ -467,15 +467,15 @@ fn session_attach_help(args: &[String]) -> std::io::Result<i32> {
         args.first().map(String::as_str),
         Some("help" | "--help" | "-h")
     ) {
-        eprintln!("usage: vcer session attach <name>");
+        eprintln!("usage: build session attach <name>");
         return Ok(0);
     }
-    eprintln!("usage: vcer session attach <name>");
+    eprintln!("usage: build session attach <name>");
     Ok(2)
 }
 
 fn session_list(args: &[String]) -> std::io::Result<i32> {
-    let json = match parse_session_json_only(args, "usage: vcer session list [--json]") {
+    let json = match parse_session_json_only(args, "usage: build session list [--json]") {
         Ok(json) => json,
         Err(code) => return Ok(code),
     };
@@ -493,7 +493,7 @@ fn session_list(args: &[String]) -> std::io::Result<i32> {
 
 fn session_stop(args: &[String]) -> std::io::Result<i32> {
     let (name, json) =
-        match parse_session_name_and_json(args, "usage: vcer session stop <name> [--json]") {
+        match parse_session_name_and_json(args, "usage: build session stop <name> [--json]") {
             Ok(parsed) => parsed,
             Err(code) => return Ok(code),
         };
@@ -526,7 +526,7 @@ fn session_stop(args: &[String]) -> std::io::Result<i32> {
 
 fn session_delete(args: &[String]) -> std::io::Result<i32> {
     let (name, json) =
-        match parse_session_name_and_json(args, "usage: vcer session delete <name> [--json]") {
+        match parse_session_name_and_json(args, "usage: build session delete <name> [--json]") {
             Ok(parsed) => parsed,
             Err(code) => return Ok(code),
         };
@@ -553,7 +553,7 @@ fn session_delete(args: &[String]) -> std::io::Result<i32> {
 fn terminal_attach(args: &[String]) -> std::io::Result<i32> {
     let (terminal_id, takeover) = match parse_attach_target(
         args,
-        "usage: vcer terminal attach <terminal_id> [--takeover]",
+        "usage: build terminal attach <terminal_id> [--takeover]",
     ) {
         Ok(parsed) => parsed,
         Err(code) => return Ok(code),
@@ -977,27 +977,27 @@ fn print_session_error(code: &str, message: &str) {
 }
 
 fn print_config_help() {
-    eprintln!("vcer config commands:");
-    eprintln!("  vcer config check  validate config.toml and print diagnostics");
-    eprintln!("  vcer config reset-keys  back up config.toml and remove custom keybindings");
+    eprintln!("build config commands:");
+    eprintln!("  build config check  validate config.toml and print diagnostics");
+    eprintln!("  build config reset-keys  back up config.toml and remove custom keybindings");
 }
 
 fn print_terminal_help() {
-    eprintln!("vcer terminal commands:");
-    eprintln!("  vcer terminal attach <terminal_id> [--takeover]");
-    eprintln!("  vcer terminal session control <target> [--takeover] [--cols N] [--rows N]");
-    eprintln!("  vcer terminal session observe <target> [--cols N] [--rows N]");
-    eprintln!("  vcer terminal title set <title>");
-    eprintln!("  vcer terminal title clear");
+    eprintln!("build terminal commands:");
+    eprintln!("  build terminal attach <terminal_id> [--takeover]");
+    eprintln!("  build terminal session control <target> [--takeover] [--cols N] [--rows N]");
+    eprintln!("  build terminal session observe <target> [--cols N] [--rows N]");
+    eprintln!("  build terminal title set <title>");
+    eprintln!("  build terminal title clear");
     eprintln!("  detach from direct attach with ctrl+b q; send literal ctrl+b with ctrl+b ctrl+b");
 }
 
 fn print_session_help() {
-    eprintln!("vcer session commands:");
-    eprintln!("  vcer session list [--json]");
-    eprintln!("  vcer session attach <name>");
-    eprintln!("  vcer session stop <name> [--json]");
-    eprintln!("  vcer session delete <name> [--json]");
+    eprintln!("build session commands:");
+    eprintln!("  build session list [--json]");
+    eprintln!("  build session attach <name>");
+    eprintln!("  build session stop <name> [--json]");
+    eprintln!("  build session delete <name> [--json]");
     eprintln!("  use 'default' as <name> to target the default session for stop");
 }
 

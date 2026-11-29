@@ -31,7 +31,7 @@ use super::super::api_helpers::{METADATA_SOURCE_MAX_CHARS, METADATA_TTL_MAX_MS};
 use super::responses::{encode_error, encode_success};
 
 impl App {
-    /// vcer keeps every pane alone in its own tab: the view is always one
+    /// build keeps every pane alone in its own tab: the view is always one
     /// full-size pane, and fanned-out agents live in background tabs tracked
     /// by the agents panel. A split request therefore opens the new pane as
     /// a tab in the target's workspace. Callers still get the pane_info
@@ -57,7 +57,7 @@ impl App {
             Ok(env) => env,
             Err((code, message)) => return encode_error(id, &code, message),
         };
-        // direction and ratio describe a tiling layout vcer no longer has.
+        // direction and ratio describe a tiling layout build no longer has.
         let _ = (params.direction, params.ratio);
         let (rows, cols) = self.state.new_pane_size(crate::ui::NewPanePlacement::Alone);
         let cwd = params.cwd.map(std::path::PathBuf::from).unwrap_or_else(|| {

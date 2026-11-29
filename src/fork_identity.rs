@@ -1,18 +1,21 @@
-//! Identity of the vcer fork, kept in one module so upstream merges stay small.
+//! Identity of the build fork, kept in one module so upstream merges stay small.
 
 use std::path::{Path, PathBuf};
 
-pub(crate) const PRODUCT_NAME: &str = "vcer";
+pub(crate) const PRODUCT_NAME: &str = "build";
 
-/// vcer has no release channel yet, and upstream channels would replace it
+/// Config and state directory name before the product was renamed.
+pub(crate) const LEGACY_APP_DIR_NAME: &str = "vcer";
+
+/// build has no release channel yet, and upstream channels would replace it
 /// with stock herdr.
 pub(crate) const UPSTREAM_DISTRIBUTION_ENABLED: bool = false;
 
 pub(crate) const UPDATES_DISABLED_MESSAGE: &str =
-    "vcer does not self-update yet: pull the fork and rebuild it from source";
+    "build does not self-update yet: pull the fork and rebuild it from source";
 
 pub(crate) const REMOTE_INSTALL_DISABLED_MESSAGE: &str =
-    "vcer cannot install itself on remote hosts yet";
+    "build cannot install itself on remote hosts yet";
 
 const STOCK_APP_DIRS: &[&str] = &["herdr", "herdr-dev"];
 
@@ -27,7 +30,7 @@ const INHERITED_RUNTIME_ENV_VARS: &[&str] = &[
     "HERDR_SESSION",
 ];
 
-/// Stops a vcer started inside a stock herdr pane from attaching to that
+/// Stops a build started inside a stock herdr pane from attaching to that
 /// herdr server. Must run at the start of `main`, before any thread spawns.
 pub(crate) fn detach_from_stock_herdr_env() {
     let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -83,11 +86,11 @@ mod tests {
     }
 
     #[test]
-    fn vcer_and_custom_sockets_are_kept() {
+    fn build_and_custom_sockets_are_kept() {
         let home = Some(Path::new("/home/me"));
         for socket in [
-            "/home/me/.config/vcer/vcer.sock",
-            "/home/me/.config/vcer-dev/vcer.sock",
+            "/home/me/.config/build/build.sock",
+            "/home/me/.config/build-dev/build.sock",
             "/tmp/custom.sock",
             "relative.sock",
         ] {

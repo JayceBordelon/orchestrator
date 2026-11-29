@@ -1,26 +1,26 @@
-# vcer (herdr fork)
+# build (herdr fork)
 
-vcer is Jayce's fork of herdr with a right-side agent panel and message feed.
-The binary is `vcer` (Cargo `[[bin]]`, package name stays `herdr`). It runs
-beside stock herdr: config in `~/.config/vcer`, launchd label `dev.vcer.*`.
+build is Jayce's fork of herdr with a right-side agent panel and message feed.
+The Cargo package and bin are `build-cli` (Cargo reserves `build`), installed as `build`. It runs
+beside stock herdr: config in `~/.config/build`, launchd label `dev.build.*`.
 Upstream remote is `herdrdev/herdr`. Upstream's AGENTS.md still applies except
 where this file overrides it.
 
 ## Identity rules
 
-Renamed to vcer: user-visible strings (CLI help, errors, TUI notices, window
-title), file names inside the vcer config dir (`vcer.sock`, `vcer-client.sock`,
-`vcer-server.log`, `vcer-handoff-*.sock`), and the launchd label.
+Renamed to build: user-visible strings (CLI help, errors, TUI notices, window
+title), file names inside the build config dir (`build.sock`, `build-client.sock`,
+`build-server.log`, `build-handoff-*.sock`), and the launchd label.
 
 Kept as herdr on purpose, do not rename: `HERDR_*` env vars (agents and shell
 integrations read them), protocol and source tags (`herdr:claude` etc.),
 `herdr-plugin.toml`, integration install file names (shared with stock herdr
 to avoid duplicate hooks), remote install markers and the remote binary name,
 serde config keys and values (`delivery = "herdr"`, `[ui.toast.herdr]`),
-`~/.herdr/worktrees`, upstream URLs, and the crate name. `src/fork_identity.rs`
+`~/.herdr/worktrees` and upstream URLs. `src/fork_identity.rs`
 holds the fork constants.
 
-Tracing targets follow the bin name, so log filters use `vcer=`, not `herdr=`.
+Tracing targets follow the bin name, so log filters use `build_cli=`, not `herdr=`.
 
 ## UI model
 
@@ -46,8 +46,8 @@ switches it on (`ClientShellState::board`), so upstream's classic layout code
 and its tests run without it. Keep that code upstream-shaped. The client only
 streams the focused pane, so cards poll `pane.read`.
 
-Agents running inside vcer learn this model from `skills/herdr/SKILL.md`
-(printed by `vcer --skill`, compiled into the binary). Update it whenever the
+Agents running inside build learn this model from `skills/herdr/SKILL.md`
+(printed by `build --skill`, compiled into the binary). Update it whenever the
 layout model or a keybind it names changes, or agents report intended
 behavior as bugs.
 
