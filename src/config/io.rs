@@ -8,6 +8,7 @@ const KNOWN_TOP_LEVEL_CONFIG_KEYS: &[&str] = &[
     "advanced",
     "experimental",
     "keys",
+    "master_command",
     "onboarding",
     "remote",
     "server",
@@ -283,6 +284,15 @@ fn load_live_config_from_str(content: &str) -> Result<LoadedConfig, Vec<String>>
             Ok(onboarding) => config.onboarding = onboarding,
             Err(err) => diagnostics.push(format!(
                 "invalid onboarding setting: {err}; keeping current onboarding state"
+            )),
+        }
+    }
+
+    if let Some(value) = table.get("master_command") {
+        match value.clone().try_into::<String>() {
+            Ok(command) => config.master_command = command,
+            Err(err) => diagnostics.push(format!(
+                "invalid master_command setting: {err}; using the default"
             )),
         }
     }

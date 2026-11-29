@@ -143,6 +143,38 @@ impl App {
             self.render_dirty.clone(),
             extra_env,
         )?;
+        Ok(self.install_workspace(ws, terminal, runtime, focus))
+    }
+
+    /// A focused workspace whose first pane runs `argv` instead of a shell.
+    pub(crate) fn create_workspace_with_argv(
+        &mut self,
+        initial_cwd: PathBuf,
+        argv: &[String],
+    ) -> std::io::Result<usize> {
+        let (rows, cols) = self.state.new_pane_size(crate::ui::NewPanePlacement::Alone);
+        let (ws, terminal, runtime) = Workspace::new_argv_command(
+            initial_cwd,
+            rows,
+            cols,
+            self.state.pane_scrollback_limit_bytes,
+            self.state.host_terminal_theme,
+            self.pane_host_terminal_appearance(),
+            self.event_tx.clone(),
+            self.render_notify.clone(),
+            self.render_dirty.clone(),
+            argv,
+        )?;
+        Ok(self.install_workspace(ws, terminal, runtime, true))
+    }
+
+    fn install_workspace(
+        &mut self,
+        ws: Workspace,
+        terminal: crate::terminal::TerminalState,
+        runtime: crate::terminal::TerminalRuntime,
+        focus: bool,
+    ) -> usize {
         self.terminal_runtimes.insert(terminal.id.clone(), runtime);
         self.state.terminals.insert(terminal.id.clone(), terminal);
         self.state.workspaces.push(ws);
@@ -157,7 +189,7 @@ impl App {
             self.state.mode = Mode::Terminal;
         }
         self.schedule_session_save();
-        Ok(idx)
+        idx
     }
 
     pub(super) fn collect_panes_for_workspace(

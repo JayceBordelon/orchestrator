@@ -105,6 +105,7 @@ pub fn run_server() -> io::Result<()> {
 }
 
 fn seed_startup_workspace_if_empty(app: &mut app::App) {
+    let argv = take_startup_command();
     let Some(cwd) = take_startup_cwd() else {
         return;
     };
@@ -117,7 +118,11 @@ fn seed_startup_workspace_if_empty(app: &mut app::App) {
         return;
     }
 
-    match app.create_workspace_with_options(cwd.clone(), true) {
+    let created = match argv {
+        Some(argv) => app.create_workspace_with_argv(cwd.clone(), &argv),
+        None => app.create_workspace_with_options(cwd.clone(), true),
+    };
+    match created {
         Ok(_) => {
             info!(cwd = %cwd.display(), "created startup workspace");
         }
@@ -126,6 +131,20 @@ fn seed_startup_workspace_if_empty(app: &mut app::App) {
             app.state.mode = app::Mode::Navigate;
         }
     }
+}
+
+#[cfg(unix)]
+fn take_startup_command() -> Option<Vec<String>> {
+    let argv = std::env::var(crate::launcher::STARTUP_COMMAND_ENV_VAR).ok()?;
+    std::env::remove_var(crate::launcher::STARTUP_COMMAND_ENV_VAR);
+    serde_json::from_str::<Vec<String>>(&argv)
+        .ok()
+        .filter(|argv| !argv.is_empty())
+}
+
+#[cfg(not(unix))]
+fn take_startup_command() -> Option<Vec<String>> {
+    None
 }
 
 fn take_startup_cwd() -> Option<PathBuf> {

@@ -308,10 +308,12 @@ pub fn validated_sidebar_bounds(min: u16, max: u16) -> Option<(u16, u16)> {
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub onboarding: Option<bool>,
+    /// Command a fresh start runs in pane one. Default: "ccd"
+    pub master_command: String,
     pub theme: ThemeConfig,
     pub terminal: TerminalConfig,
     pub session: SessionConfig,
@@ -323,6 +325,26 @@ pub struct Config {
     pub advanced: AdvancedConfig,
     pub experimental: ExperimentalConfig,
     pub remote: RemoteConfig,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            onboarding: None,
+            master_command: "ccd".to_string(),
+            theme: ThemeConfig::default(),
+            terminal: TerminalConfig::default(),
+            session: SessionConfig::default(),
+            server: ServerConfig::default(),
+            update: UpdateConfig::default(),
+            keys: KeysConfig::default(),
+            ui: UiConfig::default(),
+            worktrees: WorktreesConfig::default(),
+            advanced: AdvancedConfig::default(),
+            experimental: ExperimentalConfig::default(),
+            remote: RemoteConfig::default(),
+        }
+    }
 }
 
 #[derive(Debug)]

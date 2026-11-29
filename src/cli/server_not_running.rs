@@ -43,7 +43,7 @@ fn startup_command(socket_path: &Path) -> String {
     let session_socket =
         crate::session::api_socket_path_for(crate::session::active_name().as_deref());
     if socket_path == session_socket {
-        crate::session::local_attach_command()
+        crate::session::local_start_command()
     } else {
         // A socket override wins over an inherited BUILD_RT_SESSION. Keep the
         // command in the current environment so it starts the overridden

@@ -31,6 +31,9 @@ pub(crate) use shutdown::monitor_host_shutdown;
 mod power;
 pub(crate) use power::monitor_host_power;
 
+mod process_table;
+pub(crate) use process_table::{process_record, process_table};
+
 mod launchd_spawn;
 pub(crate) use launchd_spawn::{leave_launchd_job, spawn_launchd_job};
 

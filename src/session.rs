@@ -105,7 +105,15 @@ pub fn active_name() -> Option<String> {
 pub fn local_attach_command() -> String {
     match active_name() {
         Some(name) => format!("build session attach {name}"),
-        None => "build".to_string(),
+        None => "build attach".to_string(),
+    }
+}
+
+/// The command that starts the session again once its server is stopped.
+pub fn local_start_command() -> String {
+    match active_name() {
+        Some(name) => format!("{} session attach {name}", crate::fork_identity::PRODUCT_NAME),
+        None => crate::fork_identity::PRODUCT_NAME.to_string(),
     }
 }
 
@@ -144,7 +152,7 @@ pub fn active_restart_after_update_guidance() -> String {
         }
     }
 
-    restart_after_update_guidance(&local_stop_command(), Some(&local_attach_command()))
+    restart_after_update_guidance(&local_stop_command(), Some(&local_start_command()))
 }
 
 pub fn explicit_session_requested() -> bool {
@@ -938,7 +946,7 @@ mod tests {
         let _guard = env_lock().lock().unwrap();
         std::env::remove_var(SESSION_ENV_VAR);
 
-        assert_eq!(local_attach_command(), "build");
+        assert_eq!(local_attach_command(), "build attach");
     }
 
     #[test]

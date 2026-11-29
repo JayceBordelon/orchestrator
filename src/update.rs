@@ -1072,7 +1072,7 @@ fn running_update_targets() -> Result<Vec<RunningUpdateTarget>, String> {
             label: crate::session::active_name()
                 .unwrap_or_else(|| crate::session::DEFAULT_SESSION_NAME.to_string()),
             stop_command: crate::session::local_stop_command(),
-            attach_command: Some(crate::session::local_attach_command()),
+            attach_command: Some(crate::session::local_start_command()),
             socket_path: crate::api::socket_path(),
             client_socket_path: crate::server::socket_paths::client_socket_path(),
             must_be_running: false,

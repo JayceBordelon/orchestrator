@@ -29,6 +29,9 @@ pub(super) fn command() -> Command {
                 .action(ArgAction::SetTrue)
                 .help("Print version and exit"),
         )
+        .subcommand(
+            Command::new("attach").about("Rejoin the running runtime without ending it"),
+        )
         .subcommand(completion::command())
         .subcommand(update_command())
         .subcommand(status_command())

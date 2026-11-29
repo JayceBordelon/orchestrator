@@ -339,6 +339,36 @@ pub fn auto_detect_launch(saved_federation: bool) -> io::Result<()> {
     crate::client::run_client()
 }
 
+/// Rejoins the running runtime. Never starts or ends one.
+pub fn attach_running(saved_federation: bool) -> io::Result<()> {
+    crate::platform::terminal_grid_size().map_err(|err| {
+        io::Error::new(
+            err.kind(),
+            format!("cannot attach without a usable terminal: {err}; run inside a terminal"),
+        )
+    })?;
+    if !is_server_listening()? {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!(
+                "no {0} runtime is running, run `{0}` to start one",
+                crate::fork_identity::PRODUCT_NAME
+            ),
+        ));
+    }
+    if !saved_federation {
+        validate_running_server_compatibility(false)?;
+    }
+    crate::client::run_client()
+}
+
+/// Starts the server daemon and waits until clients can connect.
+#[cfg(unix)]
+pub(crate) fn start_server_and_wait() -> io::Result<()> {
+    spawn_server_daemon()?;
+    wait_for_server_socket(&client_socket_path(), SERVER_READY_TIMEOUT)
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
