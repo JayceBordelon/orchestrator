@@ -9,6 +9,12 @@
           "type": "boolean",
           "default": "unset",
           "description": "Show first-run setup on startup. Missing or true shows onboarding; continuing from onboarding writes onboarding = false."
+        },
+        {
+          "key": "master_command",
+          "type": "string",
+          "default": "\"ccd\"",
+          "description": "Command a fresh start runs in pane one, through the interactive shell. Falls back to claude when it does not exist. Empty starts a plain shell."
         }
       ]
     },
