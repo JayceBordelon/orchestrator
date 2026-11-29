@@ -18,7 +18,11 @@ called `build-cli` and is installed as `build`.
 
 ## Use
 
+`build` ends every old runtime of this user without asking, then starts a fresh one with master in pane one. Master is the `master_command` from config.toml (default `ccd`, or `claude` when that does not exist), run through your interactive shell. The previous layout is kept as `session.previous.json`. Inside a pane it refuses. `build attach` rejoins the running runtime and ends nothing. Naming a session or socket also ends nothing.
+
 ```bash
+build            # fresh start
+build attach     # rejoin the running runtime
 build --help
 build --skill    # what agents are told about the runtime
 ```

@@ -40,7 +40,7 @@ build session
 build machine
 ```
 
-Do not run bare `build` for discovery; it launches or attaches the TUI. Do not probe a mutating nested command by omitting arguments. Commands such as `build workspace create` are valid with defaults and will execute.
+Never run bare `build`: it ends every runtime of this user and starts a fresh one. Inside a pane it refuses. `build attach` rejoins the running runtime. Do not probe a mutating nested command by omitting arguments. Commands such as `build workspace create` are valid with defaults and will execute.
 
 Most control commands return JSON. Read identifiers and state from those responses instead of predicting them.
 
