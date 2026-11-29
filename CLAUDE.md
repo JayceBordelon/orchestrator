@@ -1,26 +1,39 @@
-# build (herdr fork)
+# build
 
-build is Jayce's fork of herdr with a right-side agent panel and message feed.
-The Cargo package and bin are `build-cli` (Cargo reserves `build`), installed as `build`. It runs
-beside stock herdr: config in `~/.config/build`, launchd label `dev.build.*`.
-Upstream remote is `herdrdev/herdr`. Upstream's AGENTS.md still applies except
-where this file overrides it.
+build is Jayce's terminal runtime for coding agents: one master pane, a board
+that shows every subagent, and a skill that teaches agents the model. It
+started as a fork of herdr and no longer merges from it. `AGENTS.md` holds the
+general engineering rules, and this file wins where they differ.
 
 ## Identity rules
 
-Renamed to build: user-visible strings (CLI help, errors, TUI notices, window
-title), file names inside the build config dir (`build.sock`, `build-client.sock`,
-`build-server.log`, `build-handoff-*.sock`), and the launchd label.
+- The product, command and every user-visible name is `build`, lowercase.
+  `src/fork_identity.rs` holds `PRODUCT_NAME` and the other identity constants.
+  Use them, never a new literal.
+- Cargo reserves a bin target named `build`, so the package and bin are
+  `build-cli`, installed as `build`. Library identifiers use `build_cli`, and
+  tracing targets follow it, so log filters use `build_cli=`.
+- Environment variables use `BUILD_RT_`, never bare `BUILD_`, because CI tools
+  own names such as `BUILD_ID`.
+- Config lives in `~/.config/build` (`build-dev` for debug builds), with
+  `build.sock`, `build-client.sock`, `build-server.log` and
+  `build-handoff-*.sock`. The launchd label is `dev.build.*`.
+- Source tags are `build:claude` and so on, plugins use `build-plugin.toml`,
+  integration hooks are `build-agent-state.*`, and the agent skill is
+  `skills/build/SKILL.md`.
+- Release URLs use the reserved `.invalid` domain and
+  `DISTRIBUTION_ENABLED` is false. Never invent a real domain.
 
-Kept as herdr on purpose, do not rename: `HERDR_*` env vars (agents and shell
-integrations read them), protocol and source tags (`herdr:claude` etc.),
-`herdr-plugin.toml`, integration install file names (shared with stock herdr
-to avoid duplicate hooks), remote install markers and the remote binary name,
-serde config keys and values (`delivery = "herdr"`, `[ui.toast.herdr]`),
-`~/.herdr/worktrees` and upstream URLs. `src/fork_identity.rs`
-holds the fork constants.
+Names that stay on purpose, do not rename them:
 
-Tracing targets follow the bin name, so log filters use `build_cli=`, not `herdr=`.
+- The frozen endpoint fixtures in `tests/fixtures`, and the `herdr` wire value
+  of `PaneRightClickTarget::Build` that they pin.
+- `HERDR_WINDOWS_CONPTY` and `herdr-conpty.json`, which the vendored
+  portable-pty loader reads. Everything under `vendor/` stays as it is.
+- `LEGACY_*` names in `src/fork_identity.rs` and `src/legacy_migration.rs`,
+  which must name the old product to migrate from it.
+- The GitHub repository URL, until the repository itself is renamed.
+- `LICENSE`, and the line in `README.md` that credits herdr.
 
 ## UI model
 
@@ -42,11 +55,11 @@ tab. ctrl+b tab moves the keys to the rail (digits answer with
 number zooms into an agent, and ctrl+b space returns from a zoom.
 
 The board is part of the layout, not an overlay, and the client entrypoint
-switches it on (`ClientShellState::board`), so upstream's classic layout code
-and its tests run without it. Keep that code upstream-shaped. The client only
-streams the focused pane, so cards poll `pane.read`.
+switches it on (`ClientShellState::board`), so the classic layout code and its
+tests run without it. The client only streams the focused pane, so cards poll
+`pane.read`.
 
-Agents running inside build learn this model from `skills/herdr/SKILL.md`
+Agents running inside build learn this model from `skills/build/SKILL.md`
 (printed by `build --skill`, compiled into the binary). Update it whenever the
 layout model or a keybind it names changes, or agents report intended
 behavior as bugs.
