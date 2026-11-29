@@ -886,6 +886,8 @@ pub(crate) struct ClientShellState {
     /// the client entrypoint.
     pub(crate) board: bool,
     pub(super) board_view: super::board::ClientBoardView,
+    /// What the host terminal can show. The client entrypoint asks it.
+    pub(crate) color_level: super::board::theme::ColorLevel,
     pub(super) sidebar_section_split: f32,
     pub(super) sidebar_section_split_manual: bool,
     pub(super) agent_panel_sort_manual: bool,
@@ -1062,6 +1064,7 @@ impl ClientShellState {
             sidebar_width_manual: preferences.sidebar_width.is_some(),
             board: false,
             board_view: super::board::ClientBoardView::default(),
+            color_level: super::board::theme::ColorLevel::default(),
             sidebar_section_split,
             sidebar_section_split_manual: preferences.sidebar_section_split.is_some(),
             agent_panel_sort_manual: preferences.agent_panel_sort.is_some(),

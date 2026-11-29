@@ -30,6 +30,25 @@ impl ClientShellState {
                 .bg(self.config.palette.panel_bg),
         );
         self.hits = ShellHitMap::default();
+        // With one machine there is nothing to pick from, only a wait.
+        if self.board && self.endpoints.len() == 1 {
+            let message = self.endpoint_error.clone().unwrap_or_else(|| {
+                let status = self
+                    .endpoint_status(&self.active_endpoint_id)
+                    .unwrap_or(ClientEndpointStatus::Connecting);
+                let (_, label, _) = endpoint_status_presentation(status, &self.config.palette);
+                match status {
+                    ClientEndpointStatus::Online => "connecting".to_owned(),
+                    _ => label.to_owned(),
+                }
+            });
+            let tokens = super::board::theme::Tokens::new(&self.config.palette, &self.host_theme)
+                .for_level(self.color_level);
+            super::board::render_offline(&mut buffer, &tokens, &message);
+            let whole = buffer.area;
+            super::board::theme::fit(&mut buffer, whole, self.color_level);
+            return FrameData::from_ratatui_buffer_with_hyperlinks(&buffer, None, &[]);
+        }
         let sidebar = if layout.sidebar.width > 0 {
             layout.sidebar
         } else {
@@ -225,16 +244,29 @@ impl ClientShellState {
                 reveal_navigation_workspace: &mut self.reveal_navigation_workspace,
             },
         );
-        if let Some(board) = &board {
-            self.hits.board_boxes = super::board::render_board(
-                &mut buffer,
-                board,
-                &self.board_view,
-                snapshot,
-                &self.config.palette,
-                self.mode == ClientShellMode::Prefix,
-                board_live,
-            );
+        if self.board {
+            let tokens = super::board::theme::Tokens::new(&self.config.palette, &self.host_theme)
+                .for_level(self.color_level);
+            if let Some(board) = &board {
+                self.hits.board_boxes = super::board::render_board(
+                    &mut buffer,
+                    board,
+                    &self.board_view,
+                    snapshot,
+                    &tokens,
+                    self.mode == ClientShellMode::Prefix,
+                    board_live,
+                );
+            } else if layout.tab_bar.height > 0 {
+                super::board::render_zoom_header(
+                    &mut buffer,
+                    layout.tab_bar,
+                    &self.board_view,
+                    snapshot,
+                    &tokens,
+                    &mut self.hits,
+                );
+            }
         }
         self.hits.panes = surface
             .panes
@@ -347,6 +379,8 @@ impl ClientShellState {
             self.hits.tab_scroll_left = Rect::default();
             self.hits.tab_scroll_right = Rect::default();
         }
+        let whole = buffer.area;
+        super::board::theme::fit(&mut buffer, whole, self.color_level);
         let mut frame = FrameData::from_ratatui_buffer_with_hyperlinks(&buffer, None, &[]);
         let mode_bar_cells = mode_bar.map(|bar| {
             let start = usize::from(bar.y) * usize::from(frame.width) + usize::from(bar.x);
@@ -545,6 +579,11 @@ impl ClientShellState {
                     )
                 };
             }
+            super::board::theme::fit(
+                &mut composed,
+                self.hits.notification_toast,
+                self.color_level,
+            );
             occlusion.cover(self.hits.notification_toast);
             frame.replace_from_ratatui_buffer_preserving_effects(&composed, cursor);
         }
@@ -663,6 +702,7 @@ impl ClientShellState {
             let cursor = if let ClientShellOverlay::ContextMenu(menu) = overlay {
                 let rendered =
                     render::render_context_menu(&mut composed, menu, &self.config.palette)?;
+                super::board::theme::fit(&mut composed, rendered.area, self.color_level);
                 occlusion.cover(rendered.area);
                 self.hits.context_menu_rows = rendered.menu_rows;
                 None
@@ -674,6 +714,7 @@ impl ClientShellState {
                     snapshot,
                     &self.config.palette,
                 )?;
+                super::board::theme::fit(&mut composed, rendered.area, self.color_level);
                 occlusion.cover(rendered.area);
                 self.hits.global_menu_rows = rendered.menu_rows;
                 None
@@ -687,6 +728,7 @@ impl ClientShellState {
                     &self.config.keybinds,
                     &self.config.palette,
                 )?;
+                super::board::theme::fit(&mut composed, rendered.area, self.color_level);
                 occlusion.cover(rendered.area);
                 self.hits.overlay_primary = rendered.primary;
                 self.hits.overlay_clear = rendered.clear;

@@ -18,6 +18,7 @@ mod endpoint_sidebar;
 mod endpoints;
 pub(super) use endpoints::*;
 mod board;
+pub(crate) use board::theme::ColorLevel;
 mod global_menu;
 mod graphics;
 mod input;

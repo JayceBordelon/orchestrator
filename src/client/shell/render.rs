@@ -308,15 +308,8 @@ pub(super) fn render_shell(
             );
         }
     }
-    if layout.tab_bar.height > 0 && state.board {
-        super::board::render_zoom_header(
-            buffer,
-            layout.tab_bar,
-            snapshot,
-            &config.palette,
-            &mut hits,
-        );
-    } else if layout.tab_bar.height > 0 {
+    // The board draws its own header there.
+    if layout.tab_bar.height > 0 && !state.board {
         render_tab_bar(
             buffer,
             layout.tab_bar,

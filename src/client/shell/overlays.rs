@@ -219,6 +219,8 @@ pub(crate) fn render_context_menu(
     })
 }
 
+/// A dialog hangs off the same heavy trunk as the board: a thick left edge
+/// that thins out into a hairline frame.
 pub(crate) fn panel(
     b: &mut Buffer,
     a: Rect,
@@ -235,29 +237,20 @@ pub(crate) fn panel(
             b[(x, y)].set_symbol(" ").set_style(background);
         }
     }
-    for x in a.x..a.right() {
-        b[(x, a.y)]
-            .set_symbol(if x == a.x {
-                "┌"
-            } else if x + 1 == a.right() {
-                "┐"
-            } else {
-                "─"
-            })
-            .set_style(border);
-        let y = a.bottom() - 1;
-        b[(x, y)]
-            .set_symbol(if x == a.x {
-                "└"
-            } else if x + 1 == a.right() {
-                "┘"
-            } else {
-                "─"
-            })
-            .set_style(border);
+    for (y, left, right) in [(a.y, "┏", "╮"), (a.bottom() - 1, "┗", "╯")] {
+        for x in a.x..a.right() {
+            let symbol = match x - a.x {
+                0 => left,
+                _ if x + 1 == a.right() => right,
+                1 | 2 => "━",
+                3 => "╾",
+                _ => "─",
+            };
+            b[(x, y)].set_symbol(symbol).set_style(border);
+        }
     }
     for y in a.y + 1..a.bottom() - 1 {
-        b[(a.x, y)].set_symbol("│").set_style(border);
+        b[(a.x, y)].set_symbol("┃").set_style(border);
         b[(a.right() - 1, y)].set_symbol("│").set_style(border);
     }
     Some(Rect::new(a.x + 1, a.y + 1, a.width - 2, a.height - 2))

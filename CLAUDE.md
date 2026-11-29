@@ -39,12 +39,17 @@ Names that stay on purpose, do not rename them:
 
 One master pane, subagents fan out. `pane.split` opens the new pane as its
 own tab (the view is never tiled). The master is the pane in the first tab of
-the first workspace. The main screen is the board (`src/client/shell/board.rs`):
-master's live terminal fills most of it, and a rail beside it holds one compact
-card per subagent, sorted by urgency. Cards show the agent's current activity
-and any pending question. Every agent keeps a row at all times, finished ones
-included, and details only use what is left. A ticker on the rail's bottom
-border reports status changes.
+the first workspace. The main screen is the board (`src/client/shell/board.rs`
+and the modules beside it): master's live terminal fills most of it, and a line
+beside it, the trunk, carries every other agent on a wire of its own, sorted by
+urgency. There are no boxes. The wire is the agent's status, output runs along
+it toward master, and a blocked agent turns the trunk heavy and red from the
+header down to it. Cards show the current activity, a one minute trace of
+output, a clock, and any pending question. Every agent keeps a row at all
+times, finished ones included: with more agents than rows the rail opens more
+columns, and details, live screen tails and the news feed on its last rows only
+use what is left. Below 90 columns the trunk runs across under master and
+carries the news.
 
 Master never goes full screen, by any route. The board keeps master focused,
 so the streamed surface is master's box, its PTY has exactly that size (the
@@ -56,8 +61,21 @@ number zooms into an agent, and ctrl+b space returns from a zoom.
 
 The board is part of the layout, not an overlay, and the client entrypoint
 switches it on (`ClientShellState::board`), so the classic layout code and its
-tests run without it. The client only streams the focused pane, so cards poll
-`pane.read`.
+tests run without it. The client only streams the focused pane. Agent states,
+titles and news are pushed with every snapshot (`ClientBoardView::observe`).
+Screens are read with `pane.read`, right after a push says there is news and
+otherwise at a pace that backs off while nothing changes, and never for master
+while it streams.
+
+`board/theme.rs` holds the design tokens (contrast checked against the
+terminal's background) and the fallbacks for 256 colors, 16 colors and
+`NO_COLOR`. Red is only for waiting on the user. `board/live.rs` owns time:
+everything that moves by itself is in `motion_key`, sits on one 200 ms grid,
+and repaints only when the key changes, so add new motion there.
+`board/layout.rs` decides rows, and master's size may only depend on the window
+and the number of agents. `board/draw.rs` is a pure function of the view.
+`BUILD_RT_UI_SHOTS=dir cargo nextest run --run-ignored only board_shots`
+renders real frames to look at.
 
 Agents running inside build learn this model from `skills/build/SKILL.md`
 (printed by `build --skill`, compiled into the binary). Update it whenever the

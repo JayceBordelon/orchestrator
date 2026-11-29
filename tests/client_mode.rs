@@ -567,7 +567,8 @@ fn server_crash_after_attach_causes_lost_connection_error() {
                 Ok(n) if n > 0 => {
                     let out = String::from_utf8_lossy(&buf[..n]);
                     output.push_str(&out);
-                    if out.contains("\u{2500}")
+                    if out.contains("master")
+                        || out.contains("\u{2500}")
                         || out.contains("workspace")
                         || out.contains("pane")
                         || out.contains("terminal")
@@ -881,7 +882,8 @@ fn attach_thin_client_with_config(
     let mut attached = false;
     while Instant::now() < deadline {
         let out = read_output(&output);
-        if out.contains('\u{2500}')
+        if out.contains("master")
+            || out.contains('\u{2500}')
             || out.contains("workspace")
             || out.contains("pane")
             || out.contains("terminal")
@@ -1701,7 +1703,8 @@ fn read_until_client_attaches(client: &SpawnedBuild) -> String {
             }
             Err(err) => panic!("read thin client PTY: {err}"),
         }
-        if output.contains('\u{2500}')
+        if output.contains("master")
+            || output.contains('\u{2500}')
             || output.contains("workspace")
             || output.contains("pane")
             || output.contains("terminal")
