@@ -22,7 +22,7 @@ fn put(buffer: &mut Buffer, x: u16, y: u16, max_width: u16, text: &str, style: S
 }
 
 fn width_of(text: &str) -> u16 {
-    unicode_width::UnicodeWidthStr::width(text).min(u16::MAX as usize) as u16
+    crate::ui::drawn_width(text).min(u16::MAX as usize) as u16
 }
 
 fn ink(color: ratatui::style::Color) -> Style {
@@ -395,7 +395,7 @@ fn wants(board: &ClientBoardView, index: usize, width: u16) -> Wants {
     let detail = match &track.question {
         Some(question) => {
             let prompt = question.prompt.as_deref().unwrap_or(WAITING);
-            let prompt = wrapped(prompt, detail_room(board, width)).len();
+            let prompt = wrapped(prompt, detail_room(board, width), 3).len();
             (prompt + question.options.len() + 1) as u16
         }
         None => summary(track, detail_room(board, width)).len() as u16,
@@ -403,7 +403,8 @@ fn wants(board: &ClientBoardView, index: usize, width: u16) -> Wants {
     let tail = if track.question.is_some() {
         0
     } else {
-        (track.tail(TAIL_LIMIT).len() as u16).saturating_sub(u16::from(track.echoes()))
+        let rows = tail_rows(track, detail_room(board, width), TAIL_LIMIT).len();
+        (rows as u16).saturating_sub(u16::from(track.echoes()))
     };
     Wants {
         detail,
@@ -421,7 +422,7 @@ const WAITING: &str = "Waiting for your answer";
 
 /// Digits reserved for numbers, so names line up.
 fn number_digits(board: &ClientBoardView, width: u16) -> usize {
-    if width >= 26 {
+    if width >= 12 {
         board.pane_ids.len().to_string().len()
     } else {
         0
@@ -451,29 +452,91 @@ fn summary(track: &Track, room: u16) -> Vec<String> {
         (None, _) => "connecting",
     };
     if track.is_done() {
-        wrapped(text, room)
+        wrapped(text, room, 3)
     } else {
         vec![text.to_owned()]
     }
 }
 
-/// Text in at most three rows.
-fn wrapped(text: &str, room: u16) -> Vec<String> {
-    let room = room.max(8) as usize;
+/// Text in at most `limit` rows. A word longer than a row breaks, and what
+/// is left over stays on the last row, for `put` to cut.
+fn wrapped(text: &str, room: u16, limit: usize) -> Vec<String> {
+    let room = room.max(8);
     let mut rows = Vec::new();
     let mut row = String::new();
     for word in crate::ui::sanitize_line(text).split_whitespace() {
         let joined = usize::from(width_of(&row)) + usize::from(width_of(word)) + 1;
-        if !row.is_empty() && joined > room && rows.len() < 2 {
+        if !row.is_empty() && joined > usize::from(room) && rows.len() + 1 < limit {
             rows.push(std::mem::take(&mut row));
         }
         if !row.is_empty() {
             row.push(' ');
         }
         row.push_str(word);
+        while width_of(&row) > room && rows.len() + 1 < limit {
+            let (fits, rest) = crate::ui::split_at_width(&row, usize::from(room));
+            let rest = rest.to_owned();
+            rows.push(fits.to_owned());
+            row = rest;
+        }
     }
     rows.push(row);
     rows
+}
+
+/// The last rows of a screen at the card's width, and whether each is part of
+/// its newest line. The screen is usually several times wider than the card,
+/// so sentences wrap and only output and code are cut. The oldest line gets
+/// the rows that are left, from its start.
+fn tail_rows(track: &Track, room: u16, count: usize) -> Vec<(String, bool)> {
+    let mut groups = Vec::new();
+    let mut left = count;
+    for (age, line) in track.tail(count).into_iter().rev().enumerate() {
+        if left == 0 {
+            break;
+        }
+        let rows = tail_line(&line.plain, room, left);
+        left -= rows.len();
+        groups.push(rows.into_iter().map(move |row| (row, age == 0)));
+    }
+    groups.into_iter().rev().flatten().collect()
+}
+
+/// Deeper indents than this are the pane's layout, which the card is too
+/// narrow for.
+const TAIL_INDENT: usize = 4;
+/// Rows one sentence of a tail may take.
+const TAIL_WRAP: usize = 6;
+
+fn tail_line(line: &str, room: u16, limit: usize) -> Vec<String> {
+    let line = line.trim_end();
+    let text = line.trim_start();
+    let indent = crate::ui::drawn_width(&line[..line.len() - text.len()]);
+    let pad = |columns: usize| " ".repeat(columns);
+    if let Some(result) = text.strip_prefix('⎿') {
+        return vec![format!("{}⎿  {}", pad(indent.min(2)), result.trim_start())];
+    }
+    if indent >= TAIL_INDENT {
+        return vec![pad(TAIL_INDENT) + text];
+    }
+    // Later rows line up with the text after a bullet.
+    let (mark, text) = match text.split_once(' ') {
+        Some((mark, rest)) if width_of(mark) == 1 && !mark.contains(char::is_alphanumeric) => {
+            (format!("{mark} "), rest)
+        }
+        _ => (String::new(), text),
+    };
+    let first = pad(indent) + &mark;
+    let hang = pad(usize::from(width_of(&first)));
+    wrapped(
+        text,
+        room.saturating_sub(width_of(&first)),
+        limit.min(TAIL_WRAP),
+    )
+    .into_iter()
+    .enumerate()
+    .map(|(at, row)| if at == 0 { &first } else { &hang }.to_owned() + &row)
+    .collect()
 }
 
 /// The wire from the trunk to an agent, which is its status: heavy when it
@@ -622,21 +685,23 @@ fn render_card(
         on_bar(state_style),
     );
     let mut limit = if state.is_empty() {
-        rect.right()
+        // One cell of air before the next column's trunk.
+        right
     } else {
         state_x.saturating_sub(1)
     };
 
     // The last minute, in the same columns on every card.
     let cells = match rect.width {
-        0..38 => 0,
-        38..46 => 8,
+        0..40 => 0,
+        40..46 => 8,
         _ => TRACE_CELLS as u16,
     };
     const STATE_COLUMN: u16 = 8;
     if let Some(track) = track.filter(|_| cells > 0 && !blocked) {
         let trace_x = right.saturating_sub(STATE_COLUMN + 1 + cells);
-        if trace_x + cells <= state_x && trace_x > x + name_need {
+        // A long name gives way, so the traces stay in one column.
+        if trace_x + cells <= state_x {
             for (offset, (glyph, at)) in track.trace.glyphs(usize::from(cells)).enumerate() {
                 let color = match at {
                     Some(AgentStatus::Working) => tokens.past,
@@ -713,7 +778,7 @@ fn render_card(
             return;
         }
         let prompt = question.prompt.as_deref().unwrap_or(WAITING);
-        for row in wrapped(prompt, width) {
+        for row in wrapped(prompt, width, 3) {
             if y >= end {
                 return;
             }
@@ -768,13 +833,11 @@ fn render_card(
         tokens.faint
     };
     let room = (tail + u16::from(echo)).min(end.saturating_sub(y));
-    for line in track.tail(usize::from(room)) {
-        draw_styled_line(buffer, left, y, width, line, ink(quiet));
+    for (row, newest) in tail_rows(track, width, usize::from(room)) {
+        // An echoed newest line reads like any other agent's activity.
+        let style = if echo && newest { style } else { ink(quiet) };
+        put(buffer, left, y, width, &row, style);
         y += 1;
-    }
-    // The newest line reads like any other agent's activity.
-    if echo && y > rect.y + 1 {
-        buffer.set_style(Rect::new(left, y - 1, width, 1), style);
     }
 }
 

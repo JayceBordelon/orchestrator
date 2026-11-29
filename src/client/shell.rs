@@ -257,6 +257,13 @@ fn blit_pane_surface(target: &mut FrameData, source: &FrameData, area: Rect) {
                 continue;
             };
             *target_cell = source_cell.clone();
+            // A wide character cut in half would draw over the next cell.
+            if col + 1 == copy_width
+                && copy_width < source.width
+                && unicode_width::UnicodeWidthStr::width(source_cell.symbol.as_str()) > 1
+            {
+                target_cell.symbol = " ".into();
+            }
             target_cell.hyperlink = source_cell.hyperlink.and_then(|index| {
                 ((index as usize) < source.hyperlinks.len()).then_some(hyperlink_base + index)
             });

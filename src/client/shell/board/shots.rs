@@ -395,6 +395,49 @@ fn board_shots() {
             ..Scene::new("prefix", (140, 40), 4)
         },
     ];
+    // Captured panes, named after their files, at the sizes they came from.
+    let mut scenes = scenes;
+    if let Some(panes) = std::env::var_os("BUILD_RT_UI_SCREENS") {
+        let mut files = std::fs::read_dir(panes)
+            .expect("screens directory")
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .filter(|path| path.extension().is_some_and(|ext| ext == "ansi"))
+            .collect::<Vec<_>>();
+        files.sort();
+        let agents = files
+            .iter()
+            .map(|path| {
+                let name = path.file_stem().unwrap_or_default().to_string_lossy();
+                let text = std::fs::read_to_string(path).expect("screen");
+                (
+                    &*String::leak(name.into_owned()),
+                    "captured",
+                    AgentStatus::Working,
+                    743,
+                    &*String::leak(text),
+                )
+            })
+            .collect::<Vec<_>>();
+        for (name, size) in [
+            ("real-189x62", (189, 62)),
+            ("real-212x62", (212, 62)),
+            ("real-110x40", (110, 40)),
+            ("real-80x40", (80, 40)),
+        ] {
+            let mut scene = Scene::new(name, size, 0);
+            scene.agents = agents.clone();
+            scenes.push(scene);
+        }
+        for (index, agent) in agents.iter().enumerate() {
+            let mut scene = Scene::new(
+                &*String::leak(format!("real-one-{}", agent.0)),
+                (189, 62),
+                0,
+            );
+            scene.agents = vec![agents[index]];
+            scenes.push(scene);
+        }
+    }
     for scene in &scenes {
         let buffer = frame(scene);
         let text = (0..buffer.area.height)

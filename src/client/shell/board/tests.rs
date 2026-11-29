@@ -12,6 +12,8 @@ const HEADLINES: &[&str] = &[
     "修复认证中间件的会话令牌轮换问题修复认证中间件的会话令牌轮换问题",
     "🚀 deploy the 🚀 thing",
     "tab\there\u{1b}[31m escape\u{7} bell\nnewline\rreturn",
+    "cafe\u{301} \u{202e}desrever\u{202c} \u{2067}x\u{2069} \u{200b}\u{feff}\u{2028}soft\u{ad}hyphen e\u{301}e\u{301}e\u{301}",
+    "⚠\u{fe0f}⚠\u{fe0f}⚠\u{fe0f} 👩\u{200d}👩\u{200d}👧\u{200d}👦 👍🏽 🇨🇭 1\u{fe0f}\u{20e3} ❤\u{fe0f}❤\u{fe0f}❤\u{fe0f}❤\u{fe0f}❤\u{fe0f}❤\u{fe0f}",
 ];
 
 fn previews() -> Vec<Option<String>> {
@@ -23,7 +25,34 @@ fn previews() -> Vec<Option<String>> {
         Some("\tindented\twith\ttabs\n\u{1b}[1mbold\u{1b}[0m\r\ncarriage".into()),
         Some("界".repeat(90) + "\n" + &"é".repeat(90)),
         Some((0..200).map(|n| format!("line {n}\n")).collect()),
+        Some(diff_screen('✢')),
+        Some(HEADLINES[6..].join("\n").repeat(9)),
     ]
+}
+
+/// Claude Code at 152 columns, as captured from a real pane: a padded and
+/// tinted diff, command output, prose, its status line and its input box.
+fn diff_screen(spinner: char) -> String {
+    let row = |text: &str| {
+        format!(
+            "     \u{1b}[0m\u{1b}[38;2;248;248;242m\u{1b}[48;2;0;27;41m{text:<147}\u{1b}[0m\r\n"
+        )
+    };
+    let rule = "─".repeat(152);
+    [
+        row(" 21 +"),
+        row(" 22 +## New Interfaces"),
+        "  ⎿  (timeout 10m)\r\n\r\n".into(),
+        "⏺ The bundle is stored twice per task, so it could break the limit on larger repos.\r\n"
+            .into(),
+        "⏺ Running the check\r\n  ⎿  $ cd /Users/someone/Personal/a-repository-with-a-long-name\r\n"
+            .into(),
+        "     (ctrl+b to run in background)\r\n\r\n".into(),
+        format!("\u{1b}[31m{spinner} Flowing… (12m 23s · ↓ 29.0k tokens)\r\n"),
+        "  ⎿  Tip: Use ctrl+v to paste images\r\n\r\n".into(),
+        format!("{rule}\r\n❯ \r\n{rule}\r\n  ⏵⏵ bypass permissions on · esc to interrupt"),
+    ]
+    .concat()
 }
 
 fn subagent(index: usize, headline: &str) -> crate::protocol::ClientShellAgent {
@@ -812,6 +841,203 @@ fn ansi_screens_keep_colors_and_drop_everything_else() {
     assert_eq!(lines[2].spans[1].1.fg, Some(Color::Indexed(208)));
 }
 
+#[test]
+fn styles_do_not_leak_out_of_sequences_the_board_does_not_draw() {
+    use ratatui::style::Color;
+    let style = |text: &str| parse_ansi(text)[0].spans[0].1;
+    let plain = Style::default();
+    // Subparameters belong to their code.
+    assert_eq!(
+        style("\u{1b}[4:3mx"),
+        plain.add_modifier(Modifier::UNDERLINED)
+    );
+    assert_eq!(
+        style("\u{1b}[1;4:0mx").add_modifier,
+        plain.add_modifier(Modifier::BOLD).add_modifier
+    );
+    // The color of an underline is not a list of styles.
+    assert_eq!(style("\u{1b}[58;2;7;9;31mx"), plain);
+    assert_eq!(style("\u{1b}[58:5:7mx"), plain);
+    assert_eq!(style("\u{1b}[58;5;7;31mx"), plain.fg(Color::Indexed(1)));
+    // Neither are keyboard modes.
+    assert_eq!(style("\u{1b}[>4;1mx"), plain);
+    assert_eq!(
+        style("\u{1b}[38;2;1;2;3;48;5;9mx").bg,
+        Some(Color::Indexed(9))
+    );
+    assert_eq!(style("\u{1b}[38:2:1:2:3mx").fg, Some(Color::Rgb(1, 2, 3)));
+}
+
+/// One working agent whose screen is `screen`, as its card's rows.
+fn card_of(screen: String, cols: u16) -> (Vec<String>, Buffer, Rect) {
+    let mut snapshot = snapshot_with(1, "task");
+    snapshot.agents[0].agent_status = crate::api::schema::AgentStatus::Working;
+    let view = view_of(&snapshot, 1, std::time::Instant::now(), |index| {
+        (index == 1).then(|| screen.clone())
+    });
+    let (buffer, _, boxes) = draw(&view, &snapshot, cols, 62, true);
+    let card = boxes[1].0;
+    let rows = (card.y + 1..card.bottom())
+        .map(|y| {
+            (card.x + 1..card.right())
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .collect();
+    (rows, buffer, card)
+}
+
+#[test]
+fn a_wide_screen_reads_cleanly_in_a_narrow_card() {
+    let (rows, buffer, card) = card_of(diff_screen('✢'), 189);
+    let text = rows.iter().map(|row| row.trim_start()).collect::<Vec<_>>();
+    assert_eq!(
+        text,
+        vec![
+            "Flowing…",
+            "22 +## New Interfaces",
+            "⎿  (timeout 10m)",
+            "⏺ The bundle is stored twice per task, so it",
+            "could break the limit on larger repos.",
+            "⏺ Running the check",
+            "⎿  $ cd /Users/someone/Personal/a-repository-…",
+        ],
+        "padding is not text, sentences wrap, output is cut, chrome is left out"
+    );
+    let column = |text: &str| {
+        let row = rows.iter().find(|row| row.contains(text)).expect(text);
+        UnicodeWidthStr::width(&row[..row.find(text).expect(text)])
+    };
+    assert_eq!(column("could break"), column("The bundle"), "{rows:?}");
+    for y in card.y + 1..card.bottom() {
+        for x in card.x + 1..card.right() {
+            let cell = &buffer[(x, y)];
+            assert_eq!(cell.bg, ratatui::style::Color::Reset, "({x},{y})");
+            assert_ne!(
+                cell.fg,
+                ratatui::style::Color::Indexed(1),
+                "red is only for waiting on the user: ({x},{y})"
+            );
+        }
+    }
+    // The spinner's frames and its seconds do not move anything.
+    for spinner in ['✻', '✳', '✶', '✽', '·', '*'] {
+        let screen = diff_screen(spinner).replace("12m 23s", "12m 24s");
+        assert_eq!(card_of(screen, 189).0, rows, "spinner {spinner}");
+    }
+    let codex = |seconds: u8| {
+        format!("• Ran the tests\n\n• Working ({seconds}s • esc to interrupt)\n\n› \n\n  ? for shortcuts\n")
+    };
+    let (rows, _, _) = card_of(codex(9), 189);
+    assert_eq!(rows[0].trim(), "Working");
+    assert_eq!(rows[1].trim(), "• Ran the tests");
+    assert_eq!(card_of(codex(10), 189).0, rows);
+    // What is left without any of it is no activity either.
+    let rules = format!("compiling\n{}\n│ │\n❯ \n", "─".repeat(152));
+    assert_eq!(
+        activity_line(&rules.lines().collect::<Vec<_>>(), None).as_deref(),
+        Some("compiling")
+    );
+}
+
+#[test]
+fn cards_line_up_whatever_the_names_are() {
+    use crate::api::schema::AgentStatus;
+    for (cols, count) in [(80, 20), (189, 9), (189, 12), (130, 12), (60, 40)] {
+        let mut snapshot = snapshot_with(count, "");
+        for (index, agent) in snapshot.agents.iter_mut().enumerate() {
+            agent.agent_status = AgentStatus::Working;
+            agent.name = Some(HEADLINES[index % HEADLINES.len()].repeat(1 + index % 2) + "x");
+        }
+        let now = std::time::Instant::now();
+        let mut view = view_of(&snapshot, count, now, |_| Some("a\n".into()));
+        for index in 0..count {
+            view.set_screen(&format!("sub_{index}"), "a\nb\n", now);
+        }
+        view.advance(now);
+        let (buffer, _, boxes) = draw(
+            &view,
+            &snapshot,
+            cols,
+            if cols == 80 { 24 } else { 20 },
+            true,
+        );
+        // Where the trace's newest cell is, and where the number ends.
+        let columns = |rect: &Rect| {
+            let at = |wanted: &dyn Fn(&str) -> bool| {
+                (rect.x..rect.right())
+                    .rev()
+                    .find(|x| wanted(buffer[(*x, rect.y)].symbol()))
+                    .map(|x| x - rect.x)
+            };
+            let number_end = (rect.x + 2..rect.right())
+                .find(|x| {
+                    buffer[(*x, rect.y)]
+                        .symbol()
+                        .chars()
+                        .all(|ch| ch.is_ascii_digit())
+                        && buffer[(*x + 1, rect.y)].symbol() == " "
+                })
+                .map(|x| x - rect.x);
+            (at(&|symbol| "▁▂▃▄▅▆▇".contains(symbol)), number_end)
+        };
+        let mut seen = boxes[1..]
+            .iter()
+            .map(|(rect, _)| (rect.width, columns(rect)))
+            .collect::<Vec<_>>();
+        seen.sort();
+        seen.dedup();
+        let mut widths = seen.iter().map(|(width, _)| *width).collect::<Vec<_>>();
+        widths.dedup();
+        assert_eq!(
+            seen.len(),
+            widths.len(),
+            "{cols} columns, {count} agents: {seen:?}\n{}",
+            screen_text(&buffer)
+        );
+    }
+}
+
+#[test]
+fn accents_and_emoji_survive_and_never_lose_their_ellipsis() {
+    let (rows, _, _) = card_of("cafe\u{301} ok\nlast".into(), 189);
+    assert!(
+        rows.iter().any(|row| row.contains("cafe\u{301} ok")),
+        "{rows:?}"
+    );
+    let hearts = "❤\u{fe0f}".repeat(30);
+    for width in 2..20 {
+        let cut = crate::ui::truncate_end(&hearts, width);
+        assert!(cut.ends_with('…'), "{cut:?}");
+        assert!(crate::ui::drawn_width(&cut) <= width, "{width}: {cut:?}");
+    }
+    assert_eq!(
+        crate::ui::sanitize_line("a\u{202e}b\u{2066}c\u{200b}d\u{2028}e"),
+        "abcde"
+    );
+    // A row that is cut, drawn over styles, keeps its marks and its ellipsis.
+    let line =
+        parse_ansi("\u{1b}[1me\u{301}e\u{301}\u{1b}[0m❤\u{fe0f}❤\u{fe0f}❤\u{fe0f}").remove(0);
+    let mut buffer = Buffer::empty(Rect::new(0, 0, 8, 1));
+    draw_styled_line(&mut buffer, 0, 0, 5, &line, Style::default());
+    assert_eq!(row_text(&buffer, 0), "e\u{301}e\u{301}❤\u{fe0f} …   ");
+}
+
+#[test]
+fn a_surface_wider_than_its_box_never_cuts_a_wide_character_in_half() {
+    let mut source = Buffer::empty(Rect::new(0, 0, 10, 1));
+    source.set_string(0, 0, "ab界界界", Style::default());
+    let source = FrameData::from_ratatui_buffer_with_hyperlinks(&source, None, &[]);
+    let target = Buffer::empty(Rect::new(0, 0, 8, 1));
+    let mut target = FrameData::from_ratatui_buffer_with_hyperlinks(&target, None, &[]);
+    crate::client::shell::blit_pane_surface(&mut target, &source, Rect::new(0, 0, 5, 1));
+    let shown = target.to_ratatui_buffer().expect("buffer");
+    assert_eq!(shown[(2, 0)].symbol(), "界");
+    assert_eq!(shown[(4, 0)].symbol(), " ", "half of it does not fit");
+}
+
 fn preview_tail(text: &str) -> Vec<String> {
     preview_lines(text)
         .into_iter()
@@ -907,8 +1133,12 @@ fn assert_frame(buffer: &Buffer, layout: &BoardLayout, context: &str) {
         for x in area.x..area.right() {
             let symbol = buffer[(x, y)].symbol();
             assert!(
-                !symbol.chars().any(char::is_control),
+                !symbol.chars().any(crate::ui::is_unprintable),
                 "{context}: control char {symbol:?} at ({x},{y})"
+            );
+            assert!(
+                x + UnicodeWidthStr::width(symbol) as u16 <= area.right(),
+                "{context}: {symbol:?} at ({x},{y}) leaves the window"
             );
             assert!(
                 !buffer[(x, y)].modifier.contains(Modifier::DIM),
@@ -1011,7 +1241,20 @@ fn board_layout_holds_for_every_size_count_and_data_shape() {
                 let (buffer, layout, boxes) = draw(&view, &snapshot, cols, rows, variant % 3 == 2);
                 let context = format!("{cols}x{rows} subagents={count} headline={variant}");
                 assert_frame(&buffer, &layout, &context);
-                for (rect, _) in &boxes {
+                for (rect, index) in &boxes {
+                    if *index > 0 {
+                        // Air before the window's edge or the next trunk.
+                        for y in rect.y..rect.bottom() {
+                            for x in rect.right().saturating_sub(2).max(rect.x + 1)..rect.right() {
+                                let symbol = buffer[(x, y)].symbol();
+                                let width = UnicodeWidthStr::width(symbol) as u16;
+                                assert!(
+                                    symbol == " " || x + width < rect.right(),
+                                    "{context}: {symbol:?} at ({x},{y}) touches the edge"
+                                );
+                            }
+                        }
+                    }
                     assert!(
                         rect.right() <= cols && rect.bottom() <= rows,
                         "{context}: {rect:?} leaves the window"

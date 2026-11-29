@@ -3,6 +3,7 @@
 //! characters and escape sequences never get past `parse_ansi`.
 
 use super::*;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Options shown for a pending question. Digits 1 to 9 answer them.
 const MAX_OPTIONS: usize = 9;
@@ -34,7 +35,7 @@ pub(super) fn activity_line(
         });
         if let Some(line) = live {
             let text = strip(line, &SPINNER_GLYPHS);
-            return Some(text.split(" (").next().unwrap_or(&text).to_owned());
+            return Some(without_timer(&text));
         }
     }
     lines
@@ -42,15 +43,53 @@ pub(super) fn activity_line(
         .rev()
         .find(|line| line.trim().starts_with(ACTION_GLYPHS))
         .map(|line| strip(line, &ACTION_GLYPHS))
+        .map(|text| {
+            // Codex counts the seconds in its status line.
+            if text.contains(INTERRUPT_HINT) {
+                without_timer(&text)
+            } else {
+                text
+            }
+        })
         .filter(|text| !text.is_empty())
         .or_else(|| {
             lines
                 .iter()
                 .rev()
                 .map(|line| line.trim())
-                .find(|line| !line.is_empty() && !line.starts_with(SPINNER_GLYPHS))
+                .find(|line| !is_noise(line))
                 .map(str::to_owned)
         })
+}
+
+fn without_timer(text: &str) -> String {
+    text.split(" (").next().unwrap_or(text).to_owned()
+}
+
+const INTERRUPT_HINT: &str = "esc to interrupt";
+
+/// Rows that say nothing about the work: blanks, rules, box edges and empty
+/// prompts, the line numbers of blank diff rows, live status lines, and an
+/// agent's own key hints.
+pub(super) fn is_noise(line: &str) -> bool {
+    let text = line.trim();
+    if !text.chars().any(char::is_alphanumeric) {
+        return true;
+    }
+    let blank_diff = text
+        .strip_suffix(['+', '-'])
+        .map(str::trim_end)
+        .is_some_and(|number| number.chars().all(|ch| ch.is_ascii_digit()));
+    // `·` and `*` also start list items.
+    let status = text.starts_with(&SPINNER_GLYPHS[..6])
+        || (text.starts_with(SPINNER_GLYPHS) && text.contains('…'));
+    let hint = text.trim_start_matches('⎿').trim_start();
+    blank_diff
+        || status
+        || text.contains(INTERRUPT_HINT)
+        || ["⏵⏵", "Tip: ", "? for shortcuts", "(ctrl+"]
+            .iter()
+            .any(|start| hint.starts_with(start))
 }
 
 /// Finds a numbered menu (`❯ 1. board.rs`, `2. Peek history`, …) near the
@@ -96,7 +135,7 @@ pub(super) fn detect_question(lines: &[&str]) -> Option<Question> {
         .iter()
         .rev()
         .map(|line| line.trim())
-        .find(|line| !line.is_empty() && !line.chars().all(|ch| ch == '─' || ch == '━'))
+        .find(|line| line.chars().any(char::is_alphanumeric))
         .map(|line| {
             line.trim_start_matches(['☐', '☑', '□', '■', '?'])
                 .trim()
@@ -117,11 +156,8 @@ pub(super) struct StyledLine {
 }
 
 impl StyledLine {
-    /// Blank rows, rules and live status lines say nothing in a screen tail.
     pub(super) fn is_noise(&self) -> bool {
-        let text = self.plain.trim();
-        text.chars().all(|ch| matches!(ch, '─' | '━' | '═' | '╌'))
-            || text.starts_with(&SPINNER_GLYPHS[..6])
+        is_noise(&self.plain)
     }
 }
 
@@ -187,7 +223,7 @@ pub(super) fn parse_ansi(text: &str) -> Vec<StyledLine> {
                 line.plain.extend(std::iter::repeat_n(' ', pad));
                 width += pad;
             }
-            ch if ch.is_control() => {}
+            ch if crate::ui::is_unprintable(ch) => {}
             ch => {
                 run.push(ch);
                 line.plain.push(ch);
@@ -204,48 +240,42 @@ pub(super) fn parse_ansi(text: &str) -> Vec<StyledLine> {
 
 fn apply_sgr(style: Style, params: &str) -> Style {
     use ratatui::style::Color;
-    let codes = params
-        .split([';', ':'])
-        .map(|code| code.parse::<u16>().ok())
-        .collect::<Vec<_>>();
-    let mut style = style;
-    let mut index = 0;
-    if codes.iter().all(Option::is_none) {
-        return Style::default();
+    // Private sequences such as `>4;1m` set keyboard modes, not styles.
+    if params.starts_with(['<', '=', '>', '?']) {
+        return style;
     }
-    let color_at = |index: &mut usize| -> Option<Color> {
-        match codes.get(*index + 1).copied().flatten() {
-            Some(5) => {
-                let color = codes
-                    .get(*index + 2)
-                    .copied()
-                    .flatten()
-                    .map(|n| Color::Indexed(n as u8));
-                *index += 2;
-                color
-            }
-            Some(2) => {
-                // Accept both 38;2;r;g;b and the colon form 38:2::r:g:b.
-                let rest = &codes[*index + 2..];
-                let values = rest.iter().copied().flatten().take(3).collect::<Vec<_>>();
-                let skip = if rest.first().is_some_and(Option::is_none) {
-                    4
-                } else {
-                    3
-                };
-                *index += 1 + skip;
-                (values.len() == 3)
-                    .then(|| Color::Rgb(values[0] as u8, values[1] as u8, values[2] as u8))
-            }
+    // Colons bind subparameters to their code, so `4:3` is one underline and
+    // not an underline and italics.
+    let codes = params
+        .split(';')
+        .map(|code| code.split(':').map(|part| part.parse::<u16>().ok()))
+        .map(Iterator::collect::<Vec<_>>)
+        .collect::<Vec<_>>();
+    let byte = |value: Option<&Option<u16>>| value.copied().flatten()?.try_into().ok();
+    let color = |values: &[Option<u16>]| -> Option<Color> {
+        match values.first().copied().flatten()? {
+            5 => byte(values.get(1)).map(Color::Indexed),
+            2 => Some(Color::Rgb(
+                byte(values.get(1))?,
+                byte(values.get(2))?,
+                byte(values.get(3))?,
+            )),
             _ => None,
         }
     };
+    let mut style = style;
+    let mut index = 0;
     while index < codes.len() {
-        match codes[index] {
+        let code = &codes[index];
+        let sub = &code[1..];
+        match code[0] {
             Some(0) | None => style = Style::default(),
             Some(1) => style = style.add_modifier(Modifier::BOLD),
             Some(2) => style = style.add_modifier(Modifier::DIM),
             Some(3) => style = style.add_modifier(Modifier::ITALIC),
+            Some(4) if sub.first() == Some(&Some(0)) => {
+                style = style.remove_modifier(Modifier::UNDERLINED);
+            }
             Some(4) => style = style.add_modifier(Modifier::UNDERLINED),
             Some(7) => style = style.add_modifier(Modifier::REVERSED),
             Some(9) => style = style.add_modifier(Modifier::CROSSED_OUT),
@@ -258,8 +288,33 @@ fn apply_sgr(style: Style, params: &str) -> Style {
             Some(code @ 90..=97) => style.fg = Some(Color::Indexed((code - 90 + 8) as u8)),
             Some(code @ 40..=47) => style.bg = Some(Color::Indexed((code - 40) as u8)),
             Some(code @ 100..=107) => style.bg = Some(Color::Indexed((code - 100 + 8) as u8)),
-            Some(38) => style.fg = color_at(&mut index).or(style.fg),
-            Some(48) => style.bg = color_at(&mut index).or(style.bg),
+            Some(target @ (38 | 48 | 58)) => {
+                let value = if sub.is_empty() {
+                    // 38;5;n or 38;2;r;g;b
+                    let values = codes[index + 1..]
+                        .iter()
+                        .take(4)
+                        .map(|code| code[0])
+                        .collect::<Vec<_>>();
+                    index += match values.first() {
+                        Some(Some(5)) => 2,
+                        Some(Some(2)) => 4,
+                        _ => 0,
+                    };
+                    color(&values)
+                } else if sub.len() >= 5 {
+                    // 38:2:space:r:g:b
+                    color(&[&sub[..1], &sub[2..]].concat())
+                } else {
+                    color(sub)
+                };
+                // The color of an underline (58) is not drawn.
+                match target {
+                    38 => style.fg = value.or(style.fg),
+                    48 => style.bg = value.or(style.bg),
+                    _ => {}
+                }
+            }
             Some(39) => style.fg = None,
             Some(49) => style.bg = None,
             Some(_) => {}
@@ -295,16 +350,12 @@ pub(super) fn wrap_line(line: &StyledLine, width: usize) -> Vec<StyledLine> {
     let mut used = 0usize;
     let width = width.max(1);
     // Padding past the last word is not text, so it starts no new row.
-    let mut left = line.plain.trim_end().chars().count();
+    let mut left = line.plain.trim_end().len();
     for (text, style) in &line.spans {
         let mut run = String::new();
-        for ch in text.chars() {
-            if left == 0 {
-                break;
-            }
-            left -= 1;
-            let ch_width = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-            if used + ch_width > width && used > 0 {
+        for grapheme in text[..text.len().min(left)].graphemes(true) {
+            let columns = UnicodeWidthStr::width(grapheme);
+            if used + columns > width && used > 0 {
                 if let Some(row) = rows.last_mut() {
                     if !run.is_empty() {
                         row.spans.push((std::mem::take(&mut run), *style));
@@ -314,11 +365,12 @@ pub(super) fn wrap_line(line: &StyledLine, width: usize) -> Vec<StyledLine> {
                 used = 0;
             }
             if let Some(row) = rows.last_mut() {
-                row.plain.push(ch);
+                row.plain.push_str(grapheme);
             }
-            run.push(ch);
-            used += ch_width;
+            run.push_str(grapheme);
+            used += columns;
         }
+        left -= text.len().min(left);
         if let Some(row) = rows.last_mut() {
             if !run.is_empty() {
                 row.spans.push((run, *style));
@@ -338,34 +390,19 @@ pub(super) fn draw_styled_line(
     base: Style,
 ) {
     let max_width = max_width as usize;
-    let total = UnicodeWidthStr::width(line.plain.as_str());
-    let budget = if total > max_width {
-        max_width.saturating_sub(1)
-    } else {
-        max_width
-    };
-    let mut used = 0usize;
+    let cut = crate::ui::drawn_width(line.plain.trim_end()) > max_width;
+    let mut budget = max_width - usize::from(cut && max_width > 0);
     let mut cursor = x;
-    'runs: for (text, style) in &line.spans {
-        let style = base.patch(*style);
-        for ch in crate::ui::sanitize_line(text).chars() {
-            let ch_width = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-            if used + ch_width > budget {
-                break 'runs;
-            }
-            let mut encoded = [0u8; 4];
-            let (end, _) = buffer.set_stringn(
-                cursor,
-                y,
-                ch.encode_utf8(&mut encoded),
-                ch_width.max(1),
-                style,
-            );
-            cursor = end;
-            used += ch_width;
+    for (text, style) in &line.spans {
+        let (fits, rest) = crate::ui::split_at_width(text, budget);
+        let (end, _) = buffer.set_stringn(cursor, y, fits, budget, base.patch(*style));
+        budget -= usize::from(end - cursor);
+        cursor = end;
+        if !rest.is_empty() {
+            break;
         }
     }
-    if total > max_width && max_width > 0 {
+    if cut && max_width > 0 {
         buffer.set_stringn(cursor, y, "…", 1, base.fg(base.fg.unwrap_or_default()));
     }
 }
