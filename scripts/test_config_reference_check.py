@@ -254,7 +254,7 @@ class RealModelTests(unittest.TestCase):
         self.assertEqual(
             check(
                 Path("src/config"),
-                Path("docs/next/website/src/data/config-reference.json"),
+                Path("docs/config-reference.json"),
             ),
             [],
         )

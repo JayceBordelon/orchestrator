@@ -25,7 +25,7 @@ from pathlib import Path
 
 
 DEFAULT_MODEL_ROOT = Path("src/config")
-DEFAULT_REFERENCE = Path("docs/next/website/src/data/config-reference.json")
+DEFAULT_REFERENCE = Path("docs/config-reference.json")
 ROOT_STRUCT = "Config"
 
 # Dotted key prefixes that are open-ended (user-defined tables/arrays) and
