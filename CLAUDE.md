@@ -32,7 +32,8 @@ Names that stay on purpose, do not rename them:
   portable-pty loader reads. Everything under `vendor/` stays as it is.
 - `LEGACY_*` names in `src/fork_identity.rs` and `src/legacy_migration.rs`,
   which must name the old product to migrate from it.
-- The GitHub repository URL, until the repository itself is renamed.
+- The old product names in `tests/runtime_launcher.rs`, which prove that its
+  panes are recognized and its runtime is replaced.
 - `LICENSE`, and the line in `README.md` that credits herdr.
 
 ## UI model
