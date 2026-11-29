@@ -280,7 +280,7 @@ pub fn wait_for_server_socket(socket_path: &Path, timeout: Duration) -> io::Resu
     Err(io::Error::new(
         io::ErrorKind::TimedOut,
         format!(
-            "server did not become ready within {}s (socket: {}). The background server may still be starting. Try `build` again, or check {}",
+            "server did not become ready within {}s (socket: {}). The background server may still be starting. Try `build attach`, or check {}",
             timeout.as_secs(),
             socket_path.display(),
             crate::session::data_dir().join("build-server.log").display()

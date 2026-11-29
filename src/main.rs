@@ -743,7 +743,7 @@ fn main() -> io::Result<()> {
         println!("Config: {}", config::config_path().display());
         println!("Logs:   {}", logging::help_log_paths_summary());
         println!("Env:    BUILD_RT_CONFIG_PATH overrides config file path");
-        println!("Home:   https://github.com/JayceBordelon/herdr");
+        println!("Home:   https://github.com/JayceBordelon/build");
         println!();
         println!("{}", cli::AGENT_HELP_FOOTER);
         return Ok(());

@@ -246,7 +246,7 @@ fn print_ready_message(api_socket: &Path, client_socket: &Path) {
          api socket: {}\n\
          client socket: {}\n\
          logs: {}\n\
-         did you mean to open the build TUI? run `build`. You do not need `build server`.\n",
+         did you mean to open the build TUI? run `build attach`. You do not need `build server`.\n",
         api_socket.display(),
         client_socket.display(),
         crate::session::data_dir()

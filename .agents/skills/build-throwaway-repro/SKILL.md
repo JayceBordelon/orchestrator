@@ -12,6 +12,8 @@ The temporary TUI only keeps the disposable session attached and supplies termin
 ## Non-negotiable safety
 
 - Never run the reproduction in the default session.
+- Always pass `--session <session-name>` when launching. A bare `build` is a fresh start, not a disposable one.
+- Expect the disposable session to end when the user runs a bare `build` in another terminal.
 - Never stop, restart, delete, or kill the main build server.
 - Never use `pkill`, broad process matching, or guessed PIDs for cleanup.
 - Create a unique session name. Never reuse or delete an unrelated named session.
@@ -36,7 +38,7 @@ build pane
 build agent
 ```
 
-Inspect nested command help before using unfamiliar or potentially mutating commands. Do not run bare `build` for discovery because it launches or attaches the TUI.
+Inspect nested command help before using unfamiliar or potentially mutating commands. Never run bare `build`. It ends every runtime of this user, named sessions included, and starts a fresh one. It refuses inside a pane, so a launch without `--session` fails there. Do not clear the environment to get around that refusal.
 
 Record which build binary and version the reproduction tests. If testing a checkout build, follow the repository's instructions for running that build instead of silently substituting the installed binary.
 

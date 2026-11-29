@@ -600,6 +600,23 @@ fn plain_launch_inside_a_pane_is_refused_even_with_a_cleared_environment() {
     assert_eq!(home.server_pid(None), Some(server));
 }
 
+/// `main` drops inherited legacy variables, which must not hide the host.
+#[test]
+fn plain_launch_inside_a_legacy_pane_is_refused() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    let mut terminal = home.terminal_with(
+        &[],
+        &[
+            ("HERDR_ENV", "1"),
+            ("HERDR_SOCKET_PATH", "/nonexistent/vcer.sock"),
+        ],
+    );
+    assert!(!terminal.wait_exit());
+    assert!(terminal.text().contains("/teardown"), "{}", terminal.text());
+    assert_eq!(home.server_pid(None), Some(server));
+}
+
 #[test]
 fn attach_rejoins_without_ending_anything() {
     let mut home = Home::new();

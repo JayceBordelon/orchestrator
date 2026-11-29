@@ -50,7 +50,7 @@ pub(crate) const AGENT_HELP_FOOTER: &str = concat!(
     "  Control build panes, agents, or workspaces:\n",
     "    SKIP if a build skill is already in your context. Otherwise run: build --skill\n",
     "  Help a human understand or set up build, or debug a problem with it:\n",
-    "    read the source and docs: https://github.com/JayceBordelon/herdr",
+    "    read the source and docs: https://github.com/JayceBordelon/build",
 );
 
 pub(crate) fn parse_token_assignment(raw: &str) -> Result<(String, Option<String>), String> {
