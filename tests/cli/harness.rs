@@ -7,8 +7,8 @@ pub(super) use std::thread;
 pub(super) use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(super) use crate::support::{
-    cleanup_test_base, isolate_herdr_test_process, register_runtime_dir,
-    register_spawned_herdr_pid, unregister_spawned_herdr_pid, CURRENT_PROTOCOL,
+    cleanup_test_base, isolate_build_test_process, register_runtime_dir,
+    register_spawned_build_pid, unregister_spawned_build_pid, CURRENT_PROTOCOL,
 };
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 
@@ -60,7 +60,7 @@ pub(super) fn create_committed_repo(path: &Path) {
     run_git(path, &["commit", "--quiet", "-m", "initial"]);
 }
 
-pub(super) struct SpawnedHerdr {
+pub(super) struct SpawnedBuild {
     _master: Box<dyn MasterPty + Send>,
     pub(super) child: Box<dyn Child + Send + Sync>,
 }
@@ -74,14 +74,14 @@ impl Drop for SpawnedServerProcess {
         let pid = self.child.id();
         let _ = self.child.kill();
         let _ = self.child.wait();
-        unregister_spawned_herdr_pid(Some(pid));
+        unregister_spawned_build_pid(Some(pid));
     }
 }
 
-impl Drop for SpawnedHerdr {
+impl Drop for SpawnedBuild {
     fn drop(&mut self) {
         let pid = self.child.process_id();
-        crate::support::stop_spawned_herdr(&mut *self.child);
+        crate::support::stop_spawned_build(&mut *self.child);
 
         if let Some(pid) = pid {
             let deadline = Instant::now() + Duration::from_secs(2);
@@ -95,12 +95,12 @@ impl Drop for SpawnedHerdr {
                 thread::sleep(Duration::from_millis(20));
             }
 
-            unregister_spawned_herdr_pid(Some(pid));
+            unregister_spawned_build_pid(Some(pid));
         }
     }
 }
 
-pub(super) fn cleanup_spawned_herdr(spawned: SpawnedHerdr, base: PathBuf) {
+pub(super) fn cleanup_spawned_build(spawned: SpawnedBuild, base: PathBuf) {
     drop(spawned);
     cleanup_test_base(&base);
 }
@@ -116,12 +116,12 @@ pub(super) fn wait_for_socket(path: &Path, timeout: Duration) {
     panic!("socket did not appear at {}", path.display());
 }
 
-pub(super) fn spawn_herdr(
+pub(super) fn spawn_build(
     config_home: &Path,
     runtime_dir: &Path,
     socket_path: &Path,
-) -> SpawnedHerdr {
-    spawn_herdr_with_config(
+) -> SpawnedBuild {
+    spawn_build_with_config(
         config_home,
         runtime_dir,
         socket_path,
@@ -130,12 +130,12 @@ pub(super) fn spawn_herdr(
     )
 }
 
-pub(super) fn spawn_herdr_with_pane_history(
+pub(super) fn spawn_build_with_pane_history(
     config_home: &Path,
     runtime_dir: &Path,
     socket_path: &Path,
-) -> SpawnedHerdr {
-    spawn_herdr_with_config(
+) -> SpawnedBuild {
+    spawn_build_with_config(
         config_home,
         runtime_dir,
         socket_path,
@@ -179,17 +179,17 @@ pub(super) fn spawn_named_server(
         .args(["--session", session, "server"])
         .env("XDG_CONFIG_HOME", config_home)
         .env("XDG_RUNTIME_DIR", runtime_dir)
-        .env_remove("HERDR_SOCKET_PATH")
-        .env_remove("HERDR_CLIENT_SOCKET_PATH")
-        .env_remove("HERDR_ENV")
-        .env_remove("HERDR_STARTUP_CWD")
-        .env_remove("HERDR_SESSION")
+        .env_remove("BUILD_RT_SOCKET_PATH")
+        .env_remove("BUILD_RT_CLIENT_SOCKET_PATH")
+        .env_remove("BUILD_RT_ENV")
+        .env_remove("BUILD_RT_STARTUP_CWD")
+        .env_remove("BUILD_RT_SESSION")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
 
     let child = command.spawn().unwrap();
-    register_spawned_herdr_pid(Some(child.id()));
+    register_spawned_build_pid(Some(child.id()));
     SpawnedServerProcess { child }
 }
 
@@ -231,15 +231,15 @@ pub(super) fn run_named_cli_with_env_and_socket_override(
         .args(args)
         .env("XDG_CONFIG_HOME", config_home)
         .env("XDG_RUNTIME_DIR", runtime_dir)
-        .env_remove("HERDR_CLIENT_SOCKET_PATH")
-        .env_remove("HERDR_ENV");
+        .env_remove("BUILD_RT_CLIENT_SOCKET_PATH")
+        .env_remove("BUILD_RT_ENV");
     for (key, value) in envs {
         command.env(key, value);
     }
     if let Some(socket_override) = socket_override {
-        command.env("HERDR_SOCKET_PATH", socket_override);
+        command.env("BUILD_RT_SOCKET_PATH", socket_override);
     } else {
-        command.env_remove("HERDR_SOCKET_PATH");
+        command.env_remove("BUILD_RT_SOCKET_PATH");
     }
     command.output().unwrap()
 }
@@ -261,13 +261,13 @@ pub(super) fn run_named_cli_json(
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
-pub(super) fn spawn_herdr_with_path(
+pub(super) fn spawn_build_with_path(
     config_home: &Path,
     runtime_dir: &Path,
     socket_path: &Path,
     path_override: Option<&Path>,
-) -> SpawnedHerdr {
-    spawn_herdr_with_config(
+) -> SpawnedBuild {
+    spawn_build_with_config(
         config_home,
         runtime_dir,
         socket_path,
@@ -276,13 +276,13 @@ pub(super) fn spawn_herdr_with_path(
     )
 }
 
-pub(super) fn spawn_herdr_with_config(
+pub(super) fn spawn_build_with_config(
     config_home: &Path,
     runtime_dir: &Path,
     socket_path: &Path,
     path_override: Option<&Path>,
     config_toml: &str,
-) -> SpawnedHerdr {
+) -> SpawnedBuild {
     fs::create_dir_all(config_home.join(app_dir_name())).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     register_runtime_dir(runtime_dir);
@@ -302,21 +302,21 @@ pub(super) fn spawn_herdr_with_config(
         .unwrap();
 
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
-    isolate_herdr_test_process(&mut cmd);
+    isolate_build_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
-    cmd.env("HERDR_SOCKET_PATH", socket_path);
-    cmd.env_remove("HERDR_CLIENT_SOCKET_PATH");
+    cmd.env("BUILD_RT_SOCKET_PATH", socket_path);
+    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
     cmd.env("SHELL", "/bin/sh");
-    cmd.env_remove("HERDR_ENV");
+    cmd.env_remove("BUILD_RT_ENV");
     if let Some(path) = path_override {
         cmd.env("PATH", path);
     }
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_herdr_pid(child.process_id());
-    SpawnedHerdr {
+    register_spawned_build_pid(child.process_id());
+    SpawnedBuild {
         _master: pair.master,
         child,
     }
@@ -325,7 +325,7 @@ pub(super) fn spawn_herdr_with_config(
 pub(super) fn run_cli(socket_path: &Path, args: &[&str]) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_build-cli"));
     command.args(args);
-    command.env("HERDR_SOCKET_PATH", socket_path);
+    command.env("BUILD_RT_SOCKET_PATH", socket_path);
     command.output().unwrap()
 }
 
@@ -337,7 +337,7 @@ pub(super) fn run_cli_in_dir(
     let mut command = Command::new(env!("CARGO_BIN_EXE_build-cli"));
     command.args(args);
     command.current_dir(current_dir);
-    command.env("HERDR_SOCKET_PATH", socket_path);
+    command.env("BUILD_RT_SOCKET_PATH", socket_path);
     command.output().unwrap()
 }
 

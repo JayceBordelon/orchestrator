@@ -49,9 +49,9 @@ impl SessionConfig {
         Command::new(env!("CARGO_BIN_EXE_build-cli"))
             .args(["session", "delete", name, "--json"])
             .env("XDG_CONFIG_HOME", &self.root)
-            .env_remove("HERDR_SESSION")
-            .env_remove("HERDR_SOCKET_PATH")
-            .env_remove("HERDR_CLIENT_SOCKET_PATH")
+            .env_remove("BUILD_RT_SESSION")
+            .env_remove("BUILD_RT_SOCKET_PATH")
+            .env_remove("BUILD_RT_CLIENT_SOCKET_PATH")
             .output()
             .unwrap()
     }

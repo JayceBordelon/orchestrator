@@ -20,7 +20,7 @@ impl Drop for RestoredServer {
         let pid = self.child.id();
         let _ = self.child.kill();
         let _ = self.child.wait();
-        support::unregister_spawned_herdr_pid(Some(pid));
+        support::unregister_spawned_build_pid(Some(pid));
         support::cleanup_test_base(&self.base);
     }
 }
@@ -131,18 +131,18 @@ fn server_restores_while_git_metadata_is_blocked() {
             .arg("server")
             .env("XDG_CONFIG_HOME", &config_home)
             .env("XDG_RUNTIME_DIR", &runtime_dir)
-            .env("HERDR_SOCKET_PATH", &socket_path)
+            .env("BUILD_RT_SOCKET_PATH", &socket_path)
             .env("SHELL", "/bin/sh")
-            .env_remove("HERDR_CLIENT_SOCKET_PATH")
-            .env_remove("HERDR_STARTUP_CWD")
-            .env_remove("HERDR_SESSION")
-            .env_remove("HERDR_ENV")
+            .env_remove("BUILD_RT_CLIENT_SOCKET_PATH")
+            .env_remove("BUILD_RT_STARTUP_CWD")
+            .env_remove("BUILD_RT_SESSION")
+            .env_remove("BUILD_RT_ENV")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        support::register_spawned_herdr_pid(Some(child.id()));
+        support::register_spawned_build_pid(Some(child.id()));
         let mut build = RestoredServer { child, base };
         support::wait_for_socket(&socket_path, Duration::from_secs(5));
 

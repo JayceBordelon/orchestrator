@@ -89,7 +89,7 @@ if [ ! -e "$FAKE_SSH_FIRST_DONE" ]; then
     : > "$FAKE_SSH_FIRST_DONE"
     if [ "$FAKE_SSH_FRAMED" = 0 ]; then authenticate; fi
     /bin/cat >/dev/null
-    printf 'login banner\nherdr-remote-output-ready:1\nLinux\nx86_64\n'
+    printf 'login banner\nbuild-remote-output-ready:1\nLinux\nx86_64\n'
     exit 0
 fi
 if [ "$FAKE_SSH_FRAMED" = 1 ] && [ ! -e "$FAKE_SSH_STARTED" ]; then
@@ -116,12 +116,12 @@ exit 255
         .env("FAKE_SSH_APPROVED", &approval_path)
         .env("FAKE_SSH_ADVANCED", &advanced_path)
         .env("FAKE_SSH_FIRST_DONE", &first_done_path)
-        .env("HERDR_CONFIG_PATH", temp_dir.join("config.toml"))
-        .env_remove("HERDR_ENV")
-        .env_remove("HERDR_SESSION")
-        .env_remove("HERDR_SOCKET_PATH")
-        .env_remove("HERDR_CLIENT_SOCKET_PATH")
-        .env_remove("HERDR_REMOTE_BINARY")
+        .env("BUILD_RT_CONFIG_PATH", temp_dir.join("config.toml"))
+        .env_remove("BUILD_RT_ENV")
+        .env_remove("BUILD_RT_SESSION")
+        .env_remove("BUILD_RT_SOCKET_PATH")
+        .env_remove("BUILD_RT_CLIENT_SOCKET_PATH")
+        .env_remove("BUILD_RT_REMOTE_BINARY")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

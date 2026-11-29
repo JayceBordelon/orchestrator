@@ -106,7 +106,7 @@ impl Harness {
         fs::write(
             &remote_wrapper,
             r#"#!/bin/sh
-if [ "$TEST_MODE" = old ]; then printf 'herdr-api-bridge-v1\n'; exit 2; fi
+if [ "$TEST_MODE" = old ]; then printf 'build-api-bridge-v1\n'; exit 2; fi
 case "$*" in
     *'--check')
         if IFS= read -r request; then
@@ -114,7 +114,7 @@ case "$*" in
             exit 2
         fi ;;
 esac
-exec "$TEST_REMOTE_HERDR" "$@"
+exec "$TEST_REMOTE_BUILD" "$@"
 "#,
         )
         .unwrap();
@@ -154,16 +154,16 @@ exec "$TEST_REMOTE_HERDR" "$@"
             .env("XDG_STATE_HOME", self.root.join("state"))
             .env("XDG_RUNTIME_DIR", &self.root)
             .env("TEST_ROOT", &self.root)
-            .env("TEST_REMOTE_HERDR", self.root.join("remote build"))
-            .env("HERDR_SOCKET_PATH", self.root.join("local.sock"))
+            .env("TEST_REMOTE_BUILD", self.root.join("remote build"))
+            .env("BUILD_RT_SOCKET_PATH", self.root.join("local.sock"))
             .env(
-                "HERDR_CLIENT_SOCKET_PATH",
+                "BUILD_RT_CLIENT_SOCKET_PATH",
                 self.root.join("never-client.sock"),
             )
-            .env("HERDR_SESSION", "wrong-inherited-session")
-            .env("HERDR_PANE_ID", "wrong-local-pane")
-            .env_remove("HERDR_CONFIG_PATH")
-            .env_remove("HERDR_REMOTE_BINARY");
+            .env("BUILD_RT_SESSION", "wrong-inherited-session")
+            .env("BUILD_RT_PANE_ID", "wrong-local-pane")
+            .env_remove("BUILD_RT_CONFIG_PATH")
+            .env_remove("BUILD_RT_REMOTE_BINARY");
         command
     }
 
@@ -245,7 +245,7 @@ exec "$TEST_REMOTE_HERDR" "$@"
             .unwrap()
             .file_name()
             .to_string_lossy()
-            .starts_with("herdr-api-")));
+            .starts_with("build-api-")));
     }
 }
 
@@ -749,7 +749,10 @@ fn machine_api_server_stop_is_sent_only_to_the_selected_machine() {
     let server = harness.serve(json!({"result":{"type":"ok"}}), harness.protocol);
     let output = harness
         .command(&["--machine", "mac", "server", "stop"])
-        .env("HERDR_SOCKET_PATH", harness.root.join("missing-local.sock"))
+        .env(
+            "BUILD_RT_SOCKET_PATH",
+            harness.root.join("missing-local.sock"),
+        )
         .output()
         .unwrap();
     assert!(
@@ -779,6 +782,6 @@ fn machine_api_protocol_mismatch_never_sends_the_mutation() {
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("protocol_mismatch"), "{error}");
     assert!(error.contains("machine 'mac'"), "{error}");
-    assert!(!error.contains("HERDR_SOCKET_PATH="), "{error}");
+    assert!(!error.contains("BUILD_RT_SOCKET_PATH="), "{error}");
     harness.assert_local_untouched();
 }

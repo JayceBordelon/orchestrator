@@ -16,7 +16,7 @@ use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize}
 use serde_json::Value;
 use support::{
     cleanup_test_base, client_shell_handshake, drain_messages, register_runtime_dir,
-    register_spawned_herdr_pid, send_client_shell_focus, send_detach, unregister_spawned_herdr_pid,
+    register_spawned_build_pid, send_client_shell_focus, send_detach, unregister_spawned_build_pid,
     wait_for_client_shell_bootstrap, wait_for_message_variant, wait_for_message_variants,
     CURRENT_ENDPOINT_PROTOCOL_GENERATION as CURRENT_PROTOCOL, SERVER_MESSAGE_PANE_SURFACE,
     SERVER_MESSAGE_PANE_SURFACE_PATCH,
@@ -33,15 +33,15 @@ fn unique_test_dir() -> PathBuf {
     ))
 }
 
-struct SpawnedHerdr {
+struct SpawnedBuild {
     _master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
 }
 
-impl Drop for SpawnedHerdr {
+impl Drop for SpawnedBuild {
     fn drop(&mut self) {
         let pid = self.child.process_id();
-        support::stop_spawned_herdr(&mut *self.child);
+        support::stop_spawned_build(&mut *self.child);
         if let Some(pid) = pid {
             let deadline = Instant::now() + Duration::from_secs(2);
             while Instant::now() < deadline {
@@ -52,7 +52,7 @@ impl Drop for SpawnedHerdr {
                 }
                 thread::sleep(Duration::from_millis(20));
             }
-            unregister_spawned_herdr_pid(Some(pid));
+            unregister_spawned_build_pid(Some(pid));
         }
     }
 }
@@ -75,7 +75,7 @@ fn wait_for_socket(path: &Path, timeout: Duration) {
     panic!("socket did not appear at {}", path.display());
 }
 
-fn spawn_server(config: &Path, runtime: &Path, api: &Path) -> SpawnedHerdr {
+fn spawn_server(config: &Path, runtime: &Path, api: &Path) -> SpawnedBuild {
     fs::create_dir_all(config.join("build")).unwrap();
     fs::create_dir_all(runtime).unwrap();
     register_runtime_dir(runtime);
@@ -89,24 +89,24 @@ fn spawn_server(config: &Path, runtime: &Path, api: &Path) -> SpawnedHerdr {
         })
         .unwrap();
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
-    support::isolate_herdr_test_process(&mut cmd);
+    support::isolate_build_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config);
     cmd.env("XDG_RUNTIME_DIR", runtime);
-    cmd.env("HERDR_SOCKET_PATH", api);
-    cmd.env_remove("HERDR_CLIENT_SOCKET_PATH");
+    cmd.env("BUILD_RT_SOCKET_PATH", api);
+    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
     cmd.env("SHELL", "/bin/sh");
-    cmd.env_remove("HERDR_ENV");
+    cmd.env_remove("BUILD_RT_ENV");
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_herdr_pid(child.process_id());
+    register_spawned_build_pid(child.process_id());
     drop(pair.slave);
-    SpawnedHerdr {
+    SpawnedBuild {
         _master: pair.master,
         child,
     }
 }
 
-fn spawn_client(config: &Path, runtime: &Path, api: &Path) -> SpawnedHerdr {
+fn spawn_client(config: &Path, runtime: &Path, api: &Path) -> SpawnedBuild {
     register_runtime_dir(runtime);
     let pair = native_pty_system()
         .openpty(PtySize {
@@ -117,25 +117,25 @@ fn spawn_client(config: &Path, runtime: &Path, api: &Path) -> SpawnedHerdr {
         })
         .unwrap();
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
-    support::isolate_herdr_test_process(&mut cmd);
+    support::isolate_build_test_process(&mut cmd);
     cmd.arg("client");
-    cmd.env("HERDR_DISABLE_SOUND", "1");
+    cmd.env("BUILD_RT_DISABLE_SOUND", "1");
     cmd.env("XDG_CONFIG_HOME", config);
     cmd.env("XDG_RUNTIME_DIR", runtime);
-    cmd.env("HERDR_SOCKET_PATH", api);
-    cmd.env_remove("HERDR_CLIENT_SOCKET_PATH");
+    cmd.env("BUILD_RT_SOCKET_PATH", api);
+    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
     cmd.env("SHELL", "/bin/sh");
-    cmd.env_remove("HERDR_ENV");
+    cmd.env_remove("BUILD_RT_ENV");
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_herdr_pid(child.process_id());
+    register_spawned_build_pid(child.process_id());
     drop(pair.slave);
-    SpawnedHerdr {
+    SpawnedBuild {
         _master: pair.master,
         child,
     }
 }
 
-fn cleanup(server: SpawnedHerdr, base: PathBuf) {
+fn cleanup(server: SpawnedBuild, base: PathBuf) {
     drop(server);
     cleanup_test_base(&base);
 }

@@ -5,15 +5,14 @@ edition = "2021"
 build = "build.rs"
 description = "terminal workspace manager for AI coding agents"
 license = "Apache-2.0"
-repository = "https://github.com/herdrdev/herdr"
-homepage = "https://herdr.dev"
+repository = "https://github.com/JayceBordelon/herdr"
 keywords = ["terminal", "tui", "ai", "agents", "multiplexer"]
 categories = ["command-line-utilities"]
 include = [
     "src/**/*",
     "assets/sounds/*",
     "docs/api/build-api.schema.json",
-    "skills/herdr/SKILL.md",
+    "skills/*/SKILL.md",
     "distribution/install.ps1",
     "README.md",
     "LICENSE",

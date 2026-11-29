@@ -1528,7 +1528,7 @@ fn worktree_remove_escalates_recoverable_failure_to_force_confirmation() {
 #[test]
 fn semantic_notifications_use_client_policy_and_stable_navigation_targets() {
     let mut config = ClientShellConfig::from_config(&Config::default());
-    config.toast_delivery = crate::config::ToastDelivery::Herdr;
+    config.toast_delivery = crate::config::ToastDelivery::Build;
     config.toast_delay_seconds = 0;
     let mut state = ClientShellState::new(config);
     let mut projected = snapshot();

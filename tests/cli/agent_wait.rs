@@ -7,7 +7,7 @@ fn agent_wait_exits_immediately_when_status_already_matches() {
     let runtime_dir = base.join("runtime");
     let socket_path = runtime_dir.join("build.sock");
 
-    let build = spawn_herdr(&config_home, &runtime_dir, &socket_path);
+    let build = spawn_build(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
 
     let created = send_request(
@@ -53,7 +53,7 @@ fn agent_wait_exits_immediately_when_status_already_matches() {
     assert_eq!(waited_json["result"]["agent"]["agent_status"], "idle");
     assert_eq!(waited_json["result"]["agent"]["agent"], "pi");
 
-    cleanup_spawned_herdr(build, base);
+    cleanup_spawned_build(build, base);
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn agent_wait_times_out_when_status_does_not_match() {
     let runtime_dir = base.join("runtime");
     let socket_path = runtime_dir.join("build.sock");
 
-    let build = spawn_herdr(&config_home, &runtime_dir, &socket_path);
+    let build = spawn_build(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
 
     let created = send_request(
@@ -103,7 +103,7 @@ fn agent_wait_times_out_when_status_does_not_match() {
         String::from_utf8_lossy(&waited.stderr)
     );
 
-    cleanup_spawned_herdr(build, base);
+    cleanup_spawned_build(build, base);
 }
 
 #[test]
@@ -131,7 +131,7 @@ fn agent_wait_exits_when_done_status_matches() {
 
     let inherited_path = std::env::var("PATH").unwrap_or_default();
     let path_override = format!("{}:{}", bin_dir.display(), inherited_path);
-    let build = spawn_herdr_with_path(
+    let build = spawn_build_with_path(
         &config_home,
         &runtime_dir,
         &socket_path,
@@ -196,5 +196,5 @@ fn agent_wait_exits_when_done_status_matches() {
     assert_eq!(waited_json["result"]["agent"]["agent_status"], "done");
     assert_eq!(waited_json["result"]["agent"]["agent"], "pi");
 
-    cleanup_spawned_herdr(build, base);
+    cleanup_spawned_build(build, base);
 }

@@ -278,9 +278,9 @@ fn root_and_command_group_help_point_agents_to_plain_text_docs() {
     for args in [&["--help"][..], &["agent", "--help"][..]] {
         let output = Command::new(env!("CARGO_BIN_EXE_build-cli"))
             .args(args)
-            .env_remove("HERDR_SOCKET_PATH")
-            .env_remove("HERDR_CLIENT_SOCKET_PATH")
-            .env_remove("HERDR_ENV")
+            .env_remove("BUILD_RT_SOCKET_PATH")
+            .env_remove("BUILD_RT_CLIENT_SOCKET_PATH")
+            .env_remove("BUILD_RT_ENV")
             .output()
             .unwrap();
         assert!(output.status.success(), "build {} failed", args.join(" "));
@@ -325,9 +325,9 @@ fn subcommand_help_explains_automation_semantics_without_a_server() {
     for (args, expected) in cases {
         let output = Command::new(env!("CARGO_BIN_EXE_build-cli"))
             .args(*args)
-            .env_remove("HERDR_SOCKET_PATH")
-            .env_remove("HERDR_CLIENT_SOCKET_PATH")
-            .env_remove("HERDR_ENV")
+            .env_remove("BUILD_RT_SOCKET_PATH")
+            .env_remove("BUILD_RT_CLIENT_SOCKET_PATH")
+            .env_remove("BUILD_RT_ENV")
             .output()
             .unwrap();
         assert!(
@@ -404,7 +404,7 @@ fn agent_cli_rejects_invalid_wait_and_rename_grammar_locally() {
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_build-cli"))
             .args(args)
-            .env("HERDR_SOCKET_PATH", "/nonexistent/build.sock")
+            .env("BUILD_RT_SOCKET_PATH", "/nonexistent/build.sock")
             .output()
             .unwrap();
         assert_eq!(
@@ -422,9 +422,9 @@ fn agent_cli_rejects_invalid_wait_and_rename_grammar_locally() {
 fn completion_command_prints_zsh_script_without_session_startup() {
     let output = Command::new(env!("CARGO_BIN_EXE_build-cli"))
         .args(["completion", "zsh"])
-        .env_remove("HERDR_SOCKET_PATH")
-        .env_remove("HERDR_CLIENT_SOCKET_PATH")
-        .env_remove("HERDR_ENV")
+        .env_remove("BUILD_RT_SOCKET_PATH")
+        .env_remove("BUILD_RT_CLIENT_SOCKET_PATH")
+        .env_remove("BUILD_RT_ENV")
         .output()
         .unwrap();
 
@@ -561,7 +561,7 @@ fn api_snapshot_prints_live_session_snapshot() {
 fn api_schema_output_writes_bundled_schema_to_file() {
     let base = unique_test_dir();
     fs::create_dir_all(&base).unwrap();
-    let schema_path = base.join("herdr-api.schema.json");
+    let schema_path = base.join("build-api.schema.json");
 
     let output = Command::new(env!("CARGO_BIN_EXE_build-cli"))
         .args(["api", "schema", "--output"])
@@ -592,9 +592,9 @@ fn explicit_client_command_respects_nested_guard() {
 
     let output = Command::new(env!("CARGO_BIN_EXE_build-cli"))
         .arg("client")
-        .env("HERDR_ENV", "1")
+        .env("BUILD_RT_ENV", "1")
         .env("XDG_CONFIG_HOME", &base)
-        .env_remove("HERDR_CONFIG_PATH")
+        .env_remove("BUILD_RT_CONFIG_PATH")
         .output()
         .unwrap();
 
@@ -612,7 +612,7 @@ fn explicit_client_command_respects_nested_guard() {
 fn removed_show_changelog_flag_fails_before_nested_guard() {
     let output = Command::new(env!("CARGO_BIN_EXE_build-cli"))
         .arg("--show-changelog")
-        .env("HERDR_ENV", "1")
+        .env("BUILD_RT_ENV", "1")
         .output()
         .unwrap();
 

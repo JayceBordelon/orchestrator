@@ -21,7 +21,7 @@ pub(crate) const SPLITS: &[Choice<SplitDirection>] = &[
     Choice::new("down", SplitDirection::Down),
 ];
 const RIGHT_CLICK: &[Choice<PaneRightClickTarget>] = &[
-    Choice::new("herdr", PaneRightClickTarget::Herdr),
+    Choice::new("build", PaneRightClickTarget::Build),
     Choice::new("pane", PaneRightClickTarget::Pane),
 ];
 const STATES: &[Choice<PaneAgentState>] = &[
@@ -606,7 +606,9 @@ pub(super) const LEAVES: &[Leaf] = &[
             if matches.get_flag("current") {
                 params.pane_id = crate::cli::target::caller_pane_id()
                     .map(|value| crate::cli::normalize_pane_id(&value))
-                    .ok_or_else(|| ParseError::Usage("--current requires HERDR_PANE_ID".into()))?;
+                    .ok_or_else(|| {
+                        ParseError::Usage("--current requires BUILD_RT_PANE_ID".into())
+                    })?;
             }
             Ok(Method::PaneInputSet(params))
         },

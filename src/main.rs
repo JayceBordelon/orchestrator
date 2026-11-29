@@ -1,8 +1,8 @@
 use std::io;
 
-pub(crate) const HERDR_ENV_VAR: &str = "HERDR_ENV";
-pub(crate) const HERDR_ENV_VALUE: &str = "1";
-const NESTED_HERDR_MESSAGES: [&str; 6] = [
+pub(crate) const BUILD_RT_ENV_VAR: &str = "BUILD_RT_ENV";
+pub(crate) const BUILD_RT_ENV_VALUE: &str = "1";
+const NESTED_BUILD_MESSAGES: [&str; 6] = [
     "inception detected. we need to go deeper... said no one ever.",
     "recursion is a pathway to many abilities some consider to be... unnatural.",
     "you were so preoccupied with whether you could, you didn't stop to think if you should. — dr. malcolm",
@@ -128,10 +128,10 @@ const DEFAULT_CONFIG: &str = r##"# build configuration
 # so existing preview installs stay there until explicitly switched.
 # channel = "stable"
 
-# Check herdr.dev for new build versions in the background.
+# Check for new build versions in the background.
 # version_check = true
 
-# Check herdr.dev for remote agent-detection manifest updates in the background.
+# Check for remote agent-detection manifest updates in the background.
 # manifest_check = true
 
 [keys]
@@ -235,7 +235,7 @@ const DEFAULT_CONFIG: &str = r##"# build configuration
 # headless_rows = 40
 
 # [worktrees]
-# directory = "~/.herdr/worktrees"
+# directory = "~/.build/worktrees"
 
 [ui]
 # Sidebar width (auto-scaled based on workspace names, this sets the default)
@@ -371,13 +371,13 @@ const DEFAULT_CONFIG: &str = r##"# build configuration
 # Background notification popup delivery
 [ui.toast]
 # off = disable pop-up notifications
-# herdr = show in-app toasts
+# build = show in-app toasts
 # terminal = ask the outer terminal to show a desktop notification
 # system = ask the OS notification service directly
 # delivery = "off"
 # delay_seconds = 1
 
-[ui.toast.herdr]
+[ui.toast.build]
 # position = "bottom-right"
 
 [ui.toast.clipboard]
@@ -450,14 +450,14 @@ pane_history = false
 "##;
 
 // Bundled at build time so the printed skill always matches this binary's release.
-const SKILL: &str = include_str!("../skills/herdr/SKILL.md");
+const SKILL: &str = include_str!("../skills/build/SKILL.md");
 
 fn should_block_nested(config: &config::Config) -> bool {
-    should_block_nested_for_env(config, std::env::var(HERDR_ENV_VAR).ok().as_deref())
+    should_block_nested_for_env(config, std::env::var(BUILD_RT_ENV_VAR).ok().as_deref())
 }
 
-fn should_block_nested_for_env(config: &config::Config, herdr_env: Option<&str>) -> bool {
-    !config.experimental.allow_nested && herdr_env == Some(HERDR_ENV_VALUE)
+fn should_block_nested_for_env(config: &config::Config, build_env: Option<&str>) -> bool {
+    !config.experimental.allow_nested && build_env == Some(BUILD_RT_ENV_VALUE)
 }
 
 fn random_nested_message() -> &'static str {
@@ -467,8 +467,8 @@ fn random_nested_message() -> &'static str {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.subsec_nanos() as usize)
         .unwrap_or(0);
-    let index = (nanos ^ (std::process::id() as usize)) % NESTED_HERDR_MESSAGES.len();
-    NESTED_HERDR_MESSAGES[index]
+    let index = (nanos ^ (std::process::id() as usize)) % NESTED_BUILD_MESSAGES.len();
+    NESTED_BUILD_MESSAGES[index]
 }
 
 fn exit_if_nested_disabled(config: &config::Config) {
@@ -512,7 +512,7 @@ fn finish_cli(outcome: io::Result<cli::CommandOutcome>) -> io::Result<()> {
 }
 
 fn main() -> io::Result<()> {
-    fork_identity::detach_from_stock_herdr_env();
+    fork_identity::detach_from_legacy_runtime_env();
     legacy_migration::migrate_legacy_settings();
     let raw_args: Vec<String> = match args_as_utf8(std::env::args_os()) {
         Ok(args) => args,
@@ -720,7 +720,7 @@ fn main() -> io::Result<()> {
         println!();
         println!("Config: {}", config::config_path().display());
         println!("Logs:   {}", logging::help_log_paths_summary());
-        println!("Env:    HERDR_CONFIG_PATH overrides config file path");
+        println!("Env:    BUILD_RT_CONFIG_PATH overrides config file path");
         println!("Home:   https://github.com/JayceBordelon/herdr");
         println!();
         println!("{}", cli::AGENT_HELP_FOOTER);
@@ -831,20 +831,26 @@ mod tests {
     }
 
     #[test]
-    fn nested_herdr_blocks_when_env_is_set() {
+    fn nested_build_blocks_when_env_is_set() {
         let config = config::Config::default();
-        assert!(should_block_nested_for_env(&config, Some(HERDR_ENV_VALUE)));
+        assert!(should_block_nested_for_env(
+            &config,
+            Some(BUILD_RT_ENV_VALUE)
+        ));
     }
 
     #[test]
-    fn nested_herdr_does_not_block_when_allowed() {
+    fn nested_build_does_not_block_when_allowed() {
         let config: config::Config =
             toml::from_str("[experimental]\nallow_nested = true\n").unwrap();
-        assert!(!should_block_nested_for_env(&config, Some(HERDR_ENV_VALUE)));
+        assert!(!should_block_nested_for_env(
+            &config,
+            Some(BUILD_RT_ENV_VALUE)
+        ));
     }
 
     #[test]
-    fn nested_herdr_does_not_block_without_env() {
+    fn nested_build_does_not_block_without_env() {
         let config = config::Config::default();
         assert!(!should_block_nested_for_env(&config, None));
     }
@@ -852,12 +858,12 @@ mod tests {
     #[test]
     fn random_nested_message_comes_from_known_set() {
         let message = random_nested_message();
-        assert!(NESTED_HERDR_MESSAGES.contains(&message));
+        assert!(NESTED_BUILD_MESSAGES.contains(&message));
     }
 
     #[test]
-    fn nested_message_strings_no_longer_repeat_herdr_prefix() {
-        assert!(NESTED_HERDR_MESSAGES
+    fn nested_message_strings_no_longer_repeat_build_prefix() {
+        assert!(NESTED_BUILD_MESSAGES
             .iter()
             .all(|message| !message.starts_with("build:")));
     }

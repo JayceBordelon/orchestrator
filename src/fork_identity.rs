@@ -1,28 +1,28 @@
-//! Identity of the build fork, kept in one module so upstream merges stay small.
+//! Product identity, kept in one module.
 
-use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(crate) const PRODUCT_NAME: &str = "build";
 
 /// Config and state directory name before the product was renamed.
 pub(crate) const LEGACY_APP_DIR_NAME: &str = "vcer";
 
-/// build has no release channel yet, and upstream channels would replace it
-/// with stock herdr.
-pub(crate) const UPSTREAM_DISTRIBUTION_ENABLED: bool = false;
+/// build has no release channel yet. The release URLs in the updater use the
+/// reserved `.invalid` domain so they can never reach another party.
+pub(crate) const DISTRIBUTION_ENABLED: bool = false;
 
 pub(crate) const UPDATES_DISABLED_MESSAGE: &str =
-    "build does not self-update yet: pull the fork and rebuild it from source";
+    "build does not self-update yet: pull the repository and rebuild it from source";
 
 pub(crate) const REMOTE_INSTALL_DISABLED_MESSAGE: &str =
     "build cannot install itself on remote hosts yet";
 
-const STOCK_APP_DIRS: &[&str] = &["herdr", "herdr-dev"];
-
-const INHERITED_RUNTIME_ENV_VARS: &[&str] = &[
+/// Runtime variables that panes of the previous product, and of the herdr
+/// project it came from, hand to every process they start.
+const LEGACY_RUNTIME_ENV_VARS: &[&str] = &[
+    "HERDR_ENV",
     "HERDR_SOCKET_PATH",
     "HERDR_CLIENT_SOCKET_PATH",
-    "HERDR_ENV",
     "HERDR_PANE_ID",
     "HERDR_TAB_ID",
     "HERDR_WORKSPACE_ID",
@@ -30,71 +30,25 @@ const INHERITED_RUNTIME_ENV_VARS: &[&str] = &[
     "HERDR_SESSION",
 ];
 
-/// Stops a build started inside a stock herdr pane from attaching to that
-/// herdr server. Must run at the start of `main`, before any thread spawns.
-pub(crate) fn detach_from_stock_herdr_env() {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let xdg_config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
-    let inherited_from_stock = ["HERDR_SOCKET_PATH", "HERDR_CLIENT_SOCKET_PATH"]
-        .iter()
-        .filter_map(std::env::var_os)
-        .any(|socket| {
-            is_stock_runtime_path(Path::new(&socket), home.as_deref(), xdg_config.as_deref())
-        });
-    if inherited_from_stock {
-        for name in INHERITED_RUNTIME_ENV_VARS {
-            std::env::remove_var(name);
-        }
+const LEGACY_ENV_MARKER: &str = "HERDR_ENV";
+
+static STARTED_INSIDE_LEGACY_RUNTIME: AtomicBool = AtomicBool::new(false);
+
+/// Drops the runtime variables of an older product's pane, so hooks inside
+/// build's own panes cannot report to that server. Must run at the start of
+/// `main`, before any thread spawns.
+pub(crate) fn detach_from_legacy_runtime_env() {
+    if std::env::var_os(LEGACY_ENV_MARKER).is_some_and(|value| value == "1") {
+        STARTED_INSIDE_LEGACY_RUNTIME.store(true, Ordering::Relaxed);
+    }
+    for name in LEGACY_RUNTIME_ENV_VARS {
+        std::env::remove_var(name);
     }
 }
 
-fn is_stock_runtime_path(path: &Path, home: Option<&Path>, xdg_config: Option<&Path>) -> bool {
-    let default_config = home.map(|home| home.join(".config"));
-    let config_roots = [default_config.as_deref(), xdg_config];
-    let is_stock = config_roots.into_iter().flatten().any(|config_root| {
-        STOCK_APP_DIRS
-            .iter()
-            .any(|app_dir| path.starts_with(config_root.join(app_dir)))
-    });
-    is_stock
-}
-
-#[cfg(test)]
-mod tests {
-    use super::is_stock_runtime_path;
-    use std::path::Path;
-
-    #[test]
-    fn stock_default_and_named_session_sockets_are_detected() {
-        let home = Some(Path::new("/home/me"));
-        for socket in [
-            "/home/me/.config/herdr/herdr.sock",
-            "/home/me/.config/herdr/sessions/work/herdr.sock",
-            "/home/me/.config/herdr-dev/herdr.sock",
-        ] {
-            assert!(is_stock_runtime_path(Path::new(socket), home, None));
-        }
-    }
-
-    #[test]
-    fn stock_socket_under_xdg_config_is_detected() {
-        assert!(is_stock_runtime_path(
-            Path::new("/xdg/herdr/herdr.sock"),
-            Some(Path::new("/home/me")),
-            Some(Path::new("/xdg")),
-        ));
-    }
-
-    #[test]
-    fn build_and_custom_sockets_are_kept() {
-        let home = Some(Path::new("/home/me"));
-        for socket in [
-            "/home/me/.config/build/build.sock",
-            "/home/me/.config/build-dev/build.sock",
-            "/tmp/custom.sock",
-            "relative.sock",
-        ] {
-            assert!(!is_stock_runtime_path(Path::new(socket), home, None));
-        }
-    }
+/// Whether this process was started from a pane of an older product. Recorded
+/// before the variables are dropped, for guards that must not kill their host.
+#[allow(dead_code)] // Read by the launcher.
+pub(crate) fn started_inside_legacy_runtime() -> bool {
+    STARTED_INSIDE_LEGACY_RUNTIME.load(Ordering::Relaxed)
 }

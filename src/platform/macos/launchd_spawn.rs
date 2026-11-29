@@ -3,7 +3,7 @@
 //! A process started from a terminal stays in that terminal app's launchd job
 //! and resource coalition, even after `setsid`. When the app quits, macOS
 //! removes its job and kills what is left inside it, so a server started from
-//! Ghostty died with every pane on Cmd-Q (herdr#4920).
+//! Ghostty died with every pane on Cmd-Q (upstream issue 4920).
 //!
 //! The daemon is therefore submitted as a one-shot job in the user's GUI
 //! launchd domain, which gives it a coalition of its own. The job immediately
@@ -20,7 +20,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const LAUNCHCTL: &str = "/bin/launchctl";
 const LABEL_PREFIX: &str = "dev.build.server.";
 /// Tells the job process to fork the server and exit; never inherited by panes.
-const DETACH_ENV: &str = "HERDR_LAUNCHD_DETACH";
+const DETACH_ENV: &str = "BUILD_RT_LAUNCHD_DETACH";
 /// Finished jobs stay loaded until logout; older ones are removed on the next launch.
 const STALE_JOB_AGE: Duration = Duration::from_secs(60);
 
@@ -94,7 +94,7 @@ struct PrivateDir(PathBuf);
 
 impl PrivateDir {
     fn create() -> io::Result<Self> {
-        let template = std::env::temp_dir().join("herdr-launchd.XXXXXXXX");
+        let template = std::env::temp_dir().join("build-launchd.XXXXXXXX");
         let mut bytes = CString::new(template.as_os_str().as_bytes())
             .map_err(|_| io::Error::other("temporary path contains a NUL byte"))?
             .into_bytes_with_nul();
@@ -154,7 +154,7 @@ fn job_is_running(target: &str) -> bool {
     })
 }
 
-/// Removes finished herdr server jobs from earlier launches. Running jobs and
+/// Removes finished build server jobs from earlier launches. Running jobs and
 /// recent ones (which may still be starting) are left alone.
 fn remove_stale_jobs(domain: &str, now: Duration) {
     let Ok(list) = launchctl(&["list"]) else {
@@ -308,7 +308,7 @@ mod tests {
     use std::os::unix::ffi::OsStringExt;
 
     #[test]
-    fn only_old_finished_herdr_jobs_are_stale() {
+    fn only_old_finished_build_jobs_are_stale() {
         let now = Duration::from_secs(1_000);
         let old = Duration::from_secs(900).as_nanos();
         let recent = Duration::from_secs(990).as_nanos();
@@ -331,7 +331,7 @@ mod tests {
         let mut command = Command::new("/opt/her<dr>");
         command
             .arg("a&b")
-            .env("HERDR_TEST_VALUE", "\"q\"\tx")
+            .env("BUILD_RT_TEST_VALUE", "\"q\"\tx")
             .env_remove("HOME");
         let plist = job_plist(
             "dev.build.server.1.2",
@@ -343,7 +343,7 @@ mod tests {
 
         assert!(plist.contains("<string>/opt/her&lt;dr&gt;</string>"));
         assert!(plist.contains("<string>a&amp;b</string>"));
-        assert!(plist.contains("<key>HERDR_TEST_VALUE</key>\n<string>&quot;q&quot;\tx</string>"));
+        assert!(plist.contains("<key>BUILD_RT_TEST_VALUE</key>\n<string>&quot;q&quot;\tx</string>"));
         assert!(!plist.contains("<key>HOME</key>"));
         assert!(plist.contains(&format!("<key>{DETACH_ENV}</key>")));
         assert!(plist.contains("<key>KeepAlive</key>\n<false/>"));
@@ -359,7 +359,7 @@ mod tests {
             std::ffi::OsString::from_vec(vec![0x66, 0xff]),
         ] {
             let mut command = Command::new("/bin/true");
-            command.env("HERDR_TEST_VALUE", &value);
+            command.env("BUILD_RT_TEST_VALUE", &value);
             assert!(
                 job_plist("dev.build.server.1.2", &command, None, 0o022).is_err(),
                 "{value:?}"
@@ -429,7 +429,7 @@ mod tests {
         assert_eq!(coalition, resource_coalition(std::process::id()));
     }
 
-    const DETACH_HELPER_OUT: &str = "HERDR_LAUNCHD_DETACH_HELPER_OUT";
+    const DETACH_HELPER_OUT: &str = "BUILD_RT_LAUNCHD_DETACH_HELPER_OUT";
 
     /// Body of the launchd job in `detached_server_outlives_its_launcher_job`.
     #[test]
@@ -541,8 +541,8 @@ mod tests {
         let mut command = Command::new("/bin/sh");
         command
             .arg("-c")
-            .arg("printf '%s %s %s' $$ \"$HERDR_LAUNCHD_TEST\" \"${HERDR_LAUNCHD_DETACH-unset}\" > out; exec sleep 30")
-            .env("HERDR_LAUNCHD_TEST", "yes")
+            .arg("printf '%s %s %s' $$ \"$BUILD_RT_LAUNCHD_TEST\" \"${BUILD_RT_LAUNCHD_DETACH-unset}\" > out; exec sleep 30")
+            .env("BUILD_RT_LAUNCHD_TEST", "yes")
             .current_dir(dir.path());
 
         let label = spawn_launchd_job(&command).expect("launchd job");

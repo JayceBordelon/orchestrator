@@ -14,13 +14,13 @@ use std::time::{Duration, Instant};
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use support::{
-    cleanup_test_base, client_shell_handshake, register_runtime_dir, register_spawned_herdr_pid,
-    send_client_shell_shift_enter, unregister_spawned_herdr_pid, wait_for_client_shell_bootstrap,
+    cleanup_test_base, client_shell_handshake, register_runtime_dir, register_spawned_build_pid,
+    send_client_shell_shift_enter, unregister_spawned_build_pid, wait_for_client_shell_bootstrap,
     wait_for_message_variant, wait_for_socket, SERVER_MESSAGE_ENDPOINT_CONTROL,
     SERVER_MESSAGE_SERVER_SHUTDOWN,
 };
 
-struct SpawnedHerdr {
+struct SpawnedBuild {
     _master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
 }
@@ -30,11 +30,11 @@ struct RequestError {
     message: String,
 }
 
-impl Drop for SpawnedHerdr {
+impl Drop for SpawnedBuild {
     fn drop(&mut self) {
         let pid = self.child.process_id();
-        support::stop_spawned_herdr(&mut *self.child);
-        unregister_spawned_herdr_pid(pid);
+        support::stop_spawned_build(&mut *self.child);
+        unregister_spawned_build_pid(pid);
     }
 }
 
@@ -51,7 +51,7 @@ fn unique_test_dir() -> PathBuf {
     PathBuf::from(format!("/tmp/hlh-{}-{n}", std::process::id()))
 }
 
-fn spawn_server(config_home: &Path, runtime_dir: &Path, api_socket: &Path) -> SpawnedHerdr {
+fn spawn_server(config_home: &Path, runtime_dir: &Path, api_socket: &Path) -> SpawnedBuild {
     spawn_server_with_env(config_home, runtime_dir, api_socket, &[])
 }
 
@@ -60,7 +60,7 @@ fn spawn_server_with_env(
     runtime_dir: &Path,
     api_socket: &Path,
     extra_env: &[(&str, &str)],
-) -> SpawnedHerdr {
+) -> SpawnedBuild {
     fs::create_dir_all(config_home.join("build")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     fs::write(
@@ -78,13 +78,13 @@ fn spawn_server_with_env(
         })
         .unwrap();
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
-    support::isolate_herdr_test_process(&mut cmd);
+    support::isolate_build_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
-    cmd.env("HERDR_SOCKET_PATH", api_socket);
+    cmd.env("BUILD_RT_SOCKET_PATH", api_socket);
     cmd.env(
-        "HERDR_CLIENT_SOCKET_PATH",
+        "BUILD_RT_CLIENT_SOCKET_PATH",
         runtime_dir.join("build-client.sock"),
     );
     cmd.env("SHELL", "/bin/sh");
@@ -93,8 +93,8 @@ fn spawn_server_with_env(
     }
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_herdr_pid(child.process_id());
-    SpawnedHerdr {
+    register_spawned_build_pid(child.process_id());
+    SpawnedBuild {
         _master: pair.master,
         child,
     }
@@ -104,7 +104,7 @@ fn spawn_named_session_server(
     config_home: &Path,
     runtime_dir: &Path,
     session_name: &str,
-) -> SpawnedHerdr {
+) -> SpawnedBuild {
     fs::create_dir_all(config_home.join("build-dev")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     fs::write(
@@ -122,24 +122,24 @@ fn spawn_named_session_server(
         })
         .unwrap();
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
-    support::isolate_herdr_test_process(&mut cmd);
+    support::isolate_build_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
-    cmd.env("HERDR_SESSION", session_name);
-    cmd.env_remove("HERDR_SOCKET_PATH");
-    cmd.env_remove("HERDR_CLIENT_SOCKET_PATH");
+    cmd.env("BUILD_RT_SESSION", session_name);
+    cmd.env_remove("BUILD_RT_SOCKET_PATH");
+    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
     cmd.env("SHELL", "/bin/sh");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_herdr_pid(child.process_id());
-    SpawnedHerdr {
+    register_spawned_build_pid(child.process_id());
+    SpawnedBuild {
         _master: pair.master,
         child,
     }
 }
 
-fn spawn_default_session_server(config_home: &Path, runtime_dir: &Path) -> SpawnedHerdr {
+fn spawn_default_session_server(config_home: &Path, runtime_dir: &Path) -> SpawnedBuild {
     fs::create_dir_all(config_home.join("build-dev")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     fs::write(
@@ -157,19 +157,19 @@ fn spawn_default_session_server(config_home: &Path, runtime_dir: &Path) -> Spawn
         })
         .unwrap();
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
-    support::isolate_herdr_test_process(&mut cmd);
+    support::isolate_build_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
     cmd.env("XDG_STATE_HOME", runtime_dir.join("state"));
-    cmd.env_remove("HERDR_SESSION");
-    cmd.env_remove("HERDR_SOCKET_PATH");
-    cmd.env_remove("HERDR_CLIENT_SOCKET_PATH");
+    cmd.env_remove("BUILD_RT_SESSION");
+    cmd.env_remove("BUILD_RT_SOCKET_PATH");
+    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
     cmd.env("SHELL", "/bin/sh");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_herdr_pid(child.process_id());
-    SpawnedHerdr {
+    register_spawned_build_pid(child.process_id());
+    SpawnedBuild {
         _master: pair.master,
         child,
     }
@@ -181,7 +181,7 @@ fn spawn_server_with_args_and_socket_env(
     session_name: Option<&str>,
     api_socket_env: Option<&Path>,
     client_socket_env: Option<&Path>,
-) -> SpawnedHerdr {
+) -> SpawnedBuild {
     fs::create_dir_all(config_home.join("build-dev")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     fs::write(
@@ -199,7 +199,7 @@ fn spawn_server_with_args_and_socket_env(
         })
         .unwrap();
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
-    support::isolate_herdr_test_process(&mut cmd);
+    support::isolate_build_test_process(&mut cmd);
     if let Some(session_name) = session_name {
         cmd.arg("--session");
         cmd.arg(session_name);
@@ -207,22 +207,22 @@ fn spawn_server_with_args_and_socket_env(
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
-    cmd.env_remove("HERDR_SESSION");
+    cmd.env_remove("BUILD_RT_SESSION");
     if let Some(api_socket_env) = api_socket_env {
-        cmd.env("HERDR_SOCKET_PATH", api_socket_env);
+        cmd.env("BUILD_RT_SOCKET_PATH", api_socket_env);
     } else {
-        cmd.env_remove("HERDR_SOCKET_PATH");
+        cmd.env_remove("BUILD_RT_SOCKET_PATH");
     }
     if let Some(client_socket_env) = client_socket_env {
-        cmd.env("HERDR_CLIENT_SOCKET_PATH", client_socket_env);
+        cmd.env("BUILD_RT_CLIENT_SOCKET_PATH", client_socket_env);
     } else {
-        cmd.env_remove("HERDR_CLIENT_SOCKET_PATH");
+        cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
     }
     cmd.env("SHELL", "/bin/sh");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_herdr_pid(child.process_id());
-    SpawnedHerdr {
+    register_spawned_build_pid(child.process_id());
+    SpawnedBuild {
         _master: pair.master,
         child,
     }
@@ -313,12 +313,12 @@ fn wait_for_api(socket_path: &Path, timeout: Duration) {
 fn write_plugin_manifest(root: &Path, plugin_id: &str) {
     fs::create_dir_all(root).unwrap();
     fs::write(
-        root.join("herdr-plugin.toml"),
+        root.join("build-plugin.toml"),
         format!(
             r#"id = "{plugin_id}"
 name = "Live handoff test"
 version = "0.1.0"
-min_herdr_version = "0.6.10"
+min_build_version = "0.6.10"
 platforms = ["linux", "macos", "windows"]
 "#
         ),
@@ -504,7 +504,7 @@ fn wait_for_replacement_server_pid(runtime_dir: &Path, old_pid: u32, timeout: Du
     let deadline = Instant::now() + timeout;
     let mut last_pids = Vec::new();
     while Instant::now() < deadline {
-        last_pids = support::herdr_server_pids_for_runtime_dir(runtime_dir).unwrap_or_default();
+        last_pids = support::build_server_pids_for_runtime_dir(runtime_dir).unwrap_or_default();
         if let Some(pid) = last_pids.iter().copied().find(|pid| *pid != old_pid) {
             return pid;
         }
@@ -1401,7 +1401,7 @@ fn live_handoff_accepts_canonical_pane_id_from_child_env() {
         serde_json::json!({
             "id": "test:pane:print-id",
             "method": "pane.send_input",
-            "params": {"pane_id": pane_id, "text": format!("printf '%s' \"$HERDR_PANE_ID\" > {}", pane_id_marker.display()), "keys": ["Enter"]}
+            "params": {"pane_id": pane_id, "text": format!("printf '%s' \"$BUILD_RT_PANE_ID\" > {}", pane_id_marker.display()), "keys": ["Enter"]}
         }),
     ));
     let old_pane_id = wait_for_file_contains(&pane_id_marker, &pane_id, Duration::from_secs(5));
@@ -1471,7 +1471,7 @@ fn live_handoff_keeps_unmanaged_agent_name_bound_to_saved_session() {
     fs::write(
         &fake_pi,
         format!(
-            "#!/bin/sh\nexport HERDR_AGENT=pi\necho started > {}\n/bin/sleep 30\n:\n",
+            "#!/bin/sh\nexport BUILD_RT_AGENT=pi\necho started > {}\n/bin/sleep 30\n:\n",
             started_marker.display()
         ),
     )
@@ -1509,7 +1509,7 @@ fn live_handoff_keeps_unmanaged_agent_name_bound_to_saved_session() {
             "method": "pane.report_agent_session",
             "params": {
                 "pane_id": pane_id,
-                "source": "herdr:pi",
+                "source": "build:pi",
                 "agent": "pi",
                 "seq": 1,
                 "agent_session_path": old_session,
@@ -1524,7 +1524,7 @@ fn live_handoff_keeps_unmanaged_agent_name_bound_to_saved_session() {
             "method": "pane.report_agent",
             "params": {
                 "pane_id": pane_id,
-                "source": "herdr:pi",
+                "source": "build:pi",
                 "agent": "pi",
                 "state": "idle",
                 "seq": 2,
@@ -1574,7 +1574,7 @@ fn live_handoff_keeps_unmanaged_agent_name_bound_to_saved_session() {
             "method": "pane.report_agent_session",
             "params": {
                 "pane_id": pane_id,
-                "source": "herdr:pi",
+                "source": "build:pi",
                 "agent": "pi",
                 "seq": 3,
                 "agent_session_path": new_session,
@@ -1631,7 +1631,7 @@ fn live_handoff_keeps_agent_started_pane_after_agent_exits() {
     fs::write(
         &fake_pi,
         format!(
-            "#!/bin/sh\nexport HERDR_AGENT=pi\necho started > {}\n/bin/sleep 1\necho exited > {}\n",
+            "#!/bin/sh\nexport BUILD_RT_AGENT=pi\necho started > {}\n/bin/sleep 1\necho exited > {}\n",
             started_marker.display(),
             exited_marker.display()
         ),
@@ -2048,7 +2048,7 @@ fn live_handoff_import_failure_rolls_back_old_server_at(failure_point: &str) {
         &config_home,
         &runtime_dir,
         &api_socket,
-        &[("HERDR_TEST_HANDOFF_IMPORT_FAIL", failure_point)],
+        &[("BUILD_RT_TEST_HANDOFF_IMPORT_FAIL", failure_point)],
     );
     wait_for_socket(&api_socket, Duration::from_secs(10));
     register_runtime_dir(&runtime_dir);

@@ -2365,7 +2365,7 @@
             "position": {
               "anyOf": [
                 {
-                  "$ref": "#/schemas/request/$defs/ToastHerdrPosition"
+                  "$ref": "#/schemas/request/$defs/ToastBuildPosition"
                 },
                 {
                   "type": "null"
@@ -2910,7 +2910,7 @@
               "type": "string"
             },
             "resume_argv": {
-              "description": "Command that resumes this agent's session after a Herdr restart. The\nfirst element must be a plain command name.",
+              "description": "Command that resumes this agent's session after a build restart. The\nfirst element must be a plain command name.",
               "items": {
                 "type": "string"
               },
@@ -2963,7 +2963,7 @@
               "type": "string"
             },
             "resume_argv": {
-              "description": "Command that resumes this agent's session after a Herdr restart. The\nfirst element must be a plain command name.",
+              "description": "Command that resumes this agent's session after a build restart. The\nfirst element must be a plain command name.",
               "items": {
                 "type": "string"
               },
@@ -4357,7 +4357,7 @@
           ],
           "type": "object"
         },
-        "ToastHerdrPosition": {
+        "ToastBuildPosition": {
           "enum": [
             "top-left",
             "top-right",
@@ -7523,7 +7523,7 @@
             "manifest_path": {
               "type": "string"
             },
-            "min_herdr_version": {
+            "min_build_version": {
               "default": "",
               "type": "string"
             },
@@ -10755,5 +10755,5 @@
       "type": "object"
     }
   },
-  "title": "Herdr API"
+  "title": "build API"
 }

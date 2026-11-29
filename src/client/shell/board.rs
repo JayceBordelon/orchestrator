@@ -2565,7 +2565,7 @@ mod tests {
             Some("Refactoring…")
         );
         let done = [
-            "❯ Read-only task in ~/Personal/herdr: count lines",
+            "❯ Read-only task in ~/Personal/build: count lines",
             "  Read 1 file",
             "● src/client/shell/board.rs has 1,894 lines.",
             "",
@@ -2585,7 +2585,7 @@ mod tests {
             "  2. Peek history",
             "     The peek history file or feature",
             "  3. Agent skill",
-            "     skills/herdr/SKILL.md, the skill agents read via build --skill",
+            "     skills/build/SKILL.md, the skill agents read via build --skill",
             "  4. Type something.",
             "────────────────────────",
             "  5. Chat about this",

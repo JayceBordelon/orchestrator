@@ -15,7 +15,7 @@
 let
   manifest = lib.importTOML ../Cargo.toml;
   zigDeps = callPackage ../vendor/libghostty-vt/build.zig.zon.nix {
-    name = "herdr-libghostty-vt-zig-cache";
+    name = "build-libghostty-vt-zig-cache";
     inherit zstd;
     linkFarm =
       name: entries:
@@ -32,7 +32,7 @@ let
   ];
 in
 rustPlatform.buildRustPackage {
-  pname = "herdr";
+  pname = "build";
   version = manifest.package.version;
 
   src = lib.fileset.toSource {
@@ -50,7 +50,7 @@ rustPlatform.buildRustPackage {
         ../build.rs
         ../Cargo.lock
         ../Cargo.toml
-        ../skills/herdr/SKILL.md
+        ../skills
       ]
     );
   };
@@ -81,11 +81,16 @@ rustPlatform.buildRustPackage {
   # duplicating the full Rust test suite.
   doCheck = false;
 
+  # Cargo reserves the bin name `build`, so the installed command is renamed.
+  postInstall = ''
+    mv "$out/bin/build-cli" "$out/bin/build"
+  '';
+
   meta = {
     description = "Terminal workspace manager for AI coding agents";
-    homepage = "https://herdr.dev";
+    homepage = "https://github.com/JayceBordelon/herdr";
     license = lib.licenses.asl20;
-    mainProgram = "herdr";
+    mainProgram = "build";
     platforms = lib.platforms.linux ++ lib.platforms.darwin;
   };
 }

@@ -16,8 +16,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde_json::Value;
 use support::{
-    cleanup_test_base, register_runtime_dir, register_spawned_herdr_pid,
-    unregister_spawned_herdr_pid,
+    cleanup_test_base, register_runtime_dir, register_spawned_build_pid,
+    unregister_spawned_build_pid,
 };
 
 fn unique_test_dir() -> PathBuf {
@@ -31,15 +31,15 @@ fn unique_test_dir() -> PathBuf {
     ))
 }
 
-struct SpawnedHerdr {
+struct SpawnedBuild {
     _master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
 }
 
-impl Drop for SpawnedHerdr {
+impl Drop for SpawnedBuild {
     fn drop(&mut self) {
         let pid = self.child.process_id();
-        support::stop_spawned_herdr(&mut *self.child);
+        support::stop_spawned_build(&mut *self.child);
 
         if let Some(pid) = pid {
             let deadline = Instant::now() + Duration::from_secs(2);
@@ -53,12 +53,12 @@ impl Drop for SpawnedHerdr {
                 thread::sleep(Duration::from_millis(20));
             }
 
-            unregister_spawned_herdr_pid(Some(pid));
+            unregister_spawned_build_pid(Some(pid));
         }
     }
 }
 
-fn cleanup_spawned_herdr(spawned: SpawnedHerdr, base: PathBuf) {
+fn cleanup_spawned_build(spawned: SpawnedBuild, base: PathBuf) {
     drop(spawned);
     cleanup_test_base(&base);
 }
@@ -86,7 +86,7 @@ fn spawn_server(
     runtime_dir: &Path,
     api_socket_path: &Path,
     _client_socket_path: &Path,
-) -> SpawnedHerdr {
+) -> SpawnedBuild {
     fs::create_dir_all(config_home.join("build")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     register_runtime_dir(runtime_dir);
@@ -106,32 +106,32 @@ fn spawn_server(
         .unwrap();
 
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
-    support::isolate_herdr_test_process(&mut cmd);
+    support::isolate_build_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
-    cmd.env("HERDR_SOCKET_PATH", api_socket_path);
-    cmd.env_remove("HERDR_CLIENT_SOCKET_PATH");
+    cmd.env("BUILD_RT_SOCKET_PATH", api_socket_path);
+    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
     cmd.env("SHELL", "/bin/sh");
-    cmd.env_remove("HERDR_ENV");
+    cmd.env_remove("BUILD_RT_ENV");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_herdr_pid(child.process_id());
+    register_spawned_build_pid(child.process_id());
     drop(pair.slave);
 
-    SpawnedHerdr {
+    SpawnedBuild {
         _master: pair.master,
         child,
     }
 }
 
 /// Spawn `build` (no subcommand) — the auto-detect launch path.
-fn spawn_herdr_auto(
+fn spawn_build_auto(
     config_home: &Path,
     runtime_dir: &Path,
     api_socket_path: &Path,
     _client_socket_path: &Path,
-) -> SpawnedHerdr {
+) -> SpawnedBuild {
     fs::create_dir_all(config_home.join("build")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     register_runtime_dir(runtime_dir);
@@ -151,20 +151,20 @@ fn spawn_herdr_auto(
         .unwrap();
 
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
-    support::isolate_herdr_test_process(&mut cmd);
+    support::isolate_build_test_process(&mut cmd);
     // No subcommand → auto-detect launch.
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
-    cmd.env("HERDR_SOCKET_PATH", api_socket_path);
-    cmd.env_remove("HERDR_CLIENT_SOCKET_PATH");
+    cmd.env("BUILD_RT_SOCKET_PATH", api_socket_path);
+    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
     cmd.env("SHELL", "/bin/sh");
-    cmd.env_remove("HERDR_ENV");
+    cmd.env_remove("BUILD_RT_ENV");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_herdr_pid(child.process_id());
+    register_spawned_build_pid(child.process_id());
     drop(pair.slave);
 
-    SpawnedHerdr {
+    SpawnedBuild {
         _master: pair.master,
         child,
     }
@@ -204,7 +204,7 @@ fn wait_for_log_contains(path: &Path, needle: &str, timeout: Duration) {
 fn run_cli(socket_path: &Path, args: &[&str]) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_build-cli"));
     command.args(args);
-    command.env("HERDR_SOCKET_PATH", socket_path);
+    command.env("BUILD_RT_SOCKET_PATH", socket_path);
     command.output().unwrap()
 }
 
@@ -262,14 +262,14 @@ fn session_attach_without_terminal_leaves_no_session() {
             .args(args)
             .env("XDG_CONFIG_HOME", &config_home)
             .env("XDG_RUNTIME_DIR", &runtime_dir)
-            .env_remove("HERDR_CONFIG_PATH")
-            .env_remove("HERDR_ENV")
-            .env_remove("HERDR_SESSION")
-            .env_remove("HERDR_SOCKET_PATH")
-            .env_remove("HERDR_CLIENT_SOCKET_PATH")
-            .env_remove("HERDR_WORKSPACE_ID")
-            .env_remove("HERDR_TAB_ID")
-            .env_remove("HERDR_PANE_ID");
+            .env_remove("BUILD_RT_CONFIG_PATH")
+            .env_remove("BUILD_RT_ENV")
+            .env_remove("BUILD_RT_SESSION")
+            .env_remove("BUILD_RT_SOCKET_PATH")
+            .env_remove("BUILD_RT_CLIENT_SOCKET_PATH")
+            .env_remove("BUILD_RT_WORKSPACE_ID")
+            .env_remove("BUILD_RT_TAB_ID")
+            .env_remove("BUILD_RT_PANE_ID");
         // Piped stdio alone can still leave /dev/tty usable. Match noninteractive
         // SSH by detaching the child from the test runner's controlling terminal.
         unsafe {
@@ -328,7 +328,7 @@ fn auto_detect_no_server_spawns_server_and_attaches() {
     );
 
     // Run `build` (no subcommand) — should auto-detect, spawn server, attach as client.
-    let build = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
+    let build = spawn_build_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
 
     // Wait for both sockets to appear (server was spawned).
     wait_for_socket(&api_socket, Duration::from_secs(10));
@@ -352,7 +352,7 @@ fn auto_detect_no_server_spawns_server_and_attaches() {
         "client process should be running"
     );
 
-    cleanup_spawned_herdr(build, base);
+    cleanup_spawned_build(build, base);
 }
 
 /// Running `build` with a server already running attaches
@@ -377,7 +377,7 @@ fn auto_detect_server_running_attaches_directly() {
     assert!(process_exists(server_pid), "server should be running");
 
     // Run `build` (no subcommand) — should detect the running server and attach.
-    let client = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
+    let client = spawn_build_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
 
     // Wait a moment for the client to attach.
     thread::sleep(Duration::from_millis(500));
@@ -402,12 +402,12 @@ fn auto_detect_server_running_attaches_directly() {
         "API should still respond to ping: {response}"
     );
 
-    cleanup_spawned_herdr(client, PathBuf::from("/nonexistent"));
-    cleanup_spawned_herdr(server, base);
+    cleanup_spawned_build(client, PathBuf::from("/nonexistent"));
+    cleanup_spawned_build(server, base);
 }
 
 /// Socket path resolution is consistent between server and client.
-/// Both derive the client socket from the `HERDR_SOCKET_PATH` override,
+/// Both derive the client socket from the `BUILD_RT_SOCKET_PATH` override,
 /// so overriding the API socket keeps both endpoints aligned.
 #[test]
 fn auto_detect_socket_path_consistency() {
@@ -419,7 +419,7 @@ fn auto_detect_socket_path_consistency() {
     let client_socket = runtime_dir.join("build-client.sock");
 
     // Run `build` with custom socket paths.
-    let build = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
+    let build = spawn_build_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
 
     // Wait for both sockets to appear at the custom paths.
     wait_for_socket(&api_socket, Duration::from_secs(10));
@@ -447,7 +447,7 @@ fn auto_detect_socket_path_consistency() {
     let _stream = UnixStream::connect(&client_socket)
         .expect("should connect to client socket at custom path");
 
-    cleanup_spawned_herdr(build, base);
+    cleanup_spawned_build(build, base);
 }
 
 /// CLI subcommands work through the server's JSON API socket.
@@ -492,7 +492,7 @@ fn cli_subcommands_work_through_server() {
         "pane list output should contain 'result': {stdout}"
     );
 
-    cleanup_spawned_herdr(server, base);
+    cleanup_spawned_build(server, base);
 }
 
 /// Verify that the server spawned by auto-detect
@@ -507,7 +507,7 @@ fn auto_detect_server_persists_and_reattaches() {
     let client_socket = runtime_dir.join("build-client.sock");
 
     // Run `build` — auto-detect spawns server + attaches client.
-    let mut client1 = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
+    let mut client1 = spawn_build_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
     wait_for_socket(&api_socket, Duration::from_secs(10));
     wait_for_socket(&client_socket, Duration::from_secs(10));
 
@@ -542,7 +542,7 @@ fn auto_detect_server_persists_and_reattaches() {
     );
 
     // Run `build` again — should detect the running server and reattach.
-    let client2 = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
+    let client2 = spawn_build_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
     thread::sleep(Duration::from_millis(500));
 
     // Verify the new client is running.
@@ -559,7 +559,7 @@ fn auto_detect_server_persists_and_reattaches() {
         "API should still respond after reattach: {response}"
     );
 
-    cleanup_spawned_herdr(client2, PathBuf::from("/nonexistent"));
+    cleanup_spawned_build(client2, PathBuf::from("/nonexistent"));
     cleanup_test_base(&base);
 }
 
@@ -572,7 +572,7 @@ fn auto_detect_default_socket_path_from_config_dir() {
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
 
-    // Don't set HERDR_SOCKET_PATH or HERDR_CLIENT_SOCKET_PATH.
+    // Don't set BUILD_RT_SOCKET_PATH or BUILD_RT_CLIENT_SOCKET_PATH.
     // The default paths should come from the app config directory, not XDG_RUNTIME_DIR.
     let app_dir_name = if cfg!(debug_assertions) {
         "build-dev"
@@ -602,20 +602,20 @@ fn auto_detect_default_socket_path_from_config_dir() {
         .unwrap();
 
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
-    support::isolate_herdr_test_process(&mut cmd);
+    support::isolate_build_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", &config_home);
     cmd.env("XDG_RUNTIME_DIR", &runtime_dir);
     cmd.env("SHELL", "/bin/sh");
-    cmd.env_remove("HERDR_ENV");
+    cmd.env_remove("BUILD_RT_ENV");
     // Explicitly remove socket overrides to test default path resolution.
-    cmd.env_remove("HERDR_SOCKET_PATH");
-    cmd.env_remove("HERDR_CLIENT_SOCKET_PATH");
+    cmd.env_remove("BUILD_RT_SOCKET_PATH");
+    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_herdr_pid(child.process_id());
+    register_spawned_build_pid(child.process_id());
     drop(pair.slave);
-    let server = SpawnedHerdr {
+    let server = SpawnedBuild {
         _master: pair.master,
         child,
     };
@@ -638,7 +638,7 @@ fn auto_detect_default_socket_path_from_config_dir() {
         "API should respond at config-dir path: {response}"
     );
 
-    cleanup_spawned_herdr(server, base);
+    cleanup_spawned_build(server, base);
 }
 
 #[test]
@@ -650,7 +650,7 @@ fn auto_detect_writes_client_and_server_logs_to_separate_files() {
     let api_socket = runtime_dir.join("build.sock");
     let client_socket = runtime_dir.join("build-client.sock");
 
-    let spawned = spawn_herdr_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
+    let spawned = spawn_build_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
     wait_for_socket(&api_socket, Duration::from_secs(10));
     wait_for_socket(&client_socket, Duration::from_secs(10));
 
@@ -681,7 +681,7 @@ fn auto_detect_writes_client_and_server_logs_to_separate_files() {
         "persistent client logs should not land in build.log: {monolith_content}"
     );
 
-    cleanup_spawned_herdr(spawned, base);
+    cleanup_spawned_build(spawned, base);
 }
 
 #[test]
@@ -714,9 +714,9 @@ fn auto_detect_respects_nested_guard_before_auto_attach() {
     let output = Command::new(env!("CARGO_BIN_EXE_build-cli"))
         .env("XDG_CONFIG_HOME", &config_home)
         .env("XDG_RUNTIME_DIR", &runtime_dir)
-        .env("HERDR_SOCKET_PATH", &api_socket)
-        .env_remove("HERDR_CLIENT_SOCKET_PATH")
-        .env("HERDR_ENV", "1")
+        .env("BUILD_RT_SOCKET_PATH", &api_socket)
+        .env_remove("BUILD_RT_CLIENT_SOCKET_PATH")
+        .env("BUILD_RT_ENV", "1")
         .output()
         .unwrap();
 
@@ -748,5 +748,5 @@ fn auto_detect_respects_nested_guard_before_auto_attach() {
         "nested launch should not auto-attach or mutate server state"
     );
 
-    cleanup_spawned_herdr(server, base);
+    cleanup_spawned_build(server, base);
 }

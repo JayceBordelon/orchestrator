@@ -147,15 +147,15 @@ fn server_integrity_requires_startup_consent_on_both_endpoints() {
             .stdout(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW);
         for name in [
-            "HERDR_SOCKET_PATH",
-            "HERDR_CLIENT_SOCKET_PATH",
-            "HERDR_CONFIG_PATH",
-            "HERDR_SESSION",
-            "HERDR_WORKSPACE",
-            "HERDR_TAB",
-            "HERDR_PANE",
-            "HERDR_TERMINAL",
-            "HERDR_STARTUP_CWD",
+            "BUILD_RT_SOCKET_PATH",
+            "BUILD_RT_CLIENT_SOCKET_PATH",
+            "BUILD_RT_CONFIG_PATH",
+            "BUILD_RT_SESSION",
+            "BUILD_RT_WORKSPACE",
+            "BUILD_RT_TAB",
+            "BUILD_RT_PANE",
+            "BUILD_RT_TERMINAL",
+            "BUILD_RT_STARTUP_CWD",
         ] {
             command.env_remove(name);
         }

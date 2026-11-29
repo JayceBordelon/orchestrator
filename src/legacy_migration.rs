@@ -4,11 +4,15 @@
 //! original is left untouched. Only settings move: sockets, logs, saved
 //! sessions and installed plugins stay behind.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::Path;
 
-use crate::fork_identity::LEGACY_APP_DIR_NAME;
+use crate::fork_identity::{LEGACY_APP_DIR_NAME, PRODUCT_NAME};
+
+/// Name the in-app toast settings carried before the rename.
+const LEGACY_TOAST_NAME: &str = "herdr";
 
 /// Entries that are runtime state, or that point back into the old directory.
 const SKIPPED_ENTRIES: &[&str] = &[
@@ -59,7 +63,7 @@ fn migrate(
     }
     let staging = config_dir.with_file_name(format!(
         ".{}-migration-{}",
-        crate::fork_identity::PRODUCT_NAME,
+        PRODUCT_NAME,
         std::process::id()
     ));
     let published =
@@ -96,6 +100,9 @@ fn copy_settings(source: &Path, target: &Path) -> io::Result<()> {
             copy_settings(&from, &to)?;
         } else if to.symlink_metadata().is_ok() {
             continue;
+        } else if let Some(renamed) = renamed_config(&name, &from) {
+            fs::write(&to, renamed)?;
+            fs::set_permissions(&to, fs::metadata(&from)?.permissions())?;
         } else if kind.is_symlink() {
             copy_symlink(&from, &to)?;
         } else if kind.is_file() {
@@ -107,6 +114,35 @@ fn copy_settings(source: &Path, target: &Path) -> io::Result<()> {
 
 fn is_runtime_entry(name: &str) -> bool {
     SKIPPED_ENTRIES.contains(&name) || name.contains(".sock") || name.contains(".log")
+}
+
+/// The main config file with its old setting names replaced, or `None` when
+/// the file needs no change and can be copied as it is.
+fn renamed_config(name: &OsStr, path: &Path) -> Option<String> {
+    if name != "config.toml" {
+        return None;
+    }
+    let content = fs::read_to_string(path).ok()?;
+    rename_toast_settings(&content)
+}
+
+fn rename_toast_settings(content: &str) -> Option<String> {
+    let mut document = content.parse::<toml_edit::DocumentMut>().ok()?;
+    let toast = document
+        .get_mut("ui")?
+        .as_table_like_mut()?
+        .get_mut("toast")?
+        .as_table_like_mut()?;
+    let mut changed = false;
+    if toast.get("delivery").and_then(toml_edit::Item::as_str) == Some(LEGACY_TOAST_NAME) {
+        toast.insert("delivery", toml_edit::value(PRODUCT_NAME));
+        changed = true;
+    }
+    if let Some(settings) = toast.remove(LEGACY_TOAST_NAME) {
+        toast.insert(PRODUCT_NAME, settings);
+        changed = true;
+    }
+    changed.then(|| document.to_string())
 }
 
 /// Keeps a link into a dotfiles repository a link. The new directory is a
@@ -237,6 +273,40 @@ mod tests {
 
         assert!(!root.migrate());
         assert!(!root.0.join("config/new").exists());
+    }
+
+    #[test]
+    fn old_toast_settings_are_renamed_so_the_new_config_accepts_them() {
+        let root = Root::new("toast");
+        root.write(
+            "config/old/config.toml",
+            "# mine\n[ui.toast]\ndelivery = \"herdr\"\n\n[ui.toast.herdr]\nposition = \"top-left\"\n",
+        );
+
+        assert!(root.migrate());
+
+        let migrated = fs::read_to_string(root.0.join("config/new/config.toml")).unwrap();
+        assert!(migrated.starts_with("# mine\n"), "{migrated}");
+        let config: crate::config::Config = toml::from_str(&migrated).unwrap();
+        assert_eq!(
+            config.ui.toast.delivery,
+            crate::config::ToastDelivery::Build
+        );
+        assert_eq!(
+            config.ui.toast.build.position,
+            crate::config::ToastBuildPosition::TopLeft
+        );
+    }
+
+    #[test]
+    fn unrelated_config_text_is_not_rewritten() {
+        for content in [
+            "onboarding = false\n",
+            "[ui.toast]\ndelivery = \"system\"\n",
+            "[ui\n",
+        ] {
+            assert_eq!(rename_toast_settings(content), None);
+        }
     }
 
     #[cfg(unix)]

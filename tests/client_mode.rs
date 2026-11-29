@@ -18,7 +18,7 @@ use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize}
 use serde_json::Value;
 use support::{
     cleanup_test_base, client_shell_handshake, read_server_message, register_runtime_dir,
-    register_spawned_herdr_pid, unregister_spawned_herdr_pid, wait_for_client_shell_bootstrap,
+    register_spawned_build_pid, unregister_spawned_build_pid, wait_for_client_shell_bootstrap,
     wait_for_message_variant, wait_for_message_variants, wait_for_socket, wait_until,
     CURRENT_ENDPOINT_PROTOCOL_GENERATION as CURRENT_PROTOCOL, SERVER_MESSAGE_PANE_SURFACE,
     SERVER_MESSAGE_PANE_SURFACE_PATCH, SERVER_MESSAGE_SEMANTIC_NOTIFICATION,
@@ -36,21 +36,21 @@ fn unique_test_dir() -> PathBuf {
     ))
 }
 
-struct SpawnedHerdr {
+struct SpawnedBuild {
     _master: Option<Box<dyn MasterPty + Send>>,
     child: Box<dyn Child + Send + Sync>,
 }
 
-impl SpawnedHerdr {
+impl SpawnedBuild {
     fn close_master(&mut self) {
         drop(self._master.take());
     }
 }
 
-impl Drop for SpawnedHerdr {
+impl Drop for SpawnedBuild {
     fn drop(&mut self) {
         let pid = self.child.process_id();
-        support::stop_spawned_herdr(&mut *self.child);
+        support::stop_spawned_build(&mut *self.child);
         self.close_master();
 
         if let Some(pid) = pid {
@@ -65,12 +65,12 @@ impl Drop for SpawnedHerdr {
                 thread::sleep(Duration::from_millis(20));
             }
 
-            unregister_spawned_herdr_pid(Some(pid));
+            unregister_spawned_build_pid(Some(pid));
         }
     }
 }
 
-fn cleanup_spawned_herdr(spawned: SpawnedHerdr, base: PathBuf) {
+fn cleanup_spawned_build(spawned: SpawnedBuild, base: PathBuf) {
     drop(spawned);
     cleanup_test_base(&base);
 }
@@ -86,7 +86,7 @@ fn spawn_client_process(
     config_home: &PathBuf,
     runtime_dir: &PathBuf,
     api_socket_path: &PathBuf,
-) -> SpawnedHerdr {
+) -> SpawnedBuild {
     spawn_client_process_with_args(config_home, runtime_dir, api_socket_path, &["client"])
 }
 
@@ -94,7 +94,7 @@ fn spawn_client_shell_process(
     config_home: &PathBuf,
     runtime_dir: &PathBuf,
     api_socket_path: &PathBuf,
-) -> SpawnedHerdr {
+) -> SpawnedBuild {
     spawn_client_process_with_args(config_home, runtime_dir, api_socket_path, &["client"])
 }
 
@@ -103,7 +103,7 @@ fn spawn_client_process_with_args(
     runtime_dir: &PathBuf,
     api_socket_path: &PathBuf,
     args: &[&str],
-) -> SpawnedHerdr {
+) -> SpawnedBuild {
     spawn_client_process_with_args_and_env(config_home, runtime_dir, api_socket_path, args, &[])
 }
 
@@ -113,7 +113,7 @@ fn spawn_client_process_with_args_and_env(
     api_socket_path: &PathBuf,
     args: &[&str],
     extra_env: &[(&str, &str)],
-) -> SpawnedHerdr {
+) -> SpawnedBuild {
     register_runtime_dir(runtime_dir);
     let pair = native_pty_system()
         .openpty(PtySize {
@@ -125,25 +125,25 @@ fn spawn_client_process_with_args_and_env(
         .unwrap();
 
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
-    support::isolate_herdr_test_process(&mut cmd);
+    support::isolate_build_test_process(&mut cmd);
     cmd.args(args);
-    cmd.env("HERDR_DISABLE_SOUND", "1");
+    cmd.env("BUILD_RT_DISABLE_SOUND", "1");
     cmd.env("XDG_STATE_HOME", runtime_dir.join("state"));
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
-    cmd.env("HERDR_SOCKET_PATH", api_socket_path);
-    cmd.env_remove("HERDR_CLIENT_SOCKET_PATH");
+    cmd.env("BUILD_RT_SOCKET_PATH", api_socket_path);
+    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
     cmd.env("SHELL", "/bin/sh");
-    cmd.env_remove("HERDR_ENV");
+    cmd.env_remove("BUILD_RT_ENV");
     for (key, value) in extra_env {
         cmd.env(key, value);
     }
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_herdr_pid(child.process_id());
+    register_spawned_build_pid(child.process_id());
     drop(pair.slave);
 
-    SpawnedHerdr {
+    SpawnedBuild {
         _master: Some(pair.master),
         child,
     }
@@ -154,7 +154,7 @@ fn spawn_server(
     runtime_dir: &PathBuf,
     api_socket_path: &PathBuf,
     client_socket_path: &PathBuf,
-) -> SpawnedHerdr {
+) -> SpawnedBuild {
     spawn_server_with_config(
         config_home,
         runtime_dir,
@@ -170,7 +170,7 @@ fn spawn_server_with_config(
     api_socket_path: &PathBuf,
     _client_socket_path: &PathBuf,
     config: &str,
-) -> SpawnedHerdr {
+) -> SpawnedBuild {
     fs::create_dir_all(config_home.join(app_dir_name())).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     register_runtime_dir(runtime_dir);
@@ -186,20 +186,20 @@ fn spawn_server_with_config(
         .unwrap();
 
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
-    support::isolate_herdr_test_process(&mut cmd);
+    support::isolate_build_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
-    cmd.env("HERDR_SOCKET_PATH", api_socket_path);
-    cmd.env_remove("HERDR_CLIENT_SOCKET_PATH");
+    cmd.env("BUILD_RT_SOCKET_PATH", api_socket_path);
+    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
     cmd.env("SHELL", "/bin/sh");
-    cmd.env_remove("HERDR_ENV");
+    cmd.env_remove("BUILD_RT_ENV");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_herdr_pid(child.process_id());
+    register_spawned_build_pid(child.process_id());
     drop(pair.slave);
 
-    SpawnedHerdr {
+    SpawnedBuild {
         _master: Some(pair.master),
         child,
     }
@@ -279,7 +279,7 @@ fn client_connects_and_receives_pane_surface() {
     wait_for_client_shell_bootstrap(&mut stream, Duration::from_secs(10))
         .expect("should receive the shell snapshot and pane surface");
 
-    cleanup_spawned_herdr(spawned, base);
+    cleanup_spawned_build(spawned, base);
 }
 
 #[test]
@@ -401,7 +401,7 @@ fn direct_attach_initial_mouse_capture_follows_config() {
     );
 
     drop(spawned_server);
-    cleanup_spawned_herdr(attach, base);
+    cleanup_spawned_build(attach, base);
 }
 
 #[test]
@@ -437,20 +437,20 @@ fn client_sees_headless_startup_config_diagnostic() {
         .unwrap();
 
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
-    support::isolate_herdr_test_process(&mut cmd);
+    support::isolate_build_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", &config_home);
     cmd.env("XDG_RUNTIME_DIR", &runtime_dir);
-    cmd.env("HERDR_SOCKET_PATH", &api_socket);
-    cmd.env_remove("HERDR_CLIENT_SOCKET_PATH");
+    cmd.env("BUILD_RT_SOCKET_PATH", &api_socket);
+    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
     cmd.env("SHELL", "/bin/sh");
-    cmd.env_remove("HERDR_ENV");
+    cmd.env_remove("BUILD_RT_ENV");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_herdr_pid(child.process_id());
+    register_spawned_build_pid(child.process_id());
     drop(pair.slave);
 
-    let spawned = SpawnedHerdr {
+    let spawned = SpawnedBuild {
         _master: Some(pair.master),
         child,
     };
@@ -476,7 +476,7 @@ fn client_sees_headless_startup_config_diagnostic() {
     );
 
     drop(spawned);
-    cleanup_spawned_herdr(client, base);
+    cleanup_spawned_build(client, base);
 }
 
 #[test]
@@ -500,13 +500,13 @@ fn server_unreachable_shows_clear_error() {
 
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_build-cli"))
         .arg("client")
-        .env("HERDR_DISABLE_SOUND", "1")
+        .env("BUILD_RT_DISABLE_SOUND", "1")
         .env("XDG_CONFIG_HOME", &config_home)
         .env("XDG_RUNTIME_DIR", &runtime_dir)
         .env("XDG_STATE_HOME", runtime_dir.join("state"))
-        .env("HERDR_SOCKET_PATH", &api_socket)
-        .env_remove("HERDR_CLIENT_SOCKET_PATH")
-        .env_remove("HERDR_ENV")
+        .env("BUILD_RT_SOCKET_PATH", &api_socket)
+        .env_remove("BUILD_RT_CLIENT_SOCKET_PATH")
+        .env_remove("BUILD_RT_ENV")
         .output()
         .expect("client command should run");
 
@@ -781,7 +781,7 @@ fn sigwinch_refreshes_host_palette_without_resizing() {
 
     drop(writer);
     drop(client);
-    cleanup_spawned_herdr(server, base);
+    cleanup_spawned_build(server, base);
 }
 
 /// Current captured byte length, used as a watermark so a test can search only
@@ -846,7 +846,7 @@ fn attach_thin_client(
     runtime_dir: &PathBuf,
     api_socket: &PathBuf,
     client_socket: &PathBuf,
-) -> (SpawnedHerdr, SpawnedHerdr, SharedOutput) {
+) -> (SpawnedBuild, SpawnedBuild, SharedOutput) {
     attach_thin_client_with_config(
         config_home,
         runtime_dir,
@@ -862,7 +862,7 @@ fn attach_thin_client_with_config(
     api_socket: &PathBuf,
     client_socket: &PathBuf,
     config: &str,
-) -> (SpawnedHerdr, SpawnedHerdr, SharedOutput) {
+) -> (SpawnedBuild, SpawnedBuild, SharedOutput) {
     let spawned_server =
         spawn_server_with_config(config_home, runtime_dir, api_socket, client_socket, config);
     wait_for_socket(api_socket, Duration::from_secs(10));
@@ -1048,7 +1048,7 @@ fn federated_client_starts_without_local_and_survives_its_restart() {
     let ssh_commands = base.join("ssh-commands");
     let bridge_pid = base.join("bridge-pid");
     fs::write(bin.join("ssh"), format!(
-        "#!/bin/sh\nexport HOME={} XDG_CONFIG_HOME={} XDG_RUNTIME_DIR={} HERDR_SOCKET_PATH={}\nunset HERDR_CLIENT_SOCKET_PATH HERDR_SESSION\ncontrol=; previous=; configuration=\nfor arg do\n  if [ \"$previous\" = -S ]; then control=$arg; fi\n  if [ \"$arg\" = -G ]; then configuration=yes; fi\n  previous=$arg; last=$arg\ndone\nif [ -n \"$configuration\" ]; then printf 'controlpath %s\\n' \"$control\"; exit 0; fi\nprintf '%s\\n' \"$last\" >> {}\ncase \"$last\" in *remote-client-bridge*) printf '%s\\n' \"$$\" > {};; esac\nexec /bin/sh -c \"$last\"\n",
+        "#!/bin/sh\nexport HOME={} XDG_CONFIG_HOME={} XDG_RUNTIME_DIR={} BUILD_RT_SOCKET_PATH={}\nunset BUILD_RT_CLIENT_SOCKET_PATH BUILD_RT_SESSION\ncontrol=; previous=; configuration=\nfor arg do\n  if [ \"$previous\" = -S ]; then control=$arg; fi\n  if [ \"$arg\" = -G ]; then configuration=yes; fi\n  previous=$arg; last=$arg\ndone\nif [ -n \"$configuration\" ]; then printf 'controlpath %s\\n' \"$control\"; exit 0; fi\nprintf '%s\\n' \"$last\" >> {}\ncase \"$last\" in *remote-client-bridge*) printf '%s\\n' \"$$\" > {};; esac\nexec /bin/sh -c \"$last\"\n",
         quote(&base.join("home")), quote(&remote_config), quote(&remote_runtime), quote(&remote_api), quote(&ssh_commands), quote(&bridge_pid),
     )).unwrap();
     fs::set_permissions(bin.join("ssh"), fs::Permissions::from_mode(0o700)).unwrap();
@@ -1137,7 +1137,7 @@ fn federated_client_starts_without_local_and_survives_its_restart() {
         || screen_text().contains("local-online")
     ));
 
-    support::stop_spawned_herdr(&mut *local.child);
+    support::stop_spawned_build(&mut *local.child);
     local.close_master();
     drop(local);
     assert!(
@@ -1235,7 +1235,7 @@ fn federated_client_starts_without_local_and_survives_its_restart() {
     ));
 
     let watermark = output_len(&output);
-    support::stop_spawned_herdr(&mut *remote_server.child);
+    support::stop_spawned_build(&mut *remote_server.child);
     assert!(
         wait_until(Duration::from_secs(10), Duration::from_millis(20), || {
             read_output(&output)[watermark..].contains("reconnecting")
@@ -1397,7 +1397,7 @@ fn client_shell_detaches_restores_and_freshly_reattaches_to_current_state() {
     );
 
     drop(server);
-    cleanup_spawned_herdr(client_b, base);
+    cleanup_spawned_build(client_b, base);
 }
 
 fn captured_window_titles(output: &SharedOutput) -> Vec<String> {
@@ -1589,14 +1589,14 @@ fn configured_window_title_tracks_all_tokens_and_focused_osc_only() {
     wait_for_window_title(&output, "|W=space-a|T=tab-a|P=pane-a|O=hidden update");
 
     drop(server);
-    cleanup_spawned_herdr(client, base);
+    cleanup_spawned_build(client, base);
 }
 
 /// Polls until the client exits, then returns only the output captured after
 /// the `since` byte watermark. Panics if the client does not exit within the
 /// deadline.
 fn drain_until_client_exits(
-    thin_client: &mut SpawnedHerdr,
+    thin_client: &mut SpawnedBuild,
     output: &SharedOutput,
     since: usize,
 ) -> String {
@@ -1620,7 +1620,7 @@ fn drain_until_client_exits(
 /// client emits the mouse teardown after that point. The teardown markers also
 /// appear in normal attach output, so only bytes emitted after the trigger
 /// (past the watermark) count.
-fn assert_client_restores_terminal(trigger: impl FnOnce(&mut SpawnedHerdr, &mut SpawnedHerdr)) {
+fn assert_client_restores_terminal(trigger: impl FnOnce(&mut SpawnedBuild, &mut SpawnedBuild)) {
     let _lock = test_lock();
     let base = unique_test_dir();
     let config_home = base.join("config");
@@ -1640,9 +1640,9 @@ fn assert_client_restores_terminal(trigger: impl FnOnce(&mut SpawnedHerdr, &mut 
         "client must emit mouse teardown after trigger; output after trigger: {output:?}"
     );
 
-    // SpawnedHerdr::Drop kills and reaps both processes with a bounded wait.
+    // SpawnedBuild::Drop kills and reaps both processes with a bounded wait.
     drop(spawned_server);
-    cleanup_spawned_herdr(thin_client, base);
+    cleanup_spawned_build(thin_client, base);
 }
 
 /// The `--remote` ssh-death path: killing the bridge closes the socket, the
@@ -1677,7 +1677,7 @@ fn client_restores_terminal_on_sighup() {
     });
 }
 
-fn read_until_client_attaches(client: &SpawnedHerdr) -> String {
+fn read_until_client_attaches(client: &SpawnedBuild) -> String {
     let master = client._master.as_ref().expect("thin client master");
     let fd = master.as_raw_fd().expect("thin client PTY file descriptor");
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
@@ -1762,7 +1762,7 @@ fn client_exits_cleanly_when_terminal_and_transport_hang_up() {
     };
 
     drop(spawned_server);
-    cleanup_spawned_herdr(thin_client, base);
+    cleanup_spawned_build(thin_client, base);
 
     let status = status.expect("thin client should exit after terminal and transport hang up");
     assert!(
@@ -1803,7 +1803,7 @@ fn client_exits_cleanly_when_terminal_hangs_up() {
     let server_response = ping_socket(&api_socket);
 
     drop(spawned_server);
-    cleanup_spawned_herdr(thin_client, base);
+    cleanup_spawned_build(thin_client, base);
 
     let status = status.unwrap_or_else(|| {
         panic!("thin client did not exit after PTY hangup; attach output: {attached_output:?}")
@@ -1881,7 +1881,7 @@ fn client_receives_pane_surface_after_pane_output() {
         "should receive a pane surface update after pane output"
     );
 
-    cleanup_spawned_herdr(spawned, base);
+    cleanup_spawned_build(spawned, base);
 }
 
 #[test]
@@ -1997,7 +1997,7 @@ fn unavailable_restored_pane_keeps_saved_cwd_in_server() {
         .to_string(),
     );
     assert!(sent.get("error").is_none(), "{sent}");
-    cleanup_spawned_herdr(restarted, base);
+    cleanup_spawned_build(restarted, base);
 }
 
 #[test]
@@ -2090,20 +2090,20 @@ fn client_receives_notify_on_agent_state_change() {
         .unwrap();
 
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
-    support::isolate_herdr_test_process(&mut cmd);
+    support::isolate_build_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", &config_home);
     cmd.env("XDG_RUNTIME_DIR", &runtime_dir);
-    cmd.env("HERDR_SOCKET_PATH", &api_socket);
-    cmd.env_remove("HERDR_CLIENT_SOCKET_PATH");
+    cmd.env("BUILD_RT_SOCKET_PATH", &api_socket);
+    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
     cmd.env("SHELL", "/bin/sh");
-    cmd.env_remove("HERDR_ENV");
+    cmd.env_remove("BUILD_RT_ENV");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_herdr_pid(child.process_id());
+    register_spawned_build_pid(child.process_id());
     drop(pair.slave);
 
-    let spawned = SpawnedHerdr {
+    let spawned = SpawnedBuild {
         _master: Some(pair.master),
         child,
     };
@@ -2272,5 +2272,5 @@ fn client_receives_notify_on_agent_state_change() {
         "client should receive a semantic notification when a background pane transitions Working→Idle"
     );
 
-    cleanup_spawned_herdr(spawned, base);
+    cleanup_spawned_build(spawned, base);
 }
