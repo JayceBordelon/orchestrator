@@ -112,7 +112,10 @@ pub fn local_attach_command() -> String {
 /// The command that starts the session again once its server is stopped.
 pub fn local_start_command() -> String {
     match active_name() {
-        Some(name) => format!("{} session attach {name}", crate::fork_identity::PRODUCT_NAME),
+        Some(name) => format!(
+            "{} session attach {name}",
+            crate::fork_identity::PRODUCT_NAME
+        ),
         None => crate::fork_identity::PRODUCT_NAME.to_string(),
     }
 }

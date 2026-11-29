@@ -105,9 +105,8 @@ impl RuntimeProcesses {
         self.sessions.retain(|id, start| {
             trusted(id, start, table.iter().any(|record| record.session == *id))
         });
-        self.groups.retain(|id, start| {
-            trusted(id, start, table.iter().any(|record| record.group == *id))
-        });
+        self.groups
+            .retain(|id, start| trusted(id, start, table.iter().any(|record| record.group == *id)));
 
         loop {
             let found: Vec<ProcessRecord> = table

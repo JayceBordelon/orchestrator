@@ -59,7 +59,7 @@ pub(crate) fn plain_launch(args: &[String]) -> io::Result<bool> {
 }
 
 fn selects_one_runtime() -> bool {
-     crate::session::active_name().is_some()
+    crate::session::active_name().is_some()
         || [
             crate::api::SOCKET_PATH_ENV_VAR,
             crate::server::socket_paths::CLIENT_SOCKET_PATH_ENV_VAR,
@@ -111,7 +111,10 @@ pub(crate) fn fresh_start(config: &crate::config::Config) -> io::Result<()> {
     let startup = master_argv(&config.master_command);
 
     if !old.is_empty() {
-        eprintln!("{PRODUCT_NAME}: stopping the old runtime ({} processes)", old.len());
+        eprintln!(
+            "{PRODUCT_NAME}: stopping the old runtime ({} processes)",
+            old.len()
+        );
         let outcome = runtime_teardown::terminate(&mut old, runtime_teardown::DEFAULT_GRACE)?;
         if !outcome.survivors.is_empty() {
             eprintln!("{PRODUCT_NAME}: {outcome}");
@@ -124,9 +127,7 @@ pub(crate) fn fresh_start(config: &crate::config::Config) -> io::Result<()> {
     }
 
     match &startup {
-        Some(argv) => {
-            std::env::set_var(STARTUP_COMMAND_ENV_VAR, serde_json::to_string(argv)?)
-        }
+        Some(argv) => std::env::set_var(STARTUP_COMMAND_ENV_VAR, serde_json::to_string(argv)?),
         None => std::env::remove_var(STARTUP_COMMAND_ENV_VAR),
     }
     let started = crate::server::autodetect::start_server_and_wait();
@@ -300,7 +301,10 @@ fn parse_teardown(args: &[String]) -> Option<TeardownOptions> {
 fn teardown(options: TeardownOptions) -> io::Result<i32> {
     let runtime = active_runtime();
     if !is_runtime(&runtime)? {
-        println!("no {PRODUCT_NAME} runtime is running at {}", runtime.api.display());
+        println!(
+            "no {PRODUCT_NAME} runtime is running at {}",
+            runtime.api.display()
+        );
         return Ok(0);
     }
     let mut processes =
@@ -417,14 +421,11 @@ fn handoff_prompt(path: &Path) -> String {
 
 /// The first pane of the first tab, and whether its agent waits for input.
 fn master_state(api: &Path) -> Option<(String, bool)> {
-    let snapshot = runtime_teardown::request(api, "session.snapshot", serde_json::json!({})).ok()?;
+    let snapshot =
+        runtime_teardown::request(api, "session.snapshot", serde_json::json!({})).ok()?;
     let pane = master_pane(&snapshot["snapshot"])?;
-    let agent = runtime_teardown::request(
-        api,
-        "agent.get",
-        serde_json::json!({ "target": pane }),
-    )
-    .ok()?;
+    let agent =
+        runtime_teardown::request(api, "agent.get", serde_json::json!({ "target": pane })).ok()?;
     let agent = &agent["agent"];
     let ready = matches!(agent["agent_status"].as_str(), Some("idle" | "done"))
         && agent["launch_pending"].as_bool() != Some(true);
@@ -490,7 +491,12 @@ mod tests {
         let options = parse_teardown(&args(&["--grace", "7", "--foreground"])).unwrap();
         assert_eq!(options.grace, Duration::from_secs(7));
         assert!(options.foreground && !options.worker);
-        for bad in [&["--grace"][..], &["--grace", "-1"], &["--grace", "x"], &["all"]] {
+        for bad in [
+            &["--grace"][..],
+            &["--grace", "-1"],
+            &["--grace", "x"],
+            &["all"],
+        ] {
             assert_eq!(parse_teardown(&args(bad)), None);
         }
     }

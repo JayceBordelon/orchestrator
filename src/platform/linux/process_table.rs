@@ -8,7 +8,11 @@ pub(crate) fn process_table() -> std::io::Result<Vec<ProcessRecord>> {
     let mut records = Vec::new();
     for entry in std::fs::read_dir("/proc")? {
         let Ok(entry) = entry else { continue };
-        let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse().ok()) else {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse().ok())
+        else {
             continue;
         };
         records.extend(process_record(pid).filter(|record| record.uid == uid));
@@ -28,7 +32,10 @@ pub(crate) fn process_record(pid: u32) -> Option<ProcessRecord> {
 fn record_from_stat(pid: u32, uid: u32, stat: &str) -> Option<ProcessRecord> {
     // "pid (comm) state ppid pgrp session ... starttime", and comm may contain
     // spaces and parentheses.
-    let fields: Vec<&str> = stat.get(stat.rfind(')')? + 2..)?.split_whitespace().collect();
+    let fields: Vec<&str> = stat
+        .get(stat.rfind(')')? + 2..)?
+        .split_whitespace()
+        .collect();
     if matches!(*fields.first()?, "Z" | "X" | "x") {
         return None;
     }

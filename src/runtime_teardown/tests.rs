@@ -114,7 +114,10 @@ fn init_and_protected_processes_are_never_added() {
 
 #[test]
 fn signalling_checks_the_start_time() {
-    let mut child = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+    let mut child = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
     let record = process_record(child.id()).unwrap();
     let reused = ProcessRecord {
         start: record.start + 1,

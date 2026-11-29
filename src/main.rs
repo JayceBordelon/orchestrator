@@ -54,9 +54,9 @@ mod release_notes;
 mod remote;
 mod render_prof;
 mod render_signal;
-mod selection;
 #[cfg(unix)]
 mod runtime_teardown;
+mod selection;
 mod server;
 mod session;
 mod sound;
@@ -657,7 +657,10 @@ fn main() -> io::Result<()> {
         println!("Common commands:");
         for (command, description) in [
             ("build", "End every old runtime and start fresh with master"),
-            ("build attach", "Rejoin the running runtime without ending it"),
+            (
+                "build attach",
+                "Rejoin the running runtime without ending it",
+            ),
             (
                 "build status [server|client]",
                 "Show local client and running server status",

@@ -668,6 +668,131 @@ fn naming_a_socket_or_session_never_ends_a_runtime() {
 }
 
 #[test]
+fn plain_launch_replaces_a_legacy_runtime_too() {
+    let mut home = Home::new();
+    let suffix = if cfg!(debug_assertions) { "-dev" } else { "" };
+    let legacy = home.dir.join(format!(".config/vcer{suffix}"));
+    fs::create_dir_all(&legacy).unwrap();
+    let socket = legacy.join("vcer.sock");
+    let mut child = home
+        .command(&["server"])
+        .env("BUILD_RT_SOCKET_PATH", &socket)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let old = child.id();
+    home.server_pids.insert(old);
+    std::thread::spawn(move || child.wait());
+    wait_until("the legacy server", || UnixStream::connect(&socket).is_ok());
+    fs::write(
+        home.file(".bashrc"),
+        "ccd() { echo $$ >master; sleep 600; }\n",
+    )
+    .unwrap();
+
+    let _terminal = home.terminal(&[]);
+    home.wait_for_pid_file("master");
+    assert_all_dead(&[old]);
+}
+
+/// A program the runtime takes for claude, which writes down what it is told.
+const FAKE_CLAUDE: &str = r#"
+open F, '>', "$ENV{HOME}/master"; print F $$; close F;
+system 'stty', 'raw', '-echo';
+$| = 1;
+while (sysread STDIN, my $chunk, 4096) {
+    open F, '>>', "$ENV{HOME}/heard"; print F $chunk; close F;
+}
+"#;
+
+fn home_with_fake_claude_and_handoff() -> Home {
+    let home = Home::new();
+    fs::write(home.file("claude.pl"), FAKE_CLAUDE).unwrap();
+    fs::write(
+        home.file(".bashrc"),
+        "ccd() { (exec -a claude perl $HOME/claude.pl); }\n",
+    )
+    .unwrap();
+    let mut write = home
+        .command(&["handoff", "write"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    write
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"# Handoff\nnext: test\n")
+        .unwrap();
+    assert!(write.wait().unwrap().success());
+    home
+}
+
+fn latest_handoff(home: &Home) -> String {
+    let output = home.run(&["handoff", "latest"]);
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+fn report_master(home: &Home, state: &str) {
+    let panes = home.api(None, "pane.list", json!({}));
+    let pane = panes["panes"][0]["pane_id"].as_str().unwrap();
+    home.api(
+        None,
+        "pane.report_agent",
+        json!({ "pane_id": pane, "source": "custom:test", "agent": "claude", "state": state }),
+    );
+}
+
+#[test]
+fn the_handoff_reaches_master_once_it_is_ready_and_only_once() {
+    let home = home_with_fake_claude_and_handoff();
+    let handoff = latest_handoff(&home);
+    assert!(!handoff.is_empty());
+    let first = home.terminal(&[]);
+    home.wait_for_pid_file("master");
+    report_master(&home, "blocked");
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!home.file("heard").exists(), "master was not ready");
+    assert_eq!(latest_handoff(&home), handoff);
+
+    report_master(&home, "idle");
+    wait_until("the prompt", || {
+        fs::read_to_string(home.file("heard")).is_ok_and(|text| text.contains(&handoff))
+    });
+    wait_until("the handoff to be used", || {
+        latest_handoff(&home).is_empty()
+    });
+    let heard = fs::read_to_string(home.file("heard")).unwrap();
+    assert_eq!(heard.matches(&handoff).count(), 1, "{heard}");
+    drop(first);
+
+    fs::remove_file(home.file("heard")).unwrap();
+    fs::remove_file(home.file("master")).unwrap();
+    let _second = home.terminal(&[]);
+    home.wait_for_pid_file("master");
+    report_master(&home, "idle");
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!home.file("heard").exists());
+}
+
+#[test]
+fn an_undelivered_handoff_is_kept() {
+    let home = home_with_fake_claude_and_handoff();
+    let handoff = latest_handoff(&home);
+    let _terminal = home.terminal(&[]);
+    home.wait_for_pid_file("master");
+    report_master(&home, "working");
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+    wait_until("the pickup to give up", || {
+        fs::read_to_string(home.config_dir().join("build-pickup.log"))
+            .is_ok_and(|text| text.contains("stays"))
+    });
+    assert_eq!(latest_handoff(&home), handoff);
+}
+
+#[test]
 fn a_hung_server_is_still_ended() {
     let mut home = Home::new();
     let server = home.start_server(None);
