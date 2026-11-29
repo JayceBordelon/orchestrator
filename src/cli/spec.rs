@@ -29,6 +29,7 @@ pub(super) fn command() -> Command {
                 .action(ArgAction::SetTrue)
                 .help("Print version and exit"),
         )
+        .subcommand(Command::new("attach").about("Rejoin the running runtime without ending it"))
         .subcommand(completion::command())
         .subcommand(update_command())
         .subcommand(status_command())
@@ -46,7 +47,9 @@ pub(super) fn command() -> Command {
         .subcommand(terminal_command())
         .subcommand(session_command())
         .subcommand(integration_command())
-        .subcommand(plugin_command());
+        .subcommand(plugin_command())
+        .subcommand(super::handoff::handoff_command())
+        .subcommand(super::handoff::skill_command());
     configure_help(command, 0)
 }
 

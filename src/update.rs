@@ -1115,7 +1115,7 @@ fn running_update_targets() -> Result<Vec<RunningUpdateTarget>, String> {
                 Some(&session.name)
             }),
             attach_command: Some(if session.default {
-                "build".to_string()
+                "build attach".to_string()
             } else {
                 format!("build session attach {}", session.name)
             }),

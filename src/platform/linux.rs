@@ -29,6 +29,8 @@ mod config_file_tests;
 
 mod shutdown;
 pub(crate) use shutdown::monitor_host_shutdown;
+mod process_table;
+pub(crate) use process_table::{process_record, process_table};
 mod power;
 pub(crate) use power::monitor_host_power;
 

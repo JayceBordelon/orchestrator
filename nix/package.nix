@@ -88,7 +88,7 @@ rustPlatform.buildRustPackage {
 
   meta = {
     description = "Terminal workspace manager for AI coding agents";
-    homepage = "https://github.com/JayceBordelon/herdr";
+    homepage = "https://github.com/JayceBordelon/build";
     license = lib.licenses.asl20;
     mainProgram = "build";
     platforms = lib.platforms.linux ++ lib.platforms.darwin;

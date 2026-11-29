@@ -40,7 +40,7 @@ build session
 build machine
 ```
 
-Do not run bare `build` for discovery; it launches or attaches the TUI. Do not probe a mutating nested command by omitting arguments. Commands such as `build workspace create` are valid with defaults and will execute.
+Never run bare `build`: it ends every runtime of this user and starts a fresh one. Inside a pane it refuses. `build attach` rejoins the running runtime. Do not probe a mutating nested command by omitting arguments. Commands such as `build workspace create` are valid with defaults and will execute.
 
 Most control commands return JSON. Read identifiers and state from those responses instead of predicting them.
 
@@ -198,6 +198,12 @@ Use `--format ansi` when colors and terminal styling are evidence. Otherwise use
 `--lines` asks build for more rows from the pane's available screen and host scrollback. Alternate-screen rows do not enter ordinary host scrollback. For supported idle agents, build can collect application-owned history and restore the viewport afterward, but not every application or response can be recovered this way.
 
 If a larger recent read still does not reveal the completed response, ask the agent to write it as Markdown in a temporary directory and reply only with the file path, then read that file on the same machine. Use this only as a fallback; do not request file output in the initial prompt.
+
+## End the runtime and hand off
+
+`/teardown` is the only way an agent may end the runtime, and only master may run it, when the user asks. It waits for every agent, writes a handoff for the next session and then shuts everything down. If you are not master, do not run any part of it: finish your task, leave your result where master can read it, and stop. `build skill print teardown` prints it.
+
+Handoffs live in one directory per machine (`build handoff path`). `build handoff list` and `build handoff latest` only read. Do not consume a handoff you were not asked to pick up. The next fresh launch prompts its master with the newest unused one and marks it used.
 
 ## Safety and coordination rules
 

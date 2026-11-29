@@ -22,6 +22,7 @@ macro_rules! println {
 pub(crate) mod agent;
 mod api;
 mod completion;
+mod handoff;
 mod integration;
 mod machine;
 pub(crate) mod notification;
@@ -49,7 +50,7 @@ pub(crate) const AGENT_HELP_FOOTER: &str = concat!(
     "  Control build panes, agents, or workspaces:\n",
     "    SKIP if a build skill is already in your context. Otherwise run: build --skill\n",
     "  Help a human understand or set up build, or debug a problem with it:\n",
-    "    read the source and docs: https://github.com/JayceBordelon/herdr",
+    "    read the source and docs: https://github.com/JayceBordelon/build",
 );
 
 pub(crate) fn parse_token_assignment(raw: &str) -> Result<(String, Option<String>), String> {
@@ -133,6 +134,8 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         "pane" => pane::run_pane_command(&args[2..])?,
         "plugin" => plugin::run_plugin_command(&args[2..])?,
         "integration" => integration::run_integration_command(&args[2..])?,
+        "handoff" => handoff::run_handoff_command(&args[2..])?,
+        "skill" => handoff::run_skill_command(&args[2..])?,
         "session" => run_session_command(&args[2..])?,
         _ => return Ok(CommandOutcome::NotCli),
     };

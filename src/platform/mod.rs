@@ -562,8 +562,33 @@ pub(crate) mod unix_image_files;
 #[cfg(unix)]
 pub(crate) use unix_common::{
     begin_cli_output, end_cli_output, forward_remote_bridge_stdio, ignore_server_hangup,
-    local_stream_peer_description, spawn_server_signal_monitor, ChildPipe, RemoteBridgeWake,
+    local_stream_peer_description, local_stream_peer_pid, spawn_server_signal_monitor, ChildPipe,
+    RemoteBridgeWake,
 };
+
+/// Identity and kinship of one process, enough to tell it apart from a later
+/// process that reuses its pid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+pub(crate) struct ProcessRecord {
+    pub pid: u32,
+    pub parent: u32,
+    pub group: u32,
+    pub session: u32,
+    pub uid: u32,
+    pub start: u64,
+}
+
+/// Other platforms keep no process sessions to identify a runtime by.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn process_table() -> std::io::Result<Vec<ProcessRecord>> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn process_record(_pid: u32) -> Option<ProcessRecord> {
+    None
+}
 
 mod client_state;
 pub(crate) use client_state::{create_private_state_file, replace_file, sync_parent_directory};

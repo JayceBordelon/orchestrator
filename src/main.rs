@@ -25,11 +25,14 @@ mod detect;
 mod events;
 mod fork_identity;
 use ghostty_vt as ghostty;
+mod handoff;
 mod handoff_runtime;
 mod input;
 mod integration;
 mod ipc;
 mod kitty_graphics;
+#[cfg(unix)]
+mod launcher;
 mod layout;
 mod legacy_migration;
 mod logging;
@@ -51,6 +54,8 @@ mod release_notes;
 mod remote;
 mod render_prof;
 mod render_signal;
+#[cfg(unix)]
+mod runtime_teardown;
 mod selection;
 mod server;
 mod session;
@@ -72,6 +77,11 @@ const DEFAULT_CONFIG: &str = r##"# build configuration
 # Show first-run notification setup on startup.
 # Missing also shows onboarding; set false after you've chosen.
 # onboarding = true
+
+# Command master runs on a fresh start, through your interactive shell so shell
+# functions and aliases work. Falls back to "claude" when it does not exist.
+# Set to "" to start with a plain shell.
+# master_command = "ccd"
 
 [theme]
 # Built-in themes: catppuccin, terminal, tokyo-night, dracula, nord,
@@ -571,6 +581,11 @@ fn main() -> io::Result<()> {
         return remote::run_remote_client_bridge(&args[2..]);
     }
 
+    #[cfg(unix)]
+    if args.get(1).map(|s| s.as_str()) == Some("runtime") {
+        std::process::exit(launcher::run_runtime_command(&args[2..])?);
+    }
+
     if args.get(1).map(|s| s.as_str()) == Some("server") {
         return server::headless::run_server();
     }
@@ -613,6 +628,7 @@ fn main() -> io::Result<()> {
         println!("build: terminal workspace manager for AI coding agents");
         println!();
         println!("Usage: build [options]");
+        println!("       build attach");
         println!("       build --session <name> [options]");
         println!("       build --machine <label-or-id> <command>");
         println!("       build --remote <ssh-target> [--session <name>]");
@@ -635,10 +651,16 @@ fn main() -> io::Result<()> {
         println!("       build pane <subcommand> ...");
         println!("       build session <subcommand> ...");
         println!("       build integration <subcommand> ...");
+        println!("       build handoff <subcommand> ...");
+        println!("       build skill <install|print> teardown");
         println!();
         println!("Common commands:");
         for (command, description) in [
-            ("build", "Launch or attach to the persistent session"),
+            ("build", "End every old runtime and start fresh with master"),
+            (
+                "build attach",
+                "Rejoin the running runtime without ending it",
+            ),
             (
                 "build status [server|client]",
                 "Show local client and running server status",
@@ -721,7 +743,7 @@ fn main() -> io::Result<()> {
         println!("Config: {}", config::config_path().display());
         println!("Logs:   {}", logging::help_log_paths_summary());
         println!("Env:    BUILD_RT_CONFIG_PATH overrides config file path");
-        println!("Home:   https://github.com/JayceBordelon/herdr");
+        println!("Home:   https://github.com/JayceBordelon/build");
         println!();
         println!("{}", cli::AGENT_HELP_FOOTER);
         return Ok(());
@@ -771,6 +793,7 @@ fn main() -> io::Result<()> {
         }
         if !arg.starts_with('-')
             && ![
+                "attach",
                 "server",
                 "client",
                 "remote-client-bridge",
@@ -804,12 +827,41 @@ fn main() -> io::Result<()> {
     }
 
     let loaded_config = config::Config::load();
-    exit_if_nested_disabled(&loaded_config.config);
+    let attach = args.get(1).map(String::as_str) == Some("attach");
+    if attach && args.len() > 2 {
+        eprintln!("usage: {} attach", fork_identity::PRODUCT_NAME);
+        std::process::exit(2);
+    }
+    #[cfg(unix)]
+    let fresh = match launcher::plain_launch(&args) {
+        Ok(fresh) => fresh,
+        Err(err) => {
+            eprintln!("{}: {err}", fork_identity::PRODUCT_NAME);
+            std::process::exit(1);
+        }
+    };
+    #[cfg(not(unix))]
+    let fresh = false;
+    if !fresh {
+        exit_if_nested_disabled(&loaded_config.config);
+    }
 
     let saved_federation =
         client::endpoint::EndpointCatalog::load().is_ok_and(|catalog| catalog.has_enabled_ssh());
-    if let Err(err) = server::autodetect::auto_detect_launch(saved_federation) {
-        eprintln!("build: {err}");
+    let launched = if attach {
+        server::autodetect::attach_running(saved_federation)
+    } else if fresh {
+        #[cfg(unix)]
+        {
+            launcher::fresh_start(&loaded_config.config)
+        }
+        #[cfg(not(unix))]
+        unreachable!("a fresh start needs process sessions")
+    } else {
+        server::autodetect::auto_detect_launch(saved_federation)
+    };
+    if let Err(err) = launched {
+        eprintln!("{}: {err}", fork_identity::PRODUCT_NAME);
         std::process::exit(1);
     }
     Ok(())
