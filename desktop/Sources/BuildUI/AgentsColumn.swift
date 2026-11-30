@@ -1,3 +1,4 @@
+import AppKit
 import BuildCore
 import SwiftUI
 
@@ -254,7 +255,9 @@ struct NeedsYouCard: View {
                 VStack(spacing: 4) {
                     ForEach(Array(question.options.enumerated()), id: \.offset) { index, option in
                         Button {
-                            Task { await store.answer(row, option: index) }
+                            let event = NSApp.currentEvent
+                            let cause = "event \(event.map { "\($0.type.rawValue)" } ?? "none")"
+                            Task { await store.answer(row, option: index, cause: cause) }
                         } label: {
                             HStack(alignment: .firstTextBaseline, spacing: Theme.unit) {
                                 Text("\(index + 1)").font(.system(size: 11).monospacedDigit())

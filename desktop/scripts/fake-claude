@@ -1,0 +1,79 @@
+#!/usr/bin/perl
+# A stand in for an agent: it draws the screens the detector knows, so the app
+# can be tested without a model. A prompt runs a script of words:
+#   work N  ask  flood N  crash  done
+use strict; use warnings; use Time::HiRes qw(sleep time);
+$| = 1;
+binmode STDOUT, ':utf8';
+system 'stty raw -echo';
+END { system 'stty sane' }
+my ($rows, $cols) = split ' ', (`stty size` || '24 80');
+$SIG{WINCH} = sub { ($rows, $cols) = split ' ', (`stty size` || '24 80') };
+my @log = ("\x{23FA} Ready");
+my $typed = '';
+sub rule { "\x{2500}" x ($cols > 4 ? $cols : 80) }
+sub idle {
+    print "\e[2J\e[H\e[1mClaude Code\e[0m (fake)\r\n\r\n";
+    print "$_\r\n" for @log > 12 ? @log[-12 .. -1] : @log;
+    print "\r\n", rule(), "\r\n\x{276F} $typed\r\n", rule(), "\r\n  ? for shortcuts";
+}
+sub working {
+    my ($what, $seconds) = @_;
+    print "\e[2J\e[H\e[1mClaude Code\e[0m (fake)\r\n\r\n";
+    print "$_\r\n" for @log > 12 ? @log[-12 .. -1] : @log;
+    print "\r\n\x{273B} $what\x{2026} (${seconds}s \x{00B7} esc to interrupt)\r\n\r\n";
+    print rule(), "\r\n\x{276F} \r\n", rule(), "\r\n  \x{23F5}\x{23F5} auto \x{00B7} esc to interrupt";
+}
+sub ask {
+    print "\e[2J\e[H\e[1mClaude Code\e[0m (fake)\r\n\r\n";
+    print "$_\r\n" for @log > 8 ? @log[-8 .. -1] : @log;
+    print "\r\n", rule(), "\r\n Bash command\r\n\r\n   touch /tmp/from-the-agent\r\n\r\n";
+    print " Do you want to proceed?\r\n \x{276F} 1. Yes\r\n   2. Yes, and do not ask again\r\n   3. No\r\n\r\n";
+    print " Enter to confirm \x{00B7} Esc to cancel";
+}
+sub key {
+    my $in = ''; vec($in, fileno STDIN, 1) = 1;
+    my $n = select(my $out = $in, undef, undef, $_[0] // 0);
+    return $n < 0 ? '' : undef unless $n > 0;
+    sysread(STDIN, my $data, 4096) or exit;
+    if ($ENV{FAKE_TRACE}) { open F, '>>', $ENV{FAKE_TRACE}; printf F "%s %s\n", time, join ' ', map { sprintf '%02x', ord } split //, $data; close F }
+    return $data;
+}
+sub run {
+    my ($prompt) = @_;
+    push @log, "> $prompt";
+    my @words = grep { length } split /\s+/, $prompt;
+    my $did = 0;
+    while (defined(my $word = shift @words)) {
+        if ($word eq 'work' || $word eq 'flood') {
+            my $n = shift @words // 3; $did = 1;
+            my $end = time + $n; my $start = time;
+            while (time < $end) {
+                if ($word eq 'flood') { print "line $_ ", 'x' x 60, "\r\n" for 1 .. 200; sleep 0.02 }
+                else { working('Editing src/main.rs', int(time - $start)); }
+                my $k = key($word eq 'flood' ? 0 : 0.25);
+                if (defined $k && $k eq "\e") { push @log, "\x{23FA} Interrupted"; idle(); return }
+            }
+        } elsif ($word eq 'ask') {
+            $did = 1; ask();
+            my $k;
+            do { $k = key(3600) } until defined $k && $k =~ /^[123]/;
+            push @log, "\x{23FA} You chose " . substr($k, 0, 1);
+        } elsif ($word eq 'crash') { working('Failing', 0); sleep 2; system 'stty sane'; exit 1 }
+    }
+    unless ($did) { for (1 .. 8) { working('Thinking', $_ >> 2); sleep 0.25 } }
+    push @log, "\x{23FA} Finished: $prompt";
+    idle();
+}
+idle();
+while (defined(my $data = key(3600))) {
+    $data =~ s/\e\[20[01]~//g;
+    $data =~ s/\e\[[0-9;?]*[a-zA-Z~]//g;
+    for my $c (split //, $data) {
+        if ($c eq "\r" || $c eq "\n") { my $p = $typed; $typed = ''; run($p) if length $p }
+        elsif ($c eq "\x7f") { chop $typed }
+        elsif (ord $c >= 32) { $typed .= $c }
+        elsif ($c eq "\x04") { exit }
+    }
+    idle();
+}

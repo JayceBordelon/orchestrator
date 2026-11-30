@@ -1,35 +1,42 @@
 #!/bin/bash
-# Runs the debug build against its own runtime. It can not reach the installed
-# one: every inherited variable is dropped, and a binary that does not use the
-# build-dev directory is refused.
+# Runs a debug build in a home of its own, so it can not reach the installed
+# runtime: every inherited variable is dropped, HOME is replaced, launchd is
+# kept out, and a binary that does not use the build-dev directory is refused.
+#   dev-runtime serve | dir | env <program> ... | <any build command> ...
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 binary=${DEV_BINARY:-$root/target/release/build-cli}
-session=${DEV_SESSION:-desktop-dev}
-state=${DEV_STATE:-${TMPDIR:-/tmp}/build-desktop-dev}
-mkdir -p "$state"
+# Short, because socket paths are limited to about 100 bytes.
+home=${DEV_HOME:-/tmp/build-desktop-dev}
+directory="$home/.config/build-dev"
+mkdir -p "$directory" "$home/bin" "$home/tmp"
+chmod 700 "$home"
+cp "$root/desktop/scripts/fake-claude" "$home/bin/fake-claude"
+[ -f "$directory/config.toml" ] || printf 'onboarding = false\nmaster_command = ""\n' > "$directory/config.toml"
+printf 'PS1="$ "\nexport FAKE_TRACE="$HOME/trace"\nclaude() { (exec -a claude perl "$HOME/bin/fake-claude" "$@"); }\n' > "$home/.bashrc"
+printf '. "$HOME/.bashrc"\n' > "$home/.bash_profile"
 
-clean() {
-    env -i HOME="$HOME" USER="$USER" SHELL="${DEV_SHELL:-/bin/zsh}" LANG="${LANG:-en_US.UTF-8}" \
-        PATH="$(dirname "$binary"):/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin" \
-        TERM=xterm-256color TMPDIR="${TMPDIR:-/tmp}" XDG_STATE_HOME="$state" "$@"
-}
+clean=(env -i "HOME=$home" "USER=$USER" SHELL=/bin/bash LANG=en_US.UTF-8
+    "PATH=$home/bin:/usr/bin:/bin:/usr/sbin:/sbin" TERM=xterm-256color
+    "TMPDIR=$home/tmp" SSH_CONNECTION=isolated-dev BASH_SILENCE_DEPRECATION_WARNING=1)
 
-help=$(clean "$binary" --help)
+help=$("${clean[@]}" "$binary" --help)
 case "$help" in
-    */build-dev/*) ;;
+    *"$directory"*) ;;
     *)
-        echo "refused: $binary does not use the build-dev directory" >&2
+        echo "refused: $binary does not use $directory" >&2
         exit 1
         ;;
 esac
 
 case "${1:-}" in
-    dir) echo "$HOME/.config/build-dev/sessions/$session" ;;
+    "") echo "usage: dev-runtime serve | dir | env <program> | <build command>" >&2; exit 2 ;;
+    dir) echo "$directory" ;;
     # `server` runs in this process. The auto start path would register a job.
-    serve) exec env -i HOME="$HOME" USER="$USER" SHELL="${DEV_SHELL:-/bin/zsh}" LANG="${LANG:-en_US.UTF-8}" \
-        PATH="$(dirname "$binary"):/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin" \
-        TERM=xterm-256color TMPDIR="${TMPDIR:-/tmp}" XDG_STATE_HOME="$state" \
-        "$binary" --session "$session" server ;;
-    *) clean "$binary" --session "$session" "$@" ;;
+    serve) exec "${clean[@]}" "$binary" server ;;
+    env)
+        shift
+        exec "${clean[@]}" "BUILD_RT_DESKTOP_DIR=$directory" BUILD_RT_DESKTOP_QUIET=1 "$@"
+        ;;
+    *) exec "${clean[@]}" "$binary" "$@" ;;
 esac

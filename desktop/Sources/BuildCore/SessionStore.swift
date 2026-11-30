@@ -262,7 +262,7 @@ public final class SessionStore: ObservableObject {
 
     /// Answers with the option's digit, if the screen still shows the question
     /// the user was looking at.
-    public func answer(_ row: AgentRow, option: Int) async {
+    public func answer(_ row: AgentRow, option: Int, cause: String) async {
         guard let shown = row.question, shown.options.indices.contains(option) else { return }
         do {
             let screen = try await api.screen(pane: row.id)
@@ -271,6 +271,8 @@ public final class SessionStore: ObservableObject {
                 await refresh()
                 return
             }
+            // The one place that answers, so it always leaves a trace.
+            Log.shared.info("answered \(row.id) with option \(option + 1), \(cause)")
             _ = try await api.call(
                 "pane.send_text", ["pane_id": row.id, "text": "\(option + 1)"])
             answerProblem = nil

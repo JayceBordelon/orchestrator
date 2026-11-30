@@ -48,6 +48,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             .sink { [weak self] _ in self?.model.focusMaster() }
             .store(in: &bag)
         store.start()
+        TestHooks.install(self) { [weak self] in self?.window }
     }
 
     /// Only the window closes. Master and its agents are the server's.
@@ -129,10 +130,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         window.delegate = self
         window.center()
         window.setFrameAutosaveName("main")
-        window.makeKeyAndOrderFront(nil)
         self.window = window
-        NSApp.activate()
+        if Self.quiet {
+            // Nobody may answer a test agent by accident.
+            window.ignoresMouseEvents = true
+            window.orderBack(nil)
+        } else {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+        }
     }
+
+    /// For test runs on a Mac someone is typing on: never takes the focus.
+    static let quiet = ProcessInfo.processInfo.environment["BUILD_RT_DESKTOP_QUIET"] == "1"
 
     /// A window on a display that is gone comes back to one that is there.
     public func windowDidChangeScreen(_ notification: Notification) {
@@ -161,7 +171,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             "build, \(waiting) need you, \(working) working")
     }
 
-    private var canNotify: Bool { Bundle.main.bundleIdentifier != nil }
+    private var canNotify: Bool { Bundle.main.bundleIdentifier != nil && !Self.quiet }
 
     private func setUpNotifications() {
         // Without a bundle the notification center raises an exception.

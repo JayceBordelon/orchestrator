@@ -3,9 +3,15 @@ import Foundation
 /// A log file that stays small: at `limit` bytes it becomes the `.1` file.
 /// Nothing that was typed or shown in a terminal is written to it.
 public final class Log: @unchecked Sendable {
-    public static let shared = Log(
-        directory: FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Logs/\(Identity.bundleID)"))
+    public static let shared: Log = {
+        // A test run keeps its log beside its runtime.
+        if let directory = ProcessInfo.processInfo.environment["BUILD_RT_DESKTOP_DIR"] {
+            return Log(directory: URL(fileURLWithPath: directory).appendingPathComponent("desktop-logs"))
+        }
+        return Log(
+            directory: FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Logs/\(Identity.bundleID)"))
+    }()
 
     private let queue = DispatchQueue(label: "build.log", qos: .utility)
     private let limit: Int

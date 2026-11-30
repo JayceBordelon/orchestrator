@@ -1,0 +1,68 @@
+#!/bin/bash
+# Builds build.app into a directory. It installs nothing.
+#   bundle <output dir> [--server <binary>] [--id <bundle id>]
+set -euo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+out=${1:?usage: bundle <output dir> [--server <binary>] [--id <bundle id>]}
+shift
+server=""
+id=dev.build.desktop
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --server) server=$2; shift 2 ;;
+        --id) id=$2; shift 2 ;;
+        *) echo "unknown option: $1" >&2; exit 2 ;;
+    esac
+done
+jobs=$(($(sysctl -n hw.ncpu) / 2))
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
+commit=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
+
+if [ -z "$server" ]; then
+    (cd "$root" && cargo build --release --locked -j "$jobs")
+    server="$root/target/release/build-cli"
+fi
+(cd "$root/desktop" && swift build -c release --product BuildDesktop -j "$jobs")
+products=$(cd "$root/desktop" && swift build -c release --show-bin-path)
+
+mkdir -p "$out"
+work=$(mktemp -d "$out/.bundle.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+app="$work/build.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
+cp "$products/BuildDesktop" "$app/Contents/MacOS/build-desktop"
+cp "$server" "$app/Contents/Helpers/build"
+cp -R "$products/SwiftTerm_SwiftTerm.bundle" "$app/Contents/Resources/"
+cp "$root/desktop/.build/checkouts/SwiftTerm/LICENSE" "$app/Contents/Resources/SwiftTerm-LICENSE.txt"
+cp "$root/LICENSE" "$app/Contents/Resources/LICENSE.txt"
+swift "$root/desktop/scripts/make-icon.swift" "$work/icon.iconset"
+iconutil -c icns "$work/icon.iconset" -o "$app/Contents/Resources/icon.icns"
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>build</string>
+    <key>CFBundleDisplayName</key><string>build</string>
+    <key>CFBundleIdentifier</key><string>$id</string>
+    <key>CFBundleExecutable</key><string>build-desktop</string>
+    <key>CFBundleIconFile</key><string>icon</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>$version</string>
+    <key>CFBundleVersion</key><string>$version.$commit</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSSupportsAutomaticTermination</key><false/>
+    <key>NSSupportsSuddenTermination</key><false/>
+</dict>
+</plist>
+PLIST
+plutil -lint -s "$app/Contents/Info.plist"
+# Inside out: the helper first, then the app that seals it.
+codesign --force --sign - "$app/Contents/Helpers/build"
+codesign --force --sign - "$app"
+codesign --verify --strict --deep "$app"
+rm -rf "$out/build.app"
+mv "$app" "$out/build.app"
+echo "$out/build.app"

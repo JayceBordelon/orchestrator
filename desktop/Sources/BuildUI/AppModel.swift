@@ -40,6 +40,7 @@ public final class AppModel: ObservableObject {
             if pane == self?.store.master?.paneID { self?.masterConnected = connected }
         }
         host.onMismatch = { [weak self] in self?.store.reportMismatch(server: $0) }
+        host.onEcho = { FrameMeter.shared.echo($0) }
         host.onNotice = { [weak self] in self?.notice = $0 }
     }
 
