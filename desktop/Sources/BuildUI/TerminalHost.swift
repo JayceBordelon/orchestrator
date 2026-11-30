@@ -18,7 +18,7 @@ public enum Preferences {
     /// How clear the panes are. The middle one is the clearest that keeps the
     /// contrast on its own, without counting on the wallpaper.
     enum Clarity: Double, CaseIterable, Identifiable {
-        case clear = 0.22, frosted = 0.5, opaque = 1
+        case clear = 0.25, frosted = 0.5, opaque = 1
         var id: Double { rawValue }
         var name: String {
             switch self {
@@ -29,7 +29,7 @@ public enum Preferences {
         }
     }
 
-    /// The density of a terminal's own pane, 0.22 to 1.
+    /// The density of a terminal's own pane, 0.25 to 1.
     static var terminalDensity: Double {
         get {
             let value = defaults.double(forKey: "terminalDensity")

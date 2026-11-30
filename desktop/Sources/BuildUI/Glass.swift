@@ -82,12 +82,20 @@ struct Backdrop: View {
     }
 }
 
-/// The flat treatment of the whole window, see `Theme.dimDark`.
+/// The even treatment of the whole window, see `Theme.dimDark`, and its own
+/// color over it.
 struct EvenDim: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        scheme == .dark ? Color.black.opacity(Theme.dimDark) : Color.white.opacity(Theme.liftLight)
+        let dark = scheme == .dark
+        let living = dark ? Theme.livingDark : Theme.livingLight
+        ZStack {
+            dark ? Color.black.opacity(Theme.dimDark) : Color.white.opacity(Theme.liftLight)
+            LinearGradient(
+                colors: living.map { Color(nsColor: NSColor(hex: $0.0)).opacity($0.1) },
+                startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
     }
 }
 

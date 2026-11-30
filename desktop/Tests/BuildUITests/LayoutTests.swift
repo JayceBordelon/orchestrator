@@ -262,14 +262,22 @@ final class LayoutTests: XCTestCase {
     func testTextKeepsItsContrastOverAnyWallpaper() {
         for (name, dark) in [(NSAppearance.Name.aqua, false), (.darkAqua, true)] {
             let appearance = NSAppearance(named: name)!
-            var ground = dark
+            // Each end of the living color over the dimmed backdrop, then the
+            // lightest surface: a selected card under the pointer.
+            let base = dark
                 ? Theme.materialOverWhite * (1 - Theme.dimDark)
                 : Theme.materialOverBlack * (1 - Theme.liftLight) + Theme.liftLight
-            // A selected card under the pointer is the lightest surface.
-            let tint = 0.035 + 0.06 + 0.03
-            let card = ground * (1 - tint) + tint
-            if dark { ground = card }
-            let back = luminance((ground, ground, ground))
+            let tint = 0.035 + 0.025 + 0.015
+            var grounds: [(Double, Double, Double)] = []
+            for (hex, alpha) in dark ? Theme.livingDark : Theme.livingLight {
+                func over(_ shift: UInt32) -> Double {
+                    let mixed = base * (1 - alpha) + Double(hex >> shift & 255) / 255 * alpha
+                    return dark ? mixed * (1 - tint) + tint : mixed
+                }
+                grounds.append((over(16), over(8), over(0)))
+            }
+            // The side that is closer to the text is the one to hold.
+            let back = dark ? grounds.map(luminance).max()! : grounds.map(luminance).min()!
             let texts = [("text", Theme.textNS), ("muted", Theme.mutedNS)]
                 + RowState.allCases.map { ($0.word, Theme.nsColor($0)) }
             for (label, color) in texts {
@@ -277,8 +285,7 @@ final class LayoutTests: XCTestCase {
                 let ratio = (max(front, back) + 0.05) / (min(front, back) + 0.05)
                 XCTAssertGreaterThanOrEqual(ratio, 4.5, "\(label) in \(name.rawValue): \(ratio)")
             }
-            let terminal = dark ? (Theme.materialOverWhite * (1 - Theme.dimDark)) * (1 - Theme.terminalDim) : ground
-            let pane = luminance((terminal, terminal, terminal))
+            let pane = dark ? back * (1 - Theme.terminalDim) : back
             let front = luminance(rgb(Theme.terminalTextNS, appearance))
             XCTAssertGreaterThanOrEqual((max(front, pane) + 0.05) / (min(front, pane) + 0.05), 4.5)
         }

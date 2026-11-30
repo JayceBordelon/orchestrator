@@ -30,7 +30,7 @@ enum TestHooks {
     private static func makeWallpaper(_ name: String, under window: NSWindow?) -> NSWindow? {
         guard let window else { return nil }
         let back = NSWindow(
-            contentRect: window.frame.insetBy(dx: -60, dy: -60), styleMask: [.borderless],
+            contentRect: NSScreen.screens.first?.frame ?? window.frame, styleMask: [.borderless],
             backing: .buffered, defer: false)
         back.ignoresMouseEvents = true
         back.isReleasedWhenClosed = false
@@ -64,7 +64,12 @@ enum TestHooks {
         }
         back.contentView = view
         back.title = "TEST"
-        // In front for the seconds the picture takes, and never the focus.
+        // In front for the seconds the picture takes, and never the focus. Not
+        // at all while someone is at the Mac.
+        guard nobodyIsHere() else {
+            Log.shared.error("no test window in front: someone is at the Mac")
+            return nil
+        }
         back.level = .floating
         window.level = .floating
         back.orderFrontRegardless()
@@ -73,11 +78,19 @@ enum TestHooks {
         return back
     }
 
+    /// No input of any kind for a minute. The screen is not ours to use while
+    /// the person it belongs to is at it.
+    private static func nobodyIsHere() -> Bool {
+        let any = CGEventType(rawValue: ~0)!
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) >= 60
+    }
+
     /// Whether every window in front of this region is one of this process.
     /// The screen belongs to someone else, so a picture of anything but the
     /// test window may never be taken.
     private static func ownsRegion(of window: NSWindow) -> Bool {
-        guard window.isVisible, wallpaper?.isVisible == true,
+        guard window.isVisible, let wallpaper, wallpaper.isVisible,
+            NSScreen.screens.first.map({ wallpaper.frame.contains($0.frame) }) == true,
             let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
         else { return false }
         let screen = NSScreen.screens[0].frame
@@ -101,6 +114,9 @@ enum TestHooks {
         guard let window else { return }
         // The compositor's own picture of the region, which is the only one
         // that has the desktop behind the glass.
+        guard nobodyIsHere() else {
+            return Log.shared.error("no picture: someone is at the Mac")
+        }
         guard ownsRegion(of: window) else {
             return Log.shared.error("no picture: something else is in front of the test window")
         }
@@ -117,7 +133,7 @@ enum TestHooks {
         capture.waitUntilExit()
         defer { try? FileManager.default.removeItem(atPath: file) }
         // Something may have come in front while the picture was taken.
-        guard ownsRegion(of: window) else {
+        guard ownsRegion(of: window), nobodyIsHere() else {
             return Log.shared.error("picture thrown away: something came in front")
         }
         guard let data = FileManager.default.contents(atPath: file), let source = NSBitmapImageRep(data: data),

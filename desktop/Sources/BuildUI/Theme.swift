@@ -18,18 +18,23 @@ enum Theme {
     static let terminalNS = dynamic(0xFBFCFE, 0x14171D)
     static let terminalTextNS = dynamic(0x14171D, 0xECEFF4)
     static let textNS = dynamic(0x14171D, 0xF1F3F7)
-    static let mutedNS = dynamic(0x2F3540, 0xD3D8E1)
+    static let mutedNS = dynamic(0x2A303A, 0xE3E8EF)
 
     /// Contrast is even across a surface. In the dark look black lowers the
     /// brightness of the blurred desktop and leaves its hue and saturation as
     /// they are. In the light look white raises it. Nothing has a shape of
     /// its own behind a text.
-    static let dimDark = 0.68
+    static let dimDark = 0.54
     static let liftLight = 0.23
     /// What a terminal adds, for the colors of its programs.
-    static let terminalDim = 0.22
+    static let terminalDim = 0.25
     /// The light tint of panels and cards.
     static let tint = 0.04
+
+    /// A color of its own, so the glass is never grey: two deep hues over the
+    /// whole window, which tint a white, a grey and a black desktop alike.
+    static let livingDark: [(UInt32, Double)] = [(0x0A5F58, 0.38), (0x14308A, 0.38)]
+    static let livingLight: [(UInt32, Double)] = [(0x8FE6D4, 0.40), (0xA9BEFF, 0.40)]
 
     /// Where the brightest backdrop ends up after the material, measured on
     /// the compositor over white (dark look) and black (light look).
@@ -52,10 +57,10 @@ enum Theme {
 
     static func nsColor(_ state: RowState) -> NSColor {
         switch state {
-        case .needsYou: dynamic(0x760D05, 0xFFCCC5)
-        case .failed: dynamic(0x522600, 0xF8D2A8)
-        case .working: dynamic(0x083A75, 0xB3D6FC)
-        case .done: dynamic(0x0D4120, 0xABE4BD)
+        case .needsYou: dynamic(0x760D05, 0xFFDAD4)
+        case .failed: dynamic(0x522600, 0xFBDFC0)
+        case .working: dynamic(0x083A75, 0xCFE4FF)
+        case .done: dynamic(0x0D4120, 0xBFEFCD)
         case .idle: mutedNS
         }
     }
@@ -288,7 +293,7 @@ struct Card: ViewModifier {
 
     private var tint: Double {
         let base = kind == .done ? 0.015 : 0.035
-        return base + (selected ? 0.06 : 0) + (hovered ? 0.03 : 0)
+        return base + (selected ? 0.025 : 0) + (hovered ? 0.015 : 0)
     }
 
     private var accent: Color? {
