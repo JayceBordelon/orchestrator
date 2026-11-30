@@ -226,7 +226,7 @@ struct Panel<Content: View>: View {
                     }
                     shape.fill(
                         LinearGradient(
-                            colors: [.white.opacity(scheme == .dark ? 0.03 : 0.3), .clear],
+                            colors: [.white.opacity(scheme == .dark ? 0 : 0.3), .clear],
                             startPoint: .top, endPoint: .init(x: 0.5, y: 0.16)))
                 }
                 .shadow(color: .black.opacity(0.18), radius: 16, y: 7)

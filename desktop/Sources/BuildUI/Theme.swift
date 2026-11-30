@@ -16,8 +16,8 @@ enum Theme {
     /// Solid tones under every text, as seen with transparency reduced.
     static let windowNS = dynamic(0xF2F4F8, 0x191C23)
     static let terminalNS = dynamic(0xFBFCFE, 0x14171D)
-    static let terminalTextNS = dynamic(0x14171D, 0xECEFF4)
-    static let textNS = dynamic(0x14171D, 0xF1F3F7)
+    static let terminalTextNS = dynamic(0x14171D, 0xF7F9FC)
+    static let textNS = dynamic(0x14171D, 0xF7F9FC)
     static let mutedNS = dynamic(0x2A303A, 0xE3E8EF)
 
     /// Contrast is even across a surface. In the dark look black lowers the
@@ -27,7 +27,7 @@ enum Theme {
     static let dimDark = 0.54
     static let liftLight = 0.23
     /// What a terminal adds, for the colors of its programs.
-    static let terminalDim = 0.25
+    static let terminalDim = 0.32
     /// The light tint of panels and cards.
     static let tint = 0.04
 

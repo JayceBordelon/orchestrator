@@ -18,6 +18,7 @@ func luminance(_ c: (Double, Double, Double)) -> Double {
     func part(_ v: Double) -> Double { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
     return 0.2126 * part(c.0) + 0.7152 * part(c.1) + 0.0722 * part(c.2)
 }
+var localRow = ""
 var local = 0.0, worst = 99.0, under = 0, rows = 0, worstRow = ""
 var panes: [String: Double] = [:]
 for line in lines.dropFirst() {
@@ -28,7 +29,7 @@ for line in lines.dropFirst() {
         let at = f[0] == "row" ? (x + w * 0.62, y + h - 5) : (x + w * 0.5, y + h - 40)
         if let c = color(at.0, at.1) {
             let ns = NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1)
-            print(String(format: "EMPTY %@ %@ hue %.0f saturation %.2f brightness %.2f", String(f[0]), String(f[1]), ns.hueComponent * 360, ns.saturationComponent, ns.brightnessComponent))
+            if CommandLine.arguments.count > 3 { } else { print(String(format: "EMPTY %@ %@ hue %.0f saturation %.2f brightness %.2f", String(f[0]), String(f[1]), ns.hueComponent * 360, ns.saturationComponent, ns.brightnessComponent)) }
         }
         continue
     }
@@ -47,8 +48,11 @@ for line in lines.dropFirst() {
     let ratio = (max(ink, ground) + 0.05) / (min(ink, ground) + 0.05)
     rows += 1
     // The ground under the text against the empty part right of it.
-    if let beside = color(x + w + 26, y + h / 2) { local = max(local, abs(luminance(beside) - median)) }
+    if x + w + 26 < size[0] * 0.6, let beside = color(x + w + 26, y + h / 2) {
+        let step = abs(luminance(beside) - median)
+        if step > local { local = step; localRow = "\(f[1]) ground \(median) beside \(luminance(beside))" }
+    }
     if ratio < 4.5 { under += 1 }
     if ratio < worst { worst = ratio; worstRow = "\(f[0]) row \(f[1])" }
 }
-print(String(format: "ROWS %d, under 4.5: %d, worst %.2f at %@, local %.3f", rows, under, worst, worstRow, local))
+print(String(format: "ROWS %d, under 4.5: %d, worst %.2f at %@, local %.3f at row %@", rows, under, worst, worstRow, local, localRow))
