@@ -180,6 +180,19 @@ final class InputTests: XCTestCase {
         XCTAssertEqual(TerminalHost.plain(Data("é👩‍👩‍👧".utf8)), "é👩‍👩‍👧")
     }
 
+    func testEveryPassedAnswerSaysWhoAskedWhatAndWhatWasSent() {
+        let screen = " Bash command\n\n   cargo test\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel"
+        let entry = JournalEntry(
+            seq: 7, atMs: 1, kind: .answered, paneID: "w1:p4", text: "2\n" + screen, fromPaneID: "w1:p1")
+        let shown = AppModel.passedAnswer(entry, name: "tests").sentence
+        for part in ["tests", "with 2", "No", "Do you want to proceed?"] {
+            XCTAssertTrue(shown.contains(part), shown)
+        }
+        // A record without its question still shows what was sent.
+        let bare = JournalEntry(seq: 8, atMs: 1, kind: .answered, paneID: "w1:p4", text: nil)
+        XCTAssertTrue(AppModel.passedAnswer(bare, name: "tests").sentence.contains("answered tests"))
+    }
+
     func testTextNeverGoesToAMasterThatAsks() {
         for state in [AgentState.blocked, .working, .idle] {
             let model = PictureTests().model()
