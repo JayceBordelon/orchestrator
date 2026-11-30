@@ -42,11 +42,19 @@ enum TestHooks {
         }
         let view = NSView(frame: back.frame)
         view.wantsLayer = true
-        let layer = CAGradientLayer()
-        layer.colors = colors.map(\.cgColor)
-        layer.startPoint = CGPoint(x: 0, y: 1)
-        layer.endPoint = CGPoint(x: 1, y: 0)
-        view.layer = layer
+        if name.hasPrefix("/"), let image = NSImage(contentsOfFile: name) {
+            let layer = CALayer()
+            layer.contents = image
+            layer.contentsGravity = .resizeAspectFill
+            layer.masksToBounds = true
+            view.layer = layer
+        } else {
+            let layer = CAGradientLayer()
+            layer.colors = colors.map(\.cgColor)
+            layer.startPoint = CGPoint(x: 0, y: 1)
+            layer.endPoint = CGPoint(x: 1, y: 0)
+            view.layer = layer
+        }
         back.contentView = view
         back.order(.below, relativeTo: window.windowNumber)
         return back

@@ -19,9 +19,12 @@ struct DetailView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: Theme.unit) {
-                Fit(row.name, .title, lines: 1)
-                StateLabel(state: row.state).layoutPriority(1)
-                Elapsed(since: row.since, now: now).layoutPriority(1)
+                HStack(spacing: Theme.unit) {
+                    Fit(row.name, .title, lines: 1)
+                    StateLabel(state: row.state).layoutPriority(1)
+                    Elapsed(since: row.since, now: now).layoutPriority(1)
+                }
+                .modifier(Scrim())
                 Spacer(minLength: 0)
                 icon(model.pinned.contains(row.id) ? "pin.fill" : "pin",
                     model.pinned.contains(row.id) ? "Unpin" : "Keep beside master") {
@@ -29,15 +32,16 @@ struct DetailView: View {
                 }
                 icon("xmark", "Hide. The agent keeps running.") { model.dismiss(row.id) }
             }
-            .padding(.leading, 2 * Theme.unit).padding(.trailing, Theme.unit)
+            .padding(.leading, 1.25 * Theme.unit).padding(.trailing, Theme.unit)
             .frame(minHeight: 6 * Theme.unit)
             HStack(spacing: 4) {
                 ForEach(Tab.allCases, id: \.self) { item in
                     Button { tab = item } label: {
                         Fit(item.rawValue, .small, color: tab == item ? Theme.text : Theme.muted, lines: 1)
-                            .padding(.horizontal, Theme.unit).padding(.vertical, 4)
+                            .modifier(Scrim())
                             .background(
-                                Capsule().fill(tab == item ? Theme.button : .clear))
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(tab == item ? Theme.button : .clear))
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -50,6 +54,7 @@ struct DetailView: View {
             // The terminal stays in place under the other tabs, so leaving it
             // and coming back costs nothing.
             ZStack {
+                TerminalGlass()
                 TerminalSurface(pool: model.pool, paneID: row.id)
                     .opacity(tab == .terminal ? 1 : 0)
                     .accessibilityHidden(tab != .terminal)
@@ -117,6 +122,7 @@ struct DetailView: View {
             TextField("Reply to \(row.name)", text: $reply)
                 .textFieldStyle(.plain).font(TextStyle.body.font(scale))
                 .padding(.horizontal, 1.25 * Theme.unit).padding(.vertical, 6)
+                .background(Capsule().fill(Theme.panel.opacity(Theme.scrimOpacity)))
                 .background(Capsule().fill(Theme.button))
                 .onSubmit { send() }
                 .disabled(row.state == .needsYou)

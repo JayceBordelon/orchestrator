@@ -34,6 +34,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         CrashReports.install()
         Log.shared.info("started, runtime at \(store.location.directory.path)")
         NSApp.mainMenu = MenuBuilder.mainMenu(target: self)
+        if let look = ProcessInfo.processInfo.environment["BUILD_RT_UI_LOOK"], TestRun.isOn {
+            NSApp.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua)
+        }
         openWindow()
         setUpStatusItem()
         setUpNotifications()

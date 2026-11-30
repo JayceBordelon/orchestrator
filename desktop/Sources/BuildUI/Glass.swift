@@ -88,18 +88,80 @@ struct Glow: View {
     }
 
     var body: some View {
-        let strength = scheme == .dark ? 0.42 : 0.3
-        ZStack {
-            RadialGradient(
-                colors: [pair.0.opacity(strength), .clear], center: .topTrailing, startRadius: 0,
-                endRadius: 900)
-            RadialGradient(
-                colors: [pair.1.opacity(strength * 0.8), .clear], center: .bottomLeading,
-                startRadius: 0, endRadius: 800)
+        Aurora(
+            colors: (NSColor(pair.0), NSColor(pair.1)), strength: scheme == .dark ? 0.55 : 0.42,
+            moves: mood == .working && !still)
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+    }
+}
+
+/// Two pools of light as layers. The render server moves them, so the app
+/// does nothing while they drift.
+struct Aurora: NSViewRepresentable {
+    let colors: (NSColor, NSColor)
+    let strength: CGFloat
+    let moves: Bool
+
+    final class LightView: NSView {
+        let first = CAGradientLayer(), second = CAGradientLayer()
+        var moving = false
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            for pool in [first, second] {
+                pool.type = .radial
+                pool.startPoint = CGPoint(x: 0.5, y: 0.5)
+                pool.endPoint = CGPoint(x: 1, y: 1)
+                layer?.addSublayer(pool)
+            }
         }
-        .animation(still ? nil : .easeInOut(duration: 0.8), value: mood)
-        .accessibilityHidden(true)
-        .allowsHitTesting(false)
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let side = max(bounds.width, bounds.height)
+            first.frame = CGRect(x: bounds.maxX - side * 0.72, y: bounds.maxY - side * 0.5, width: side, height: side)
+            second.frame = CGRect(x: -side * 0.38, y: -side * 0.5, width: side, height: side)
+            CATransaction.commit()
+        }
+
+        func drift(_ on: Bool) {
+            guard on != moving else { return }
+            moving = on
+            for (pool, x, y) in [(first, -160.0, -90.0), (second, 190.0, 110.0)] {
+                pool.removeAnimation(forKey: "drift")
+                guard on else { continue }
+                let move = CABasicAnimation(keyPath: "transform")
+                move.fromValue = CATransform3DIdentity
+                move.toValue = CATransform3DMakeTranslation(x, y, 0)
+                move.duration = 18
+                move.autoreverses = true
+                move.repeatCount = .infinity
+                move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                // A drift this slow needs no more than 15 frames a second.
+                move.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 12)
+                pool.add(move, forKey: "drift")
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> LightView { LightView() }
+
+    func updateNSView(_ view: LightView, context: Context) {
+        for (pool, color) in [(view.first, colors.0), (view.second, colors.1)] {
+            pool.colors = [
+                color.withAlphaComponent(strength).cgColor, color.withAlphaComponent(strength * 0.35).cgColor,
+                color.withAlphaComponent(0).cgColor,
+            ]
+            pool.locations = [0, 0.45, 1]
+        }
+        view.drift(moves)
     }
 }
 
@@ -115,7 +177,7 @@ struct Panel<Content: View>: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let light = scheme == .dark ? 0.26 : 0.9
+        let light = scheme == .dark ? 0.34 : 0.95
         content
             .clipShape(shape)
             .background {
@@ -124,8 +186,8 @@ struct Panel<Content: View>: View {
                     shape.fill(tint.opacity(surfaces.isSolid ? 1 : opacity))
                     shape.fill(
                         LinearGradient(
-                            colors: [.white.opacity(scheme == .dark ? 0.05 : 0.35), .clear],
-                            startPoint: .top, endPoint: .init(x: 0.5, y: 0.18)))
+                            colors: [.white.opacity(scheme == .dark ? 0.07 : 0.4), .clear],
+                            startPoint: .top, endPoint: .init(x: 0.5, y: 0.22)))
                 }
                 .clipShape(shape)
                 .shadow(color: .black.opacity(scheme == .dark ? 0.3 : 0.12), radius: 14, y: 6)

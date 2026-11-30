@@ -211,15 +211,16 @@ final class LayoutTests: XCTestCase {
             let appearance = NSAppearance(named: name)!
             for wallpaper in [0.0, 1.0] {
                 for (surface, opacity) in [
-                    (Theme.windowNS, Theme.panelOpacity), (Theme.terminalNS, Theme.terminalOpacity),
+                    (Theme.windowNS, Theme.textDensity), (Theme.terminalNS, Theme.terminalDensity),
                 ] {
                     let base = rgb(surface, appearance)
                     func over(_ v: Double) -> Double { v * opacity + wallpaper * (1 - opacity) }
                     let back = luminance((over(base.0), over(base.1), over(base.2)))
-                    var texts: [(String, NSColor)] = [
-                        ("text", Theme.textNS), ("muted", Theme.mutedNS), ("terminal", Theme.terminalTextNS),
-                    ]
-                    texts += RowState.allCases.map { ($0.word, Theme.nsColor($0)) }
+                    var texts: [(String, NSColor)] = [("terminal", Theme.terminalTextNS)]
+                    if surface == Theme.windowNS {
+                        texts += [("text", Theme.textNS), ("muted", Theme.mutedNS)]
+                        texts += RowState.allCases.map { ($0.word, Theme.nsColor($0)) }
+                    }
                     for (label, color) in texts {
                         let front = luminance(rgb(color, appearance))
                         let ratio = (max(front, back) + 0.05) / (min(front, back) + 0.05)

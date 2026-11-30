@@ -51,6 +51,7 @@ enum InputSources {
 struct ChoiceArea: NSViewRepresentable {
     let label: String
     let fingerprint: String
+    let ask: () -> Void
     let choose: (InputSource) -> Void
 
     func makeNSView(context: Context) -> ChoiceView { ChoiceView() }
@@ -60,15 +61,18 @@ struct ChoiceArea: NSViewRepresentable {
         if view.fingerprint != fingerprint { view.pressed = nil }
         view.fingerprint = fingerprint
         view.choose = choose
+        view.ask = ask
         view.setAccessibilityElement(true)
-        view.setAccessibilityRole(.staticText)
+        view.setAccessibilityRole(.button)
         view.setAccessibilityLabel(label)
+        view.setAccessibilityHelp("Asks you to confirm with a key.")
     }
 }
 
 final class ChoiceView: NSView {
     var fingerprint = ""
     var choose: ((InputSource) -> Void)?
+    var ask: (() -> Void)?
     var pressed: TimeInterval?
 
     override var acceptsFirstResponder: Bool { false }
@@ -86,5 +90,84 @@ final class ChoiceView: NSView {
         choose?(InputSources.of(event, window: window, pressedAt: pressed, focusSince: nil))
     }
 
+    /// A press from VoiceOver comes from another process, and so could any
+    /// other. It never answers. It opens a confirmation that only a key of
+    /// the keyboard can give.
+    override func accessibilityPerformPress() -> Bool {
+        guard NSWorkspace.shared.isVoiceOverEnabled else { return false }
+        ask?()
+        return true
+    }
+
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+}
+
+/// The confirmation of an answer, spoken by VoiceOver.
+struct ConfirmAnswer: View {
+    @ObservedObject var model: AppModel
+    let pending: AppModel.PendingAnswer
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1.5 * Theme.unit) {
+            Fit("Answer \(pending.row.name)?", .big)
+            Fit(pending.spoken, lines: 12)
+            Fit("Press \(pending.option + 1) to send it, Escape to keep it open.", color: Theme.muted, lines: 4)
+        }
+        .padding(2.5 * Theme.unit)
+        .frame(width: 440, alignment: .leading)
+        .background(Panel(opacity: 0.96) { Color.clear })
+        .background(KeyCatcher(digit: pending.option + 1, since: pending.since) { source in
+            model.confirmAnswer(source)
+        } cancel: {
+            model.cancelAnswer()
+        })
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isModal)
+        .onAppear {
+            NSAccessibility.post(
+                element: NSApp.keyWindow ?? NSApp as Any, notification: .announcementRequested,
+                userInfo: [
+                    .announcement: "Answer \(pending.row.name)? \(pending.spoken) Press \(pending.option + 1) to send it, Escape to keep it open.",
+                    .priority: NSAccessibilityPriorityLevel.high.rawValue,
+                ])
+        }
+    }
+}
+
+private struct KeyCatcher: NSViewRepresentable {
+    let digit: Int
+    let since: TimeInterval
+    let confirm: (InputSource) -> Void
+    let cancel: () -> Void
+
+    func makeNSView(context: Context) -> KeyView {
+        let view = KeyView()
+        DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
+        return view
+    }
+
+    func updateNSView(_ view: KeyView, context: Context) {
+        view.digit = digit
+        view.since = since
+        view.confirm = confirm
+        view.cancel = cancel
+    }
+}
+
+final class KeyView: NSView {
+    var digit = 0
+    var since: TimeInterval = 0
+    var confirm: ((InputSource) -> Void)?
+    var cancel: (() -> Void)?
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        guard let window else { return }
+        if event.keyCode == 53 { return cancel?() ?? () }
+        guard event.charactersIgnoringModifiers == "\(digit)",
+            event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+        else { return NSSound.beep() }
+        confirm?(InputSources.of(event, window: window, pressedAt: event.timestamp, focusSince: since))
+    }
 }

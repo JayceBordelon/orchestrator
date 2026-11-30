@@ -48,7 +48,7 @@ public struct MainView: View {
             VStack(spacing: 0) {
                 chrome
                 HStack(spacing: Self.gap) {
-                    Panel(opacity: Theme.terminalOpacity, tint: Theme.terminal) { master }
+                    Panel { master }
                         .frame(width: columns.master - Self.gap)
                         .probe("panel", group: 1)
                     if panel {
@@ -67,6 +67,9 @@ public struct MainView: View {
                         .frame(width: min(600, proxy.size.width - 4 * Self.gap))
                         .padding(.top, 10 * Theme.unit)
                 }
+            }
+            .overlay {
+                if let pending = model.pendingAnswer { ConfirmAnswer(model: model, pending: pending) }
             }
         }
         .background {
@@ -105,7 +108,7 @@ public struct MainView: View {
             Fit(
                 TestRun.isOn ? "TEST, not the app" : Identity.productName, .title,
                 color: TestRun.isOn ? Theme.color(.needsYou) : Theme.text, lines: 1
-            ).fixedSize()
+            ).fixedSize().modifier(Scrim())
             Spacer()
         }
         .frame(height: Self.chrome)
@@ -115,19 +118,22 @@ public struct MainView: View {
     private var master: some View {
         VStack(spacing: 0) {
             HStack(spacing: Theme.unit) {
-                Fit("Master", .title, lines: 1).fixedSize()
-                Fit(masterWord, .small, color: Theme.muted, lines: 1)
+                HStack(spacing: Theme.unit) {
+                    Fit("Master", .title, lines: 1).fixedSize()
+                    Fit(masterWord, .small, color: Theme.muted, lines: 1)
+                }
+                .modifier(Scrim())
                 Spacer(minLength: 0)
                 Button { model.showsHistory.toggle() } label: {
                     Fit("History", .small, color: model.showsHistory ? Theme.text : Theme.muted, lines: 1)
                         .fixedSize()
-                        .padding(.horizontal, Theme.unit).padding(.vertical, 4)
+                        .modifier(Scrim())
                         .background(Capsule().fill(model.showsHistory ? Theme.button : .clear))
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(model.showsHistory ? .isSelected : [])
             }
-            .padding(.leading, 2 * Theme.unit).padding(.trailing, Theme.unit)
+            .padding(.horizontal, 1.25 * Theme.unit)
             .frame(minHeight: 6 * Theme.unit)
             if let problem = store.answerProblem ?? model.notice {
                 Banner(text: problem) {
@@ -136,6 +142,7 @@ public struct MainView: View {
                 }
             }
             ZStack {
+                TerminalGlass()
                 if let pane = store.master {
                     TerminalSurface(pool: model.pool, paneID: pane.paneID)
                         .accessibilityLabel("Master terminal")
@@ -160,13 +167,27 @@ public struct MainView: View {
         } else {
             VStack(spacing: Self.gap) {
                 ForEach(Array(model.openRows.enumerated()), id: \.element.id) { index, row in
-                    Panel(opacity: Theme.terminalOpacity, tint: Theme.terminal) {
+                    Panel {
                         DetailView(model: model, store: store, row: row, now: now)
                     }
                     .probe("panel", group: 10 + index)
                 }
             }
         }
+    }
+}
+
+/// The denser pane a terminal stands on, inside its panel.
+struct TerminalGlass: View {
+    @Environment(\.surfaces) private var surfaces
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 13, style: .continuous)
+            .fill(Theme.terminal.opacity(surfaces.isSolid ? 1 : Theme.terminalScrim))
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .strokeBorder(.white.opacity(0.08), lineWidth: 1))
+            .padding(.horizontal, 6).padding(.bottom, 6)
     }
 }
 
@@ -182,8 +203,8 @@ struct Banner: View {
         }
         .padding(.horizontal, 2 * Theme.unit)
         .padding(.vertical, Theme.unit)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.button))
-        .padding(.horizontal, Theme.unit)
+        .modifier(Card())
+        .padding(.horizontal, Theme.unit).padding(.bottom, Theme.unit)
     }
 }
 

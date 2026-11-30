@@ -20,6 +20,41 @@ public final class AppModel: ObservableObject {
     @Published public var notice: String?
     @Published public var masterConnected = false
 
+    /// An answer VoiceOver asked for, waiting for its key.
+    public struct PendingAnswer: Equatable {
+        public var row: AgentRow
+        public var option: Int
+        public var since: TimeInterval
+
+        /// The whole question and the choice, as it is spoken and shown.
+        public var spoken: String {
+            ((row.question?.text ?? []) + ["Your answer: \(row.question?.options[option] ?? "")."])
+                .filter { !$0.isEmpty }.joined(separator: ". ")
+        }
+    }
+
+    @Published public private(set) var pendingAnswer: PendingAnswer?
+
+    func askAloud(_ row: AgentRow, option: Int) {
+        guard row.question?.options.indices.contains(option) == true else { return }
+        pendingAnswer = PendingAnswer(
+            row: row, option: option, since: ProcessInfo.processInfo.systemUptime)
+    }
+
+    func confirmAnswer(_ source: InputSource) {
+        guard let pending = pendingAnswer else { return }
+        // What is sent is what was spoken. The guard and the server compare it.
+        Task {
+            await store.answer(pending.row, option: pending.option, source: source)
+            if store.answerProblem == nil { cancelAnswer() }
+        }
+    }
+
+    func cancelAnswer() {
+        pendingAnswer = nil
+        focusMaster()
+    }
+
     static let maxOpen = 3
     private var bag: Set<AnyCancellable> = []
     private let defaults: UserDefaults
@@ -68,6 +103,13 @@ public final class AppModel: ObservableObject {
     }
 
     private func prune(_ rows: [AgentRow]) {
+        if let pending = pendingAnswer,
+            rows.first(where: { $0.id == pending.row.id })?.question?.fingerprint
+                != pending.row.question?.fingerprint
+        {
+            pendingAnswer = nil
+            notice = "\(pending.row.name) has moved on, so nothing was sent."
+        }
         guard store.phase == .live, !rows.isEmpty else { return }
         let alive = Set(rows.map(\.id))
         let kept = open.filter(alive.contains)

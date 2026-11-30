@@ -14,8 +14,7 @@ struct AgentsColumn: View {
     private var done: [AgentRow] { store.rows.filter { $0.state == .done } }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
+        Group {
             if store.rows.isEmpty {
                 empty
             } else {
@@ -34,29 +33,32 @@ struct AgentsColumn: View {
                 .onHover { store.frozen = $0 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Rows scroll under the glass of the header.
+        .safeAreaInset(edge: .top, spacing: 0) { header.background(GlassBar()) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Agents")
     }
 
     private var header: some View {
         HStack(spacing: Theme.unit) {
-            Fit("Agents", .title, lines: 1).layoutPriority(1)
-            Spacer(minLength: Theme.unit)
+            Fit("Agents", .title, lines: 1).fixedSize().layoutPriority(1).modifier(Scrim())
+            Spacer(minLength: 0)
             // The short form counts only what is in motion or waits.
             ViewThatFits(in: .horizontal) {
                 count(RowState.allCases)
                 count([.needsYou, .failed, .working])
                 Fit("\(store.rows.count)", .small, color: Theme.muted, lines: 1, tip: summary(RowState.allCases))
-                    .fixedSize()
+                    .fixedSize().modifier(Scrim())
             }
         }
-        .padding(.horizontal, 2 * Theme.unit)
+        .padding(.horizontal, 1.25 * Theme.unit)
         .frame(minHeight: 6 * Theme.unit)
     }
 
     private func count(_ states: [RowState]) -> some View {
         Fit(summary(states), .small, color: Theme.muted, lines: 1, tip: summary(RowState.allCases))
-            .fixedSize()
+            .fixedSize().modifier(Scrim())
     }
 
     private func summary(_ states: [RowState]) -> String {
@@ -69,9 +71,9 @@ struct AgentsColumn: View {
     private var empty: some View {
         VStack(spacing: 1.5 * Theme.unit) {
             MarkView(height: 44)
-            Fit("No agents yet", .title)
+            Fit("No agents yet", .title).modifier(Scrim())
             Fit("Ask master for work. The agents it starts appear here.", color: Theme.muted, lines: 4)
-                .multilineTextAlignment(.center)
+                .multilineTextAlignment(.center).modifier(Scrim())
         }
         .padding(3 * Theme.unit)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -93,29 +95,14 @@ struct AgentsColumn: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 1.5 * Theme.unit)
-                .frame(minHeight: 4 * Theme.unit)
-                .contentShape(Rectangle())
+                .frame(minHeight: 4.5 * Theme.unit)
+                .modifier(Card())
             }
             .buttonStyle(.plain)
             if model.doneExpanded {
                 ForEach(done) { row in DoneLine(model: model, row: row) }
             }
         }
-    }
-}
-
-/// The surface of a row: quiet, and only there for the pointer or selection.
-private struct RowSurface: ViewModifier {
-    let selected: Bool
-    @State private var hovered = false
-
-    func body(content: Content) -> some View {
-        content
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(selected ? Theme.selected : hovered ? Theme.hover : .clear))
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .onHover { hovered = $0 }
     }
 }
 
@@ -137,7 +124,7 @@ private struct DoneLine: View {
             .padding(.horizontal, 1.5 * Theme.unit)
             .padding(.vertical, Theme.unit)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(RowSurface(selected: model.open.contains(row.id)))
+            .modifier(Card(selected: model.open.contains(row.id)))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(row.name), done. \(row.activity)")
@@ -171,7 +158,7 @@ struct AgentRowView: View {
             }
             .padding(1.5 * Theme.unit)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(RowSurface(selected: model.open.contains(row.id)))
+            .modifier(Card(selected: model.open.contains(row.id)))
             .probe("row", group: row.number)
         }
         .buttonStyle(.plain)
@@ -253,12 +240,7 @@ struct NeedsYouCard: View {
             }
         }
         .padding(1.5 * Theme.unit)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Theme.color(.needsYou).opacity(0.08)))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Theme.color(.needsYou).opacity(0.7), lineWidth: 1))
+        .modifier(Card(accent: Theme.color(.needsYou)))
         .probe("row", group: row.number)
         .background(CardVisibility(store: store, row: row))
         .accessibilityElement(children: .contain)
@@ -299,8 +281,8 @@ struct NeedsYouCard: View {
         .accessibilityHidden(true)
         .overlay(
             ChoiceArea(
-                label: "Choice \(index + 1), \(option). Open the terminal to answer with a key.",
-                fingerprint: question.fingerprint
+                label: "Choice \(index + 1), \(option)", fingerprint: question.fingerprint,
+                ask: { model.askAloud(row, option: index) }
             ) { source in
                 Task { await store.answer(row, option: index, source: source) }
             })
@@ -328,5 +310,18 @@ private struct CardVisibility: View {
         guard let question = row.question else { return store.answers.hide(row.id) }
         store.answers.show(
             row.id, fingerprint: question.fingerprint, at: ProcessInfo.processInfo.systemUptime)
+    }
+}
+
+/// The glass of a header that content scrolls under.
+struct GlassBar: View {
+    @Environment(\.surfaces) private var surfaces
+
+    var body: some View {
+        if surfaces.isSolid {
+            Theme.panel
+        } else {
+            Rectangle().fill(.ultraThinMaterial)
+        }
     }
 }

@@ -99,7 +99,7 @@ struct HistoryView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Fit("History", .title, lines: 1)
+                Fit("History", .title, lines: 1).modifier(Scrim())
                 Spacer()
                 Button("Done") { model.showsHistory = false }.controlSize(.small)
             }
@@ -111,11 +111,11 @@ struct HistoryView: View {
                 message("Nothing has happened yet.")
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 1.5 * Theme.unit) {
+                    LazyVStack(alignment: .leading, spacing: Theme.unit) {
                         ForEach(shown) { entry in
                             Button { model.select(entry.paneID) } label: {
                                 StepLine(entry: entry, name: name(entry), now: now)
-                                    .contentShape(Rectangle())
+                                    .padding(1.25 * Theme.unit).modifier(Card())
                             }
                             .buttonStyle(.plain)
                             .disabled(!store.rows.contains { $0.id == entry.paneID })
@@ -132,7 +132,7 @@ struct HistoryView: View {
 
     private func message(_ text: String) -> some View {
         Fit(text, color: Theme.muted, lines: 6)
-            .multilineTextAlignment(.center).padding(3 * Theme.unit)
+            .multilineTextAlignment(.center).modifier(Scrim()).padding(3 * Theme.unit)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

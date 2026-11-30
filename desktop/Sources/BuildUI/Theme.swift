@@ -20,10 +20,17 @@ enum Theme {
     static let textNS = dynamic(0x14171D, 0xF1F3F7)
     static let mutedNS = dynamic(0x434A57, 0xC3C9D4)
 
-    /// How dense a panel is over the blurred desktop. Dense enough that its
-    /// text keeps 4.5 to 1 over a white and over a black wallpaper.
-    static let panelOpacity = 0.86
-    static let terminalOpacity = 0.88
+    /// How dense a panel is over the blurred desktop. The panel lets the
+    /// wallpaper through. What keeps the contrast is the scrim or the card
+    /// right behind each text.
+    static let panelOpacity = 0.58
+    static let scrimOpacity = 0.70
+    /// Over a panel, so the terminal comes to about 80 percent.
+    static let terminalScrim = 0.54
+
+    /// What is behind a text: the panel and the scrim on top of it.
+    static var textDensity: Double { 1 - (1 - panelOpacity) * (1 - scrimOpacity) }
+    static var terminalDensity: Double { 1 - (1 - panelOpacity) * (1 - terminalScrim) }
 
     static let terminal = Color(nsColor: terminalNS)
     static let panel = Color(nsColor: windowNS)
@@ -157,6 +164,63 @@ struct StateLabel: View {
         .foregroundStyle(Theme.color(state))
         .fixedSize()
         .probe("state")
+    }
+}
+
+/// A scrim right behind a text on open glass.
+struct Scrim: ViewModifier {
+    @Environment(\.surfaces) private var surfaces
+    var radius: CGFloat = 10
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(Theme.panel.opacity(surfaces.isSolid ? 1 : Theme.scrimOpacity)))
+    }
+}
+
+/// The third layer: a card on a panel. It is the scrim of its own text.
+struct Card: ViewModifier {
+    var selected = false
+    var accent: Color?
+    @State private var hovered = false
+    @Environment(\.surfaces) private var surfaces
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let light = scheme == .dark ? 0.20 : 0.95
+        content
+            .background {
+                ZStack {
+                    shape.fill(Theme.panel.opacity(surfaces.isSolid ? 1 : Theme.scrimOpacity))
+                    if let accent { shape.fill(accent.opacity(0.08)) }
+                    if selected { shape.fill(Theme.selected) } else if hovered { shape.fill(Theme.hover) }
+                    // A faint glow inside, from the top.
+                    shape.fill(
+                        LinearGradient(
+                            colors: [.white.opacity(scheme == .dark ? 0.045 : 0.4), .clear],
+                            startPoint: .top, endPoint: .center))
+                }
+                .compositingGroup()
+                .shadow(color: .black.opacity(scheme == .dark ? 0.22 : 0.08), radius: 6, y: 3)
+            }
+            .overlay {
+                if surfaces.moreContrast {
+                    shape.strokeBorder(Theme.text, lineWidth: 1)
+                } else if let accent {
+                    shape.strokeBorder(accent.opacity(0.7), lineWidth: 1)
+                } else {
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(light), .white.opacity(light * 0.2)],
+                            startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                }
+            }
+            .contentShape(shape)
+            .onHover { hovered = $0 }
     }
 }
 
