@@ -38,6 +38,12 @@ public enum Preferences {
         set { defaults.set(min(max(newValue, Clarity.clear.rawValue), 1), forKey: "terminalDensity") }
     }
 
+    /// Light on strands when master and its agents talk.
+    static var strands: Bool {
+        get { defaults.object(forKey: "strands") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "strands") }
+    }
+
     /// The text of the interface, not of terminals.
     static var textScale: CGFloat {
         get {

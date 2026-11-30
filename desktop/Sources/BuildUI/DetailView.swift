@@ -14,7 +14,7 @@ struct DetailView: View {
 
     enum Tab: String, CaseIterable { case terminal = "Terminal", prompt = "Prompt", changes = "Changes", timeline = "Timeline" }
 
-    private var steps: [JournalEntry] { store.journal.filter { $0.paneID == row.id } }
+    private var steps: [JournalEntry] { store.journal.filter { $0.paneID == row.id || $0.fromPaneID == row.id } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -113,7 +113,17 @@ struct DetailView: View {
                 Text("Nothing recorded for this agent.").font(TextStyle.body.font(scale)).foregroundStyle(Theme.muted)
             } else {
                 VStack(alignment: .leading, spacing: Theme.unit) {
-                    ForEach(steps) { StepLine(entry: $0, name: nil, now: now) }
+                    ForEach(steps) { entry in
+                        Button { model.showInHistory(entry) } label: {
+                            StepLine(
+                                entry: entry,
+                                name: entry.paneID == row.id
+                                    ? nil : store.rows.first { $0.id == entry.paneID }?.name,
+                                now: now)
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { if $0 { model.replay(entry) } }
+                    }
                 }
             }
         }

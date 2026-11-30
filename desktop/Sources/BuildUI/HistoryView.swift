@@ -7,6 +7,8 @@ extension JournalEntry.Kind {
         case .spawned: "was started by master"
         case .prompted: "got a new task"
         case .asked: "asked you"
+        case .answered: "was answered"
+        case .read: "was read"
         case .working: "went to work"
         case .finished: "finished"
         case .closed: "closed"
@@ -19,7 +21,7 @@ extension JournalEntry.Kind {
         case .asked: Theme.color(.needsYou)
         case .finished: Theme.color(.done)
         case .working, .prompted: Theme.color(.working)
-        case .spawned, .closed, .other: Theme.muted
+        case .answered, .read, .spawned, .closed, .other: Theme.muted
         }
     }
 }
@@ -83,8 +85,8 @@ struct HistoryView: View {
                 } else {
                     told.append(entry)
                 }
-            case .working, .other: continue
-            case .asked, .finished, .closed: told.append(entry)
+            case .working, .read, .other: continue
+            case .asked, .answered, .finished, .closed: told.append(entry)
             }
         }
         return told
@@ -112,6 +114,7 @@ struct HistoryView: View {
             } else if shown.isEmpty {
                 message("Nothing has happened yet.")
             } else {
+                ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: Theme.unit) {
                         ForEach(shown) { entry in
@@ -120,12 +123,19 @@ struct HistoryView: View {
                                     .padding(1.25 * Theme.unit).modifier(Card())
                             }
                             .buttonStyle(.plain)
+                            .id(entry.seq)
+                            .onHover { if $0 { model.replay(entry) } }
                             .disabled(!store.rows.contains { $0.id == entry.paneID })
                         }
                     }
                     .padding(2 * Theme.unit)
                 }
                 .defaultScrollAnchor(.bottom)
+                .onAppear {
+                    if let target = model.historyTarget { reader.scrollTo(target, anchor: .center) }
+                    model.historyTarget = nil
+                }
+                }
             }
         }
         .accessibilityElement(children: .contain)

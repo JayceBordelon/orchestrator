@@ -6,6 +6,7 @@ struct SettingsView: View {
     @State private var density = Preferences.terminalDensity
     @State private var textScale = Double(Preferences.textScale)
     @State private var fontSize = Double(Preferences.fontSize)
+    @State private var strands = Preferences.strands
     @State private var solid = Preferences.defaults.bool(forKey: "opaque")
 
     var body: some View {
@@ -19,6 +20,7 @@ struct SettingsView: View {
                     }
                 }
                 Toggle("Solid surfaces everywhere", isOn: $solid)
+                Toggle("Show what master and agents send each other", isOn: $strands)
             }
             group("Text") {
                 Fit("Interface, \(Int((textScale * 100).rounded())) percent")
@@ -34,6 +36,7 @@ struct SettingsView: View {
         .onChange(of: density) { Preferences.terminalDensity = density; apply() }
         .onChange(of: textScale) { Preferences.textScale = textScale; apply() }
         .onChange(of: fontSize) { Preferences.fontSize = fontSize; apply() }
+        .onChange(of: strands) { Preferences.strands = strands; apply() }
         .onChange(of: solid) { Preferences.defaults.set(solid, forKey: "opaque"); apply() }
     }
 
@@ -61,6 +64,6 @@ enum SettingsWindow {
             window.center()
             open = window
         }
-        window.makeKeyAndOrderFront(nil)
+        if !TestRun.isHidden { window.makeKeyAndOrderFront(nil) }
     }
 }

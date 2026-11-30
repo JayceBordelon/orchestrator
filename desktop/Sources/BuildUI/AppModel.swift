@@ -10,7 +10,9 @@ public final class AppModel: ObservableObject {
     public let pool: TerminalPool
 
     /// The agents open beside master, oldest first. Pinned ones stay.
-    @Published public private(set) var open: [String] = []
+    @Published public private(set) var open: [String] = [] {
+        didSet { holdStrands() }
+    }
     @Published public private(set) var pinned: Set<String> = []
     @Published public var showsHistory = false
     @Published public var paletteShown = false
@@ -31,6 +33,27 @@ public final class AppModel: ObservableObject {
             ((row.question?.text ?? []) + ["Your answer: \(row.question?.options[option] ?? "")."])
                 .filter { !$0.isEmpty }.joined(separator: ". ")
         }
+    }
+
+    public let strands = StrandField()
+    /// The step of the history to show first.
+    @Published public var historyTarget: UInt64?
+    public var hovered: String? {
+        didSet { holdStrands() }
+    }
+
+    private func holdStrands() { strands.hold(Set(open).union([hovered].compactMap { $0 })) }
+
+    /// What a step sent, as light again.
+    func replay(_ entry: JournalEntry) {
+        if let pulse = Traffic.pulse(entry, master: store.master?.paneID), pulse.kind != .spawn {
+            strands.send(pulse)
+        }
+    }
+
+    public func showInHistory(_ entry: JournalEntry) {
+        historyTarget = entry.seq
+        showsHistory = true
     }
 
     @Published public private(set) var pendingAnswer: PendingAnswer?
@@ -67,7 +90,19 @@ public final class AppModel: ObservableObject {
         pinned = Set(defaults.stringArray(forKey: "pinnedAgents") ?? [])
         open = defaults.stringArray(forKey: "openAgents") ?? []
         store.$master.sink { [weak pool] in pool?.masterID = $0?.paneID }.store(in: &bag)
-        store.$rows.sink { [weak self] rows in self?.prune(rows) }.store(in: &bag)
+        store.$rows.sink { [weak self] rows in
+            self?.strands.follow(rows)
+            self?.prune(rows)
+        }.store(in: &bag)
+        store.onTraffic = { [weak self] entries in
+            guard let self else { return }
+            let failed = Set(self.store.rows.filter { $0.state == .failed }.map(\.id))
+            for entry in entries {
+                if let pulse = Traffic.pulse(entry, master: self.store.master?.paneID, failed: failed) {
+                    self.strands.send(pulse)
+                }
+            }
+        }
     }
 
     private func configure(_ host: TerminalHost) {

@@ -11,7 +11,7 @@ enum TestHooks {
     static func install(_ delegate: AppDelegate, window: @escaping @MainActor () -> NSWindow?) {
         guard let directory = ProcessInfo.processInfo.environment["BUILD_RT_UI_SHOTS"] else { return }
         Probes.on = true
-        if let name = ProcessInfo.processInfo.environment["BUILD_RT_UI_WALLPAPER"] {
+        if TestRun.mayBeSeen, let name = ProcessInfo.processInfo.environment["BUILD_RT_UI_WALLPAPER"] {
             wallpaper = makeWallpaper(name, under: window())
         }
         signal(SIGUSR1, SIG_IGN)
@@ -172,7 +172,7 @@ enum TestHooks {
     /// the person it belongs to is at it.
     private static func nobodyIsHere() -> Bool {
         let any = CGEventType(rawValue: ~0)!
-        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) >= 60
+        return TestRun.mayBeSeen && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) >= TestRun.patience - 120
     }
 
     /// Whether every window in front of this region is one of this process.

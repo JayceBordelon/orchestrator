@@ -12,7 +12,7 @@ enum Theme {
     /// Space around and between panels.
     static let gap: CGFloat = 10
     /// The gap the strands run in.
-    static let strandGap: CGFloat = 26
+    static func strandGap(_ width: CGFloat) -> CGFloat { min(max(width * 0.05, 26), 72) }
 
     enum Radius {
         static let panel: CGFloat = 18
@@ -106,11 +106,37 @@ enum Theme {
 
     static func color(_ state: RowState) -> Color { Color(nsColor: nsColor(state)) }
 
+    /// What a pulse means, by its color. On light glass light can not add, so
+    /// it is ink there.
+    static func signal(_ kind: Pulse.Kind, dark: Bool) -> NSColor {
+        switch kind {
+        case .spawn, .prompt, .answer, .close: NSColor(hex: dark ? 0xFFCF70 : 0x9A6200)
+        case .message, .read: NSColor(hex: dark ? 0x5FE0C8 : 0x0B7F73)
+        case .question: NSColor(hex: dark ? 0xFF9A6B : 0xB4431A)
+        case .report: NSColor(hex: dark ? 0x8FF0A4 : 0x1F7A3D)
+        case .failure: NSColor(hex: dark ? 0xFF7A85 : 0xB0202E)
+        }
+    }
+
+    static func strand(dark: Bool) -> NSColor { NSColor(hex: dark ? 0x5FE0C8 : 0x0B7F73) }
+
+    /// How much of a strand shows.
+    enum Strand {
+        static let rest = 0.13
+        static let done = 0.05
+        static let waiting = 0.45
+        static let held = 0.50
+        static let glow = 0.40
+        static let faint = 0.35
+        /// Where light passes, outside its line.
+        static let halo: CGFloat = 5
+    }
+
     /// The light a state gives off, in rims, ports and strands.
     static func light(_ state: RowState) -> NSColor? {
         switch state {
         case .needsYou: warmNS
-        case .failed: goldNS
+        case .failed: NSColor(hex: 0xFF7A85)
         case .working: tealNS
         case .done, .idle: nil
         }

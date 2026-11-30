@@ -88,7 +88,7 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
 /// One entry of the server's orchestration journal.
 public struct JournalEntry: Codable, Equatable, Sendable, Identifiable {
     public enum Kind: String, Codable, Sendable {
-        case spawned, prompted, asked, working, finished, closed, other
+        case spawned, prompted, asked, answered, working, finished, closed, read, other
 
         public init(from decoder: Decoder) throws {
             let raw = try decoder.singleValueContainer().decode(String.self)
@@ -102,6 +102,8 @@ public struct JournalEntry: Codable, Equatable, Sendable, Identifiable {
     public var paneID: String
     public var parentPaneID: String?
     public var name: String?
+    /// The pane this came from, when its sender said so.
+    public var fromPaneID: String?
     public var text: String?
 
     public var id: UInt64 { seq }
@@ -109,13 +111,14 @@ public struct JournalEntry: Codable, Equatable, Sendable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case seq, atMs = "at_ms", kind, paneID = "pane_id", parentPaneID = "parent_pane_id"
-        case name, text
+        case name, text, fromPaneID = "from_pane_id"
     }
 
     public init(
         seq: UInt64, atMs: UInt64, kind: Kind, paneID: String, parentPaneID: String? = nil,
-        name: String? = nil, text: String? = nil
+        name: String? = nil, text: String? = nil, fromPaneID: String? = nil
     ) {
+        self.fromPaneID = fromPaneID
         self.seq = seq
         self.atMs = atMs
         self.kind = kind

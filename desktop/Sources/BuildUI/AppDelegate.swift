@@ -42,7 +42,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
         if TestRun.isOn, ProcessInfo.processInfo.environment["BUILD_RT_UI_SHOTS"] != nil { Probes.on = true }
         openWindow()
-        setUpStatusItem()
+        if !TestRun.isHidden { setUpStatusItem() }
+        TestRun.leaveWhenTouched()
+        model.strands.onPulse = { [weak self] in self?.showPulse($0) }
         setUpNotifications()
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(
@@ -123,10 +125,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private func openWindow() {
         if let window {
             window.makeKeyAndOrderFront(nil)
-            NSApp.activate()
+            if !TestRun.isHidden { NSApp.activate() }
             return
         }
-        let window = NSWindow(
+        let window = MainWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1440, height: 880),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
@@ -148,9 +150,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         window.contentView = NSHostingView(rootView: MainView(model: model))
         window.delegate = self
         window.center()
-        window.setFrameAutosaveName("main")
+        if !TestRun.isOn { window.setFrameAutosaveName("main") }
         self.window = window
-        if Self.quiet {
+        if TestRun.isHidden {
+            window.park()
+        } else if Self.quiet {
             // Nobody may answer a test agent by accident.
             window.ignoresMouseEvents = true
             window.orderBack(nil)
@@ -161,7 +165,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     /// For test runs on a Mac someone is typing on: never takes the focus.
-    static let quiet = ProcessInfo.processInfo.environment["BUILD_RT_DESKTOP_QUIET"] == "1"
+    /// A test run that shows nothing at all.
+    public static let hidden = TestRun.isHidden
+    public static let quiet = ProcessInfo.processInfo.environment["BUILD_RT_DESKTOP_QUIET"] == "1"
 
     public func windowDidBecomeKey(_ notification: Notification) {
         if let window { InputSources.windowBecameKey(window) }
@@ -180,6 +186,38 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     // MARK: Menu bar item, badge, notifications
+
+    /// The menu bar item lights for a moment, and VoiceOver hears what matters.
+    private func showPulse(_ pulse: Pulse) {
+        guard Preferences.strands else { return }
+        if !pulse.isFaint {
+            statusItem?.button?.contentTintColor = Theme.signal(pulse.kind, dark: true)
+            glyphRest?.cancel()
+            let rest = DispatchWorkItem { [weak self] in self?.statusItem?.button?.contentTintColor = nil }
+            glyphRest = rest
+            DispatchQueue.main.asyncAfter(deadline: .now() + Theme.Motion.linger, execute: rest)
+        }
+        guard NSWorkspace.shared.isVoiceOverEnabled else { return }
+        func name(_ end: Pulse.End) -> String {
+            guard case let .agent(id) = end else { return "master" }
+            return store.rows.first { $0.id == id }?.name ?? "an agent"
+        }
+        let (from, to) = (name(pulse.from), name(pulse.to))
+        let words: String? = switch pulse.kind {
+        case .question: "\(from) needs you"
+        case .report: "\(from) finished"
+        case .failure: "\(from) failed"
+        case .message: "\(from) wrote to \(to)"
+        case .spawn: "\(to) was started"
+        case .prompt, .answer, .read, .close: nil
+        }
+        guard let words else { return }
+        NSAccessibility.post(
+            element: NSApp as Any, notification: .announcementRequested,
+            userInfo: [.announcement: words, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+
+    private var glyphRest: DispatchWorkItem?
 
     private func setUpStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -218,7 +256,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     private func setUpNotifications() {
         // Without a bundle the notification center raises an exception.
-        guard canNotify else { return }
+        guard canNotify, !TestRun.isHidden else { return }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         center.requestAuthorization(options: [.alert, .sound]) { granted, error in
@@ -447,6 +485,7 @@ enum ScrollbackWindow {
         window.contentView = scroll
         if open == nil { window.center() }
         open = window
+        guard !TestRun.isHidden else { return }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
         view.scrollToEndOfDocument(nil)

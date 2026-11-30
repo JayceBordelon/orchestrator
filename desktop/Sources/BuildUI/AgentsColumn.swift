@@ -59,6 +59,7 @@ struct AgentsColumn: View {
                     .padding(.horizontal, 1.5 * Theme.unit)
                     .padding(.bottom, 1.5 * Theme.unit)
                 }
+                .port("@column")
                 .onContinuousHover { phase in
                     switch phase {
                     case .active: calm.pointer(store.rows)
@@ -130,6 +131,7 @@ struct AgentsColumn: View {
                 .frame(minHeight: 4.5 * Theme.unit)
                 .fixedSize(horizontal: false, vertical: true)
                 .modifier(Card(kind: .done))
+                .ports(model.doneExpanded ? [] : done.map(\.id))
             }
             .buttonStyle(.plain)
             if model.doneExpanded {
@@ -154,6 +156,7 @@ private struct DoneLine: View {
             .padding(.vertical, Theme.unit)
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(Card(kind: .done, selected: model.open.contains(row.id)))
+            .port(row.id)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(row.name), done. \(row.activity)")
@@ -186,9 +189,11 @@ struct AgentRowView: View {
             .padding(1.5 * Theme.unit)
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(Card(kind: row.state == .working ? .working : .plain, selected: model.open.contains(row.id)))
+            .port(row.id)
             .probe("row", group: row.number)
         }
         .buttonStyle(.plain)
+        .onHover { model.hovered = $0 ? row.id : (model.hovered == row.id ? nil : model.hovered) }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(
@@ -263,6 +268,8 @@ struct NeedsYouCard: View {
         }
         .padding(1.5 * Theme.unit)
         .modifier(Card(kind: .needsYou))
+        .port(row.id)
+        .onHover { model.hovered = $0 ? row.id : (model.hovered == row.id ? nil : model.hovered) }
         .probe("row", group: row.number)
         .background(CardVisibility(store: store, row: row))
         .accessibilityElement(children: .contain)

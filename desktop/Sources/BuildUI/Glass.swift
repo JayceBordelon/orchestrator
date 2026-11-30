@@ -8,6 +8,81 @@ enum TestRun {
     static let isOn = bundledTestDirectory != nil || ProcessInfo.processInfo.environment["BUILD_RT_DESKTOP_DIR"] != nil
 }
 
+extension TestRun {
+    /// Seconds nobody has touched the Mac.
+    static var idle: Double {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+    }
+
+    static let patience = 600.0
+
+    /// The screen belongs to the person at the Mac. A test run shows nothing
+    /// on it, unless it was asked to and nobody has been there for a while.
+    static let mayBeSeen = isOn
+        && ProcessInfo.processInfo.environment["BUILD_RT_UI_VISIBLE"] == "1" && idle >= patience
+    static let isHidden = isOn && !mayBeSeen
+
+    /// Ends a visible run at the first touch.
+    @MainActor
+    static func leaveWhenTouched() {
+        guard mayBeSeen else { return }
+        let timer = Timer(timeInterval: 0.1, repeats: true) { _ in
+            guard idle < 2 else { return }
+            MainActor.assumeIsolated {
+                for window in NSApp.windows { window.orderOut(nil) }
+                NSApp.setActivationPolicy(.prohibited)
+            }
+            exit(0)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+}
+
+/// A window that can be outside every display, where it still draws and no one
+/// sees it. A test run can not bring it anywhere else.
+final class MainWindow: NSWindow {
+    static let farAway = NSPoint(x: -40_000, y: -40_000)
+
+    override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect {
+        TestRun.isHidden ? frame : super.constrainFrameRect(frame, to: screen)
+    }
+
+    override func setFrame(_ frame: NSRect, display: Bool) {
+        super.setFrame(
+            TestRun.isHidden ? NSRect(origin: Self.farAway, size: frame.size) : frame, display: display)
+    }
+
+    override func setFrameOrigin(_ point: NSPoint) {
+        super.setFrameOrigin(TestRun.isHidden ? Self.farAway : point)
+    }
+
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        if TestRun.isHidden { park() } else { super.makeKeyAndOrderFront(sender) }
+    }
+
+    override func orderFront(_ sender: Any?) {
+        if TestRun.isHidden { park() } else { super.orderFront(sender) }
+    }
+
+    override func orderFrontRegardless() {
+        if TestRun.isHidden { park() } else { super.orderFrontRegardless() }
+    }
+
+    override func miniaturize(_ sender: Any?) { if !TestRun.isHidden { super.miniaturize(sender) } }
+    override func toggleFullScreen(_ sender: Any?) { if !TestRun.isHidden { super.toggleFullScreen(sender) } }
+
+    /// Outside every display, in no list of windows.
+    func park() {
+        collectionBehavior = [.transient, .ignoresCycle, .fullScreenNone]
+        isExcludedFromWindowsMenu = true
+        ignoresMouseEvents = true
+        setFrameOrigin(Self.farAway)
+        super.orderBack(nil)
+        setFrameOrigin(Self.farAway)
+        if NSScreen.screens.contains(where: { $0.frame.intersects(frame) }) { orderOut(nil) }
+    }
+}
+
 /// Whether glass is off: the user's own switch, or the system's.
 struct SolidSurfaces: Equatable {
     var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency

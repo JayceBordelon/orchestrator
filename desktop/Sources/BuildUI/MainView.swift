@@ -41,7 +41,8 @@ public struct MainView: View {
 
     public var body: some View {
         GeometryReader { proxy in
-            let width = proxy.size.width - 2 * Self.gap
+            let strandGap = Theme.strandGap(proxy.size.width)
+            let width = proxy.size.width - 2 * Self.gap - strandGap
             let panel = !model.openRows.isEmpty || model.showsHistory
             let columns = Columns.split(
                 width, open: model.openRows.count, showsPanel: model.showsHistory)
@@ -50,12 +51,14 @@ public struct MainView: View {
                 HStack(spacing: Self.gap) {
                     Panel { master }
                         .frame(width: columns.master - Self.gap)
+                        .port("@master")
                         .probe("panel", group: 1)
                     if panel {
-                        detail.frame(width: columns.detail - Self.gap)
+                        detail.frame(width: columns.detail - Self.gap).port("@detail")
                     }
                     AgentsColumn(model: model, store: store, now: now)
                         .frame(maxWidth: .infinity)
+                        .padding(.leading, strandGap)
                         .probe("panel", group: 3)
                 }
                 .padding(.horizontal, Self.gap)
@@ -81,10 +84,15 @@ public struct MainView: View {
                     EvenDim()
                     Glow(mood: Glow.mood(store.rows))
                 }
+                Strands(field: model.strands)
+                OutsideCounts(field: model.strands)
             }
             .ignoresSafeArea()
         }
         .ignoresSafeArea()
+        .onPreferenceChange(PortKey.self) { found in
+            MainActor.assumeIsolated { model.strands.place(found) }
+        }
         .onPreferenceChange(ProbeKey.self) { frames in Probes.last = frames }
         .environment(\.surfaces, surfaces)
         .environment(\.textScale, scale ?? Preferences.textScale)
@@ -104,6 +112,7 @@ public struct MainView: View {
         .onReceive(NotificationCenter.default.publisher(for: SolidSurfaces.changed)) { _ in
             surfaces = SolidSurfaces()
             model.pool.restyle()
+            model.strands.wake()
         }
     }
 

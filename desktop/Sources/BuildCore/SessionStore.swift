@@ -27,6 +27,9 @@ public final class SessionStore: ObservableObject {
     @Published public private(set) var rows: [AgentRow] = []
     @Published public private(set) var master: PaneInfo?
     @Published public private(set) var masterState: AgentState = .unknown
+    /// Entries that arrived while the app was looking.
+    public var onTraffic: ([JournalEntry]) -> Void = { _ in }
+    private var wasRead = false
     @Published public private(set) var journal: [JournalEntry] = []
     /// False while the server is too old to keep a history.
     @Published public private(set) var hasHistory = true
@@ -139,7 +142,10 @@ public final class SessionStore: ObservableObject {
         startAttempted = false
         wasLive = true
         if let entries = try? await api.history(after: journal.last?.seq ?? 0) {
+            // What happened before the app looked is history, not traffic.
+            if hasHistory, wasRead { onTraffic(entries) }
             hasHistory = true
+            wasRead = true
             journal.append(contentsOf: entries)
             if journal.count > 4000 { journal.removeFirst(journal.count - 4000) }
         } else if journal.isEmpty {
