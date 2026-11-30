@@ -6,13 +6,17 @@ import BuildCore
 @MainActor
 enum TestHooks {
     private static var signalSource: DispatchSourceSignal?
-    private static var shots = 0
+    fileprivate static var shots = 0
 
     static func install(_ delegate: AppDelegate, window: @escaping @MainActor () -> NSWindow?) {
         guard let directory = ProcessInfo.processInfo.environment["BUILD_RT_UI_SHOTS"] else { return }
         Probes.on = true
         if TestRun.mayBeSeen, let name = ProcessInfo.processInfo.environment["BUILD_RT_UI_WALLPAPER"] {
             wallpaper = makeWallpaper(name, under: window())
+        }
+        if TestRun.inSession {
+            CaptureSession.start(window, into: directory)
+            return
         }
         signal(SIGUSR1, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
@@ -31,7 +35,7 @@ enum TestHooks {
         FrameMeter.shared.start()
     }
 
-    private static var wallpaper: NSWindow?
+    fileprivate static var wallpaper: NSWindow?
     private static var gateSource: DispatchSourceSignal?
 
     /// Changes one thing after the other in the running window and back. After
@@ -117,7 +121,7 @@ enum TestHooks {
     }
 
     /// A colored window right behind the app's own, to judge the glass on.
-    private static func makeWallpaper(_ name: String, under window: NSWindow?) -> NSWindow? {
+    fileprivate static func makeWallpaper(_ name: String, under window: NSWindow?) -> NSWindow? {
         guard let window else { return nil }
         let back = NSWindow(
             contentRect: NSScreen.screens.first?.frame ?? window.frame, styleMask: [.borderless],
@@ -164,21 +168,21 @@ enum TestHooks {
         window.level = .floating
         back.orderFrontRegardless()
         window.orderFrontRegardless()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 40) { NSApp.terminate(nil) }
+        if !TestRun.inSession { DispatchQueue.main.asyncAfter(deadline: .now() + 40) { NSApp.terminate(nil) } }
         return back
     }
 
     /// No input of any kind for a minute. The screen is not ours to use while
     /// the person it belongs to is at it.
-    private static func nobodyIsHere() -> Bool {
-        let any = CGEventType(rawValue: ~0)!
-        return TestRun.mayBeSeen && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) >= TestRun.patience - 120
+    fileprivate static func nobodyIsHere() -> Bool {
+        TestRun.mayBeSeen && !TestRun.isLocked
+            && (TestRun.inSession ? TestRun.isUntouched : TestRun.idle >= TestRun.patience - 120)
     }
 
     /// Whether every window in front of this region is one of this process.
     /// The screen belongs to someone else, so a picture of anything but the
     /// test window may never be taken.
-    private static func ownsRegion(of window: NSWindow) -> Bool {
+    fileprivate static func ownsRegion(of window: NSWindow) -> Bool {
         guard window.isVisible, let wallpaper, wallpaper.isVisible,
             NSScreen.screens.first.map({ wallpaper.frame.contains($0.frame) }) == true,
             let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
@@ -200,7 +204,7 @@ enum TestHooks {
         return false
     }
 
-    private static func capture(_ window: NSWindow?, into directory: String) {
+    fileprivate static func capture(_ window: NSWindow?, into directory: String) {
         guard let window else { return }
         // The compositor's own picture of the region, which is the only one
         // that has the desktop behind the glass.
@@ -291,5 +295,170 @@ final class FrameMeter {
         Log.shared.info(line)
         gaps.removeAll(keepingCapacity: true)
         echoes.removeAll()
+    }
+}
+
+/// All pictures that need the screen, one after the other, in one run that the
+/// person started. Before each the screen has to be unlocked, the backdrop has
+/// to cover it and the window has to be in front. Any touch ends the run.
+@MainActor
+enum CaptureSession {
+    private static var report: [String] = []
+    private static var video: Process?
+
+    static func start(_ window: @escaping @MainActor () -> NSWindow?, into directory: String) {
+        Task { @MainActor in
+            guard TestRun.mayBeSeen, let window = window() as? MainWindow else { return leave(directory, "not allowed") }
+            await countdown(window)
+            TestRun.untouchedSince = CACurrentMediaTime()
+            await run(window, directory)
+            leave(directory, "done")
+        }
+    }
+
+    private static func wait(_ seconds: Double) async { try? await Task.sleep(for: .milliseconds(Int(seconds * 1000))) }
+
+    /// Five seconds to take the hands off, in the window itself.
+    private static func countdown(_ window: NSWindow) async {
+        let panel = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 150), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        panel.title = "TEST"
+        panel.isReleasedWhenClosed = false
+        let label = NSTextField(labelWithString: "")
+        label.frame = NSRect(x: 20, y: 25, width: 480, height: 100)
+        label.alignment = .center
+        label.maximumNumberOfLines = 3
+        panel.contentView?.addSubview(label)
+        panel.center()
+        panel.orderFrontRegardless()
+        for second in stride(from: 5, through: 1, by: -1) {
+            label.stringValue = "Pictures start in \(second) seconds.\nPlease do not touch the Mac. Any key or mouse move stops it."
+            await wait(1)
+        }
+        panel.orderOut(nil)
+    }
+
+    private static func show(_ name: String, _ look: String, _ window: NSWindow) async -> Bool {
+        TestHooks.wallpaper?.orderOut(nil)
+        NSApp.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua)
+        TestHooks.wallpaper = TestHooks.makeWallpaper(name, under: window)
+        // Glass takes a moment to see what is behind it.
+        await wait(1.3)
+        return TestHooks.wallpaper != nil
+    }
+
+    private static func picture(_ name: String, _ window: NSWindow, _ directory: String) {
+        let folder = "\(directory)/\(name)"
+        TestHooks.shots = 0
+        TestHooks.capture(window, into: folder)
+        let there = FileManager.default.fileExists(atPath: "\(folder)/window-1.png")
+        report.append("\(there ? "ok" : "MISSING") \(name)")
+    }
+
+    private static func run(_ window: MainWindow, _ directory: String) async {
+        window.setFrame(NSScreen.screens[0].visibleFrame.insetBy(dx: 60, dy: 40), display: true)
+        let backdrops = ["red", "green", "blue", "yellow", "white", "black", "/System/Library/CoreServices/DefaultDesktop.heic"]
+        for look in ["dark", "light"] {
+            for backdrop in backdrops {
+                guard await show(backdrop, look, window) else { report.append("MISSING \(look) \(backdrop)"); continue }
+                picture("contrast-\(look)-\(backdrop.hasPrefix("/") ? "photo" : backdrop)", window, directory)
+            }
+        }
+        // Light on strands, from real events the script makes meanwhile.
+        _ = await show("warm", "dark", window)
+        await film(window, directory, seconds: 24)
+        // Nothing moves any more, so nothing may be drawn.
+        await wait(6)
+        let before = StrandView.drawn
+        await wait(10)
+        report.append("strand frames in 10 idle seconds: \(StrandView.drawn - before)")
+        // Minimise and full screen, each has to come back as it was.
+        picture("state-before", window, directory)
+        window.level = .normal
+        window.miniaturize(nil)
+        await wait(2)
+        window.deminiaturize(nil)
+        window.level = .floating
+        window.orderFrontRegardless()
+        await wait(2)
+        picture("state-minimised-back", window, directory)
+        window.level = .normal
+        window.toggleFullScreen(nil)
+        await wait(3)
+        fullScreenPicture(window, "\(directory)/state-fullscreen.png")
+        window.toggleFullScreen(nil)
+        await wait(3)
+        window.level = .floating
+        window.orderFrontRegardless()
+        await wait(1)
+        picture("state-fullscreen-back", window, directory)
+    }
+
+    /// Only this window, by its number.
+    private static func fullScreenPicture(_ window: NSWindow, _ file: String) {
+        guard !TestRun.isLocked, TestRun.isUntouched else { return }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = ["-x", "-o", "-l\(window.windowNumber)", file]
+        try? process.run()
+        process.waitUntilExit()
+        report.append("\(FileManager.default.fileExists(atPath: file) ? "ok" : "MISSING") state-fullscreen")
+    }
+
+    private static func film(_ window: NSWindow, _ directory: String, seconds: Int) async {
+        guard TestHooks.nobodyIsHere(), TestHooks.ownsRegion(of: window) else {
+            report.append("MISSING film")
+            return
+        }
+        let screen = NSScreen.screens[0].frame
+        let file = "\(directory)/strands.mov"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = [
+            "-x", "-V", "\(seconds)", "-R",
+            "\(Int(window.frame.minX)),\(Int(screen.height - window.frame.maxY)),\(Int(window.frame.width)),\(Int(window.frame.height))",
+            file,
+        ]
+        video = process
+        let drawn = StrandView.drawn
+        let begin = CACurrentMediaTime()
+        StrandView.gaps = []
+        do { try process.run() } catch {
+            report.append("MISSING film")
+            return
+        }
+        FileManager.default.createFile(atPath: "\(directory)/FILMING", contents: nil)
+        while process.isRunning, CACurrentMediaTime() - begin < Double(seconds) + 8 {
+            // Thrown away when anything comes in front or someone touches the Mac.
+            guard TestHooks.nobodyIsHere(), TestHooks.ownsRegion(of: window) else {
+                process.terminate()
+                process.waitUntilExit()
+                try? FileManager.default.removeItem(atPath: file)
+                report.append("THROWN AWAY film")
+                return
+            }
+            await wait(0.1)
+        }
+        if process.isRunning { process.terminate() }
+        let gaps = StrandView.gaps.sorted()
+        report.append("\(FileManager.default.fileExists(atPath: file) ? "ok" : "MISSING") film")
+        if gaps.count > 20 {
+            report.append(String(
+                format: "strand frames %d, gap p50 %.1f ms, p99 %.1f ms, max %.1f ms", StrandView.drawn - drawn,
+                gaps[gaps.count / 2] * 1000, gaps[gaps.count * 99 / 100] * 1000, gaps[gaps.count - 1] * 1000))
+        }
+    }
+
+    /// Takes everything off the screen, whatever happened.
+    static func leave(_ directory: String, _ why: String) {
+        video?.terminate()
+        for window in NSApp.windows { window.orderOut(nil) }
+        report.append("ended: \(why)")
+        try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        try? (report.joined(separator: "\n") + "\n").write(
+            toFile: "\(directory)/report.txt", atomically: true, encoding: .utf8)
+        Log.shared.flush()
+        exit(0)
     }
 }

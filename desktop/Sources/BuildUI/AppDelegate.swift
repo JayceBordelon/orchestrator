@@ -333,14 +333,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let host = (window?.firstResponder as? NSView)?.superview as? TerminalHost
         let pane = host?.paneID ?? store.master?.paneID
         guard let pane else { return }
-        Task {
-            guard let text = try? await store.api.scrollback(pane: pane, lines: 20_000) else {
-                model.notice = "The scrollback could not be read."
-                return
-            }
-            let name = store.rows.first { $0.id == pane }?.name ?? "master"
-            ScrollbackWindow.show(text: text, title: "Scrollback of \(name)")
-        }
+        openWindow()
+        model.openSearch(pane)
     }
 
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -435,7 +429,7 @@ enum MenuBuilder {
             item("Paste", #selector(NSText.paste(_:)), "v", own: false),
             item("Select All", #selector(NSText.selectAll(_:)), "a", own: false),
             .separator(),
-            item("Find in Scrollback", #selector(AppDelegate.find(_:)), "f"),
+            item("Find", #selector(AppDelegate.find(_:)), "f"),
         ])
         menu("View", [
             item("Palette", #selector(AppDelegate.showPalette(_:)), "k"),
@@ -469,41 +463,6 @@ enum MenuBuilder {
         ])
         menu("Help", [item("Show Logs", #selector(AppDelegate.showLogs(_:)))])
         return main
-    }
-}
-
-/// The scrollback as text with the system's own find bar. The server keeps
-/// scrollback, so the screen has none of its own to search.
-@MainActor
-enum ScrollbackWindow {
-    static var open: NSWindow?
-
-    static func show(text: String, title: String) {
-        let scroll = NSTextView.scrollableTextView()
-        guard let view = scroll.documentView as? NSTextView else { return }
-        view.isEditable = false
-        view.font = Preferences.terminalFont()
-        view.string = text
-        view.usesFindBar = true
-        view.isIncrementalSearchingEnabled = true
-        view.textContainerInset = NSSize(width: 8, height: 8)
-        view.setAccessibilityLabel(title)
-        let window = open ?? NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
-            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.tabbingMode = .disallowed
-        window.title = title
-        window.contentView = scroll
-        if open == nil { window.center() }
-        open = window
-        guard !TestRun.isHidden else { return }
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(view)
-        view.scrollToEndOfDocument(nil)
-        let item = NSMenuItem()
-        item.tag = Int(NSTextFinder.Action.showFindInterface.rawValue)
-        view.performTextFinderAction(item)
     }
 }
 

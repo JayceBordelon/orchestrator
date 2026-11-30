@@ -242,7 +242,6 @@ struct NeedsYouCard: View {
             VStack(alignment: .leading, spacing: Theme.unit) {
                 RowHead(row: row, now: now)
                 if !row.task.isEmpty { Fit(row.task, color: Theme.muted) }
-                Fit("Waiting for you. Answer at master.", color: Theme.color(.needsYou))
                 Fit(row.place, .small, color: Theme.muted)
             }
             .padding(1.5 * Theme.unit)

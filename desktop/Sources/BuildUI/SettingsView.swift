@@ -7,6 +7,7 @@ struct SettingsView: View {
     @State private var textScale = Double(Preferences.textScale)
     @State private var fontSize = Double(Preferences.fontSize)
     @State private var strands = Preferences.strands
+    @State private var columns = Double(Preferences.maxColumns)
     @State private var solid = Preferences.defaults.bool(forKey: "opaque")
 
     var body: some View {
@@ -29,6 +30,9 @@ struct SettingsView: View {
                 Fit("Terminals, \(Int(fontSize)) points")
                 Slider(value: $fontSize, in: 8...32, step: 1)
                     .accessibilityLabel("Size of the terminal text")
+                Fit("Longest line at master, \(Int(columns)) characters")
+                Slider(value: $columns, in: 60...240, step: 10)
+                    .accessibilityLabel("Longest line at master")
             }
         }
         .padding(3 * Theme.unit)
@@ -37,6 +41,7 @@ struct SettingsView: View {
         .onChange(of: textScale) { Preferences.textScale = textScale; apply() }
         .onChange(of: fontSize) { Preferences.fontSize = fontSize; apply() }
         .onChange(of: strands) { Preferences.strands = strands; apply() }
+        .onChange(of: columns) { Preferences.maxColumns = Int(columns); apply() }
         .onChange(of: solid) { Preferences.defaults.set(solid, forKey: "opaque"); apply() }
     }
 

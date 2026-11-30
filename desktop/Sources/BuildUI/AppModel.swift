@@ -94,6 +94,33 @@ public final class AppModel: ObservableObject {
         host.onNotice = { [weak self] in self?.notice = $0 }
     }
 
+    // MARK: Search
+
+    @Published public private(set) var searching: String?
+    @Published public private(set) var searchText: String?
+    var searchName: String {
+        guard let searching, searching != store.master?.paneID else { return "master" }
+        return store.rows.first { $0.id == searching }?.name ?? "this agent"
+    }
+
+    public func openSearch(_ pane: String) {
+        showsHistory = false
+        searching = pane
+        searchText = nil
+        Task {
+            let text = try? await store.api.scrollback(pane: pane, lines: 100_000)
+            guard searching == pane else { return }
+            if text == nil { notice = "The scrollback could not be read." }
+            searchText = text ?? ""
+        }
+    }
+
+    public func closeSearch() {
+        searching = nil
+        searchText = nil
+        focusMaster()
+    }
+
     /// Answers master passed on since the app looked, newest first. Each stays
     /// until the person dismissed it.
     @Published public private(set) var passed: [PassedAnswer] = []

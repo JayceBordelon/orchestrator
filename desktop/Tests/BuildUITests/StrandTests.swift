@@ -144,8 +144,8 @@ final class StrandTests: XCTestCase {
                 let data = device.makeBuffer(
                     bytes: vertices, length: vertices.count * MemoryLayout<StrandVertex>.stride)
                 encoder.setVertexBuffer(data, offset: 0, index: 0)
-                var size = SIMD2<Float>(1500, 900)
-                encoder.setVertexBytes(&size, length: 8, index: 1)
+                var place = SIMD4<Float>(1500, 900, 0, 0)
+                encoder.setVertexBytes(&place, length: 16, index: 1)
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertices.count)
                 encoder.endEncoding()
                 buffer.commit()

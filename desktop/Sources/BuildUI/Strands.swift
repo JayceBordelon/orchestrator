@@ -347,16 +347,20 @@ final class StrandView: NSView {
     private var turn = 0
     private var link: CADisplayLink?
     private var scheduled = false
-    private(set) var frames = 0
+    private var watcher: NSObjectProtocol?
+    /// Pictures drawn, and the time between those that followed each other.
+    static var drawn = 0
+    static var gaps: [Double] = []
+    private var lastDrawn = 0.0
 
     static let shader = """
         #include <metal_stdlib>
         using namespace metal;
         struct In { float2 position; float2 offset; float4 color; float soft; };
         struct Out { float4 position [[position]]; float2 offset; float4 color; float soft [[flat]]; };
-        vertex Out strand_vertex(const device In *in [[buffer(0)]], constant float2 &size [[buffer(1)]], uint i [[vertex_id]]) {
+        vertex Out strand_vertex(const device In *in [[buffer(0)]], constant float4 &area [[buffer(1)]], uint i [[vertex_id]]) {
             Out out;
-            float2 p = in[i].position / size * 2 - 1;
+            float2 p = (in[i].position - area.zw) / area.xy * 2 - 1;
             out.position = float4(p.x, -p.y, 0, 1);
             out.offset = in[i].offset; out.color = in[i].color; out.soft = in[i].soft;
             return out;
@@ -376,6 +380,8 @@ final class StrandView: NSView {
         metal.pixelFormat = .bgra8Unorm
         metal.isOpaque = false
         metal.framebufferOnly = true
+        // Each is as large as the layer. Two are enough for what is drawn here.
+        metal.maximumDrawableCount = 2
         layer?.addSublayer(metal)
         commands = device.makeCommandQueue()
         let descriptor = MTLRenderPipelineDescriptor()
@@ -404,12 +410,29 @@ final class StrandView: NSView {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        metal.frame = bounds
-        let scale = window?.backingScaleFactor ?? 2
-        metal.contentsScale = scale
-        metal.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        fit()
         CATransaction.commit()
         schedule()
+    }
+
+    /// Only as wide as strands can be, from master's edge to the right. The
+    /// layer's pictures are its largest memory.
+    private var area: CGRect {
+        let left = min(max(field.space.master.maxX - 16, 0), max(bounds.width - 1, 0)).rounded(.down)
+        return CGRect(x: left, y: 0, width: bounds.width - left, height: bounds.height)
+    }
+
+    private func fit() {
+        let area = area
+        let scale = window?.backingScaleFactor ?? 2
+        let size = CGSize(width: area.width * scale, height: area.height * scale)
+        guard metal.frame != area || metal.drawableSize != size || metal.contentsScale != scale else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        metal.frame = area
+        metal.contentsScale = scale
+        metal.drawableSize = size
+        CATransaction.commit()
     }
 
     override func viewDidChangeBackingProperties() { needsLayout = true }
@@ -418,7 +441,12 @@ final class StrandView: NSView {
     override func viewDidMoveToWindow() {
         link?.invalidate()
         link = nil
-        guard window != nil else { return }
+        if let watcher { NotificationCenter.default.removeObserver(watcher) }
+        watcher = nil
+        guard let window else { return }
+        watcher = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.schedule() } }
         let made = displayLink(target: self, selector: #selector(tick))
         made.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         made.isPaused = true
@@ -442,11 +470,13 @@ final class StrandView: NSView {
         let moves = field.advance(now)
         let visible = window?.occlusionState.contains(.visible) ?? false
         link?.isPaused = !moves || !visible
-        draw(now)
+        // What no one can see is not drawn. It is when the window shows again.
+        if visible { draw(now) }
     }
 
     private func draw(_ now: Double) {
         guard bounds.width > 1, bounds.height > 1, let pipeline, let commands, let device = metal.device else { return }
+        fit()
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         field.dark = dark
         let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -461,14 +491,19 @@ final class StrandView: NSView {
         if !vertices.isEmpty, let data = room(for: vertices, device) {
             encoder.setRenderPipelineState(pipeline)
             encoder.setVertexBuffer(data, offset: 0, index: 0)
-            var size = SIMD2<Float>(Float(bounds.width), Float(bounds.height))
-            encoder.setVertexBytes(&size, length: MemoryLayout.size(ofValue: size), index: 1)
+            let area = area
+            var place = SIMD4<Float>(Float(area.width), Float(area.height), Float(area.minX), Float(area.minY))
+            encoder.setVertexBytes(&place, length: MemoryLayout.size(ofValue: place), index: 1)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertices.count)
         }
         encoder.endEncoding()
         buffer.present(drawable)
         buffer.commit()
-        frames += 1
+        Self.drawn += 1
+        if TestRun.isOn {
+            if now - lastDrawn < 0.1, Self.gaps.count < 20_000 { Self.gaps.append(now - lastDrawn) }
+            lastDrawn = now
+        }
     }
 
     /// Three buffers in turn, so none is written while the GPU reads it.

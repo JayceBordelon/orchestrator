@@ -1,0 +1,54 @@
+#!/bin/bash
+# Every picture that needs the screen, in one run of about three minutes.
+#   captures <out dir> --jayce-agreed
+# Only when the person at the Mac says so. It refuses on a locked screen, counts
+# five seconds down, stops at any key or mouse move, and takes everything down.
+set -u
+out=${1:?out dir}
+[ "${2:-}" = --jayce-agreed ] || { echo "refused: this shows windows, ask first" >&2; exit 2; }
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+locked() { swift -e 'import CoreGraphics; let s = CGSessionCopyCurrentDictionary() as? [String: Any]; print(s == nil || s?["CGSSessionScreenIsLocked"] as? Bool == true ? 1 : 0)'; }
+[ "$(locked)" = 0 ] || { echo "refused: the screen is locked" >&2; exit 2; }
+export DEV_HOME=/tmp/build-captures DEV_BINARY=${DEV_BINARY:-$root/target/gate/release/build-cli}
+run="$root/desktop/scripts/dev-runtime"
+app="$out/app/build.app"
+mkdir -p "$out"; rm -rf "$out/shots"
+[ -d "$app" ] || "$root/desktop/scripts/bundle" "$out/app" --server "$DEV_BINARY" --id dev.build.desktop.dev >/dev/null || exit 1
+server=0; pid=0
+clean() {
+    [ "$pid" -gt 1 ] && kill "$pid" 2>/dev/null
+    "$run" server stop >/dev/null 2>&1
+    [ "$server" -gt 1 ] && { sleep 1; kill "$server" 2>/dev/null; }
+    rm -rf "$DEV_HOME"
+}
+trap clean EXIT
+trap 'exit 1' INT TERM
+rm -rf "$DEV_HOME"
+"$run" dir >/dev/null
+"$run" serve >/dev/null 2>&1 & server=$!
+for _ in $(seq 60); do "$run" api snapshot >/dev/null 2>&1 && break; sleep 0.2; done
+"$run" workspace create --cwd /tmp >/dev/null 2>&1; sleep 1
+"$run" pane run w1:p1 claude >/dev/null 2>&1; sleep 2
+split() { "$run" pane split w1:p1 --direction right --cwd /tmp --no-focus 2>/dev/null | sed -n 's/.*"pane_id":"\([^"]*\)".*/\1/p'; }
+"$run" agent start docs --kind claude --pane "$(split)" >/dev/null 2>&1
+"$run" agent start tests --kind claude --pane "$(split)" >/dev/null 2>&1
+"$run" agent prompt docs "work 600" >/dev/null 2>&1
+"$run" agent prompt tests "ask" >/dev/null 2>&1
+"$run" env BUILD_RT_UI_SESSION=1 BUILD_RT_UI_SHOTS="$out/shots" "$app/Contents/MacOS/build-desktop" >/dev/null 2>&1 & pid=$!
+begin=$(date +%s)
+while kill -0 "$pid" 2>/dev/null; do
+    if [ -e "$out/shots/FILMING" ]; then
+        rm -f "$out/shots/FILMING"
+        # Real events for the film.
+        (
+            for name in renderer audit; do "$run" agent start "$name" --kind claude --pane "$(split)" >/dev/null 2>&1; done
+            "$run" agent prompt renderer "work 5 done" >/dev/null 2>&1
+            "$run" agent prompt audit "Look through the socket code for races. work 6 done" >/dev/null 2>&1
+            # Sent and read by a program in an agent's own pane.
+            "$run" pane run "$(split)" "\"$DEV_BINARY\" agent read renderer >/dev/null; \"$DEV_BINARY\" agent prompt audit 'work 3 done' >/dev/null" >/dev/null 2>&1
+        ) &
+    fi
+    [ $(($(date +%s) - begin)) -lt 290 ] || { echo "stopped: over time" >&2; break; }
+    sleep 0.3
+done
+cat "$out/shots/report.txt" 2>/dev/null

@@ -44,6 +44,15 @@ public enum Preferences {
         set { defaults.set(newValue, forKey: "strands") }
     }
 
+    /// The longest line master's pane gives its program.
+    static var maxColumns: Int {
+        get {
+            let value = defaults.integer(forKey: "maxColumns")
+            return value == 0 ? 110 : min(max(value, 60), 400)
+        }
+        set { defaults.set(min(max(newValue, 60), 400), forKey: "maxColumns") }
+    }
+
     /// The text of the interface, not of terminals.
     static var textScale: CGFloat {
         get {
@@ -275,6 +284,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         screen.needsDisplay = true
         let font = Preferences.terminalFont()
         if screen.font != font { screen.font = font }
+        needsLayout = true
     }
 
     public override func viewDidChangeEffectiveAppearance() {
@@ -287,11 +297,17 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     public override func layout() {
         super.layout()
         // The header above has its own space, so the top needs less.
+        // Prose is read in lines of a sane length, on any screen.
+        let room = bounds.width - 2 * Self.inset
+        let most = isMaster ? CGFloat(Preferences.maxColumns) * cellWidth + 2 : room
         let frame = NSRect(
-            x: Self.inset, y: Self.inset, width: bounds.width - 2 * Self.inset,
-            height: bounds.height - Self.inset - 10)
+            x: Self.inset, y: Self.inset, width: min(room, most), height: bounds.height - Self.inset - 10)
         guard frame.width > 20, frame.height > 20, screen.frame != frame else { return }
         screen.frame = frame
+    }
+
+    private var cellWidth: CGFloat {
+        ("0" as NSString).size(withAttributes: [.font: screen.font]).width
     }
 
     /// Where each row is in the window, for the contrast check on frames.

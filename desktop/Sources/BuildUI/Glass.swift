@@ -18,8 +18,25 @@ extension TestRun {
 
     /// The screen belongs to the person at the Mac. A test run shows nothing
     /// on it, unless it was asked to and nobody has been there for a while.
-    static let mayBeSeen = isOn
-        && ProcessInfo.processInfo.environment["BUILD_RT_UI_VISIBLE"] == "1" && idle >= patience
+    static let mayBeSeen = isOn && !isLocked
+        && (inSession || ProcessInfo.processInfo.environment["BUILD_RT_UI_VISIBLE"] == "1" && idle >= patience)
+
+    /// One run of all pictures, which the person at the Mac started.
+    static let inSession = isOn && ProcessInfo.processInfo.environment["BUILD_RT_UI_SESSION"] == "1"
+    /// From here on any key or mouse move ends it.
+    nonisolated(unsafe) static var untouchedSince = CACurrentMediaTime() + 3600
+
+    static var isLocked: Bool {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        return session == nil || session?["CGSSessionScreenIsLocked"] as? Bool == true
+    }
+
+    /// Whether the person kept off the Mac as agreed.
+    static var isUntouched: Bool {
+        if inSession { return idle >= CACurrentMediaTime() - untouchedSince }
+        return idle >= 2
+    }
+
     static let isHidden = isOn && !mayBeSeen
 
     /// Ends a visible run at the first touch.
@@ -27,12 +44,12 @@ extension TestRun {
     static func leaveWhenTouched() {
         guard mayBeSeen else { return }
         let timer = Timer(timeInterval: 0.1, repeats: true) { _ in
-            guard idle < 2 else { return }
+            guard !isUntouched || isLocked else { return }
             MainActor.assumeIsolated {
                 for window in NSApp.windows { window.orderOut(nil) }
-                NSApp.setActivationPolicy(.prohibited)
+                let directory = ProcessInfo.processInfo.environment["BUILD_RT_UI_SHOTS"] ?? NSTemporaryDirectory()
+                CaptureSession.leave(directory, isLocked ? "the screen was locked" : "someone touched the Mac")
             }
-            exit(0)
         }
         RunLoop.main.add(timer, forMode: .common)
     }

@@ -56,7 +56,7 @@ final class LiveTests: XCTestCase {
     override class func setUp() {
         super.setUp()
         guard FileManager.default.isExecutableFile(
-            atPath: root.appendingPathComponent("target/release/build-cli").path) else { return }
+            atPath: root.appendingPathComponent("target/gate/release/build-cli").path) else { return }
         try? startServer()
     }
 
@@ -215,7 +215,7 @@ final class LiveTests: XCTestCase {
         until("the end") { probe.ended == 1 }
     }
 
-    func testEveryScriptedAnswerIsTheOneThatWasChosen() throws {
+    func testAnAnswerFromOutsideMasterIsRefused() throws {
         let made = try call("workspace.create", ["cwd": "/tmp"])
         let first = (made["root_pane"] as? JSONValue)?["pane_id"] as? String ?? ""
         usleep(700_000)
@@ -234,15 +234,37 @@ final class LiveTests: XCTestCase {
         }
         let screen = try text(pane)
         XCTAssertEqual(Question.detect(screen: screen)?.options.count, 3)
+        // This test is no program in master's pane, whatever it says.
         XCTAssertThrowsError(
             try api.callBlocking(
-                "agent.answer", ["target": pane, "expected_screen": screen + " ", "option": 1])
-        ) { XCTAssertEqual(($0 as? ApiFailure)?.code, "question_changed") }
+                "agent.answer",
+                ["target": pane, "question": "0", "option": "2", "caller_pane_id": first, "caller_pid": 1])
+        ) { XCTAssertEqual(($0 as? ApiFailure)?.code, "not_master") }
         usleep(300_000)
         XCTAssertFalse(try text(pane).contains("You chose"))
-        _ = try api.callBlocking(
-            "agent.answer", ["target": pane, "expected_screen": screen, "option": 2])
-        until("the answer") { (try? text(pane).contains("You chose 2")) == true }
+    }
+
+    /// Reading back while a program writes: the view stays where it is.
+    func testTheViewStaysWhileOutputArrives() throws {
+        let pane = try newPane()
+        let (stream, _) = stream(pane)
+        defer { stream.close() }
+        func visible() throws -> [String] {
+            let read = try call("pane.read", ["pane_id": pane, "source": "visible", "format": "text"])
+            return ((read["read"] as? JSONValue)?["text"] as? String ?? "").components(separatedBy: "\n")
+        }
+        _ = try call("pane.send_input", [
+            "pane_id": pane, "text": "for i in $(seq 300); do echo row$i; done; for i in $(seq 40); do sleep 0.1; echo late$i; done",
+            "keys": ["enter"],
+        ])
+        until("the rows") { (try? text(pane).contains("late3")) == true }
+        stream.send(.scroll(up: true, lines: 60, column: 2, row: 2, modifiers: 0))
+        usleep(400_000)
+        let before = try visible()
+        XCTAssertTrue(before.contains { $0.hasPrefix("row") }, "\(before.prefix(3))")
+        until("more output", 10) { (try? call("pane.read", ["pane_id": pane, "source": "recent", "lines": 5, "format": "text"]))
+            .map { "\($0)".contains("late40") } ?? false }
+        XCTAssertEqual(try visible(), before)
     }
 
     /// The server dies in the middle of output, twice. The stream comes back,

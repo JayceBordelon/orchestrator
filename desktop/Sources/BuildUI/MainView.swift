@@ -44,9 +44,9 @@ public struct MainView: View {
             let strandGap = Theme.strandGap(proxy.size.width)
             let gutter = Theme.gutter(proxy.size.width)
             let width = proxy.size.width - 2 * Self.gap - strandGap - gutter
-            let panel = !model.openRows.isEmpty || model.showsHistory
+            let panel = !model.openRows.isEmpty || model.showsHistory || model.searching != nil
             let columns = Columns.split(
-                width, open: model.openRows.count, showsPanel: model.showsHistory)
+                width, open: model.openRows.count, showsPanel: model.showsHistory || model.searching != nil)
             VStack(spacing: 0) {
                 chrome
                 HStack(spacing: Self.gap) {
@@ -217,7 +217,9 @@ public struct MainView: View {
     }
 
     @ViewBuilder private var detail: some View {
-        if model.showsHistory {
+        if model.searching != nil {
+            Panel { SearchView(model: model) }.probe("panel", group: 2)
+        } else if model.showsHistory {
             Panel { HistoryView(model: model, store: store, now: now) }.probe("panel", group: 2)
         } else {
             VStack(spacing: Self.gap) {
