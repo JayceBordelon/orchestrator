@@ -870,7 +870,13 @@ fn an_answer_goes_only_to_the_question_that_was_seen() {
     home.start_server(None);
     home.api(None, "workspace.create", json!({}));
     let panes = home.api(None, "pane.list", json!({}));
-    let pane = panes["panes"][0]["pane_id"].as_str().unwrap().to_owned();
+    let master = panes["panes"][0]["pane_id"].as_str().unwrap().to_owned();
+    let split = home.api(
+        None,
+        "pane.split",
+        json!({ "target_pane_id": master, "direction": "right", "focus": false }),
+    );
+    let pane = split["pane"]["pane_id"].as_str().unwrap().to_owned();
     let script = "printf 'Proceed?\\n1. Yes\\n2. No\\n'; read -n 1 x; echo got:$x:";
     home.api(
         None,
@@ -893,24 +899,33 @@ fn an_answer_goes_only_to_the_question_that_was_seen() {
         "pane.report_agent",
         json!({ "pane_id": pane, "source": "custom:test", "agent": "claude", "state": "blocked" }),
     );
-    let answer = |expected: &str, option: u8| {
+    let answer = |caller: &str, question: &str, option: &str| {
         let stream = UnixStream::connect(home.socket(None)).unwrap();
         let request = json!({ "id": "a", "method": "agent.answer", "params": {
-            "target": pane, "expected_screen": expected, "option": option } });
+            "target": pane, "question": question, "option": option, "caller_pane_id": caller } });
         writeln!(&stream, "{request}").unwrap();
         let mut line = String::new();
         BufReader::new(&stream).read_line(&mut line).unwrap();
         serde_json::from_str::<Value>(&line).unwrap()
     };
-    let seen = screen(&home);
-    assert_eq!(
-        answer(&format!("{seen}x"), 1)["error"]["code"],
-        "question_changed"
-    );
-    assert_eq!(answer(&seen, 0)["error"]["code"], "invalid_answer");
+    // FNV-1a, as the prompt to master names the question.
+    let seen = screen(&home).bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    let seen = format!("{seen:016x}");
+    assert_eq!(answer(&pane, &seen, "1")["error"]["code"], "not_master");
+    assert_eq!(answer("w9:p9", &seen, "1")["error"]["code"], "not_master");
+    assert_eq!(answer(&master, "0", "1")["error"]["code"], "question_changed");
+    assert_eq!(answer(&master, &seen, "0")["error"]["code"], "invalid_answer");
     assert!(!screen(&home).contains("got:1") && !screen(&home).contains("got:2"));
-    assert_eq!(answer(&seen, 2)["result"]["type"], "ok");
+    assert_eq!(answer(&master, &seen, "2")["result"]["type"], "ok");
     wait_until("the answer", || screen(&home).contains("got:2:"));
+    let history = home.api(None, "orchestration.history", json!({}));
+    let entries = history["entries"].as_array().unwrap();
+    let answered = entries.iter().find(|e| e["kind"] == "answered").unwrap();
+    assert_eq!(answered["from_pane_id"], master.as_str());
+    let text = answered["text"].as_str().unwrap();
+    assert!(text.starts_with("2\n") && text.contains("1. Yes"), "{text}");
     // The question is gone, so the same answer again is refused.
-    assert_eq!(answer(&seen, 2)["error"]["code"], "question_changed");
+    assert_eq!(answer(&master, &seen, "2")["error"]["code"], "question_changed");
 }

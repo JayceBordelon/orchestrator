@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use crate::api::schema::{
-    AgentPromptParams, AgentReadParams, AgentRenameParams, AgentSendKeysParams, AgentStartParams,
+    AgentAnswerParams, AgentPromptParams, AgentReadParams, AgentRenameParams, AgentSendKeysParams, AgentStartParams,
     AgentTarget, AgentWaitParams, EmptyParams, ErrorBody, ErrorResponse, Method,
     PaneProcessInfoParams, PaneTarget, Request,
 };
@@ -55,6 +55,7 @@ pub(super) fn run_agent_command(args: &[String]) -> std::io::Result<i32> {
         Operation::Focus(params) => agent_focus(params),
         Operation::Read(params) => agent_read(params),
         Operation::SendKeys(params) => agent_send_keys(params),
+        Operation::Answer(params) => agent_answer(params),
         Operation::Rename(params) => agent_rename(params),
         Operation::Wait(params) => agent_wait(params),
         Operation::Prompt(params) => agent_prompt(params),
@@ -605,6 +606,14 @@ fn agent_send_keys(params: AgentSendKeysParams) -> std::io::Result<i32> {
     super::print_response(&super::send_request(&Request {
         id: "cli:agent:send-keys".into(),
         method: Method::AgentSendKeys(params),
+    })?)
+}
+
+fn agent_answer(mut params: AgentAnswerParams) -> std::io::Result<i32> {
+    params.caller_pane_id = crate::cli::target::caller_pane_id();
+    super::print_response(&super::send_request(&Request {
+        id: "cli:agent:answer".into(),
+        method: Method::AgentAnswer(params),
     })?)
 }
 

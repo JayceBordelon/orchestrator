@@ -284,6 +284,12 @@ impl App {
         Ok((id, agent, completion))
     }
 
+    /// Master is the pane in the first tab of the first workspace.
+    pub(super) fn master_pane(&self) -> Option<(usize, crate::layout::PaneId)> {
+        let tab = self.state.workspaces.first()?.tabs.first()?;
+        Some((0, *tab.layout.pane_ids().first()?))
+    }
+
     /// The screen is compared and the digit sent in one step of this thread,
     /// so no other request and no parsed output comes between them.
     pub(super) fn handle_agent_answer(
@@ -291,13 +297,29 @@ impl App {
         id: String,
         params: crate::api::schema::AgentAnswerParams,
     ) -> String {
-        if !(1..=9).contains(&params.option) {
-            return encode_error(id, "invalid_answer", "an answer is an option from 1 to 9");
+        let master = self
+            .master_pane()
+            .and_then(|(ws_idx, pane)| self.public_pane_id(ws_idx, pane));
+        let caller = self.known_pane(params.caller_pane_id.as_deref());
+        if master.is_none() || caller != master {
+            return encode_error(id, "not_master", "only master passes an answer on");
         }
+        let Some(option) = params
+            .option
+            .parse::<u8>()
+            .ok()
+            .filter(|option| (1..=9).contains(option))
+        else {
+            return encode_error(id, "invalid_answer", "an answer is an option from 1 to 9");
+        };
         let resolved = match self.resolve_agent_target(&params.target) {
             Ok(resolved) => resolved,
             Err(err) => return encode_error_body(id, self.agent_target_error_body(err)),
         };
+        let pane = self.public_pane_id(resolved.ws_idx, resolved.pane_id);
+        if pane == master {
+            return encode_error(id, "not_an_agent", "master can not answer itself");
+        }
         let blocked = self
             .state
             .workspaces
@@ -308,27 +330,92 @@ impl App {
         let Some(runtime) = self.lookup_runtime_sender(resolved.ws_idx, resolved.pane_id) else {
             return agent_not_found(id, &params.target);
         };
-        if !blocked || runtime.detection_text() != params.expected_screen {
+        let screen = runtime.detection_text();
+        if !blocked || crate::orchestration::screen_fingerprint(&screen) != params.question {
             return encode_error(
                 id,
                 "question_changed",
                 "the agent does not show this question any more, nothing was sent",
             );
         }
-        match runtime.try_send_bytes(Bytes::from(params.option.to_string())) {
+        match runtime.try_send_bytes(Bytes::from(option.to_string())) {
             Ok(()) => {
-                if let Some(pane) = self.public_pane_id(resolved.ws_idx, resolved.pane_id) {
-                    self.orchestration.record(
+                if let Some(pane) = pane {
+                    // The record holds what was asked beside what was sent.
+                    let said = format!("{option}\n{}", screen.trim());
+                    self.orchestration.record_from(
                         crate::api::schema::OrchestrationKind::Answered,
                         &pane,
                         None,
                         None,
-                        Some(&params.option.to_string()),
+                        Some(&said),
+                        caller,
                     );
                 }
                 encode_success(id, ResponseResult::Ok {})
             }
             Err(err) => encode_error(id, "answer_failed", err.to_string()),
+        }
+    }
+
+    /// Notes that an agent began or ceased to wait for the user.
+    pub(super) fn note_need(&mut self, pane_id: &str, waits: bool) {
+        self.orchestration.needs.retain(|need| need != pane_id);
+        let master = self
+            .master_pane()
+            .and_then(|(ws_idx, pane)| self.public_pane_id(ws_idx, pane));
+        if waits && master.as_deref() != Some(pane_id) {
+            self.orchestration.needs.push(pane_id.to_owned());
+        }
+    }
+
+    /// Tells master of one agent that waits. Not while master asks something
+    /// itself, because Enter would answer it, and not over a half typed
+    /// message, because Enter would send it. What is not told stays noted.
+    pub(super) fn tell_master_of_needs(&mut self) {
+        let Some(need) = self.orchestration.needs.first().cloned() else {
+            return;
+        };
+        let Some((ws_idx, pane)) = self.master_pane() else {
+            return;
+        };
+        let Some(master) = self.public_pane_id(ws_idx, pane) else {
+            return;
+        };
+        if self
+            .lookup_runtime_sender(ws_idx, pane)
+            .is_none_or(|runtime| runtime.may_hold_draft())
+        {
+            return;
+        }
+        let Some((need_ws, need_pane)) = self.parse_pane_id(&need) else {
+            self.orchestration.needs.remove(0);
+            return;
+        };
+        let Some(screen) = self
+            .lookup_runtime_sender(need_ws, need_pane)
+            .map(|runtime| runtime.detection_text())
+        else {
+            self.orchestration.needs.remove(0);
+            return;
+        };
+        let name = self.agent_info(need_ws, need_pane).and_then(|info| info.name);
+        let params = AgentPromptParams {
+            caller_pane_id: Some(need.clone()),
+            target: master,
+            text: crate::orchestration::need_prompt(
+                &need,
+                name.as_deref(),
+                &crate::orchestration::screen_fingerprint(&screen),
+            ),
+            wait: None,
+        };
+        // Refuses a master that asks something or is no agent.
+        let Ok(validated) = self.validate_agent_prompt("server:need".into(), &params) else {
+            return;
+        };
+        if self.submit_agent_prompt(validated, &params).is_ok() {
+            self.orchestration.needs.remove(0);
         }
     }
 

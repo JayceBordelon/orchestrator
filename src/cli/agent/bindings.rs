@@ -1,11 +1,11 @@
 use clap::{ArgGroup, ArgMatches, Command};
 
 use crate::api::schema::agents::{
-    AgentPromptProjection, AgentPromptWaitProjection, AgentReadProjection, AgentRenameProjection,
+    AgentAnswerProjection, AgentPromptProjection, AgentPromptWaitProjection, AgentReadProjection, AgentRenameProjection,
     AgentSendKeysProjection, AgentStartProjection, AgentWaitProjection,
 };
 use crate::api::schema::{
-    AgentPromptParams, AgentReadParams, AgentRenameParams, AgentSendKeysParams, AgentStartParams,
+    AgentAnswerParams, AgentPromptParams, AgentReadParams, AgentRenameParams, AgentSendKeysParams, AgentStartParams,
     AgentStatus, AgentTarget, AgentWaitParams, ReadFormat, ReadSource, READ_FORMATS, READ_SOURCES,
 };
 pub(crate) use crate::cli::projection::optional_text;
@@ -145,6 +145,15 @@ impl clap::builder::TypedValueParser for AgentKindCodec {
     }
 }
 
+pub(crate) fn question() -> Input<String> {
+    Input::value("question", "ID", |slot, value| {
+        *slot = value.to_owned();
+        Ok(())
+    })
+    .required()
+    .help("The question as the prompt to master named it")
+}
+
 pub(crate) fn pane() -> Input<String> {
     Input::value("pane", "ID", |slot, value| {
         *slot = super::super::normalize_pane_id(value);
@@ -230,6 +239,7 @@ pub(crate) enum Operation {
     Focus(AgentTarget),
     Read(AgentReadParams),
     SendKeys(AgentSendKeysParams),
+    Answer(AgentAnswerParams),
     Rename(AgentRenameParams),
     Wait(AgentWaitParams),
     Prompt(AgentPromptParams),
@@ -253,6 +263,9 @@ pub(crate) fn command() -> Command {
             .override_usage("build agent read <TARGET> [OPTIONS]"))
         .subcommand(leaf("send-keys", AgentSendKeysProjection::arguments(), "Send key presses to an agent")
             .after_help("Use esc as the canonical Escape key name; escape is also accepted."))
+        .subcommand(leaf("answer", AgentAnswerProjection::arguments(), "Pass the user's answer on to an agent that asks")
+            .override_usage("build agent answer <TARGET> <OPTION> --question <ID>")
+            .after_help("Only master may answer, and only with what the user said. A question that changed refuses."))
         .subcommand(leaf("rename", AgentRenameProjection::arguments(), "Rename an agent")
             .override_usage("build agent rename <TARGET> <NAME>|--clear")
             .group(ArgGroup::new("rename").args(["name", "clear"]).required(true)))
@@ -286,6 +299,7 @@ pub(crate) fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError
             Operation::Read(params)
         }
         "send-keys" => Operation::SendKeys(AgentSendKeysProjection::from_matches(matches)?),
+        "answer" => Operation::Answer(AgentAnswerProjection::from_matches(matches)?),
         "rename" => Operation::Rename(AgentRenameProjection::from_matches(matches)?),
         "wait" => Operation::Wait(AgentWaitProjection::from_matches(matches)?),
         "prompt" => {

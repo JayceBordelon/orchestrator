@@ -32,14 +32,19 @@ cli_params! {
     }
 }
 
-/// Answers the numbered question an agent shows, if it is still the same one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct AgentAnswerParams {
-    pub target: String,
-    /// The `detection` screen the user decided on. Any other screen refuses.
-    pub expected_screen: String,
-    /// The option, 1 to 9.
-    pub option: u8,
+cli_params! {
+    /// Passes the user's answer on to an agent, if it still shows the same
+    /// question. Only master's pane may call it.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+    pub struct AgentAnswerParams => AgentAnswerProjection {
+        pub target: String => Field::new(String::new()).input(bindings::target()),
+        /// The option, 1 to 9.
+        pub option: String => Field::new(String::new()).input(bindings::text_position("option", "OPTION", 1)),
+        /// The question as master was told it. Any other screen refuses.
+        pub question: String => Field::new(String::new()).input(bindings::question()),
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caller_pane_id: Option<String> => Field::new(None::<String>),
+    }
 }
 
 cli_params! {

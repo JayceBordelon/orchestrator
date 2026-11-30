@@ -1229,18 +1229,21 @@
     "request": {
       "$defs": {
         "AgentAnswerParams": {
-          "description": "Answers the numbered question an agent shows, if it is still the same one.",
+          "description": "Passes the user's answer on to an agent, if it still shows the same\nquestion. Only master's pane may call it.",
           "properties": {
-            "expected_screen": {
-              "description": "The `detection` screen the user decided on. Any other screen refuses.",
-              "type": "string"
+            "caller_pane_id": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "option": {
               "description": "The option, 1 to 9.",
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
+              "type": "string"
+            },
+            "question": {
+              "description": "The question as master was told it. Any other screen refuses.",
+              "type": "string"
             },
             "target": {
               "type": "string"
@@ -1248,8 +1251,8 @@
           },
           "required": [
             "target",
-            "expected_screen",
-            "option"
+            "option",
+            "question"
           ],
           "type": "object"
         },

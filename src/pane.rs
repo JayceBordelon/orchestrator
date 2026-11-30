@@ -1519,6 +1519,8 @@ pub struct PaneRuntime {
     detect_reset_notify: Arc<Notify>,
     pending_release: Arc<Mutex<Option<PendingAgentRelease>>>,
     preserve_processes_on_drop: bool,
+    /// Whether something typed may stand unsent in the program's input.
+    draft: Cell<bool>,
     // Task handles for deterministic shutdown
     compression: TerminalCompressionTask,
     detect_handle: Option<tokio::task::AbortHandle>,
@@ -2680,6 +2682,7 @@ impl PaneRuntime {
             detect_reset_notify,
             pending_release,
             preserve_processes_on_drop: true,
+            draft: Cell::new(false),
             compression,
             detect_handle: Some(detect_handle),
         })
@@ -3294,6 +3297,7 @@ impl PaneRuntime {
             detect_reset_notify,
             pending_release,
             preserve_processes_on_drop: false,
+            draft: Cell::new(false),
             compression,
             detect_handle,
         })
@@ -3679,7 +3683,14 @@ impl PaneRuntime {
     }
 
     pub fn try_send_bytes(&self, bytes: Bytes) -> Result<(), mpsc::error::TrySendError<Bytes>> {
+        self.draft
+            .set(crate::orchestration::draft_after(self.draft.get(), &bytes));
         self.io.try_send_bytes(bytes)
+    }
+
+    /// Whether text the user typed may stand unsent in the program's input.
+    pub(crate) fn may_hold_draft(&self) -> bool {
+        self.draft.get()
     }
 
     /// Preflight a complete API command without changing input queue semantics.
@@ -4092,6 +4103,7 @@ impl PaneRuntime {
                 detect_reset_notify: Arc::new(Notify::new()),
                 pending_release: Arc::new(Mutex::new(None)),
                 preserve_processes_on_drop: true,
+                draft: Cell::new(false),
                 compression,
                 detect_handle: Some(tokio::spawn(async {}).abort_handle()),
             },
@@ -5444,6 +5456,7 @@ mod tests {
             detect_reset_notify: Arc::new(Notify::new()),
             pending_release: Arc::new(Mutex::new(None)),
             preserve_processes_on_drop: true,
+            draft: Cell::new(false),
             compression,
             detect_handle: Some(tokio::spawn(async {}).abort_handle()),
         };
@@ -5484,6 +5497,7 @@ mod tests {
             detect_reset_notify: Arc::new(Notify::new()),
             pending_release: Arc::new(Mutex::new(None)),
             preserve_processes_on_drop: true,
+            draft: Cell::new(false),
             compression,
             detect_handle: Some(tokio::spawn(async {}).abort_handle()),
         };

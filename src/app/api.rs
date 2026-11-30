@@ -812,6 +812,9 @@ impl App {
                 let name = self.agent_name_for_public_pane(pane_id);
                 self.orchestration
                     .record_status(pane_id, *agent_status, name);
+                let waits = *agent_status == crate::api::schema::AgentStatus::Blocked;
+                self.note_need(pane_id, waits);
+                self.tell_master_of_needs();
             }
             EventData::PaneClosed { pane_id, .. } | EventData::PaneExited { pane_id, .. } => {
                 self.orchestration.record_closed(pane_id);

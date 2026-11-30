@@ -166,6 +166,8 @@ build agent get reviewer
 build agent read reviewer --source recent-unwrapped --lines 120
 ```
 
+When a subagent asks for a decision, the server tells master in a prompt that starts with `[build]` and names the agent and the question. It waits while master asks something itself or holds a half typed message. If you are master: read the question with `build agent read <TARGET> --source detection`, put it to the user in words, and wait. Never choose for the user. Pass their answer on with `build agent answer <TARGET> <OPTION> --question <ID>`. Only master's pane may call it, a question that changed refuses with `question_changed`, and the record keeps what was asked and what was sent. In the desktop app agents are for seeing, so the user also tells master to stop or close an agent.
+
 If a wait fails or returns `blocked`, inspect `agent get` and `agent read` before deciding what input to send. A timeout or stalled response does not prove the prompt was never delivered; do not blindly submit it again. Use the pane surface only when raw terminal control is intentional.
 
 ## Run an ordinary command in another pane
