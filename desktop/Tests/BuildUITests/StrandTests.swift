@@ -60,6 +60,9 @@ final class StrandTests: XCTestCase {
 
     func testItSleepsWhenNothingMoves() {
         let field = field()
+        // What circles has its own test.
+        Preferences.glow = false
+        defer { Preferences.glow = true }
         let now = StrandField.now
         for _ in 0..<600 where field.advance(now) {}
         XCTAssertFalse(field.advance(now))
@@ -67,7 +70,7 @@ final class StrandTests: XCTestCase {
         XCTAssertTrue(field.advance(now + 0.2))
         XCTAssertTrue(field.advance(now + 2.8))
         var at = now + 2.8
-        while field.advance(at) { at += 0.1; XCTAssertLessThan(at, now + 9) }
+        while field.advance(at), at < now + 10 { at += 0.1; XCTAssertLessThan(at, now + 9) }
         XCTAssertEqual(field.outside.below, 2)
     }
 
@@ -174,6 +177,8 @@ final class StrandTests: XCTestCase {
     /// Sorting moves the cards at once, and no end jumps.
     func testEndsNeverJump() {
         let field = field()
+        Preferences.glow = false
+        defer { Preferences.glow = true }
         var now = StrandField.now
         for _ in 0..<300 { now += 1.0 / 120; _ = field.advance(now) }
         var ports = field.ports
@@ -212,5 +217,73 @@ final class StrandTests: XCTestCase {
         XCTAssertFalse(StrandScene.vertices(field, now: now + 0.2, dark: true, still: false).isEmpty)
         _ = field.advance(now + 2)
         XCTAssertTrue(field.leaving.isEmpty)
+    }
+
+    func testTheLightKeepsItsPaceAndItsPlace() {
+        let field = field()
+        var now = StrandField.now
+        _ = field.advance(now)
+        let id = field.states.first { $0.value == .working }!.key
+        for _ in 0..<240 { now += 1.0 / 60; _ = field.advance(now) }
+        let orbit = field.orbits[id]!
+        XCTAssertEqual(orbit.strength, 1)
+        let way = OrbitRing.length(orbit.card, orbit.radius)
+        now += 1.0 / 60
+        _ = field.advance(now)
+        var moved = field.orbits[id]!.head - orbit.head
+        if moved < 0 { moved += 1 }
+        XCTAssertEqual(moved * way, Theme.Orbit.card / 60, accuracy: 0.2)
+        // Another size moves no head more than its pace does.
+        let before = field.orbits[id]!.head
+        var ports = field.ports
+        ports[id] = ports[id]!.insetBy(dx: 20, dy: 10)
+        field.place(ports)
+        now += 1.0 / 60
+        _ = field.advance(now)
+        var jump = field.orbits[id]!.head - before
+        if jump < 0 { jump += 1 }
+        XCTAssertLessThan(jump * way, 5)
+        XCTAssertEqual(field.orbits.count, 1, "only what works")
+        field.follow([])
+        for _ in 0..<200 { now += 1.0 / 60; _ = field.advance(now) }
+        XCTAssertTrue(field.orbits.isEmpty)
+    }
+
+    func testTheBandIsClosedAndEven() {
+        for rect in [CGRect(x: 0, y: 0, width: 280, height: 90), CGRect(x: 5, y: 7, width: 31, height: 30), master] {
+            let band = OrbitRing.band(rect, 15, reach: 18)
+            XCTAssertFalse(band.isEmpty)
+            XCTAssertLessThanOrEqual(band.count * MemoryLayout<OrbitVertex>.stride, 4096)
+            XCTAssertEqual(Double(band.last!.along), OrbitRing.length(rect, 15), accuracy: 0.1)
+            XCTAssertEqual(band[0].position.x, band[band.count - 2].position.x, accuracy: 0.01)
+            XCTAssertEqual(band[0].position.y, band[band.count - 2].position.y, accuracy: 0.01)
+            let along = stride(from: 0, to: band.count, by: 2).map { band[$0].along }
+            XCTAssertEqual(along, along.sorted())
+        }
+        XCTAssertTrue(OrbitRing.band(.zero, 15, reach: 18).isEmpty)
+        XCTAssertEqual(MemoryLayout<OrbitVertex>.stride, 16)
+        XCTAssertEqual(MemoryLayout<OrbitLight>.stride, 80)
+    }
+
+    /// AppKit never gives back what a glass view cost, so none is made twice.
+    func testGlassIsUsedAgain() {
+        struct Shown: View {
+            let on: Bool
+            var body: some View { VStack { if on { ClearGlass(radius: 9).frame(width: 40, height: 20) } } }
+        }
+        let host = NSHostingView(rootView: Shown(on: true))
+        host.frame = NSRect(x: 0, y: 0, width: 100, height: 100)
+        for turn in 0..<40 {
+            host.rootView = Shown(on: turn % 2 == 0)
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        let made = ClearGlass.Spare.made
+        for turn in 0..<40 {
+            host.rootView = Shown(on: turn % 2 == 0)
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertEqual(ClearGlass.Spare.made, made)
     }
 }

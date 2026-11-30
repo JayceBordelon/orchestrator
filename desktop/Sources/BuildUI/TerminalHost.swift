@@ -44,6 +44,12 @@ public enum Preferences {
         set { defaults.set(newValue, forKey: "strands") }
     }
 
+    /// The light that circles what works.
+    static var glow: Bool {
+        get { defaults.object(forKey: "glow") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "glow") }
+    }
+
     /// The longest line master's pane gives its program.
     static var maxColumns: Int {
         get {

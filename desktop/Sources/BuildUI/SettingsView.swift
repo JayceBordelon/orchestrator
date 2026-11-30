@@ -6,6 +6,7 @@ struct SettingsView: View {
     @State private var density = Preferences.terminalDensity
     @State private var textScale = Double(Preferences.textScale)
     @State private var fontSize = Double(Preferences.fontSize)
+    @State private var glow = Preferences.glow
     @State private var strands = Preferences.strands
     @State private var columns = Double(Preferences.maxColumns)
     @State private var solid = Preferences.defaults.bool(forKey: "opaque")
@@ -21,6 +22,7 @@ struct SettingsView: View {
                     }
                 }
                 Toggle("Solid surfaces everywhere", isOn: $solid)
+                Toggle("Light circles what works", isOn: $glow)
                 Toggle("Show what master and agents send each other", isOn: $strands)
             }
             group("Text") {
@@ -40,6 +42,7 @@ struct SettingsView: View {
         .onChange(of: density) { Preferences.terminalDensity = density; apply() }
         .onChange(of: textScale) { Preferences.textScale = textScale; apply() }
         .onChange(of: fontSize) { Preferences.fontSize = fontSize; apply() }
+        .onChange(of: glow) { Preferences.glow = glow; apply() }
         .onChange(of: strands) { Preferences.strands = strands; apply() }
         .onChange(of: columns) { Preferences.maxColumns = Int(columns); apply() }
         .onChange(of: solid) { Preferences.defaults.set(solid, forKey: "opaque"); apply() }

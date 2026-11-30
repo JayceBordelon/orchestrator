@@ -132,6 +132,23 @@ enum Theme {
 
     static func strand(dark: Bool) -> NSColor { NSColor(hex: dark ? 0x5FE0C8 : 0x0B7F73) }
 
+    /// The light that circles what works: its tail, its body and its head.
+    static func orbit(dark: Bool) -> (NSColor, NSColor, NSColor) {
+        dark
+            ? (NSColor(hex: 0x5FE0C8), NSColor(hex: 0xC8FFF0), NSColor(hex: 0xFFDE96))
+            : (NSColor(hex: 0x0B7F73), NSColor(hex: 0x0E9384), NSColor(hex: 0x9A6200))
+    }
+
+    enum Orbit {
+        /// Points in a second.
+        static let card = 150.0
+        static let master = 170.0
+        static let tail = 460.0
+        /// Seconds to come and to go.
+        static let ease = 1.5
+        static let reach: Float = 18
+    }
+
     /// How much of a strand shows.
     enum Strand {
         static let rest = 0.13

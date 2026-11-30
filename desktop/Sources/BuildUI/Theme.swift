@@ -273,78 +273,8 @@ struct Card: ViewModifier {
                         .init(color: light.opacity(0.28), location: 1),
                     ], startPoint: .topLeading, endPoint: .bottomTrailing),
                 lineWidth: accent == nil ? Theme.Stroke.rim : Theme.Stroke.accent)
-            if kind == .working && !still { RimLight(radius: Self.radius) }
         }
     }
-}
-
-/// A light that walks slowly around the rim of a card that works. The render
-/// server turns it, the app does nothing.
-struct RimLight: NSViewRepresentable {
-    let radius: CGFloat
-
-    final class LightView: NSView {
-        let light = CAGradientLayer()
-        let edge = CAShapeLayer()
-        var radius = Theme.Radius.card
-
-        override init(frame: NSRect) {
-            super.init(frame: frame)
-            wantsLayer = true
-            light.type = .conic
-            light.startPoint = CGPoint(x: 0.5, y: 0.5)
-            light.endPoint = CGPoint(x: 0.5, y: 0)
-            let teal = Theme.tealNS
-            light.colors = [
-                teal.withAlphaComponent(0).cgColor, teal.withAlphaComponent(0).cgColor,
-                teal.withAlphaComponent(0.9).cgColor, teal.withAlphaComponent(0).cgColor,
-            ]
-            light.locations = [0, 0.72, 0.86, 1]
-            edge.fillColor = nil
-            edge.strokeColor = Theme.maskNS.cgColor
-            edge.lineWidth = Theme.Stroke.light
-            let holder = CALayer()
-            holder.addSublayer(light)
-            holder.mask = edge
-            layer?.addSublayer(holder)
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { fatalError("not used") }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func layout() {
-            super.layout()
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer?.sublayers?.first?.frame = bounds
-            edge.frame = bounds
-            edge.path = CGPath(
-                roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), cornerWidth: radius, cornerHeight: radius,
-                transform: nil)
-            let side = hypot(bounds.width, bounds.height)
-            light.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-            light.position = CGPoint(x: bounds.midX, y: bounds.midY)
-            CATransaction.commit()
-            guard light.animation(forKey: "turn") == nil else { return }
-            let turn = CABasicAnimation(keyPath: "transform.rotation.z")
-            turn.fromValue = 0
-            turn.toValue = -2 * Double.pi
-            turn.duration = Theme.Motion.turn
-            turn.repeatCount = .infinity
-            turn.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 24, preferred: 20)
-            light.add(turn, forKey: "turn")
-        }
-    }
-
-    func makeNSView(context: Context) -> LightView {
-        let view = LightView()
-        view.radius = radius
-        return view
-    }
-
-    func updateNSView(_ view: LightView, context: Context) {}
 }
 
 struct Hairline: View {

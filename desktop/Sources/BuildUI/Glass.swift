@@ -125,11 +125,30 @@ extension EnvironmentValues {
 struct ClearGlass: NSViewRepresentable {
     var radius: CGFloat = 0
 
+    /// AppKit leaves a dozen objects behind for each glass view that was ever
+    /// made, so the ones that are not in use are kept and used again.
+    @MainActor
+    enum Spare {
+        static var views: [NSView] = []
+        static var made = 0
+        static let most = 64
+    }
+
     func makeNSView(context: Context) -> NSView {
         if let glass = NSClassFromString("NSGlassEffectView") as? NSView.Type {
-            let view = glass.init(frame: .zero)
-            if view.responds(to: Selector(("setStyle:"))) { view.setValue(1, forKey: "style") }
-            if view.responds(to: Selector(("setCornerRadius:"))) { view.setValue(radius, forKey: "cornerRadius") }
+            let view: NSView
+            if let spare = Spare.views.popLast() {
+                view = spare
+            } else {
+                Spare.made += 1
+                view = glass.init(frame: .zero)
+                if view.responds(to: Selector(("setStyle:"))) { view.setValue(1, forKey: "style") }
+            }
+            if view.responds(to: Selector(("setCornerRadius:"))),
+                view.value(forKey: "cornerRadius") as? CGFloat != radius
+            {
+                view.setValue(radius, forKey: "cornerRadius")
+            }
             return view
         }
         let view = NSVisualEffectView()
@@ -151,6 +170,18 @@ struct ClearGlass: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSView, context: Context) {}
+
+    static func dismantleNSView(_ view: NSView, coordinator: ()) {
+        guard NSClassFromString("NSGlassEffectView").map({ view.isKind(of: $0) }) == true else { return }
+        // After SwiftUI took it out of its place.
+        DispatchQueue.main.async {
+            view.removeFromSuperview()
+            guard Spare.views.count < Spare.most, !Spare.views.contains(view) else { return }
+            view.isHidden = false
+            view.alphaValue = 1
+            Spare.views.append(view)
+        }
+    }
 }
 
 /// The blurred desktop behind the whole window.

@@ -67,6 +67,9 @@ public struct MainView: View {
                 .padding(.horizontal, Self.gap)
                 .padding(.bottom, Self.gap)
             }
+            .overlay {
+                Strands(field: model.strands).allowsHitTesting(false).accessibilityHidden(true)
+            }
             .overlay(alignment: .top) {
                 if model.paletteShown {
                     PaletteView(model: model, store: store)
@@ -84,7 +87,6 @@ public struct MainView: View {
                     EvenDim()
                     Glow(mood: Glow.mood(store.rows))
                 }
-                Strands(field: model.strands)
                 OutsideCounts(field: model.strands)
             }
             .ignoresSafeArea()

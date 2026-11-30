@@ -61,6 +61,7 @@ public final class AppModel: ObservableObject {
             self?.strands.follow(rows)
             self?.prune(rows)
         }.store(in: &bag)
+        store.$masterState.sink { [weak self] in self?.strands.masterWorks = $0 == .working }.store(in: &bag)
         store.onTraffic = { [weak self] entries in
             guard let self else { return }
             let failed = Set(self.store.rows.filter { $0.state == .failed }.map(\.id))
