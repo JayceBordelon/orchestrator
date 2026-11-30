@@ -1,0 +1,444 @@
+import AppKit
+import BuildCore
+import SwiftTerm
+import SwiftUI
+
+/// Where the preferences of the app live, so tests can use their own.
+public enum Preferences {
+    nonisolated(unsafe) public static var defaults = UserDefaults.standard
+
+    static var fontSize: CGFloat {
+        get {
+            let size = defaults.double(forKey: "terminalFontSize")
+            return size == 0 ? 13 : min(max(size, 8), 32)
+        }
+        set { defaults.set(Double(min(max(newValue, 8), 32)), forKey: "terminalFontSize") }
+    }
+
+    static func terminalFont() -> NSFont {
+        let size = fontSize
+        if let name = defaults.string(forKey: "terminalFontName"), let font = NSFont(name: name, size: size) {
+            return font
+        }
+        return NSFont.userFixedPitchFont(ofSize: size)
+            ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+}
+
+/// SwiftTerm as a pure screen: the server owns the terminal, so whatever the
+/// screen would answer to its own frames must not reach the program.
+final class ScreenView: TerminalView {
+    var feeding = false
+    var onPasteText: ((String) -> Void)?
+    var onPasteImage: ((Data) -> Void)?
+    var onFocus: (() -> Void)?
+
+    override func send(source: Terminal, data: ArraySlice<UInt8>) {
+        // Answers of the emulation. Keys come through the delegate.
+    }
+
+    override func paste(_ sender: Any) {
+        let board = NSPasteboard.general
+        if let text = board.string(forType: .string) {
+            onPasteText?(text)
+        } else if let image = board.data(forType: .png) {
+            onPasteImage?(image)
+        } else if let tiff = board.data(forType: .tiff),
+            let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+        {
+            onPasteImage?(png)
+        }
+    }
+
+    // Selection and links only, and only from the host below.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// One live terminal: the screen, its stream and what the mouse does.
+@MainActor
+public final class TerminalHost: NSView, TerminalViewDelegate {
+    public let paneID: String
+    let screen: ScreenView
+    private let location: RuntimeLocation
+    private var stream: TerminalStream?
+    private var mouseCaptured = false
+    private var scrollRest: CGFloat = 0
+    private var mouseButtonDown = false
+    private var resizeWork: DispatchWorkItem?
+    private(set) var connected = false
+
+    var onState: ((Bool) -> Void)?
+    var onEnded: ((String?) -> Void)?
+    var onMismatch: ((UInt32) -> Void)?
+    var onFocus: (() -> Void)?
+    var onNotice: ((String) -> Void)?
+    /// Time from a key to the first frame after it, for the latency test.
+    var onEcho: ((TimeInterval) -> Void)?
+    private var keySent: CFAbsoluteTime?
+
+    public init(paneID: String, location: RuntimeLocation, metal: Bool = true) {
+        self.paneID = paneID
+        self.location = location
+        screen = ScreenView(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
+        super.init(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
+        wantsLayer = true
+        screen.terminalDelegate = self
+        screen.autoresizingMask = []
+        screen.optionAsMetaKey = true
+        screen.allowMouseReporting = false
+        screen.changeScrollback(0)
+        addSubview(screen)
+        registerForDraggedTypes([.fileURL, .string])
+        applyTheme()
+        if metal {
+            // CoreText is the fallback, so a Mac without Metal still works.
+            do { try screen.setUseMetal(true) } catch { Log.shared.error("metal: \(error)") }
+        }
+        screen.onPasteText = { [weak self] in self?.paste($0) }
+        screen.onPasteImage = { [weak self] in
+            self?.stream?.send(.clipboardImage(ext: "png", $0))
+        }
+        setAccessibilityElement(false)
+        screen.setAccessibilityLabel("Terminal of \(paneID)")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    // MARK: Connection
+
+    func connect() {
+        guard stream == nil else { return }
+        let stream = TerminalStream(location: location, target: paneID, size: gridSize()) {
+            [weak self] events in
+            // One hop for a batch, so a flood can not queue a million blocks.
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.handle(events) } }
+        }
+        self.stream = stream
+        stream.start()
+    }
+
+    func disconnect() {
+        stream?.close()
+        stream = nil
+    }
+
+    func handle(_ events: [TerminalStream.Event]) {
+        for event in events {
+            switch event {
+            case .connected:
+                connected = true
+                onState?(true)
+            case .disconnected:
+                connected = false
+                onState?(false)
+            case let .ended(reason): onEnded?(reason)
+            case let .frame(_, data):
+                show(data)
+                if let sent = keySent {
+                    keySent = nil
+                    onEcho?(CFAbsoluteTimeGetCurrent() - sent)
+                }
+            case let .keyboard(flags, _):
+                // The screen encodes keys, so it has to know the mode.
+                show(Data("\u{1b}[=\(flags);1u".utf8))
+            case let .mouse(captured):
+                mouseCaptured = captured
+            case .bell: NSSound.beep()
+            case let .clipboard(base64):
+                if let data = Data(base64Encoded: base64),
+                    let text = String(data: data, encoding: .utf8)
+                {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                }
+            case let .notice(text): onNotice?(Text.clean(text))
+            case let .versionMismatch(server): onMismatch?(server)
+            }
+        }
+    }
+
+    func show(_ data: Data) {
+        screen.feeding = true
+        data.withUnsafeBytes { raw in
+            screen.feed(byteArray: ArraySlice(raw.bindMemory(to: UInt8.self)))
+        }
+        screen.feeding = false
+    }
+
+    private func type(_ data: Data) {
+        keySent = CFAbsoluteTimeGetCurrent()
+        screen.selectNone()
+        stream?.input(data)
+    }
+
+    /// As one bracketed paste. The server turns it into whatever the program
+    /// asked for, and text can not end the bracket early.
+    func paste(_ text: String) {
+        stream?.input(Self.bracketed(text))
+    }
+
+    static func bracketed(_ text: String) -> Data {
+        let clean = text.replacingOccurrences(of: "\u{1b}", with: "")
+        return Data("\u{1b}[200~\(clean)\u{1b}[201~".utf8)
+    }
+
+    // MARK: Looks
+
+    func applyTheme() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            screen.nativeBackgroundColor = Theme.terminalNS.usingColorSpace(.sRGB) ?? .black
+            screen.nativeForegroundColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? .white
+            screen.caretColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? .white
+            screen.installColors(
+                Theme.ansi(dark: dark).map {
+                    SwiftTerm.Color(
+                        red: UInt16($0 >> 16 & 0xFF) * 257, green: UInt16($0 >> 8 & 0xFF) * 257,
+                        blue: UInt16($0 & 0xFF) * 257)
+                })
+            layer?.backgroundColor = Theme.terminalNS.cgColor
+            if !screen.isUsingMetalRenderer { screen.layer?.backgroundColor = Theme.terminalNS.cgColor }
+        }
+        // The server scrolls, so the screen has nothing to show a bar for.
+        for view in screen.subviews where view is NSScroller { view.isHidden = true }
+        screen.needsDisplay = true
+        let font = Preferences.terminalFont()
+        if screen.font != font { screen.font = font }
+    }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyTheme()
+    }
+
+    static let inset: CGFloat = 8
+
+    public override func layout() {
+        super.layout()
+        let frame = bounds.insetBy(dx: Self.inset, dy: Self.inset)
+        guard frame.width > 20, frame.height > 20, screen.frame != frame else { return }
+        screen.frame = frame
+    }
+
+    private func gridSize() -> TerminalSize {
+        let terminal = screen.getTerminal()
+        let scale = window?.backingScaleFactor ?? 2
+        let width = screen.frame.width / CGFloat(max(terminal.cols, 1)) * scale
+        let height = screen.frame.height / CGFloat(max(terminal.rows, 1)) * scale
+        return TerminalSize(
+            cols: UInt16(clamping: max(terminal.cols, 2)), rows: UInt16(clamping: max(terminal.rows, 2)),
+            cellWidth: UInt32(max(width, 1)), cellHeight: UInt32(max(height, 1)))
+    }
+
+    // MARK: Mouse
+
+    // Every mouse event comes here first. The program gets it when it asked
+    // for the mouse, otherwise it selects text. Option always selects.
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
+    private func cell(_ event: NSEvent) -> (column: UInt16, row: UInt16) {
+        let point = screen.convert(event.locationInWindow, from: nil)
+        let terminal = screen.getTerminal()
+        let column = Int(point.x / screen.bounds.width * CGFloat(terminal.cols))
+        let row = Int((screen.bounds.height - point.y) / screen.bounds.height * CGFloat(terminal.rows))
+        return (
+            UInt16(clamping: min(max(column, 0), terminal.cols - 1)),
+            UInt16(clamping: min(max(row, 0), terminal.rows - 1))
+        )
+    }
+
+    private func modifiers(_ event: NSEvent) -> UInt8 {
+        var value: UInt8 = 0
+        if event.modifierFlags.contains(.shift) { value |= 1 }
+        if event.modifierFlags.contains(.control) { value |= 2 }
+        if event.modifierFlags.contains(.option) { value |= 4 }
+        return value
+    }
+
+    private func report(_ action: MouseAction, _ event: NSEvent) {
+        let (column, row) = cell(event)
+        stream?.send(.mouse(action, column: column, row: row, modifiers: modifiers(event)))
+    }
+
+    private func reports(_ event: NSEvent) -> Bool {
+        mouseCaptured && !event.modifierFlags.contains(.option)
+            && !event.modifierFlags.contains(.command)
+    }
+
+    public override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(screen)
+        onFocus?()
+        if reports(event) {
+            mouseButtonDown = true
+            report(.down(.left), event)
+        } else {
+            screen.mouseDown(with: event)
+        }
+    }
+
+    public override func mouseDragged(with event: NSEvent) {
+        mouseButtonDown ? report(.drag(.left), event) : screen.mouseDragged(with: event)
+    }
+
+    public override func mouseUp(with event: NSEvent) {
+        if mouseButtonDown {
+            mouseButtonDown = false
+            report(.up(.left), event)
+        } else {
+            screen.mouseUp(with: event)
+        }
+    }
+
+    public override func rightMouseDown(with event: NSEvent) {
+        if reports(event) { report(.down(.right), event) } else { super.rightMouseDown(with: event) }
+    }
+
+    public override func rightMouseUp(with event: NSEvent) {
+        if reports(event) { report(.up(.right), event) } else { super.rightMouseUp(with: event) }
+    }
+
+    public override func scrollWheel(with event: NSEvent) {
+        let terminal = screen.getTerminal()
+        let line = screen.bounds.height / CGFloat(max(terminal.rows, 1))
+        scrollRest += event.hasPreciseScrollingDeltas
+            ? event.scrollingDeltaY / max(line, 1) : event.scrollingDeltaY
+        let lines = Int(scrollRest)
+        guard lines != 0 else { return }
+        scrollRest -= CGFloat(lines)
+        screen.selectNone()
+        let (column, row) = cell(event)
+        stream?.send(.scroll(
+            up: lines > 0, lines: UInt16(clamping: abs(lines)), column: column, row: row,
+            modifiers: modifiers(event)))
+    }
+
+    public override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Copy", action: #selector(copyText), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Paste", action: #selector(pasteText), keyEquivalent: "").target = self
+        return menu
+    }
+
+    @objc func copyText() { screen.copy(self) }
+    @objc func pasteText() { screen.paste(self) }
+
+    // MARK: Files dropped on it
+
+    public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+
+    public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let board = sender.draggingPasteboard
+        if let urls = board.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
+            paste(urls.map { Self.quoted($0.isFileURL ? $0.path : $0.absoluteString) }
+                .joined(separator: " ") + " ")
+            return true
+        }
+        if let text = board.string(forType: .string) {
+            paste(text)
+            return true
+        }
+        return false
+    }
+
+    static func quoted(_ path: String) -> String {
+        let plain = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "/._-+@%,:="))
+        if path.unicodeScalars.allSatisfy(plain.contains) { return path }
+        return "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    // MARK: TerminalViewDelegate
+
+    public nonisolated func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
+        MainActor.assumeIsolated {
+            guard newCols > 1, newRows > 1 else { return }
+            stream?.resize(gridSize())
+        }
+    }
+
+    public nonisolated func setTerminalTitle(source: TerminalView, title: String) {}
+    public nonisolated func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+    public nonisolated func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        MainActor.assumeIsolated {
+            guard !screen.feeding else { return }
+            type(Data(data))
+        }
+    }
+
+    public nonisolated func scrolled(source: TerminalView, position: Double) {}
+    public nonisolated func bell(source: TerminalView) {}
+    public nonisolated func clipboardCopy(source: TerminalView, content: Data) {}
+    public nonisolated func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
+    public nonisolated func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+
+    public nonisolated func requestOpenLink(
+        source: TerminalView, link: String, params: [String: String]
+    ) {
+        // What a program prints may name any scheme. Only pages and mail open.
+        guard let url = URL(string: link), ["https", "http", "mailto"].contains(url.scheme?.lowercased())
+        else { return }
+        NSWorkspace.shared.open(url)
+    }
+}
+
+/// Keeps hosts alive across SwiftUI updates and resizes.
+@MainActor
+public final class TerminalPool {
+    private var hosts: [String: TerminalHost] = [:]
+    let location: RuntimeLocation
+    let metal: Bool
+    /// What a host shows without a server, for pictures.
+    var fixtures: [String: String]?
+    var configure: ((TerminalHost) -> Void)?
+
+    public init(location: RuntimeLocation, metal: Bool = true) {
+        self.location = location
+        self.metal = metal
+    }
+
+    func host(_ paneID: String) -> TerminalHost {
+        if let host = hosts[paneID] { return host }
+        let host = TerminalHost(paneID: paneID, location: location, metal: metal)
+        hosts[paneID] = host
+        configure?(host)
+        if let fixtures {
+            host.show(Data((fixtures[paneID] ?? "").replacingOccurrences(of: "\n", with: "\r\n").utf8))
+        } else {
+            host.connect()
+        }
+        return host
+    }
+
+    func keep(only wanted: Set<String>) {
+        for (id, host) in hosts where !wanted.contains(id) {
+            host.disconnect()
+            host.removeFromSuperview()
+            hosts[id] = nil
+        }
+    }
+
+    func restyle() { hosts.values.forEach { $0.applyTheme() } }
+
+    func existing(_ paneID: String) -> TerminalHost? { hosts[paneID] }
+
+    public func closeAll() { keep(only: []) }
+}
+
+struct TerminalSurface: NSViewRepresentable {
+    let pool: TerminalPool
+    let paneID: String
+
+    /// A fresh container per place, so a host can move without being remade.
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        let host = pool.host(paneID)
+        guard host.superview !== view else { return }
+        view.subviews.forEach { $0.removeFromSuperview() }
+        host.frame = view.bounds
+        host.autoresizingMask = [.width, .height]
+        view.addSubview(host)
+    }
+}

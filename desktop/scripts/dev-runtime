@@ -1,0 +1,35 @@
+#!/bin/bash
+# Runs the debug build against its own runtime. It can not reach the installed
+# one: every inherited variable is dropped, and a binary that does not use the
+# build-dev directory is refused.
+set -euo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+binary=${DEV_BINARY:-$root/target/release/build-cli}
+session=${DEV_SESSION:-desktop-dev}
+state=${DEV_STATE:-${TMPDIR:-/tmp}/build-desktop-dev}
+mkdir -p "$state"
+
+clean() {
+    env -i HOME="$HOME" USER="$USER" SHELL="${DEV_SHELL:-/bin/zsh}" LANG="${LANG:-en_US.UTF-8}" \
+        PATH="$(dirname "$binary"):/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin" \
+        TERM=xterm-256color TMPDIR="${TMPDIR:-/tmp}" XDG_STATE_HOME="$state" "$@"
+}
+
+help=$(clean "$binary" --help)
+case "$help" in
+    */build-dev/*) ;;
+    *)
+        echo "refused: $binary does not use the build-dev directory" >&2
+        exit 1
+        ;;
+esac
+
+case "${1:-}" in
+    dir) echo "$HOME/.config/build-dev/sessions/$session" ;;
+    # `server` runs in this process. The auto start path would register a job.
+    serve) exec env -i HOME="$HOME" USER="$USER" SHELL="${DEV_SHELL:-/bin/zsh}" LANG="${LANG:-en_US.UTF-8}" \
+        PATH="$(dirname "$binary"):/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin" \
+        TERM=xterm-256color TMPDIR="${TMPDIR:-/tmp}" XDG_STATE_HOME="$state" \
+        "$binary" --session "$session" server ;;
+    *) clean "$binary" --session "$session" "$@" ;;
+esac

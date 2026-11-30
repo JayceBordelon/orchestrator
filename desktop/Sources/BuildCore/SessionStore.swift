@@ -1,0 +1,336 @@
+import Combine
+import Foundation
+
+/// Where the app stands with its server.
+public enum Phase: Equatable, Sendable {
+    case starting
+    case live
+    /// The connection is gone, the last picture stays on screen.
+    case reconnecting(since: Date)
+    /// Nothing runs, and starting it did not work.
+    case offline(String)
+    case versionMismatch(server: UInt32)
+}
+
+public struct NewQuestion: Equatable, Sendable {
+    public var paneID: String
+    public var name: String
+    public var seq: UInt64
+}
+
+/// Everything the interface shows, rebuilt from snapshots of the server.
+@MainActor
+public final class SessionStore: ObservableObject {
+    @Published public private(set) var phase: Phase = .starting
+    @Published public private(set) var rows: [AgentRow] = []
+    @Published public private(set) var master: PaneInfo?
+    @Published public private(set) var masterState: AgentState = .unknown
+    @Published public private(set) var journal: [JournalEntry] = []
+    /// False while the server is too old to keep a history.
+    @Published public private(set) var hasHistory = true
+    @Published public private(set) var answerProblem: String?
+    @Published public var frozen = false {
+        didSet { if oldValue && !frozen { rebuild() } }
+    }
+
+    public let location: RuntimeLocation
+    public let api: ApiClient
+    public var onNewQuestion: ((NewQuestion) -> Void)?
+
+    private let launcher: ServerLauncher
+    private var snapshot: SessionSnapshot?
+    private var screens: [String: String] = [:]
+    private var screenRevisions: [String: UInt64] = [:]
+    private var places: [String: Place] = [:]
+    private var placesRead = Date.distantPast
+    private var firstSeen: [String: Date] = [:]
+    private var order = RowOrder()
+    private var announced: [String: UInt64] = [:]
+    private var events: EventStream?
+    private var eventPanes: [String] = []
+    private var refreshing = false
+    private var refreshAgain = false
+    private var timer: Task<Void, Never>?
+    private var serverIdentity: ServerIdentity?
+    private var startAttempted = false
+
+    public init(location: RuntimeLocation, launcher: ServerLauncher) {
+        self.location = location
+        self.launcher = launcher
+        api = ApiClient(location: location)
+    }
+
+    /// Rows that wait on the user, in the order of the list.
+    public var waiting: [AgentRow] { rows.filter { $0.state == .needsYou } }
+
+    public func count(_ state: RowState) -> Int { rows.filter { $0.state == state }.count }
+
+    public func start() {
+        guard timer == nil else { return }
+        timer = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refresh()
+                // Events come first. This only catches what they can not say.
+                let live = self?.phase == .live
+                try? await Task.sleep(for: .milliseconds(live ? 1000 : 300))
+            }
+        }
+    }
+
+    public func stop() {
+        timer?.cancel()
+        timer = nil
+        events?.stop()
+        events = nil
+    }
+
+    /// Called after wake, so the first second already shows the truth.
+    public func wake() {
+        events?.stop()
+        events = nil
+        Task { await refresh() }
+    }
+
+    public func tryAgain() {
+        startAttempted = false
+        phase = .starting
+        Task { await refresh() }
+    }
+
+    public func reportMismatch(server: UInt32) { phase = .versionMismatch(server: server) }
+
+    public func refresh() async {
+        if refreshing {
+            refreshAgain = true
+            return
+        }
+        refreshing = true
+        repeat {
+            refreshAgain = false
+            await refreshOnce()
+        } while refreshAgain
+        refreshing = false
+    }
+
+    private func refreshOnce() async {
+        let snapshot: SessionSnapshot
+        do {
+            snapshot = try await api.snapshot()
+        } catch {
+            await disconnected(error)
+            return
+        }
+        let identity = ServerIdentity.of(socket: location.apiSocket)
+        if identity != serverIdentity {
+            serverIdentity = identity
+            screens = [:]
+            screenRevisions = [:]
+            events?.stop()
+            events = nil
+        }
+        startAttempted = false
+        if let entries = try? await api.history(after: journal.last?.seq ?? 0) {
+            hasHistory = true
+            journal.append(contentsOf: entries)
+            if journal.count > 4000 { journal.removeFirst(journal.count - 4000) }
+        } else if journal.isEmpty {
+            hasHistory = false
+        }
+        self.snapshot = snapshot
+        await readScreens(snapshot)
+        await readPlaces(snapshot)
+        if case .versionMismatch = phase {} else if phase != .live { phase = .live }
+        follow(snapshot.panes.map(\.paneID))
+        rebuild()
+    }
+
+    private func disconnected(_ error: Error) async {
+        events?.stop()
+        events = nil
+        switch phase {
+        case .live: phase = .reconnecting(since: Date())
+        case .versionMismatch, .offline: return
+        case .starting, .reconnecting: break
+        }
+        if case let .reconnecting(since) = phase, Date().timeIntervalSince(since) < 3 { return }
+        // A server that is busy or restarting is not a server that is gone.
+        let gone = error as? WireError == .io(ENOENT) || error as? WireError == .io(ECONNREFUSED)
+        guard gone, !startAttempted else { return }
+        startAttempted = true
+        if case let .failed(reason) = await launcher.start(location: location) {
+            phase = .offline(reason.isEmpty ? "The server did not start." : reason)
+        }
+    }
+
+    private func follow(_ panes: [String]) {
+        guard events == nil || eventPanes != panes else { return }
+        events?.stop()
+        eventPanes = panes
+        events = EventStream(
+            location: location, panes: panes,
+            onEvent: { [weak self] in Task { @MainActor in self?.soon() } },
+            onEnd: { [weak self] in
+                Task { @MainActor in
+                    self?.events = nil
+                    self?.soon()
+                }
+            })
+    }
+
+    private var pending = false
+
+    /// Events come in bursts. One refresh answers all of them.
+    private func soon() {
+        guard !pending else { return }
+        pending = true
+        Task {
+            try? await Task.sleep(for: .milliseconds(60))
+            pending = false
+            await refresh()
+        }
+    }
+
+    private func readScreens(_ snapshot: SessionSnapshot) async {
+        let wanted = snapshot.agents.filter {
+            $0.paneID != snapshot.masterPane?.paneID
+                && ($0.agentStatus == .blocked || screenRevisions[$0.paneID] != $0.revision
+                    || $0.agentStatus == .working)
+        }
+        let api = self.api
+        await withTaskGroup(of: (String, UInt64, String?).self) { group in
+            for agent in wanted {
+                group.addTask {
+                    (agent.paneID, agent.revision, try? await api.screen(pane: agent.paneID))
+                }
+            }
+            for await (pane, revision, text) in group {
+                guard let text else { continue }
+                screens[pane] = text
+                screenRevisions[pane] = revision
+            }
+        }
+        let alive = Set(snapshot.panes.map(\.paneID))
+        screens = screens.filter { alive.contains($0.key) }
+    }
+
+    private func readPlaces(_ snapshot: SessionSnapshot) async {
+        let directories = Set(
+            snapshot.panes.compactMap { $0.foregroundCwd ?? $0.cwd }
+                + snapshot.agents.compactMap { $0.foregroundCwd ?? $0.cwd })
+        let stale = Date().timeIntervalSince(placesRead) > 5
+        guard stale || directories.contains(where: { places[$0] == nil }) else { return }
+        placesRead = Date()
+        places = await Task.detached {
+            var found: [String: Place] = [:]
+            for directory in directories { found[directory] = Place.read(cwd: directory) }
+            return found
+        }.value
+    }
+
+    private func rebuild() {
+        guard let snapshot else { return }
+        let now = Date()
+        for pane in snapshot.panes where firstSeen[pane.paneID] == nil {
+            firstSeen[pane.paneID] = now
+        }
+        let built = RowBuilder.rows(
+            snapshot: snapshot, journal: journal, screens: screens, places: places,
+            firstSeen: firstSeen, now: now)
+        let ordered = order.update(built, frozen: frozen)
+        // Publishing only what changed keeps a quiet app quiet.
+        if rows != ordered { rows = ordered }
+        if master != snapshot.masterPane { master = snapshot.masterPane }
+        let state = snapshot.agents.first { $0.paneID == snapshot.masterPane?.paneID }?
+            .agentStatus ?? .unknown
+        if masterState != state { masterState = state }
+        announce(snapshot)
+    }
+
+    private func announce(_ snapshot: SessionSnapshot) {
+        let blocked = snapshot.agents.filter {
+            $0.agentStatus == .blocked && $0.paneID != snapshot.masterPane?.paneID
+        }
+        for agent in blocked where announced[agent.paneID] != agent.stateChangeSeq {
+            announced[agent.paneID] = agent.stateChangeSeq
+            let name = rows.first { $0.id == agent.paneID }?.name ?? agent.paneID
+            onNewQuestion?(
+                NewQuestion(paneID: agent.paneID, name: name, seq: agent.stateChangeSeq))
+        }
+    }
+
+    // MARK: Actions. Each one is a click or a key of the user.
+
+    /// Answers with the option's digit, if the screen still shows the question
+    /// the user was looking at.
+    public func answer(_ row: AgentRow, option: Int) async {
+        guard let shown = row.question, shown.options.indices.contains(option) else { return }
+        do {
+            let screen = try await api.screen(pane: row.id)
+            guard Question.detect(screen: screen)?.fingerprint == shown.fingerprint else {
+                answerProblem = "\(row.name) has moved on, so nothing was sent."
+                await refresh()
+                return
+            }
+            _ = try await api.call(
+                "pane.send_text", ["pane_id": row.id, "text": "\(option + 1)"])
+            answerProblem = nil
+        } catch {
+            answerProblem = "The answer to \(row.name) was not sent."
+        }
+        await refresh()
+    }
+
+    public func dismissAnswerProblem() { answerProblem = nil }
+
+    @discardableResult
+    public func perform(
+        _ what: String, _ method: String, _ params: [String: Any]
+    ) async -> Bool {
+        do {
+            _ = try await api.call(method, params)
+            answerProblem = nil
+            await refresh()
+            return true
+        } catch let failure as ApiFailure {
+            answerProblem = "\(what): \(Text.clean(failure.message))"
+        } catch {
+            answerProblem = "\(what): the server did not answer."
+        }
+        return false
+    }
+
+    public func reply(_ row: AgentRow, text: String) async -> Bool {
+        await perform("Reply to \(row.name)", "agent.prompt", ["target": row.id, "text": text])
+    }
+
+    /// New agents are only ever made by master, so this asks it.
+    public func askMaster(_ text: String) async -> Bool {
+        guard let master else { return false }
+        return await perform(
+            "Ask master", "agent.prompt", ["target": master.paneID, "text": text])
+    }
+
+    /// Escape, the agent's own way to stop a turn. The program stays.
+    public func interrupt(_ row: AgentRow) async {
+        await perform("Stop \(row.name)", "pane.send_keys", ["pane_id": row.id, "keys": ["esc"]])
+    }
+
+    public func close(_ row: AgentRow) async {
+        await perform("Close \(row.name)", "pane.close", ["pane_id": row.id])
+    }
+
+    // MARK: Fixed content for tests and pictures.
+
+    public func show(
+        phase: Phase, rows: [AgentRow], journal: [JournalEntry], master: PaneInfo?,
+        masterState: AgentState, hasHistory: Bool = true, problem: String? = nil
+    ) {
+        self.phase = phase
+        self.rows = rows
+        self.journal = journal
+        self.master = master
+        self.masterState = masterState
+        self.hasHistory = hasHistory
+        answerProblem = problem
+    }
+}

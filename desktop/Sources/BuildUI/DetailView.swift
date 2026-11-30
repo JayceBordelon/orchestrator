@@ -1,0 +1,165 @@
+import BuildCore
+import SwiftUI
+
+/// One agent beside master: what it was asked, its terminal, what it changed.
+struct DetailView: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var store: SessionStore
+    let row: AgentRow
+    var now: Date?
+    @State private var tab = Tab.terminal
+    @State private var reply = ""
+    @State private var changes: [String]?
+
+    enum Tab: String, CaseIterable { case terminal = "Terminal", prompt = "Prompt", changes = "Changes", timeline = "Timeline" }
+
+    private var steps: [JournalEntry] { store.journal.filter { $0.paneID == row.id } }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: Theme.unit) {
+                Text(row.name).font(.rowTitle).foregroundStyle(Theme.text).lineLimit(1)
+                StateLabel(state: row.state)
+                Elapsed(since: row.since, now: now)
+                Spacer(minLength: Theme.unit)
+                icon(model.pinned.contains(row.id) ? "pin.fill" : "pin",
+                    model.pinned.contains(row.id) ? "Unpin" : "Keep beside master") {
+                    model.togglePin(row.id)
+                }
+                icon("xmark", "Hide. The agent keeps running.") { model.dismiss(row.id) }
+            }
+            .padding(.horizontal, 1.5 * Theme.unit)
+            .frame(height: 5 * Theme.unit)
+            HStack(spacing: 2 * Theme.unit) {
+                ForEach(Tab.allCases, id: \.self) { item in
+                    Button(item.rawValue) { tab = item }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: tab == item ? .semibold : .regular))
+                        .foregroundStyle(tab == item ? Theme.text : Theme.muted)
+                        .accessibilityAddTraits(tab == item ? .isSelected : [])
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 1.5 * Theme.unit)
+            .frame(height: 3 * Theme.unit)
+            Hairline()
+            // The terminal stays in place under the other tabs, so leaving it
+            // and coming back costs nothing.
+            ZStack {
+                TerminalSurface(pool: model.pool, paneID: row.id)
+                    .opacity(tab == .terminal ? 1 : 0)
+                    .accessibilityHidden(tab != .terminal)
+                if tab != .terminal {
+                    ScrollView {
+                        content.padding(1.5 * Theme.unit)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .background(Theme.window)
+                }
+            }
+            Hairline()
+            footer
+        }
+        .background(Theme.terminal)
+        .task(id: tab) { if tab == .changes { changes = await Self.changes(in: row.cwd) } }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(row.name), \(row.state.word)")
+    }
+
+    private func icon(_ name: String, _ help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: name).font(.system(size: 11)).foregroundStyle(Theme.muted)
+                .frame(width: 24, height: 24).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(help).accessibilityLabel(help)
+    }
+
+    @ViewBuilder private var content: some View {
+        switch tab {
+        case .terminal: EmptyView()
+        case .prompt:
+            Text(row.prompt.map { prompt in
+                prompt.split(separator: "\n", omittingEmptySubsequences: false)
+                    .map { Text_clean(String($0)) }.joined(separator: "\n")
+            } ?? "This server did not record the prompt.")
+                .font(.rowText).foregroundStyle(row.prompt == nil ? Theme.muted : Theme.text)
+                .textSelection(.enabled)
+        case .changes:
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Uncommitted in \(row.place.isEmpty ? "its directory" : row.place)")
+                    .font(.rowSmall).foregroundStyle(Theme.muted)
+                if let changes {
+                    if changes.isEmpty {
+                        Text("Nothing").font(.rowText).foregroundStyle(Theme.muted)
+                    }
+                    ForEach(changes, id: \.self) {
+                        Text($0).font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(Theme.text).textSelection(.enabled)
+                    }
+                } else {
+                    Text("Reading").font(.rowText).foregroundStyle(Theme.muted)
+                }
+            }
+        case .timeline:
+            if steps.isEmpty {
+                Text("Nothing recorded for this agent.").font(.rowText).foregroundStyle(Theme.muted)
+            } else {
+                VStack(alignment: .leading, spacing: Theme.unit) {
+                    ForEach(steps) { StepLine(entry: $0, name: nil, now: now) }
+                }
+            }
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: Theme.unit) {
+            TextField("Reply to \(row.name)", text: $reply)
+                .textFieldStyle(.plain).font(.rowText)
+                .onSubmit { send() }
+                .disabled(row.state == .needsYou)
+            Button("Send") { send() }
+                .disabled(reply.isEmpty || row.state == .needsYou)
+            Button("Stop") { Task { await store.interrupt(row) } }
+                .help("Ends its current turn. The agent stays open.")
+                .disabled(row.state != .working)
+            Button("Close") { model.confirmClose = row }
+                .help("Ends the agent.")
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 1.5 * Theme.unit)
+        .frame(height: 5 * Theme.unit)
+        .background(Theme.window)
+    }
+
+    private func send() {
+        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        Task { if await store.reply(row, text: text) { reply = "" } }
+    }
+
+    private func Text_clean(_ text: String) -> String { BuildCore.Text.clean(text) }
+
+    /// Files that differ from the last commit. `git` may not write anything.
+    nonisolated static func changes(in cwd: String?) async -> [String] {
+        guard let cwd else { return [] }
+        return await Task.detached {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            process.arguments = ["-C", cwd, "status", "--porcelain=v1", "-z", "--untracked-files=normal"]
+            process.environment = [
+                "PATH": "/usr/bin:/bin", "GIT_OPTIONAL_LOCKS": "0",
+                "HOME": FileManager.default.homeDirectoryForCurrentUser.path,
+            ]
+            let output = Pipe()
+            process.standardOutput = output
+            process.standardError = FileHandle.nullDevice
+            process.standardInput = FileHandle.nullDevice
+            guard (try? process.run()) != nil else { return [] }
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return data.split(separator: 0).prefix(500).map {
+                BuildCore.Text.clean(String(decoding: $0, as: UTF8.self))
+            }
+        }.value
+    }
+}

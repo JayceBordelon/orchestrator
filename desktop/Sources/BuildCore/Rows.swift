@@ -1,0 +1,208 @@
+import Foundation
+
+/// The five states a person has to tell apart, in order of urgency.
+public enum RowState: Int, Comparable, Sendable, CaseIterable {
+    case needsYou, failed, working, done, idle
+
+    public static func < (a: RowState, b: RowState) -> Bool { a.rawValue < b.rawValue }
+
+    public var word: String {
+        switch self {
+        case .needsYou: "needs you"
+        case .failed: "failed"
+        case .working: "working"
+        case .done: "done"
+        case .idle: "idle"
+        }
+    }
+}
+
+public struct AgentRow: Equatable, Identifiable, Sendable {
+    public var id: String
+    public var number: Int
+    public var name: String
+    public var kind: String
+    public var task: String
+    public var prompt: String?
+    public var state: RowState
+    public var activity: String
+    public var since: Date
+    public var repo: String?
+    public var branch: String?
+    public var cwd: String?
+    public var parent: String?
+    public var question: Question?
+    public var terminalID: String
+
+    public init(
+        id: String, number: Int = 0, name: String, kind: String = "", task: String = "",
+        prompt: String? = nil, state: RowState, activity: String = "", since: Date,
+        repo: String? = nil, branch: String? = nil, cwd: String? = nil, parent: String? = nil,
+        question: Question? = nil, terminalID: String = ""
+    ) {
+        self.id = id
+        self.number = number
+        self.name = name
+        self.kind = kind
+        self.task = task
+        self.prompt = prompt
+        self.state = state
+        self.activity = activity
+        self.since = since
+        self.repo = repo
+        self.branch = branch
+        self.cwd = cwd
+        self.parent = parent
+        self.question = question
+        self.terminalID = terminalID
+    }
+
+    /// Where it works, in words.
+    public var place: String {
+        [repo, branch].compactMap { $0 }.joined(separator: " on ")
+    }
+}
+
+public enum RowBuilder {
+    /// Rows for every agent pane except master, in the order they were made.
+    public static func rows(
+        snapshot: SessionSnapshot, journal: [JournalEntry], screens: [String: String],
+        places: [String: Place], firstSeen: [String: Date], now: Date
+    ) -> [AgentRow] {
+        let master = snapshot.masterPane?.paneID
+        let byPane = Dictionary(grouping: journal, by: \.paneID)
+        let agents = Dictionary(snapshot.agents.map { ($0.paneID, $0) }) { first, _ in first }
+        var rows: [AgentRow] = []
+        for pane in snapshot.panes where pane.paneID != master {
+            let steps = byPane[pane.paneID] ?? []
+            let agent = agents[pane.paneID]
+            let wasAgent = agent != nil || steps.contains { $0.kind != .spawned && $0.kind != .closed }
+            // A bare shell that master opened for a command is not an agent.
+            guard wasAgent else { continue }
+            let screen = screens[pane.paneID] ?? ""
+            let status = agent?.agentStatus ?? .unknown
+            let state = self.state(agent: agent, steps: steps)
+            let prompt = steps.first { $0.kind == .prompted }?.text
+            let name = agent?.name ?? steps.last { $0.name != nil }?.name
+                ?? agent?.agent ?? pane.agent ?? pane.paneID
+            let cwd = agent?.foregroundCwd ?? agent?.cwd ?? pane.foregroundCwd ?? pane.cwd
+            let place = cwd.flatMap { places[$0] }
+            let title = agent?.title ?? agent?.terminalTitle ?? pane.title ?? ""
+            let activity = Activity.line(screen: screen, state: status) ?? ""
+            rows.append(AgentRow(
+                id: pane.paneID, number: rows.count + 1, name: Text.clean(name),
+                kind: agent?.agent ?? "",
+                task: prompt.map { Text.sentence($0) } ?? Text.sentence(title),
+                prompt: prompt, state: state, activity: activity,
+                since: since(state: state, steps: steps) ?? firstSeen[pane.paneID] ?? now,
+                repo: place?.repo, branch: place?.branch, cwd: cwd,
+                parent: steps.first { $0.kind == .spawned }?.parentPaneID,
+                question: state == .needsYou ? Question.detect(screen: screen) : nil,
+                terminalID: pane.terminalID))
+        }
+        return rows
+    }
+
+    static func state(agent: AgentInfo?, steps: [JournalEntry]) -> RowState {
+        guard let agent else {
+            // The program is gone. It failed if that was in the middle of work.
+            let last = steps.last { $0.kind != .spawned && $0.kind != .closed }?.kind
+            return last == .working || last == .asked ? .failed : .done
+        }
+        switch agent.agentStatus {
+        case .blocked: return .needsYou
+        case .working: return .working
+        case .done: return .done
+        case .idle, .unknown:
+            if agent.completionSeq != nil { return .done }
+            let last = steps.last { $0.kind != .other }?.kind
+            return last == .finished ? .done : .idle
+        }
+    }
+
+    static func since(state: RowState, steps: [JournalEntry]) -> Date? {
+        let wanted: JournalEntry.Kind
+        switch state {
+        case .needsYou: wanted = .asked
+        case .working: wanted = .working
+        case .done: wanted = .finished
+        case .failed, .idle: return steps.last?.date
+        }
+        return steps.last { $0.kind == wanted }?.date
+    }
+}
+
+/// Decides when rows may move. Urgency sorts, age breaks ties, and nothing
+/// moves under the pointer. Text inside a row always updates.
+public struct RowOrder: Equatable, Sendable {
+    public private(set) var ids: [String] = []
+    public init() {}
+
+    public mutating func update(_ rows: [AgentRow], frozen: Bool) -> [AgentRow] {
+        let byID = Dictionary(rows.map { ($0.id, $0) }) { first, _ in first }
+        if frozen && !ids.isEmpty {
+            let kept = ids.filter { byID[$0] != nil }
+            let new = rows.map(\.id).filter { !kept.contains($0) }
+            ids = kept + new
+        } else {
+            ids = rows.enumerated()
+                .sorted { ($0.element.state, $0.offset) < ($1.element.state, $1.offset) }
+                .map(\.element.id)
+        }
+        return ids.compactMap { byID[$0] }
+    }
+}
+
+public struct Place: Equatable, Sendable {
+    public var repo: String
+    public var branch: String?
+
+    /// Reads the repository facts from its files. No git process, because
+    /// this runs for every agent every few seconds.
+    public static func read(cwd: String) -> Place? {
+        var directory = URL(fileURLWithPath: cwd).standardizedFileURL
+        for _ in 0..<40 {
+            let dot = directory.appendingPathComponent(".git")
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: dot.path, isDirectory: &isDirectory) {
+                var git = dot
+                if !isDirectory.boolValue {
+                    guard let text = try? String(contentsOf: dot, encoding: .utf8),
+                        let path = text.split(separator: "\n").first?.dropFirst("gitdir: ".count)
+                    else { return nil }
+                    git = URL(
+                        fileURLWithPath: String(path), relativeTo: directory
+                    ).standardizedFileURL
+                }
+                let head = try? String(
+                    contentsOf: git.appendingPathComponent("HEAD"), encoding: .utf8)
+                let line = head?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let branch = line.map {
+                    $0.hasPrefix("ref: refs/heads/")
+                        ? String($0.dropFirst("ref: refs/heads/".count)) : String($0.prefix(8))
+                }
+                return Place(
+                    repo: Text.clean(directory.lastPathComponent), branch: branch.map(Text.clean))
+            }
+            let parent = directory.deletingLastPathComponent()
+            if parent.path == directory.path { return nil }
+            directory = parent
+        }
+        return nil
+    }
+}
+
+/// How long something has been so, in the shortest form that reads well.
+public enum Clock {
+    public static func short(_ interval: TimeInterval) -> String {
+        let seconds = max(0, Int(interval))
+        switch seconds {
+        case ..<60: return "\(seconds)s"
+        case ..<3600: return "\(seconds / 60)m"
+        case ..<86400:
+            let minutes = seconds % 3600 / 60
+            return minutes == 0 ? "\(seconds / 3600)h" : "\(seconds / 3600)h \(minutes)m"
+        default: return "\(seconds / 86400)d"
+        }
+    }
+}

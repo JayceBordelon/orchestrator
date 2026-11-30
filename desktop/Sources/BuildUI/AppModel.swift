@@ -1,0 +1,128 @@
+import AppKit
+import BuildCore
+import Combine
+import SwiftUI
+
+/// What the window shows. Nothing here is known to the server.
+@MainActor
+public final class AppModel: ObservableObject {
+    public let store: SessionStore
+    public let pool: TerminalPool
+
+    /// The agents open beside master, oldest first. Pinned ones stay.
+    @Published public private(set) var open: [String] = []
+    @Published public private(set) var pinned: Set<String> = []
+    @Published public var showsHistory = false
+    @Published public var paletteShown = false
+    @Published public var finding = false
+    @Published public var doneExpanded = false
+    @Published public var confirmClose: AgentRow?
+    @Published public var notice: String?
+    @Published public var masterConnected = false
+
+    static let maxOpen = 3
+    private var bag: Set<AnyCancellable> = []
+    private let defaults: UserDefaults
+
+    public init(store: SessionStore, pool: TerminalPool, defaults: UserDefaults = .standard) {
+        self.store = store
+        self.pool = pool
+        self.defaults = defaults
+        pool.configure = { [weak self] host in self?.configure(host) }
+        pinned = Set(defaults.stringArray(forKey: "pinnedAgents") ?? [])
+        open = defaults.stringArray(forKey: "openAgents") ?? []
+        store.$rows.sink { [weak self] rows in self?.prune(rows) }.store(in: &bag)
+    }
+
+    private func configure(_ host: TerminalHost) {
+        let pane = host.paneID
+        host.onState = { [weak self] connected in
+            if pane == self?.store.master?.paneID { self?.masterConnected = connected }
+        }
+        host.onMismatch = { [weak self] in self?.store.reportMismatch(server: $0) }
+        host.onNotice = { [weak self] in self?.notice = $0 }
+    }
+
+    public var openRows: [AgentRow] {
+        open.compactMap { id in store.rows.first { $0.id == id } }
+    }
+
+    private func prune(_ rows: [AgentRow]) {
+        guard store.phase == .live, !rows.isEmpty else { return }
+        let alive = Set(rows.map(\.id))
+        let kept = open.filter(alive.contains)
+        if kept != open {
+            open = kept
+            pinned.formIntersection(alive)
+            save()
+        }
+        pool.keep(only: Set(open).union([store.master?.paneID].compactMap { $0 }))
+    }
+
+    private func save() {
+        defaults.set(open, forKey: "openAgents")
+        defaults.set(Array(pinned), forKey: "pinnedAgents")
+        pool.keep(only: Set(open).union([store.master?.paneID].compactMap { $0 }))
+    }
+
+    /// Opens beside master. It replaces the last unpinned one.
+    public func select(_ id: String) {
+        showsHistory = false
+        paletteShown = false
+        if !open.contains(id) {
+            open.removeAll { !pinned.contains($0) }
+            if open.count >= Self.maxOpen { open.removeFirst() }
+            open.append(id)
+            save()
+        }
+        focus(id)
+    }
+
+    public func toggle(_ id: String) { open.contains(id) ? dismiss(id) : select(id) }
+
+    public func dismiss(_ id: String) {
+        open.removeAll { $0 == id }
+        pinned.remove(id)
+        save()
+        focusMaster()
+    }
+
+    public func togglePin(_ id: String) {
+        if pinned.contains(id) { pinned.remove(id) } else { pinned.insert(id) }
+        save()
+    }
+
+    public func selectNumber(_ number: Int) {
+        if number == 1 { return focusMaster() }
+        if let row = store.rows.first(where: { $0.number == number - 1 }) { select(row.id) }
+    }
+
+    public func selectNextWaiting() {
+        if let row = store.waiting.first { select(row.id) }
+    }
+
+    public func focus(_ id: String) {
+        // After the view that holds it exists.
+        DispatchQueue.main.async { [pool] in
+            guard let host = pool.existing(id) else { return }
+            host.window?.makeFirstResponder(host.screen)
+        }
+    }
+
+    public func focusMaster() {
+        if let id = store.master?.paneID { focus(id) }
+    }
+
+    public func changeFont(by step: CGFloat) {
+        Preferences.fontSize = step == 0 ? 13 : Preferences.fontSize + step
+        pool.restyle()
+        objectWillChange.send()
+    }
+
+    // MARK: Fixed content for tests and pictures.
+
+    public func show(open: [String], pinned: Set<String> = []) {
+        self.open = open
+        self.pinned = pinned
+    }
+}

@@ -1,0 +1,105 @@
+import Darwin
+import Foundation
+
+/// A blocking Unix stream socket. Reads and writes happen on the queues of
+/// the owner, never on the main thread.
+public final class UnixSocket: @unchecked Sendable {
+    private let lock = NSLock()
+    private var descriptor: Int32
+
+    private init(descriptor: Int32) { self.descriptor = descriptor }
+
+    deinit { close() }
+
+    public static func connect(path: String) throws -> UnixSocket {
+        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { throw WireError.io(errno) }
+        // A server that dies while we write must not end the app.
+        var on: Int32 = 1
+        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        let capacity = MemoryLayout.size(ofValue: address.sun_path)
+        guard bytes.count < capacity else {
+            Darwin.close(descriptor)
+            throw WireError.io(ENAMETOOLONG)
+        }
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard result == 0 else {
+            let code = errno
+            Darwin.close(descriptor)
+            throw WireError.io(code)
+        }
+        return UnixSocket(descriptor: descriptor)
+    }
+
+    private func current() throws -> Int32 {
+        lock.lock()
+        defer { lock.unlock() }
+        guard descriptor >= 0 else { throw WireError.closed }
+        return descriptor
+    }
+
+    public func setTimeout(read: Double, write: Double) {
+        guard let fd = try? current() else { return }
+        func set(_ option: Int32, _ seconds: Double) {
+            var value = timeval(
+                tv_sec: Int(seconds),
+                tv_usec: Int32((seconds - seconds.rounded(.down)) * 1_000_000))
+            setsockopt(fd, SOL_SOCKET, option, &value, socklen_t(MemoryLayout<timeval>.size))
+        }
+        set(SO_RCVTIMEO, read)
+        set(SO_SNDTIMEO, write)
+    }
+
+    public func write(_ data: Data) throws {
+        let fd = try current()
+        try data.withUnsafeBytes { raw in
+            var sent = 0
+            while sent < raw.count {
+                let count = Darwin.write(fd, raw.baseAddress! + sent, raw.count - sent)
+                if count > 0 {
+                    sent += count
+                } else if count < 0 && errno == EINTR {
+                    continue
+                } else {
+                    throw WireError.io(errno)
+                }
+            }
+        }
+    }
+
+    /// Empty data never comes back: the end of the stream is `.closed`.
+    public func read(upTo limit: Int = 256 * 1024) throws -> Data {
+        let fd = try current()
+        var buffer = [UInt8](repeating: 0, count: limit)
+        while true {
+            let count = Darwin.read(fd, &buffer, limit)
+            if count > 0 { return Data(buffer[0..<count]) }
+            if count == 0 { throw WireError.closed }
+            if errno == EINTR { continue }
+            throw WireError.io(errno)
+        }
+    }
+
+    /// Wakes a blocked reader. The descriptor itself is closed at the end.
+    public func shutdown() {
+        lock.lock()
+        defer { lock.unlock() }
+        if descriptor >= 0 { Darwin.shutdown(descriptor, SHUT_RDWR) }
+    }
+
+    private func close() {
+        lock.lock()
+        defer { lock.unlock() }
+        if descriptor >= 0 { Darwin.close(descriptor) }
+        descriptor = -1
+    }
+}
