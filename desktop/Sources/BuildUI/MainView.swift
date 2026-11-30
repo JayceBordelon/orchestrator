@@ -360,6 +360,12 @@ struct PaletteView: View {
                 }
             }
         }
+        if store.count(.done) > 0, matches("Close all that are done") {
+            let names = store.rows.filter { $0.state == .done }.map(\.name).joined(separator: ", ")
+            items.append(Item(id: "closeDone", title: "Close all that are done", detail: "Tells master") {
+                model.putToMaster("Close the agents that are done: \(names).")
+            })
+        }
         let commands: [(String, String, @MainActor () -> Void)] = [
             ("Go to master", "⌘1", { model.focusMaster() }),
             ("Show history", "⌘Y", { model.showsHistory = true }),

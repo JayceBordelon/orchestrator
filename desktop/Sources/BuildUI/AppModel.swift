@@ -75,6 +75,7 @@ public final class AppModel: ObservableObject {
     private func configure(_ host: TerminalHost) {
         let pane = host.paneID
         if pane != store.master?.paneID {
+            host.imageToMaster = { [weak self] in self?.putToMaster(image: $0) }
             host.toMaster = { [weak self] in self?.typedElsewhere($0) }
             host.writable = { [weak self] in self?.emergency == pane && self?.masterIsOut == true }
             host.scrolls = { [weak self] in
@@ -117,6 +118,15 @@ public final class AppModel: ObservableObject {
             return
         }
         host.paste(text)
+    }
+
+    private func putToMaster(image: Data) {
+        focusMaster()
+        guard store.masterState != .blocked, let id = store.master?.paneID, let host = pool.existing(id) else {
+            notice = "Master can not take the picture now, so it was not pasted."
+            return
+        }
+        host.paste(image: image)
     }
 
     /// A card that needs the person leads to master's input.
@@ -187,7 +197,7 @@ public final class AppModel: ObservableObject {
     }
 
     public func selectNextWaiting() {
-        if let row = store.waiting.first { select(row.id) }
+        if let row = store.waiting.first { askAbout(row.id) }
     }
 
     public func focus(_ id: String) {

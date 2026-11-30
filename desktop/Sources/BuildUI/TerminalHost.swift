@@ -119,6 +119,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     /// Only master takes input. The pane of an agent is for seeing, and what
     /// is typed there goes to master's input.
     var toMaster: ((String) -> Void)?
+    var imageToMaster: ((Data) -> Void)?
     /// The emergency switch, and nothing else, opens an agent for typing.
     var writable: () -> Bool = { false }
     /// Whether scrolling would reach a question, where a wheel is a key.
@@ -242,7 +243,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
 
     /// Puts an image where the focus is, if that is master.
     func paste(image: Data) {
-        guard mayInput() else { return toMaster?("") ?? () }
+        guard mayInput() else { return imageToMaster?(image) ?? () }
         stream?.send(.clipboardImage(ext: "png", image))
     }
 
