@@ -82,6 +82,15 @@ struct Backdrop: View {
     }
 }
 
+/// The flat treatment of the whole window, see `Theme.dimDark`.
+struct EvenDim: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        scheme == .dark ? Color.black.opacity(Theme.dimDark) : Color.white.opacity(Theme.liftLight)
+    }
+}
+
 /// The light behind the panels, from the colors of the logo. It only changes
 /// when the state does, so it costs nothing while nothing happens.
 struct Glow: View {
@@ -209,7 +218,7 @@ struct Panel<Content: View>: View {
                     }
                     shape.fill(
                         LinearGradient(
-                            colors: [.white.opacity(scheme == .dark ? 0.09 : 0.4), .clear],
+                            colors: [.white.opacity(scheme == .dark ? 0.03 : 0.3), .clear],
                             startPoint: .top, endPoint: .init(x: 0.5, y: 0.16)))
                 }
                 .shadow(color: .black.opacity(0.18), radius: 16, y: 7)

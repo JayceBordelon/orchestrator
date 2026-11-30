@@ -106,7 +106,6 @@ struct HistoryView: View {
             .padding(.horizontal, 2 * Theme.unit)
             .frame(minHeight: 6 * Theme.unit)
             .fixedSize(horizontal: false, vertical: true)
-            .modifier(TextPools())
             
             if !store.hasHistory {
                 message("This server keeps no history. It starts with the next version of the server.")

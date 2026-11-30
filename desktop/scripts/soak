@@ -18,6 +18,20 @@ app_kills=0; server_kills=0; app_deaths=0; server_deaths=0; minute=0
 server=0; pid=0
 
 say() { echo "$(date '+%F %T') $*" >> "$log"; }
+# The pid of the server of this run and of nothing else, or empty. A kill
+# without a pid that was proven here would reach a whole process group.
+server_pid() {
+    for found in $(pgrep -f "build server|Helpers/build|build-cli server"); do
+        [ "$found" -gt 1 ] || continue
+        ps -Eww -o command= -p "$found" 2>/dev/null | grep -q "HOME=$DEV_HOME " && { echo "$found"; return; }
+    done
+}
+kill_server() {
+    pid_now=$(server_pid)
+    [ -n "$pid_now" ] && [ "$pid_now" -gt 1 ] && kill -9 "$pid_now" && return 0
+    say "FAULT no server of this run was found to kill"
+    return 1
+}
 up() { "$run" api snapshot >/dev/null 2>&1; }
 start_server() {
     "$run" serve >/dev/null 2>>"$out/server.err" &
@@ -43,7 +57,6 @@ stop_all() {
     kill "$pid" 2>/dev/null
     "$run" server stop >/dev/null 2>&1
     sleep 1
-    kill "$server" 2>/dev/null
     rm -rf "$DEV_HOME"
     say "end: minutes $minute, app killed $app_kills died $app_deaths, server killed $server_kills died $server_deaths"
 }
@@ -70,15 +83,14 @@ while [ "$(date +%s)" -lt "$end" ]; do
     done
     if ! kill -0 "$pid" 2>/dev/null; then app_deaths=$((app_deaths + 1)); say "FAULT app died"; start_app; fi
     if ! up; then server_deaths=$((server_deaths + 1)); say "FAULT server is gone"; start_server; agents; fi
-    if [ $((minute % 10)) = 0 ]; then kill -9 "$pid"; wait "$pid" 2>/dev/null; app_kills=$((app_kills + 1)); start_app; fi
+    if [ $((minute % 10)) = 0 ] && [ "$pid" -gt 1 ]; then kill -9 "$pid"; wait "$pid" 2>/dev/null; app_kills=$((app_kills + 1)); start_app; fi
     if [ $((minute % 45)) = 0 ]; then
-        kill -9 "$server"; wait "$server" 2>/dev/null; server_kills=$((server_kills + 1))
+        kill_server && server_kills=$((server_kills + 1))
         # The app starts a server by itself. It is the one to watch from here.
         for _ in $(seq 100); do up && break; sleep 0.3; done
         up || { say "FAULT the app did not bring the server back"; start_server; }
-        server=$(pgrep -f "$app/Contents/Helpers/build server" | head -1); server=${server:-0}
         agents
     fi
-    say "minute $minute rss $(ps -o rss= -p "$pid" | tr -d ' ') KB cpu $(ps -o pcpu= -p "$pid" | tr -d ' ') server rss $(ps -o rss= -p "$server" 2>/dev/null | tr -d ' ') KB answered $(grep -c 'answer ' "$(dirname "$socket")/desktop-logs/desktop.log" 2>/dev/null) $(tail -1 "$(dirname "$socket")/desktop-logs/desktop.log" 2>/dev/null | grep -o 'frames:.*')"
+    say "minute $minute rss $(ps -o rss= -p "$pid" | tr -d ' ') KB cpu $(ps -o pcpu= -p "$pid" | tr -d ' ') server rss $(s=$(server_pid); [ -n "$s" ] && ps -o rss= -p "$s" | tr -d ' ') KB answered $(grep -c 'answer ' "$(dirname "$socket")/desktop-logs/desktop.log" 2>/dev/null) $(tail -1 "$(dirname "$socket")/desktop-logs/desktop.log" 2>/dev/null | grep -o 'frames:.*')"
 done
 stop_all

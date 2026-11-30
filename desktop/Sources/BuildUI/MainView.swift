@@ -78,6 +78,7 @@ public struct MainView: View {
                     Theme.panel
                 } else {
                     Backdrop()
+                    EvenDim()
                     Glow(mood: Glow.mood(store.rows))
                 }
             }
@@ -120,7 +121,6 @@ public struct MainView: View {
             Spacer()
         }
         .frame(height: Self.chrome)
-        .modifier(TextPools())
         .accessibilityHidden(true)
     }
 
@@ -144,7 +144,6 @@ public struct MainView: View {
             .padding(.horizontal, 2 * Theme.unit).padding(.top, Theme.unit)
             .frame(minHeight: 5 * Theme.unit)
             .fixedSize(horizontal: false, vertical: true)
-            .modifier(TextPools())
             
             if let problem = store.answerProblem ?? model.notice {
                 ViewThatFits(in: .vertical) {
@@ -200,10 +199,14 @@ public struct MainView: View {
 /// The denser pane a terminal stands on, inside its panel.
 struct TerminalGlass: View {
     @Environment(\.surfaces) private var surfaces
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         RoundedRectangle(cornerRadius: 13, style: .continuous)
-            .fill(Theme.terminal.opacity(surfaces.isSolid ? 1 : surfaces.terminal))
+            .fill((scheme == .dark ? Color.black : .white).opacity(surfaces.isSolid ? 0 : surfaces.terminal))
+            .background(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(Theme.terminal.opacity(surfaces.isSolid || surfaces.terminal >= 1 ? 1 : 0)))
             .padding(.horizontal, 6).padding(.bottom, 6)
     }
 }

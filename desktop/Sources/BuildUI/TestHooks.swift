@@ -73,10 +73,37 @@ enum TestHooks {
         return back
     }
 
+    /// Whether every window in front of this region is one of this process.
+    /// The screen belongs to someone else, so a picture of anything but the
+    /// test window may never be taken.
+    private static func ownsRegion(of window: NSWindow) -> Bool {
+        guard window.isVisible, wallpaper?.isVisible == true,
+            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+        else { return false }
+        let screen = NSScreen.screens[0].frame
+        let region = CGRect(
+            x: window.frame.minX, y: screen.height - window.frame.maxY, width: window.frame.width,
+            height: window.frame.height)
+        // Front to back, up to the test window itself.
+        for entry in list {
+            if entry[kCGWindowNumber as String] as? Int == window.windowNumber { return true }
+            guard let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
+                let rect = CGRect(dictionaryRepresentation: bounds)
+            else { return false }
+            let mine = entry[kCGWindowOwnerPID as String] as? Int32 == getpid()
+            let alpha = entry[kCGWindowAlpha as String] as? Double ?? 1
+            if !mine && alpha > 0 && rect.intersects(region) { return false }
+        }
+        return false
+    }
+
     private static func capture(_ window: NSWindow?, into directory: String) {
         guard let window else { return }
         // The compositor's own picture of the region, which is the only one
         // that has the desktop behind the glass.
+        guard ownsRegion(of: window) else {
+            return Log.shared.error("no picture: something else is in front of the test window")
+        }
         let screen = NSScreen.screens[0].frame
         let file = NSTemporaryDirectory() + "build-test-\(getpid()).png"
         let capture = Process()
@@ -89,6 +116,10 @@ enum TestHooks {
         try? capture.run()
         capture.waitUntilExit()
         defer { try? FileManager.default.removeItem(atPath: file) }
+        // Something may have come in front while the picture was taken.
+        guard ownsRegion(of: window) else {
+            return Log.shared.error("picture thrown away: something came in front")
+        }
         guard let data = FileManager.default.contents(atPath: file), let source = NSBitmapImageRep(data: data),
             let image = source.cgImage
         else { return Log.shared.error("no picture of the window") }

@@ -89,7 +89,6 @@ struct AgentsColumn: View {
         .padding(.top, Theme.unit)
         .frame(minHeight: 5 * Theme.unit)
         .fixedSize(horizontal: false, vertical: true)
-        .modifier(TextPools())
     }
 
     private func summary(_ states: [RowState]) -> String {
@@ -216,7 +215,7 @@ struct Elapsed: View {
     private func label(_ now: Date) -> some View {
         Text(Clock.short(now.timeIntervalSince(since)))
             .font(TextStyle.small.font(scale).monospacedDigit()).foregroundStyle(Theme.muted)
-            .fixedSize().modifier(TextScrim()).probe("time")
+            .fixedSize().probe("time")
     }
 }
 
@@ -277,7 +276,6 @@ struct NeedsYouCard: View {
         let body = Text(question.text.joined(separator: "\n"))
             .font(TextStyle.mono.font(scale))
             .foregroundStyle(Theme.text)
-            .modifier(TextScrim())
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)

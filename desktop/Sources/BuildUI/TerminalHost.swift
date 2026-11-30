@@ -18,7 +18,7 @@ public enum Preferences {
     /// How clear the panes are. The middle one is the clearest that keeps the
     /// contrast on its own, without counting on the wallpaper.
     enum Clarity: Double, CaseIterable, Identifiable {
-        case clear = 0.06, frosted = 0.45, opaque = 1
+        case clear = 0.22, frosted = 0.5, opaque = 1
         var id: Double { rawValue }
         var name: String {
             switch self {
@@ -29,7 +29,7 @@ public enum Preferences {
         }
     }
 
-    /// The density of a terminal's own pane, 0.06 to 1.
+    /// The density of a terminal's own pane, 0.22 to 1.
     static var terminalDensity: Double {
         get {
             let value = defaults.double(forKey: "terminalDensity")
@@ -91,9 +91,6 @@ final class ScreenView: TerminalView {
 public final class TerminalHost: NSView, TerminalViewDelegate {
     public let paneID: String
     let screen: ScreenView
-    /// Dark (or light) behind the rows that have text, and only there.
-    private let rowScrim = CAShapeLayer()
-    private var scrimPending = false
     private let location: RuntimeLocation
     private var stream: TerminalStream?
     private var mouseCaptured = false
@@ -131,13 +128,6 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         screen.optionAsMetaKey = true
         screen.allowMouseReporting = false
         screen.changeScrollback(0)
-        rowScrim.zPosition = -1
-        rowScrim.fillColor = nil
-        rowScrim.shadowOpacity = Float(Theme.rowScrim)
-        rowScrim.shadowRadius = 7
-        rowScrim.shadowOffset = .zero
-        rowScrim.actions = ["path": NSNull(), "shadowPath": NSNull(), "fillColor": NSNull(), "position": NSNull(), "bounds": NSNull()]
-        layer?.addSublayer(rowScrim)
         addSubview(screen)
         registerForDraggedTypes([.fileURL, .string])
         applyTheme()
@@ -217,57 +207,6 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
             screen.feed(byteArray: ArraySlice(raw.bindMemory(to: UInt8.self)))
         }
         screen.feeding = false
-        scheduleScrim()
-    }
-
-    /// At most once a turn, whatever arrived in it.
-    private func scheduleScrim() {
-        guard !scrimPending else { return }
-        scrimPending = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
-            self?.scrimPending = false
-            self?.updateScrim()
-        }
-    }
-
-    private func updateScrim() {
-        let terminal = screen.getTerminal()
-        guard Preferences.terminalDensity < 1, terminal.rows > 0, terminal.cols > 0 else {
-            rowScrim.shadowPath = nil
-            return
-        }
-        let width = screen.frame.width / CGFloat(terminal.cols)
-        let height = screen.frame.height / CGFloat(terminal.rows)
-        let path = CGMutablePath()
-        for row in 0..<terminal.rows {
-            guard let line = terminal.getLine(row: row) else { continue }
-            let end = line.getTrimmedLength()
-            guard end > 0 else { continue }
-            // Runs of text, so wide gaps stay clear.
-            var start = 0, blank = 0, inRun = false
-            let y = screen.frame.maxY - CGFloat(row + 1) * height
-            func close(_ stop: Int) {
-                guard inRun, stop > start else { return }
-                path.addRect(
-                    CGRect(
-                        x: screen.frame.minX + CGFloat(start) * width - 14, y: y - 10,
-                        width: CGFloat(stop - start) * width + 28, height: height + 20))
-                inRun = false
-            }
-            for column in 0..<min(end, terminal.cols) {
-                let empty = line[column].isNullOrSpace
-                if empty {
-                    blank += 1
-                    if blank == 14 { close(column - 13) }
-                } else {
-                    if !inRun { start = column; inRun = true }
-                    blank = 0
-                }
-            }
-            close(end)
-        }
-        // Only the soft shadow of the rows is drawn, so there is no edge.
-        rowScrim.shadowPath = path
     }
 
     /// The one gate of all input of this terminal.
@@ -304,7 +243,6 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
             screen.nativeBackgroundColor = (Theme.terminalNS.usingColorSpace(.sRGB) ?? .black)
                 .withAlphaComponent(0)
             screen.nativeForegroundColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? .white
-            rowScrim.shadowColor = Theme.terminalNS.cgColor
             screen.cellBackgroundOpacity = Preferences.terminalDensity >= 1 ? 1 : 0.82
             screen.caretColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? .white
             screen.installColors(
@@ -333,10 +271,9 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         // The header above has its own space, so the top needs less.
         let frame = NSRect(
             x: Self.inset, y: Self.inset, width: bounds.width - 2 * Self.inset,
-            height: bounds.height - Self.inset - 4)
+            height: bounds.height - Self.inset - 10)
         guard frame.width > 20, frame.height > 20, screen.frame != frame else { return }
         screen.frame = frame
-        scheduleScrim()
     }
 
     /// Where each row is in the window, for the contrast check on frames.

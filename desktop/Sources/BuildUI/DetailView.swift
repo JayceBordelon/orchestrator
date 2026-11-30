@@ -52,7 +52,6 @@ struct DetailView: View {
             .padding(.bottom, Theme.unit)
             }
             .modifier(Tall(limit: 200))
-            .modifier(TextPools())
             // The terminal stays in place under the other tabs, so leaving it
             // and coming back costs nothing.
             ZStack {
@@ -136,7 +135,6 @@ struct DetailView: View {
         .frame(minHeight: 6 * Theme.unit)
         .fixedSize(horizontal: false, vertical: true)
         .modifier(Tall(limit: 130))
-        .modifier(TextPools())
     }
 
     private var field: some View {
@@ -147,7 +145,7 @@ struct DetailView: View {
             .padding(.horizontal, 1.25 * Theme.unit).padding(.vertical, 6)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Theme.panel.opacity(Theme.textScrim)))
+                    .fill(Color.white.opacity(0.07)))
             .onSubmit { send() }
             .disabled(row.state == .needsYou)
     }

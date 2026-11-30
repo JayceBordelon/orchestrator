@@ -257,31 +257,30 @@ final class LayoutTests: XCTestCase {
         return found
     }
 
-    /// The worst a wallpaper can do: plain white and plain black, with no
-    /// help from the material in between.
+    /// The worst a wallpaper can do: white under the dark look, black under
+    /// the light one, through the material as measured, the dim and the tint.
     func testTextKeepsItsContrastOverAnyWallpaper() {
-        for name in [NSAppearance.Name.aqua, .darkAqua] {
+        for (name, dark) in [(NSAppearance.Name.aqua, false), (.darkAqua, true)] {
             let appearance = NSAppearance(named: name)!
-            for wallpaper in [0.0, 1.0] {
-                for (surface, opacity) in [
-                    (Theme.windowNS, Theme.textDensity), (Theme.terminalNS, Theme.terminalDensity),
-                ] {
-                    let base = rgb(surface, appearance)
-                    func over(_ v: Double) -> Double { v * opacity + wallpaper * (1 - opacity) }
-                    let back = luminance((over(base.0), over(base.1), over(base.2)))
-                    var texts: [(String, NSColor)] = [("terminal", Theme.terminalTextNS)]
-                    if surface == Theme.windowNS {
-                        texts += [("text", Theme.textNS), ("muted", Theme.mutedNS)]
-                        texts += RowState.allCases.map { ($0.word, Theme.nsColor($0)) }
-                    }
-                    for (label, color) in texts {
-                        let front = luminance(rgb(color, appearance))
-                        let ratio = (max(front, back) + 0.05) / (min(front, back) + 0.05)
-                        XCTAssertGreaterThanOrEqual(
-                            ratio, 4.5, "\(label) in \(name.rawValue) over \(wallpaper): \(ratio)")
-                    }
-                }
+            var ground = dark
+                ? Theme.materialOverWhite * (1 - Theme.dimDark)
+                : Theme.materialOverBlack * (1 - Theme.liftLight) + Theme.liftLight
+            // A selected card under the pointer is the lightest surface.
+            let tint = 0.035 + 0.06 + 0.03
+            let card = ground * (1 - tint) + tint
+            if dark { ground = card }
+            let back = luminance((ground, ground, ground))
+            let texts = [("text", Theme.textNS), ("muted", Theme.mutedNS)]
+                + RowState.allCases.map { ($0.word, Theme.nsColor($0)) }
+            for (label, color) in texts {
+                let front = luminance(rgb(color, appearance))
+                let ratio = (max(front, back) + 0.05) / (min(front, back) + 0.05)
+                XCTAssertGreaterThanOrEqual(ratio, 4.5, "\(label) in \(name.rawValue): \(ratio)")
             }
+            let terminal = dark ? (Theme.materialOverWhite * (1 - Theme.dimDark)) * (1 - Theme.terminalDim) : ground
+            let pane = luminance((terminal, terminal, terminal))
+            let front = luminance(rgb(Theme.terminalTextNS, appearance))
+            XCTAssertGreaterThanOrEqual((max(front, pane) + 0.05) / (min(front, pane) + 0.05), 4.5)
         }
     }
 }

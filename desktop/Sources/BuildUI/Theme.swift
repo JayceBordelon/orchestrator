@@ -18,20 +18,23 @@ enum Theme {
     static let terminalNS = dynamic(0xFBFCFE, 0x14171D)
     static let terminalTextNS = dynamic(0x14171D, 0xECEFF4)
     static let textNS = dynamic(0x14171D, 0xF1F3F7)
-    static let mutedNS = dynamic(0x434A57, 0xC3C9D4)
+    static let mutedNS = dynamic(0x2F3540, 0xD3D8E1)
 
-    /// Glass is light, not fill. A panel or card only adds a thin light tint,
-    /// and the contrast comes from a scrim that hugs each text. Measured on
-    /// the compositor: any dense fill takes the color out of the wallpaper.
-    static let tint = 0.05
-    static let textScrim = 0.88
-    /// A terminal's own pane at its clearest. Rows with text have a scrim.
-    static let terminalScrim = 0.06
-    static let rowScrim = 0.92
+    /// Contrast is even across a surface. In the dark look black lowers the
+    /// brightness of the blurred desktop and leaves its hue and saturation as
+    /// they are. In the light look white raises it. Nothing has a shape of
+    /// its own behind a text.
+    static let dimDark = 0.68
+    static let liftLight = 0.23
+    /// What a terminal adds, for the colors of its programs.
+    static let terminalDim = 0.22
+    /// The light tint of panels and cards.
+    static let tint = 0.04
 
-    /// What is behind a text at least.
-    static var textDensity: Double { textScrim }
-    static var terminalDensity: Double { 1 - (1 - terminalScrim) * (1 - rowScrim) }
+    /// Where the brightest backdrop ends up after the material, measured on
+    /// the compositor over white (dark look) and black (light look).
+    static let materialOverWhite = 0.72
+    static let materialOverBlack = 0.52
 
     static let terminal = Color(nsColor: terminalNS)
     static let panel = Color(nsColor: windowNS)
@@ -49,10 +52,10 @@ enum Theme {
 
     static func nsColor(_ state: RowState) -> NSColor {
         switch state {
-        case .needsYou: dynamic(0xA81E12, 0xFF9D93)
-        case .failed: dynamic(0x7A3B00, 0xF0B377)
-        case .working: dynamic(0x0A4B94, 0x9CC9FA)
-        case .done: dynamic(0x13542A, 0x93D9A8)
+        case .needsYou: dynamic(0x760D05, 0xFFCCC5)
+        case .failed: dynamic(0x522600, 0xF8D2A8)
+        case .working: dynamic(0x083A75, 0xB3D6FC)
+        case .done: dynamic(0x0D4120, 0xABE4BD)
         case .idle: mutedNS
         }
     }
@@ -132,7 +135,6 @@ struct Fit: View {
             .foregroundStyle(color)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: whole, vertical: true)
-            .modifier(TextScrim())
             .probe("text")
             .accessibilityLabel(text)
     }
@@ -245,52 +247,7 @@ struct StateLabel: View {
         }
         .foregroundStyle(Theme.color(state))
         .fixedSize()
-        .modifier(TextScrim())
         .probe("state")
-    }
-}
-
-/// Where the texts of a container are, so one soft pool can be drawn under
-/// all of them. A pool per text would lie over its neighbors' letters.
-struct TextBounds: PreferenceKey {
-    static var defaultValue: [Anchor<CGRect>] { [] }
-    static func reduce(value: inout [Anchor<CGRect>], nextValue: () -> [Anchor<CGRect>]) {
-        value.append(contentsOf: nextValue())
-    }
-}
-
-/// Marks a text that stands on open glass.
-struct TextScrim: ViewModifier {
-    func body(content: Content) -> some View {
-        content.anchorPreference(key: TextBounds.self, value: .bounds) { [$0] }
-    }
-}
-
-/// Draws the pool of every text inside, with no edge of its own.
-struct TextPools: ViewModifier {
-    @Environment(\.surfaces) private var surfaces
-
-    func body(content: Content) -> some View {
-        content
-            .backgroundPreferenceValue(TextBounds.self) { anchors in
-                if !surfaces.isSolid {
-                    GeometryReader { proxy in
-                        Path { path in
-                            for anchor in anchors {
-                                path.addRoundedRect(
-                                    in: proxy[anchor].insetBy(dx: -16, dy: -11),
-                                    cornerSize: CGSize(width: 14, height: 14))
-                            }
-                        }
-                        .fill(Theme.panel)
-                        .blur(radius: 9)
-                        .opacity(Theme.textScrim)
-                    }
-                    .allowsHitTesting(false)
-                }
-            }
-            // The container around this one has no business with them.
-            .transformPreference(TextBounds.self) { $0 = [] }
     }
 }
 
@@ -305,7 +262,6 @@ struct GlassButton: ButtonStyle {
         configuration.label
             .font(.system(size: 11.5 * scale, weight: .medium))
             .foregroundStyle(enabled ? Theme.text : Theme.muted)
-            .modifier(TextScrim())
             .padding(.horizontal, 11).padding(.vertical, 5)
             .background(shape.fill(Color.white.opacity(configuration.isPressed ? 0.22 : 0.08)))
             .overlay(
@@ -331,8 +287,8 @@ struct Card: ViewModifier {
     static let radius: CGFloat = 15
 
     private var tint: Double {
-        let base = kind == .done ? 0.02 : 0.05
-        return base + (selected ? 0.08 : 0) + (hovered ? 0.04 : 0)
+        let base = kind == .done ? 0.015 : 0.035
+        return base + (selected ? 0.06 : 0) + (hovered ? 0.03 : 0)
     }
 
     private var accent: Color? {
@@ -347,7 +303,6 @@ struct Card: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
         content
-            .modifier(TextPools())
             .clipShape(shape)
             .background {
                 ZStack {
@@ -367,7 +322,7 @@ struct Card: ViewModifier {
                     // The inner glow from above.
                     shape.fill(
                         LinearGradient(
-                            colors: [.white.opacity(scheme == .dark ? 0.10 : 0.22), .clear],
+                            colors: [.white.opacity(scheme == .dark ? 0.05 : 0.20), .clear],
                             startPoint: .top, endPoint: .init(x: 0.5, y: 0.3)))
                 }
                 .shadow(color: .black.opacity(hovered ? 0.28 : 0.16), radius: hovered ? 12 : 7, y: hovered ? 6 : 3)

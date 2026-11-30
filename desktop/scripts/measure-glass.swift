@@ -1,4 +1,4 @@
-// measure-glass <shots dir>: checks a compositor capture. Rows of text have to
+// measure-glass <shots dir> [light]: checks a compositor capture. Rows of text have to
 // keep their contrast, and the empty parts their color.
 import AppKit
 
@@ -18,7 +18,7 @@ func luminance(_ c: (Double, Double, Double)) -> Double {
     func part(_ v: Double) -> Double { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
     return 0.2126 * part(c.0) + 0.7152 * part(c.1) + 0.0722 * part(c.2)
 }
-var worst = 99.0, under = 0, rows = 0, worstRow = ""
+var local = 0.0, worst = 99.0, under = 0, rows = 0, worstRow = ""
 var panes: [String: Double] = [:]
 for line in lines.dropFirst() {
     let f = line.split(separator: " ")
@@ -40,12 +40,15 @@ for line in lines.dropFirst() {
     guard values.count > 200 else { continue }
     values.sort()
     let median = values[values.count / 2], low = values[values.count / 100], high = values[values.count * 99 / 100]
-    let ink = abs(high - median) > abs(median - low) ? high : low
+    // Letters are light in the dark look and dark in the light one.
+    let ink = CommandLine.arguments.count > 2 && CommandLine.arguments[2] == "light" ? low : high
     // The part of the ground that is closest to the ink is the worst of it.
     let ground = ink > median ? values[values.count * 70 / 100] : values[values.count * 30 / 100]
     let ratio = (max(ink, ground) + 0.05) / (min(ink, ground) + 0.05)
     rows += 1
+    // The ground under the text against the empty part right of it.
+    if let beside = color(x + w + 26, y + h / 2) { local = max(local, abs(luminance(beside) - median)) }
     if ratio < 4.5 { under += 1 }
     if ratio < worst { worst = ratio; worstRow = "\(f[0]) row \(f[1])" }
 }
-print(String(format: "ROWS %d, under 4.5: %d, worst %.2f at %@", rows, under, worst, worstRow))
+print(String(format: "ROWS %d, under 4.5: %d, worst %.2f at %@, local %.3f", rows, under, worst, worstRow, local))
