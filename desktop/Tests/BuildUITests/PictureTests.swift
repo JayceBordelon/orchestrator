@@ -77,8 +77,8 @@ final class PictureTests: XCTestCase {
     static let masterScreen = """
         \u{1b}[1mClaude Code\u{1b}[0m
 
-        \u{1b}[32m⏺\u{1b}[0m The renderer agent has the atlas working. I am waiting on the test run
-          before I merge anything.
+        \u{1b}[32m⏺\u{1b}[0m The renderer agent has the atlas working.
+          I am waiting on the test run before I merge.
 
           \u{1b}[2mtests      asked for permission to run the suite\u{1b}[0m
           \u{1b}[2mmigration  stopped, its session file does not parse\u{1b}[0m
@@ -90,14 +90,15 @@ final class PictureTests: XCTestCase {
 
         \u{1b}[33m✻\u{1b}[0m Reading the saved session… \u{1b}[2m(12s)\u{1b}[0m
 
-        \u{1b}[2m────────────────────────────────────────────────────────\u{1b}[0m
+        \u{1b}[2m────────────────────────────────────────\u{1b}[0m
         > \u{1b}[7m \u{1b}[0m
         """
 
     static let agentScreen = """
         \u{1b}[1mClaude Code\u{1b}[0m
 
-        \u{1b}[32m⏺\u{1b}[0m The atlas packs glyphs in shelves. Editing the upload path now.
+        \u{1b}[32m⏺\u{1b}[0m The atlas packs glyphs in shelves.
+          Editing the upload path now.
 
           \u{1b}[34mEdit\u{1b}[0m(src/atlas.rs)
           \u{1b}[32m+ fn place(&mut self, glyph: Glyph) -> Slot {\u{1b}[0m
@@ -160,7 +161,7 @@ final class PictureTests: XCTestCase {
                 let image = NSImage(size: size)
                 image.lockFocus()
                 window.appearance?.performAsCurrentDrawingAppearance {
-                    Theme.terminalNS.setFill()
+                    Theme.windowNS.setFill()
                     NSRect(origin: .zero, size: size).fill()
                 }
                 bitmap.draw(in: NSRect(origin: .zero, size: size))

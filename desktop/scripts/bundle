@@ -35,7 +35,8 @@ cp "$server" "$app/Contents/Helpers/build"
 cp -R "$products/SwiftTerm_SwiftTerm.bundle" "$app/Contents/Resources/"
 cp "$root/desktop/.build/checkouts/SwiftTerm/LICENSE" "$app/Contents/Resources/SwiftTerm-LICENSE.txt"
 cp "$root/LICENSE" "$app/Contents/Resources/LICENSE.txt"
-swift "$root/desktop/scripts/make-icon.swift" "$work/icon.iconset"
+swiftc -O "$root/desktop/Sources/BuildUI/Mark.swift" "$root/desktop/scripts/icons/main.swift" -o "$work/icons"
+"$work/icons" "$work"
 iconutil -c icns "$work/icon.iconset" -o "$app/Contents/Resources/icon.icns"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

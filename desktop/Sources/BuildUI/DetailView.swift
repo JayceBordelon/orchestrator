@@ -7,6 +7,7 @@ struct DetailView: View {
     @ObservedObject var store: SessionStore
     let row: AgentRow
     var now: Date?
+    @Environment(\.textScale) private var scale
     @State private var tab = Tab.terminal
     @State private var reply = ""
     @State private var changes: [String]?
@@ -18,31 +19,34 @@ struct DetailView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: Theme.unit) {
-                Text(row.name).font(.rowTitle).foregroundStyle(Theme.text).lineLimit(1)
-                StateLabel(state: row.state)
-                Elapsed(since: row.since, now: now)
-                Spacer(minLength: Theme.unit)
+                Fit(row.name, .title, lines: 1)
+                StateLabel(state: row.state).layoutPriority(1)
+                Elapsed(since: row.since, now: now).layoutPriority(1)
+                Spacer(minLength: 0)
                 icon(model.pinned.contains(row.id) ? "pin.fill" : "pin",
                     model.pinned.contains(row.id) ? "Unpin" : "Keep beside master") {
                     model.togglePin(row.id)
                 }
                 icon("xmark", "Hide. The agent keeps running.") { model.dismiss(row.id) }
             }
-            .padding(.horizontal, 1.5 * Theme.unit)
-            .frame(height: 5 * Theme.unit)
-            HStack(spacing: 2 * Theme.unit) {
+            .padding(.leading, 2 * Theme.unit).padding(.trailing, Theme.unit)
+            .frame(minHeight: 6 * Theme.unit)
+            HStack(spacing: 4) {
                 ForEach(Tab.allCases, id: \.self) { item in
-                    Button(item.rawValue) { tab = item }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11, weight: tab == item ? .semibold : .regular))
-                        .foregroundStyle(tab == item ? Theme.text : Theme.muted)
-                        .accessibilityAddTraits(tab == item ? .isSelected : [])
+                    Button { tab = item } label: {
+                        Fit(item.rawValue, .small, color: tab == item ? Theme.text : Theme.muted, lines: 1)
+                            .padding(.horizontal, Theme.unit).padding(.vertical, 4)
+                            .background(
+                                Capsule().fill(tab == item ? Theme.button : .clear))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(tab == item ? .isSelected : [])
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 1.5 * Theme.unit)
-            .frame(height: 3 * Theme.unit)
-            Hairline()
+            .padding(.horizontal, Theme.unit)
+            .padding(.bottom, Theme.unit)
             // The terminal stays in place under the other tabs, so leaving it
             // and coming back costs nothing.
             ZStack {
@@ -54,13 +58,10 @@ struct DetailView: View {
                         content.padding(1.5 * Theme.unit)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .background(Theme.window)
                 }
             }
-            Hairline()
             footer
         }
-        .background(Theme.terminal)
         .task(id: tab) { if tab == .changes { changes = await Self.changes(in: row.cwd) } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(row.name), \(row.state.word)")
@@ -82,27 +83,27 @@ struct DetailView: View {
                 prompt.split(separator: "\n", omittingEmptySubsequences: false)
                     .map { Text_clean(String($0)) }.joined(separator: "\n")
             } ?? "This server did not record the prompt.")
-                .font(.rowText).foregroundStyle(row.prompt == nil ? Theme.muted : Theme.text)
+                .font(TextStyle.body.font(scale)).foregroundStyle(row.prompt == nil ? Theme.muted : Theme.text)
                 .textSelection(.enabled)
         case .changes:
             VStack(alignment: .leading, spacing: 4) {
                 Text("Uncommitted in \(row.place.isEmpty ? "its directory" : row.place)")
-                    .font(.rowSmall).foregroundStyle(Theme.muted)
+                    .font(TextStyle.small.font(scale)).foregroundStyle(Theme.muted)
                 if let changes {
                     if changes.isEmpty {
-                        Text("Nothing").font(.rowText).foregroundStyle(Theme.muted)
+                        Text("Nothing").font(TextStyle.body.font(scale)).foregroundStyle(Theme.muted)
                     }
                     ForEach(changes, id: \.self) {
-                        Text($0).font(.system(size: 11.5, design: .monospaced))
+                        Text($0).font(TextStyle.mono.font(scale))
                             .foregroundStyle(Theme.text).textSelection(.enabled)
                     }
                 } else {
-                    Text("Reading").font(.rowText).foregroundStyle(Theme.muted)
+                    Text("Reading").font(TextStyle.body.font(scale)).foregroundStyle(Theme.muted)
                 }
             }
         case .timeline:
             if steps.isEmpty {
-                Text("Nothing recorded for this agent.").font(.rowText).foregroundStyle(Theme.muted)
+                Text("Nothing recorded for this agent.").font(TextStyle.body.font(scale)).foregroundStyle(Theme.muted)
             } else {
                 VStack(alignment: .leading, spacing: Theme.unit) {
                     ForEach(steps) { StepLine(entry: $0, name: nil, now: now) }
@@ -114,7 +115,9 @@ struct DetailView: View {
     private var footer: some View {
         HStack(spacing: Theme.unit) {
             TextField("Reply to \(row.name)", text: $reply)
-                .textFieldStyle(.plain).font(.rowText)
+                .textFieldStyle(.plain).font(TextStyle.body.font(scale))
+                .padding(.horizontal, 1.25 * Theme.unit).padding(.vertical, 6)
+                .background(Capsule().fill(Theme.button))
                 .onSubmit { send() }
                 .disabled(row.state == .needsYou)
             Button("Send") { send() }
@@ -127,8 +130,7 @@ struct DetailView: View {
         }
         .controlSize(.small)
         .padding(.horizontal, 1.5 * Theme.unit)
-        .frame(height: 5 * Theme.unit)
-        .background(Theme.window)
+        .frame(minHeight: 6 * Theme.unit)
     }
 
     private func send() {

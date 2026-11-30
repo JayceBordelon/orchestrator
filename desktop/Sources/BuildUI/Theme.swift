@@ -13,30 +13,43 @@ enum Theme {
         }
     }
 
-    static let windowNS = dynamic(0xF6F6F7, 0x1A1B1E)
-    static let terminalNS = dynamic(0xFFFFFF, 0x141518)
-    static let terminalTextNS = dynamic(0x1D1F23, 0xE3E5E8)
+    /// Solid tones under every text, as seen with transparency reduced.
+    static let windowNS = dynamic(0xF2F4F8, 0x191C23)
+    static let terminalNS = dynamic(0xFBFCFE, 0x14171D)
+    static let terminalTextNS = dynamic(0x14171D, 0xECEFF4)
+    static let textNS = dynamic(0x14171D, 0xF1F3F7)
+    static let mutedNS = dynamic(0x434A57, 0xC3C9D4)
 
-    static let window = Color(nsColor: windowNS)
+    /// How dense a panel is over the blurred desktop. Dense enough that its
+    /// text keeps 4.5 to 1 over a white and over a black wallpaper.
+    static let panelOpacity = 0.86
+    static let terminalOpacity = 0.88
+
     static let terminal = Color(nsColor: terminalNS)
-    static let line = Color(nsColor: dynamic(0xE0E1E4, 0x2C2E33))
-    static let hover = Color(nsColor: dynamic(0xECEDEF, 0x222428))
-    static let selected = Color(nsColor: dynamic(0xE3E8F0, 0x2A2F38))
-    static let text = Color(nsColor: dynamic(0x1D1F23, 0xE9EAEC))
-    static let muted = Color(nsColor: dynamic(0x5C6068, 0x9DA1A9))
-    static let card = Color(nsColor: dynamic(0xFFFFFF, 0x212328))
+    static let panel = Color(nsColor: windowNS)
+    static let line = Color(nsColor: dynamic(0xC9CFDA, 0x3A404C))
+    static let hover = Color(nsColor: dynamic(0x14171D, 0xFFFFFF)).opacity(0.05)
+    static let selected = Color(nsColor: dynamic(0x3B5BDB, 0x8EA2FF)).opacity(0.14)
+    static let button = Color(nsColor: dynamic(0x14171D, 0xFFFFFF)).opacity(0.07)
+    static let text = Color(nsColor: textNS)
+    static let muted = Color(nsColor: mutedNS)
 
-    static let button = Color(nsColor: dynamic(0xECEDEF, 0x31343B))
+    /// The palette of the logo.
+    static let violet = Color(nsColor: NSColor(hex: 0x6C7BFF))
+    static let teal = Color(nsColor: NSColor(hex: 0x3DD6C0))
+    static let coral = Color(nsColor: NSColor(hex: 0xFF7366))
 
-    static func color(_ state: RowState) -> Color {
+    static func nsColor(_ state: RowState) -> NSColor {
         switch state {
-        case .needsYou: Color(nsColor: dynamic(0xC22A1C, 0xFF7366))
-        case .failed: Color(nsColor: dynamic(0x9A4B00, 0xE9A15C))
-        case .working: Color(nsColor: dynamic(0x0B5CAD, 0x74B4F5))
-        case .done: Color(nsColor: dynamic(0x1E6B38, 0x74C98C))
-        case .idle: muted
+        case .needsYou: dynamic(0xA81E12, 0xFF9D93)
+        case .failed: dynamic(0x7A3B00, 0xF0B377)
+        case .working: dynamic(0x0A4B94, 0x9CC9FA)
+        case .done: dynamic(0x13542A, 0x93D9A8)
+        case .idle: mutedNS
         }
     }
+
+    static func color(_ state: RowState) -> Color { Color(nsColor: nsColor(state)) }
 
     /// The 16 colors of a terminal, light and dark.
     static func ansi(dark: Bool) -> [UInt32] {
@@ -60,10 +73,63 @@ extension NSColor {
     }
 }
 
-extension Font {
-    static let rowTitle = Font.system(size: 13, weight: .semibold)
-    static let rowText = Font.system(size: 12)
-    static let rowSmall = Font.system(size: 11)
+/// The text size of the interface, 1 is the system's own.
+private struct TextScaleKey: EnvironmentKey { static let defaultValue: CGFloat = 1 }
+
+extension EnvironmentValues {
+    var textScale: CGFloat {
+        get { self[TextScaleKey.self] }
+        set { self[TextScaleKey.self] = newValue }
+    }
+}
+
+enum TextStyle {
+    case title, body, small, big, mono
+
+    func font(_ scale: CGFloat) -> Font {
+        switch self {
+        case .title: .system(size: 13.5 * scale, weight: .semibold)
+        case .body: .system(size: 12.5 * scale)
+        case .small: .system(size: 11.5 * scale)
+        case .big: .system(size: 17 * scale, weight: .semibold)
+        case .mono: .system(size: 12 * scale, design: .monospaced)
+        }
+    }
+}
+
+/// The one way to show text that may not fit. It wraps to `lines` and always
+/// carries the whole text as a tooltip, so nothing is ever cut without a trace.
+struct Fit: View {
+    @Environment(\.textScale) private var scale
+    let text: String
+    var style: TextStyle = .body
+    var color: Color = Theme.text
+    var lines = 2
+    var tip: String?
+
+    init(_ text: String, _ style: TextStyle = .body, color: Color = Theme.text, lines: Int = 2, tip: String? = nil) {
+        self.text = text
+        self.style = style
+        self.color = color
+        self.lines = lines
+        self.tip = tip
+    }
+
+    var body: some View {
+        if !text.isEmpty { label }
+    }
+
+    private var label: some View {
+        SwiftUI.Text(text)
+            .font(style.font(scale))
+            .foregroundStyle(color)
+            .lineLimit(lines)
+            .truncationMode(.tail)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .help(tip ?? text)
+            .probe("text")
+    }
 }
 
 /// State as a word in its color. The shape beside it repeats it for people
@@ -81,13 +147,16 @@ struct StateLabel: View {
         }
     }
 
+    @Environment(\.textScale) private var scale
+
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 10)).accessibilityHidden(true)
-            Text(state.word).font(.system(size: 11, weight: .medium))
+            Image(systemName: symbol).font(.system(size: 10.5 * scale)).accessibilityHidden(true)
+            Text(state.word).font(.system(size: 11.5 * scale, weight: .semibold))
         }
         .foregroundStyle(Theme.color(state))
         .fixedSize()
+        .probe("state")
     }
 }
 

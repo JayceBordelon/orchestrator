@@ -182,6 +182,11 @@ final class QuestionTests: XCTestCase {
         XCTAssertEqual(
             Activity.line(screen: "⏺ All 12 tests pass\n❯ ", state: .done), "All 12 tests pass")
         XCTAssertNil(Activity.line(screen: "", state: .idle))
+        // Never a raw row, a command or a path.
+        XCTAssertNil(Activity.line(screen: "total 48\ndrwxr-xr-x  6 me wheel\n$ ls -la /tmp", state: .working))
+        XCTAssertEqual(Activity.line(screen: "⏺ Bash(cd /a/b && rm -rf x)", state: .working), "Running a command")
+        XCTAssertEqual(Activity.line(screen: "⏺ Read(/Users/me/src/atlas.rs)", state: .working), "Reading atlas.rs")
+        XCTAssertEqual(Activity.line(screen: "⏺ All good (see notes)", state: .done), "All good (see notes)")
     }
 }
 

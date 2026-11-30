@@ -24,35 +24,65 @@ public struct MainView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var store: SessionStore
     var now: Date?
+    var scale: CGFloat?
+    @State var surfaces = SolidSurfaces()
 
-    public init(model: AppModel, now: Date? = nil) {
+    public init(model: AppModel, now: Date? = nil, scale: CGFloat? = nil) {
+        self.scale = scale
         self.model = model
         store = model.store
         self.now = now
     }
 
+    /// Space around and between panels.
+    static let gap: CGFloat = 10
+    /// The height of the window's own controls, which float on the glass.
+    static let chrome: CGFloat = 38
+
     public var body: some View {
         GeometryReader { proxy in
+            let width = proxy.size.width - 2 * Self.gap
             let panel = !model.openRows.isEmpty || model.showsHistory
             let columns = Columns.split(
-                proxy.size.width, open: model.openRows.count, showsPanel: model.showsHistory)
-            HStack(spacing: 0) {
-                master.frame(width: columns.master)
-                if panel {
-                    Hairline(vertical: true)
-                    detail.frame(width: columns.detail - 1)
+                width, open: model.openRows.count, showsPanel: model.showsHistory)
+            VStack(spacing: 0) {
+                chrome
+                HStack(spacing: Self.gap) {
+                    Panel(opacity: Theme.terminalOpacity, tint: Theme.terminal) { master }
+                        .frame(width: columns.master - Self.gap)
+                        .probe("panel", group: 1)
+                    if panel {
+                        detail.frame(width: columns.detail - Self.gap)
+                    }
+                    Panel { AgentsColumn(model: model, store: store, now: now) }
+                        .frame(maxWidth: .infinity)
+                        .probe("panel", group: 3)
                 }
-                Hairline(vertical: true)
-                AgentsColumn(model: model, store: store, now: now)
-                    .frame(width: columns.agents - 1)
+                .padding(.horizontal, Self.gap)
+                .padding(.bottom, Self.gap)
             }
             .overlay(alignment: .top) {
                 if model.paletteShown {
-                    PaletteView(model: model, store: store).padding(.top, 10 * Theme.unit)
+                    PaletteView(model: model, store: store)
+                        .frame(width: min(600, proxy.size.width - 4 * Self.gap))
+                        .padding(.top, 10 * Theme.unit)
                 }
             }
         }
-        .background(Theme.window)
+        .background {
+            ZStack {
+                if surfaces.isSolid {
+                    Theme.panel
+                } else {
+                    Backdrop()
+                    Glow(mood: Glow.mood(store.rows))
+                }
+            }
+            .ignoresSafeArea()
+        }
+        .ignoresSafeArea()
+        .environment(\.surfaces, surfaces)
+        .environment(\.textScale, scale ?? Preferences.textScale)
         .sheet(item: $model.confirmClose) { row in
             CloseSheet(row: row) { confirmed in
                 model.confirmClose = nil
@@ -62,25 +92,40 @@ public struct MainView: View {
                 }
             }
         }
+        .onReceive(
+            NSWorkspace.shared.notificationCenter.publisher(
+                for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
+        ) { _ in surfaces = SolidSurfaces() }
+    }
+
+    private var chrome: some View {
+        HStack(spacing: Theme.unit) {
+            Spacer()
+            MarkView(height: 16)
+            Fit("build", .title, lines: 1).fixedSize()
+            Spacer()
+        }
+        .frame(height: Self.chrome)
+        .accessibilityHidden(true)
     }
 
     private var master: some View {
         VStack(spacing: 0) {
             HStack(spacing: Theme.unit) {
-                Text("Master").font(.rowTitle).foregroundStyle(Theme.text)
-                Text(masterWord).font(.rowSmall).foregroundStyle(Theme.muted)
-                Spacer()
+                Fit("Master", .title, lines: 1).fixedSize()
+                Fit(masterWord, .small, color: Theme.muted, lines: 1)
+                Spacer(minLength: 0)
                 Button { model.showsHistory.toggle() } label: {
-                    Text("History").font(.rowSmall)
-                        .foregroundStyle(model.showsHistory ? Theme.text : Theme.muted)
+                    Fit("History", .small, color: model.showsHistory ? Theme.text : Theme.muted, lines: 1)
+                        .fixedSize()
+                        .padding(.horizontal, Theme.unit).padding(.vertical, 4)
+                        .background(Capsule().fill(model.showsHistory ? Theme.button : .clear))
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(model.showsHistory ? .isSelected : [])
             }
-            .padding(.horizontal, 2 * Theme.unit)
-            .frame(height: 5 * Theme.unit)
-            .background(Theme.window)
-            Hairline()
+            .padding(.leading, 2 * Theme.unit).padding(.trailing, Theme.unit)
+            .frame(minHeight: 6 * Theme.unit)
             if let problem = store.answerProblem ?? model.notice {
                 Banner(text: problem) {
                     store.dismissAnswerProblem()
@@ -88,7 +133,6 @@ public struct MainView: View {
                 }
             }
             ZStack {
-                Theme.terminal
                 if let pane = store.master {
                     TerminalSurface(pool: model.pool, paneID: pane.paneID)
                         .accessibilityLabel("Master terminal")
@@ -109,12 +153,14 @@ public struct MainView: View {
 
     @ViewBuilder private var detail: some View {
         if model.showsHistory {
-            HistoryView(model: model, store: store, now: now)
+            Panel { HistoryView(model: model, store: store, now: now) }.probe("panel", group: 2)
         } else {
-            VStack(spacing: 0) {
+            VStack(spacing: Self.gap) {
                 ForEach(Array(model.openRows.enumerated()), id: \.element.id) { index, row in
-                    if index > 0 { Hairline() }
-                    DetailView(model: model, store: store, row: row, now: now)
+                    Panel(opacity: Theme.terminalOpacity, tint: Theme.terminal) {
+                        DetailView(model: model, store: store, row: row, now: now)
+                    }
+                    .probe("panel", group: 10 + index)
                 }
             }
         }
@@ -127,13 +173,14 @@ struct Banner: View {
 
     var body: some View {
         HStack(spacing: Theme.unit) {
-            Text(text).font(.rowText).foregroundStyle(Theme.text).lineLimit(2)
-            Spacer()
+            Fit(text, lines: 3)
+            Spacer(minLength: 0)
             Button("Dismiss", action: dismiss).controlSize(.small)
         }
         .padding(.horizontal, 2 * Theme.unit)
         .padding(.vertical, Theme.unit)
-        .background(Theme.hover)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.button))
+        .padding(.horizontal, Theme.unit)
     }
 }
 
@@ -154,13 +201,11 @@ struct PhaseView: View {
             VStack {
                 HStack(spacing: Theme.unit) {
                     ProgressView().controlSize(.small)
-                    Text("Reconnecting. What you type is kept.").font(.rowText)
-                        .foregroundStyle(Theme.text)
+                    Fit("Reconnecting. What you type to master is kept for a moment.")
                 }
                 .padding(.horizontal, 1.5 * Theme.unit).padding(.vertical, Theme.unit)
-                .background(Theme.card)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line))
+                .background(Capsule().fill(Theme.panel))
+                .overlay(Capsule().strokeBorder(Theme.line))
                 .padding(Theme.unit)
                 Spacer()
             }
@@ -176,18 +221,18 @@ struct PhaseView: View {
     }
 
     private func card(_ title: String, _ text: String, _ action: String?) -> some View {
-        VStack(spacing: Theme.unit) {
-            Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-            Text(text).font(.rowText).foregroundStyle(Theme.muted)
-                .multilineTextAlignment(.center).frame(maxWidth: 380)
-                .textSelection(.enabled)
+        VStack(spacing: 1.5 * Theme.unit) {
+            MarkView(height: 52)
+            Fit(title, .big, lines: 3)
+            Fit(text, color: Theme.muted, lines: 8)
+                .multilineTextAlignment(.center).frame(maxWidth: 400)
             if let action {
                 Button(action) { store.tryAgain() }.padding(.top, Theme.unit)
             }
         }
+        .multilineTextAlignment(.center)
         .padding(3 * Theme.unit)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.terminal)
     }
 }
 
@@ -197,12 +242,11 @@ struct CloseSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1.5 * Theme.unit) {
-            Text("Close \(row.name)?").font(.system(size: 15, weight: .semibold))
-            Text(
+            Fit("Close \(row.name)?", .big)
+            Fit(
                 row.state == .working
                     ? "It is working. Closing ends it now, and what it has not written is lost."
-                    : "Its terminal and everything in it ends.")
-                .font(.rowText).foregroundStyle(Theme.muted)
+                    : "Its terminal and everything in it ends.", color: Theme.muted, lines: 4)
             HStack {
                 Spacer()
                 Button("Keep", role: .cancel) { done(false) }.keyboardShortcut(.cancelAction)
@@ -263,7 +307,7 @@ struct PaletteView: View {
         let items = Self.items(query, model: model, store: store)
         VStack(spacing: 0) {
             TextField("Find an agent, a command, or ask master", text: $query)
-                .textFieldStyle(.plain).font(.system(size: 15))
+                .textFieldStyle(.plain).font(.system(size: 16))
                 .padding(2 * Theme.unit)
                 .focused($focused)
                 .onSubmit { run(items) }
@@ -282,25 +326,24 @@ struct PaletteView: View {
                     run(items)
                 } label: {
                     HStack(spacing: Theme.unit) {
-                        Text(item.title).font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(Theme.text).fixedSize()
-                        Text(item.detail).font(.rowText).foregroundStyle(Theme.muted).lineLimit(1)
+                        Fit(item.title, .title, lines: 1).layoutPriority(1)
+                        Fit(item.detail, color: Theme.muted, lines: 1)
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 2 * Theme.unit)
-                    .frame(height: 4 * Theme.unit)
-                    .background(row == index ? Theme.selected : .clear)
+                    .frame(minHeight: 4.5 * Theme.unit)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(row == index ? Theme.selected : .clear).padding(.horizontal, Theme.unit))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(row == index ? .isSelected : [])
             }
         }
-        .frame(width: 560)
-        .background(Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
-        .shadow(color: .black.opacity(0.2), radius: 16, y: 8)
+        .padding(.bottom, Theme.unit)
+        .background(Panel(opacity: 0.94) { Color.clear })
+        .shadow(color: .black.opacity(0.25), radius: 30, y: 14)
         .onAppear { focused = true }
     }
 

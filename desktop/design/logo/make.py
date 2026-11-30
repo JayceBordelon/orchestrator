@@ -25,3 +25,15 @@ s6 = rr(270, 226, 132, 572, 66) + '<path d="M402 516 C480 420 760 430 760 620 C7
 for i, s in enumerate([s1, s2, s3, s4, s5, s6], 1):
     open(f'{out}/sketch-{i}.svg', 'w').write(
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" color="#1b1d22" fill="currentColor">{s}</svg>\n')
+
+# The two picks, refined. Both keep the stem of a b.
+# A Open branch: it leaves the trunk at its foot, curls up, ends in a tip
+# that does not touch the trunk. The gap is what makes it a branch.
+a = (line('M356 236 V696 A132 132 0 0 0 488 828 H540 A190 190 0 1 0 508 454', 116))
+# B Solid: one form with a round window, the child inside its parent.
+b = '<path fill-rule="evenodd" d="M284 288 a66 66 0 0 1 132 0 V452 a222 222 0 1 1 -132 202 Z M506 566 a88 88 0 1 0 0.1 0 Z"/>'
+# C Open branch over a straight trunk, sharper.
+c = line('M352 232 V800', 116) + line('M352 800 H530 A186 186 0 0 0 530 428 C490 428 474 440 452 462', 116)
+for name, s in (('pick-a', a), ('pick-b', b), ('pick-c', c)):
+    open(f'{out}/{name}.svg', 'w').write(
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" color="#1b1d22" fill="currentColor">{s}</svg>\n')

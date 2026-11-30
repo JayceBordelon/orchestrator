@@ -84,13 +84,13 @@ public enum Activity {
                 $0.first.map(spinners.contains) == true && $0.contains("…")
             })
         {
-            return strip(live, spinners)
+            return words(strip(live, spinners))
         }
         if let action = lines.last(where: { $0.first.map(actions.contains) == true }) {
             let text = strip(action, actions)
-            if !text.isEmpty { return text }
+            if !text.isEmpty { return words(text) }
         }
-        return lines.last(where: { !isNoise($0) })
+        return nil
     }
 
     private static func strip(_ line: String, _ glyphs: Set<Character>) -> String {
@@ -100,10 +100,24 @@ public enum Activity {
         return cut.trimmingCharacters(in: .whitespaces)
     }
 
-    static func isNoise(_ line: String) -> Bool {
-        !line.contains(where: \.isLetter) || line.contains("esc to interrupt")
-            || line.hasPrefix("⏵⏵") || line.hasPrefix("? for shortcuts") || line.hasPrefix(">")
-            || line.hasPrefix("❯") || line.hasPrefix("│ >")
+    /// A tool call in words, anything else as it is. A card never shows a
+    /// command line or a path.
+    static func words(_ text: String) -> String {
+        guard let open = text.firstIndex(of: "("), text[..<open].allSatisfy({ $0.isLetter || $0 == "_" }),
+            !text[..<open].isEmpty
+        else { return text }
+        let argument = text[text.index(after: open)...].prefix { $0 != ")" && $0 != "," }
+        let file = argument.split(separator: "/").last.map(String.init) ?? ""
+        let named = file.isEmpty || file.contains(" ") ? "a file" : file
+        switch text[..<open] {
+        case "Bash", "Shell": return "Running a command"
+        case "Read", "View": return "Reading \(named)"
+        case "Edit", "Update", "Write", "MultiEdit": return "Editing \(named)"
+        case "Grep", "Glob", "Search": return "Searching the code"
+        case "WebFetch", "WebSearch": return "Reading the web"
+        case "Task", "Agent": return "Waiting for a helper"
+        default: return "Using \(text[..<open])"
+        }
     }
 }
 

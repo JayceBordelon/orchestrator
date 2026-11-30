@@ -10,6 +10,9 @@ enum TestHooks {
 
     static func install(_ delegate: AppDelegate, window: @escaping @MainActor () -> NSWindow?) {
         guard let directory = ProcessInfo.processInfo.environment["BUILD_RT_UI_SHOTS"] else { return }
+        if let name = ProcessInfo.processInfo.environment["BUILD_RT_UI_WALLPAPER"] {
+            wallpaper = makeWallpaper(name, under: window())
+        }
         signal(SIGUSR1, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
         source.setEventHandler {
@@ -20,11 +23,44 @@ enum TestHooks {
         FrameMeter.shared.start()
     }
 
+    private static var wallpaper: NSWindow?
+
+    /// A colored window right behind the app's own, to judge the glass on.
+    private static func makeWallpaper(_ name: String, under window: NSWindow?) -> NSWindow? {
+        guard let window else { return nil }
+        let back = NSWindow(
+            contentRect: window.frame.insetBy(dx: -60, dy: -60), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        back.ignoresMouseEvents = true
+        back.isReleasedWhenClosed = false
+        let colors: [NSColor]
+        switch name {
+        case "warm": colors = [NSColor(hex: 0xFF9A6B), NSColor(hex: 0x6B3FA0), NSColor(hex: 0x1B2B5E)]
+        case "white": colors = [.white, .white]
+        case "black": colors = [.black, .black]
+        default: colors = [NSColor(hex: 0x0B2A3F), NSColor(hex: 0x2B6E8F), NSColor(hex: 0x2B1B4B)]
+        }
+        let view = NSView(frame: back.frame)
+        view.wantsLayer = true
+        let layer = CAGradientLayer()
+        layer.colors = colors.map(\.cgColor)
+        layer.startPoint = CGPoint(x: 0, y: 1)
+        layer.endPoint = CGPoint(x: 1, y: 0)
+        view.layer = layer
+        back.contentView = view
+        back.order(.below, relativeTo: window.windowNumber)
+        return back
+    }
+
     private static func capture(_ window: NSWindow?, into directory: String) {
-        guard let window,
-            let image = CGWindowListCreateImage(
-                .null, .optionIncludingWindow, CGWindowID(window.windowNumber),
-                [.boundsIgnoreFraming, .bestResolution])
+        guard let window else { return }
+        var ids: [UnsafeRawPointer?] = [UnsafeRawPointer(bitPattern: UInt(window.windowNumber))]
+        if let wallpaper { ids.append(UnsafeRawPointer(bitPattern: UInt(wallpaper.windowNumber))) }
+        let list = CFArrayCreate(nil, &ids, ids.count, nil)
+        guard let list,
+            let image = CGImage(
+                windowListFromArrayScreenBounds: .null, windowArray: list,
+                imageOption: [.boundsIgnoreFraming, .bestResolution])
         else { return Log.shared.error("no picture of the window") }
         shots += 1
         let bitmap = NSBitmapImageRep(cgImage: image)

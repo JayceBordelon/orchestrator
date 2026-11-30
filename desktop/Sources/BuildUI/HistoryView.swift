@@ -29,6 +29,7 @@ struct StepLine: View {
     let entry: JournalEntry
     let name: String?
     var now: Date?
+    @Environment(\.textScale) private var scale
 
     private static let time: DateFormatter = {
         let formatter = DateFormatter()
@@ -39,21 +40,13 @@ struct StepLine: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 1.5 * Theme.unit) {
             Text(Self.time.string(from: entry.date))
-                .font(.rowSmall.monospacedDigit()).foregroundStyle(Theme.muted)
+                .font(TextStyle.small.font(scale).monospacedDigit()).foregroundStyle(Theme.muted)
             Circle().fill(entry.kind.color).frame(width: 6, height: 6)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    if let name {
-                        SwiftUI.Text(name).font(.system(size: 12, weight: .semibold))
-                    }
-                    SwiftUI.Text(entry.kind.sentence).font(.rowText)
-                }
-                .foregroundStyle(Theme.text)
+                Fit([name, entry.kind.sentence].compactMap { $0 }.joined(separator: " "))
                 if let text = entry.text, entry.kind == .prompted || entry.kind == .spawned {
-                    SwiftUI.Text(BuildCore.Text.sentence(text, limit: 240))
-                        .font(.rowText).foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Fit(BuildCore.Text.sentence(text, limit: 400), color: Theme.muted, lines: 3, tip: text)
                 }
             }
             Spacer(minLength: 0)
@@ -106,13 +99,12 @@ struct HistoryView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("History").font(.rowTitle).foregroundStyle(Theme.text)
+                Fit("History", .title, lines: 1)
                 Spacer()
                 Button("Done") { model.showsHistory = false }.controlSize(.small)
             }
             .padding(.horizontal, 2 * Theme.unit)
-            .frame(height: 5 * Theme.unit)
-            Hairline()
+            .frame(minHeight: 6 * Theme.unit)
             if !store.hasHistory {
                 message("This server keeps no history. It starts with the next version of the server.")
             } else if shown.isEmpty {
@@ -134,13 +126,12 @@ struct HistoryView: View {
                 .defaultScrollAnchor(.bottom)
             }
         }
-        .background(Theme.window)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("History of this session")
     }
 
     private func message(_ text: String) -> some View {
-        Text(text).font(.rowText).foregroundStyle(Theme.muted)
+        Fit(text, color: Theme.muted, lines: 6)
             .multilineTextAlignment(.center).padding(3 * Theme.unit)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

@@ -115,11 +115,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1440, height: 880),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered,
-            defer: false)
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
         window.title = Identity.productName
         window.titlebarAppearsTransparent = true
-        window.backgroundColor = Theme.windowNS
+        window.titleVisibility = .hidden
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        // An empty toolbar gives the controls their inset of a unified bar.
+        window.toolbar = NSToolbar(identifier: "main")
+        window.toolbarStyle = .unifiedCompact
+        window.titlebarSeparatorStyle = .none
         window.minSize = NSSize(width: 900, height: 480)
         window.tabbingMode = .disallowed
         window.collectionBehavior = [.fullScreenPrimary, .managed]
@@ -164,12 +170,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     private func setUpStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = NSImage(
-            systemSymbolName: "square.stack.3d.up", accessibilityDescription: "build")
+        item.button?.image = Self.glyph()
         item.button?.imagePosition = .imageLeading
         item.menu = NSMenu()
         item.menu?.delegate = self
         statusItem = item
+    }
+
+    /// The mark as a template, which the system colors.
+    static func glyph() -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.addPath(Mark.glyph(in: rect.insetBy(dx: 1.5, dy: 1.5), weight: 124))
+            context.setFillColor(.black)
+            context.fillPath()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "build"
+        return image
     }
 
     private func refreshCounts() {

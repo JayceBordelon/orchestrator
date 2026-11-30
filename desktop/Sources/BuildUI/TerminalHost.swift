@@ -15,6 +15,15 @@ public enum Preferences {
         set { defaults.set(Double(min(max(newValue, 8), 32)), forKey: "terminalFontSize") }
     }
 
+    /// The text of the interface, not of terminals.
+    static var textScale: CGFloat {
+        get {
+            let scale = defaults.double(forKey: "textScale")
+            return scale == 0 ? 1 : min(max(scale, 0.85), 1.6)
+        }
+        set { defaults.set(Double(min(max(newValue, 0.85), 1.6)), forKey: "textScale") }
+    }
+
     static func terminalFont() -> NSFont {
         let size = fontSize
         if let name = defaults.string(forKey: "terminalFontName"), let font = NSFont(name: name, size: size) {
@@ -203,7 +212,9 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     func applyTheme() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            screen.nativeBackgroundColor = Theme.terminalNS.usingColorSpace(.sRGB) ?? .black
+            // The panel under it is the background, so the glass is one piece.
+            screen.nativeBackgroundColor = (Theme.terminalNS.usingColorSpace(.sRGB) ?? .black)
+                .withAlphaComponent(0)
             screen.nativeForegroundColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? .white
             screen.caretColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? .white
             screen.installColors(
@@ -212,8 +223,6 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
                         red: UInt16($0 >> 16 & 0xFF) * 257, green: UInt16($0 >> 8 & 0xFF) * 257,
                         blue: UInt16($0 & 0xFF) * 257)
                 })
-            layer?.backgroundColor = Theme.terminalNS.cgColor
-            if !screen.isUsingMetalRenderer { screen.layer?.backgroundColor = Theme.terminalNS.cgColor }
         }
         // The server scrolls, so the screen has nothing to show a bar for.
         for view in screen.subviews where view is NSScroller { view.isHidden = true }
@@ -227,11 +236,14 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         applyTheme()
     }
 
-    static let inset: CGFloat = 8
+    static let inset: CGFloat = 16
 
     public override func layout() {
         super.layout()
-        let frame = bounds.insetBy(dx: Self.inset, dy: Self.inset)
+        // The header above has its own space, so the top needs less.
+        let frame = NSRect(
+            x: Self.inset, y: Self.inset, width: bounds.width - 2 * Self.inset,
+            height: bounds.height - Self.inset - 4)
         guard frame.width > 20, frame.height > 20, screen.frame != frame else { return }
         screen.frame = frame
     }

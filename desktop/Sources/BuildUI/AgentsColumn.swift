@@ -8,7 +8,6 @@ struct AgentsColumn: View {
     @ObservedObject var store: SessionStore
     var now: Date?
 
-    private var waiting: [AgentRow] { store.waiting }
     private var active: [AgentRow] {
         store.rows.filter { $0.state != .needsYou && $0.state != .done }
     }
@@ -17,48 +16,47 @@ struct AgentsColumn: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Hairline()
             if store.rows.isEmpty {
                 empty
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(waiting) { row in
+                    VStack(alignment: .leading, spacing: Theme.unit) {
+                        ForEach(store.waiting) { row in
                             NeedsYouCard(model: model, store: store, row: row, now: now)
-                                .padding(.horizontal, Theme.unit)
-                                .padding(.top, Theme.unit)
                         }
-                        if !waiting.isEmpty { Spacer().frame(height: Theme.unit) }
-                        ForEach(active) { row in
-                            AgentRowView(model: model, row: row, now: now)
-                            Hairline().padding(.leading, 2 * Theme.unit)
-                        }
+                        ForEach(active) { row in AgentRowView(model: model, row: row, now: now) }
                         if !done.isEmpty { doneSection }
                     }
+                    .padding(.horizontal, 1.5 * Theme.unit)
+                    .padding(.bottom, 1.5 * Theme.unit)
                 }
                 // Rows do not move while the pointer is over them.
                 .onHover { store.frozen = $0 }
             }
         }
-        .background(Theme.window)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Agents")
     }
 
     private var header: some View {
         HStack(spacing: Theme.unit) {
-            Text("Agents").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-            Spacer()
+            Fit("Agents", .title, lines: 1).layoutPriority(1)
+            Spacer(minLength: Theme.unit)
             // The short form counts only what is in motion or waits.
             ViewThatFits(in: .horizontal) {
-                Text(summary(RowState.allCases))
-                Text(summary([.needsYou, .failed, .working]))
-                Text("\(store.rows.count)")
+                count(RowState.allCases)
+                count([.needsYou, .failed, .working])
+                Fit("\(store.rows.count)", .small, color: Theme.muted, lines: 1, tip: summary(RowState.allCases))
+                    .fixedSize()
             }
-            .font(.rowSmall).foregroundStyle(Theme.muted).lineLimit(1)
         }
         .padding(.horizontal, 2 * Theme.unit)
-        .frame(height: 5 * Theme.unit)
+        .frame(minHeight: 6 * Theme.unit)
+    }
+
+    private func count(_ states: [RowState]) -> some View {
+        Fit(summary(states), .small, color: Theme.muted, lines: 1, tip: summary(RowState.allCases))
+            .fixedSize()
     }
 
     private func summary(_ states: [RowState]) -> String {
@@ -69,70 +67,79 @@ struct AgentsColumn: View {
     }
 
     private var empty: some View {
-        VStack(spacing: Theme.unit) {
-            Text("No agents yet").font(.rowTitle).foregroundStyle(Theme.text)
-            Text("Ask master for work. The agents it starts appear here.")
-                .font(.rowText).foregroundStyle(Theme.muted)
+        VStack(spacing: 1.5 * Theme.unit) {
+            MarkView(height: 44)
+            Fit("No agents yet", .title)
+            Fit("Ask master for work. The agents it starts appear here.", color: Theme.muted, lines: 4)
                 .multilineTextAlignment(.center)
         }
         .padding(3 * Theme.unit)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// Closed it is one line. Open it has one line for each, with its result.
     private var doneSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                model.doneExpanded.toggle()
-            } label: {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { model.doneExpanded.toggle() } label: {
                 HStack(spacing: Theme.unit) {
-                    Image(systemName: model.doneExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
-                        .frame(width: 10)
-                    Text("\(done.count) done").font(.system(size: 12, weight: .medium))
-                    Spacer()
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+                        .rotationEffect(.degrees(model.doneExpanded ? 90 : 0))
+                        .foregroundStyle(Theme.muted)
+                    Fit("\(done.count) done", .body, color: Theme.muted, lines: 1)
+                        .layoutPriority(1)
+                    if !model.doneExpanded {
+                        Fit(done.map(\.name).joined(separator: ", "), .small, color: Theme.muted, lines: 1)
+                    }
+                    Spacer(minLength: 0)
                 }
-                .foregroundStyle(Theme.muted)
-                .padding(.horizontal, 2 * Theme.unit)
-                .frame(height: 4 * Theme.unit)
+                .padding(.horizontal, 1.5 * Theme.unit)
+                .frame(minHeight: 4 * Theme.unit)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            ForEach(done) { row in
-                if model.doneExpanded {
-                    AgentRowView(model: model, row: row, now: now)
-                } else {
-                    DoneLine(model: model, row: row)
-                }
-                Hairline().padding(.leading, 2 * Theme.unit)
+            if model.doneExpanded {
+                ForEach(done) { row in DoneLine(model: model, row: row) }
             }
         }
     }
 }
 
-/// A finished agent on one line: its name and its result.
+/// The surface of a row: quiet, and only there for the pointer or selection.
+private struct RowSurface: ViewModifier {
+    let selected: Bool
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(selected ? Theme.selected : hovered ? Theme.hover : .clear))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .onHover { hovered = $0 }
+    }
+}
+
+/// A finished agent: its name and its result.
 private struct DoneLine: View {
     @ObservedObject var model: AppModel
     let row: AgentRow
-    @State private var hovered = false
 
     var body: some View {
         Button { model.toggle(row.id) } label: {
-            HStack(spacing: Theme.unit) {
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 10))
-                    .foregroundStyle(Theme.color(.done))
-                Text(row.name).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
-                    .lineLimit(1).layoutPriority(1)
-                Text(row.activity).font(.rowText).foregroundStyle(Theme.muted).lineLimit(1)
-                Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: Theme.unit) {
+                    Fit(row.name, .title, lines: 1)
+                    StateLabel(state: .done).layoutPriority(1)
+                    Spacer(minLength: 0)
+                }
+                Fit(row.activity.isEmpty ? row.task : row.activity, color: Theme.muted)
             }
-            .padding(.horizontal, 2 * Theme.unit)
-            .frame(height: 4 * Theme.unit)
-            .background(
-                model.open.contains(row.id) ? Theme.selected : hovered ? Theme.hover : .clear)
-            .contentShape(Rectangle())
+            .padding(.horizontal, 1.5 * Theme.unit)
+            .padding(.vertical, Theme.unit)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(RowSurface(selected: model.open.contains(row.id)))
         }
         .buttonStyle(.plain)
-        .onHover { hovered = $0 }
         .accessibilityLabel("\(row.name), done. \(row.activity)")
     }
 }
@@ -141,41 +148,33 @@ struct AgentRowView: View {
     @ObservedObject var model: AppModel
     let row: AgentRow
     var now: Date?
-    @State private var hovered = false
 
     var body: some View {
         Button { model.toggle(row.id) } label: {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: Theme.unit) {
-                    Text(row.name).font(.rowTitle).foregroundStyle(Theme.text).lineLimit(1)
-                    StateLabel(state: row.state)
+                    Fit(row.name, .title, lines: 1)
+                    StateLabel(state: row.state).layoutPriority(1)
                     Spacer(minLength: 0)
-                    Elapsed(since: row.since, now: now)
+                    Elapsed(since: row.since, now: now).layoutPriority(1)
                 }
-                if !row.task.isEmpty {
-                    Text(row.task).font(.rowText).foregroundStyle(Theme.text)
-                        .lineLimit(2).multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if !row.activity.isEmpty {
-                    Text(row.activity).font(.rowText).foregroundStyle(Theme.muted).lineLimit(1)
-                }
+                if !row.task.isEmpty { Fit(row.task, tip: row.prompt ?? row.task) }
+                if !row.activity.isEmpty { Fit(row.activity, color: Theme.muted) }
                 HStack(spacing: Theme.unit) {
-                    Text(row.place).lineLimit(1).truncationMode(.middle)
+                    if !row.place.isEmpty { Fit(row.place, .small, color: Theme.muted, lines: 1) }
                     Spacer(minLength: 0)
-                    if row.number < 9 { Text("⌘\(row.number + 1)") }
+                    if row.number < 9 {
+                        Fit("⌘\(row.number + 1)", .small, color: Theme.muted, lines: 1)
+                            .fixedSize().layoutPriority(1)
+                    }
                 }
-                .font(.rowSmall).foregroundStyle(Theme.muted)
             }
-            .padding(.horizontal, 2 * Theme.unit)
-            .padding(.vertical, 1.5 * Theme.unit)
+            .padding(1.5 * Theme.unit)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                model.open.contains(row.id) ? Theme.selected : hovered ? Theme.hover : .clear)
-            .contentShape(Rectangle())
+            .modifier(RowSurface(selected: model.open.contains(row.id)))
+            .probe("row", group: row.number)
         }
         .buttonStyle(.plain)
-        .onHover { hovered = $0 }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(
@@ -189,6 +188,7 @@ struct AgentRowView: View {
 struct Elapsed: View {
     let since: Date
     var now: Date?
+    @Environment(\.textScale) private var scale
 
     var body: some View {
         if let now {
@@ -200,17 +200,19 @@ struct Elapsed: View {
 
     private func label(_ now: Date) -> some View {
         Text(Clock.short(now.timeIntervalSince(since)))
-            .font(.rowSmall.monospacedDigit()).foregroundStyle(Theme.muted).fixedSize()
+            .font(TextStyle.small.font(scale).monospacedDigit()).foregroundStyle(Theme.muted)
+            .fixedSize().probe("time")
     }
 }
 
 /// A question with its exact text. Only a click here or a key in the agent's
-/// own terminal answers it.
+/// own terminal answers it, and `AnswerGuard` judges both.
 struct NeedsYouCard: View {
     @ObservedObject var model: AppModel
     @ObservedObject var store: SessionStore
     let row: AgentRow
     var now: Date?
+    @Environment(\.textScale) private var scale
     @State private var textHeight: CGFloat = 0
 
     static let maxTextHeight: CGFloat = 240
@@ -223,84 +225,89 @@ struct NeedsYouCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.unit) {
+        VStack(alignment: .leading, spacing: 1.25 * Theme.unit) {
             HStack(spacing: Theme.unit) {
-                Text(row.name).font(.rowTitle).foregroundStyle(Theme.text).lineLimit(1)
-                StateLabel(state: .needsYou)
+                Fit(row.name, .title, lines: 1)
+                StateLabel(state: .needsYou).layoutPriority(1)
                 Spacer(minLength: 0)
-                Elapsed(since: row.since, now: now)
+                Elapsed(since: row.since, now: now).layoutPriority(1)
             }
             if let question = row.question {
-                if !question.text.isEmpty {
-                    // Cut text must look cut: what is agreed to has to be read.
-                    ScrollView(.vertical, showsIndicators: true) {
-                        Text(question.text.joined(separator: "\n"))
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(Theme.text)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .background(GeometryReader { proxy in
-                                Color.clear.preference(
-                                    key: HeightKey.self, value: proxy.size.height)
-                            })
-                    }
-                    .frame(height: min(max(textHeight, 16), Self.maxTextHeight))
-                    .onPreferenceChange(HeightKey.self) { textHeight = $0 }
-                    if textHeight > Self.maxTextHeight {
-                        Text("There is more above the answers. Scroll to read all of it.")
-                            .font(.rowSmall).foregroundStyle(Theme.color(.needsYou))
-                    }
-                }
-                VStack(spacing: 4) {
+                if !question.text.isEmpty { text(question) }
+                VStack(spacing: 6) {
                     ForEach(Array(question.options.enumerated()), id: \.offset) { index, option in
-                        HStack(alignment: .firstTextBaseline, spacing: Theme.unit) {
-                            Text("\(index + 1)").font(.system(size: 11).monospacedDigit())
-                                .foregroundStyle(Theme.muted)
-                            Text(option).font(.rowText).foregroundStyle(Theme.text)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, Theme.unit)
-                        .padding(.vertical, 6)
-                        .background(Theme.button)
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                        .accessibilityHidden(true)
-                        .overlay(
-                            ChoiceArea(
-                                label: "Choice \(index + 1), \(option). Open the terminal to answer with a key.",
-                                fingerprint: question.fingerprint
-                            ) { source in
-                                Task { await store.answer(row, option: index, source: source) }
-                            })
+                        choice(index, option, question)
                     }
                 }
             } else {
-                Text("Open it to read the question.").font(.rowText).foregroundStyle(Theme.muted)
+                Fit("Open the terminal to read the question.", color: Theme.muted)
             }
-            HStack {
-                Text(row.place).font(.rowSmall).foregroundStyle(Theme.muted)
-                    .lineLimit(1).truncationMode(.middle)
+            HStack(spacing: Theme.unit) {
+                if !row.place.isEmpty { Fit(row.place, .small, color: Theme.muted, lines: 1) }
                 Spacer(minLength: 0)
-                Button(model.open.contains(row.id) ? "Hide terminal" : "Open terminal") {
-                    model.toggle(row.id)
+                Button { model.toggle(row.id) } label: {
+                    Fit(model.open.contains(row.id) ? "Hide terminal" : "Open terminal", .small,
+                        color: Theme.color(.working), lines: 1).fixedSize()
                 }
-                .buttonStyle(.link).font(.rowSmall)
+                .buttonStyle(.plain).layoutPriority(1)
             }
         }
         .padding(1.5 * Theme.unit)
-        .background(Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Theme.color(.needsYou).opacity(0.08)))
         .overlay(
-            RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.color(.needsYou), lineWidth: 1))
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Theme.color(.needsYou).opacity(0.7), lineWidth: 1))
+        .probe("row", group: row.number)
         .background(CardVisibility(store: store, row: row))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(row.name) needs you")
     }
+
+    /// Cut text must look cut: what is agreed to has to be read.
+    @ViewBuilder private func text(_ question: Question) -> some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            Text(question.text.joined(separator: "\n"))
+                .font(TextStyle.mono.font(scale))
+                .foregroundStyle(Theme.text)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: HeightKey.self, value: proxy.size.height)
+                    })
+        }
+        .frame(height: min(max(textHeight, 16), Self.maxTextHeight))
+        .onPreferenceChange(HeightKey.self) { textHeight = $0 }
+        if textHeight > Self.maxTextHeight {
+            Fit("There is more above the answers. Scroll to read all of it.", .small, color: Theme.color(.needsYou))
+        }
+    }
+
+    private func choice(_ index: Int, _ option: String, _ question: Question) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.unit) {
+            Fit("\(index + 1)", .small, color: Theme.muted, lines: 1).fixedSize()
+            // An answer is shown whole, whatever its length.
+            Fit(option, lines: 20)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 1.25 * Theme.unit)
+        .padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.button))
+        .accessibilityHidden(true)
+        .overlay(
+            ChoiceArea(
+                label: "Choice \(index + 1), \(option). Open the terminal to answer with a key.",
+                fingerprint: question.fingerprint
+            ) { source in
+                Task { await store.answer(row, option: index, source: source) }
+            })
+    }
 }
 
-/// Tells the guard which question is drawn, and that it left.
+/// Tells the guard which question is drawn, and that it left or moved.
 private struct CardVisibility: View {
     @ObservedObject var store: SessionStore
     let row: AgentRow
