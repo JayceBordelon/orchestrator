@@ -8,6 +8,19 @@ impl HeadlessServer {
             .insert(pane_id, now + INTERACTIVE_RENDER_WINDOW);
     }
 
+    pub(super) fn pane_for_terminal_id_string(
+        &self,
+        terminal_id: &str,
+    ) -> Option<crate::layout::PaneId> {
+        self.app.state.workspaces.iter().find_map(|workspace| {
+            workspace.tabs.iter().find_map(|tab| {
+                tab.panes.iter().find_map(|(&pane_id, pane)| {
+                    (pane.attached_terminal_id.as_str() == terminal_id).then_some(pane_id)
+                })
+            })
+        })
+    }
+
     pub(super) fn can_render_interactive(&self, now: Instant) -> bool {
         if self.interactive_render_budget.is_some_and(|(epoch, used)| {
             now.duration_since(epoch) < crate::app::MIN_RENDER_INTERVAL

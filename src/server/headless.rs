@@ -2097,10 +2097,15 @@ impl HeadlessServer {
                 else {
                     return false;
                 };
-                if let Some(runtime) = self.runtime_for_terminal_id_string(terminal_id) {
+                let terminal_id = terminal_id.clone();
+                if let Some(runtime) = self.runtime_for_terminal_id_string(&terminal_id) {
                     if let Err(err) = apply_terminal_attach_input(runtime, data) {
                         warn!(client_id, terminal_id = %terminal_id, err = %err);
                     }
+                }
+                // The echo of a key must not wait for the next render slot.
+                if let Some(pane_id) = self.pane_for_terminal_id_string(&terminal_id) {
+                    self.note_interactive_input(pane_id, Instant::now());
                 }
                 true
             }

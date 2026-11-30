@@ -1,0 +1,84 @@
+#!/bin/bash
+# Runs the app against a runtime of its own for a long time, with agents that
+# work, flood, ask and crash, and kills both the app and the server on the way.
+#   soak <hours> <app bundle> <output dir>
+# It prints one line a minute to <output dir>/soak.log and never stops on its
+# own for a fault, so the log tells how many there were.
+set -u
+hours=${1:?hours}; app=${2:?app bundle}; out=${3:?output dir}
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+export DEV_HOME=${DEV_HOME:-/tmp/build-soak}
+run="$root/desktop/scripts/dev-runtime"
+binary="$app/Contents/MacOS/build-desktop"
+mkdir -p "$out"
+log="$out/soak.log"
+end=$(($(date +%s) + $(printf '%.0f' "$(echo "$hours * 3600" | bc)")))
+socket=$("$run" dir)/build.sock
+app_kills=0; server_kills=0; app_deaths=0; server_deaths=0; minute=0
+server=0; pid=0
+
+say() { echo "$(date '+%F %T') $*" >> "$log"; }
+up() { "$run" api snapshot >/dev/null 2>&1; }
+start_server() {
+    "$run" serve >/dev/null 2>>"$out/server.err" &
+    server=$!
+    for _ in $(seq 100); do up && return 0; sleep 0.2; done
+    say "FAULT server did not start"
+}
+start_app() {
+    "$run" env BUILD_RT_UI_SHOTS="$out/shots" "$binary" >/dev/null 2>>"$out/app.err" &
+    pid=$!
+}
+agents() {
+    "$run" workspace create --cwd /tmp >/dev/null 2>&1
+    sleep 1
+    "$run" pane run w1:p1 claude >/dev/null 2>&1
+    for i in $(seq 20); do
+        pane=$("$run" pane split w1:p1 --direction right --cwd /tmp --no-focus 2>/dev/null |
+            sed -n 's/.*"pane_id":"\([^"]*\)".*/\1/p')
+        [ -n "$pane" ] && "$run" agent start "agent$i" --kind claude --pane "$pane" >/dev/null 2>&1
+    done
+}
+stop_all() {
+    kill "$pid" 2>/dev/null
+    "$run" server stop >/dev/null 2>&1
+    sleep 1
+    kill "$server" 2>/dev/null
+    rm -rf "$DEV_HOME"
+    say "end: minutes $minute, app killed $app_kills died $app_deaths, server killed $server_kills died $server_deaths"
+}
+trap 'stop_all; exit 0' TERM INT
+
+rm -rf "$DEV_HOME"
+"$run" dir >/dev/null
+start_server; agents; start_app
+say "start: 20 agents, app $pid, server $server"
+words=("work 20" "flood 5" "work 3 ask work 5" "work 50" "flood 2 work 10")
+while [ "$(date +%s)" -lt "$end" ]; do
+    minute=$((minute + 1))
+    for i in $(seq 20); do
+        "$run" agent prompt "agent$i" "Round $minute. ${words[$(((minute + i) % 5))]}" >/dev/null 2>&1
+    done
+    for _ in $(seq 12); do
+        sleep 4
+        # An agent that asks gets its answer here, from the script that plays
+        # the user, because the app must never give one.
+        [ $((minute % 2)) = 0 ] && for pane in $("$run" agent list 2>/dev/null |
+            grep -o '"agent_status":"blocked"[^}]*"pane_id":"[^"]*"' | sed 's/.*"pane_id":"//; s/"//'); do
+            "$run" pane send-text "$pane" 2 >/dev/null 2>&1
+        done
+    done
+    if ! kill -0 "$pid" 2>/dev/null; then app_deaths=$((app_deaths + 1)); say "FAULT app died"; start_app; fi
+    if ! up; then server_deaths=$((server_deaths + 1)); say "FAULT server is gone"; start_server; agents; fi
+    if [ $((minute % 10)) = 0 ]; then kill -9 "$pid"; wait "$pid" 2>/dev/null; app_kills=$((app_kills + 1)); start_app; fi
+    if [ $((minute % 45)) = 0 ]; then
+        kill -9 "$server"; wait "$server" 2>/dev/null; server_kills=$((server_kills + 1))
+        # The app starts a server by itself. It is the one to watch from here.
+        for _ in $(seq 100); do up && break; sleep 0.3; done
+        up || { say "FAULT the app did not bring the server back"; start_server; }
+        server=$(pgrep -f "$app/Contents/Helpers/build server" | head -1); server=${server:-0}
+        agents
+    fi
+    say "minute $minute rss $(ps -o rss= -p "$pid" | tr -d ' ') KB cpu $(ps -o pcpu= -p "$pid" | tr -d ' ') server rss $(ps -o rss= -p "$server" 2>/dev/null | tr -d ' ') KB answered $(grep -c 'answer ' "$(dirname "$socket")/desktop-logs/desktop.log" 2>/dev/null) $(tail -1 "$(dirname "$socket")/desktop-logs/desktop.log" 2>/dev/null | grep -o 'frames:.*')"
+done
+stop_all
