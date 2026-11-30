@@ -775,14 +775,19 @@ fn the_handoff_reaches_master_once_it_is_ready_and_only_once() {
     assert_eq!(latest_handoff(&home), handoff);
 
     report_master(&home, "idle");
+    // The prompt names the path that stays after the handoff is marked used.
+    let readable = handoff.replace(".md", ".used.md");
     wait_until("the prompt", || {
-        fs::read_to_string(home.file("heard")).is_ok_and(|text| text.contains(&handoff))
+        fs::read_to_string(home.file("heard")).is_ok_and(|text| text.contains(&readable))
     });
     wait_until("the handoff to be used", || {
         latest_handoff(&home).is_empty()
     });
     let heard = fs::read_to_string(home.file("heard")).unwrap();
-    assert_eq!(heard.matches(&handoff).count(), 1, "{heard}");
+    assert_eq!(heard.matches(&readable).count(), 1, "{heard}");
+    assert!(fs::read_to_string(&readable)
+        .unwrap()
+        .contains("next: test"));
     drop(first);
 
     fs::remove_file(home.file("heard")).unwrap();

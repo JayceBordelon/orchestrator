@@ -377,3 +377,20 @@ fn skill_text_is_portable() {
     // House style.
     assert!(!skill.contains('\u{2014}') && !skill.contains(';'));
 }
+
+#[test]
+fn the_path_given_to_the_next_session_outlives_the_claim() {
+    let dir = TempDir::new();
+    let path = write_in(&dir.0, "# Handoff").unwrap();
+    let readable = readable_in(&dir.0, &path).unwrap();
+    // Until the delivery is confirmed the handoff stays unused.
+    assert_eq!(latest_in(&dir.0).unwrap(), Some(path.clone()));
+    assert_eq!(readable_in(&dir.0, &path).unwrap(), readable);
+    assert_eq!(
+        consume_in(&dir.0, &path).unwrap(),
+        Consumed::Used(readable.clone())
+    );
+    assert_eq!(std::fs::read_to_string(&readable).unwrap(), "# Handoff");
+    assert_eq!(latest_in(&dir.0).unwrap(), None);
+    assert_eq!(consume_in(&dir.0, &path).unwrap(), Consumed::AlreadyUsed);
+}

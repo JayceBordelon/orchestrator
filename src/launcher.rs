@@ -362,6 +362,7 @@ fn pickup() -> io::Result<i32> {
         println!("there is no handoff to deliver");
         return Ok(0);
     };
+    let readable = crate::handoff::readable(&path)?;
     let deadline = Instant::now() + PICKUP_TIMEOUT;
     let mut ready_polls = 0;
     while Instant::now() < deadline {
@@ -379,7 +380,7 @@ fn pickup() -> io::Result<i32> {
         if ready_polls < 3 {
             continue;
         }
-        let prompt = serde_json::json!({ "target": pane, "text": handoff_prompt(&path) });
+        let prompt = serde_json::json!({ "target": pane, "text": handoff_prompt(&readable) });
         match runtime_teardown::request_within(&api, "agent.prompt", prompt, PROMPT_TIMEOUT) {
             Ok(_) => {
                 match crate::handoff::consume(&path)? {

@@ -88,6 +88,13 @@ pub(crate) fn consume(path: &Path) -> io::Result<Consumed> {
     consume_in(&dir()?, path)
 }
 
+/// Gives an unused handoff its used name too, and returns that name. The next
+/// master is told this path, because the unused one is gone once the delivery
+/// is confirmed with [`consume`], which is before the agent opens the file.
+pub(crate) fn readable(path: &Path) -> io::Result<PathBuf> {
+    readable_in(&dir()?, path)
+}
+
 pub(crate) fn teardown_skill() -> &'static str {
     TEARDOWN_SKILL
 }
@@ -320,6 +327,36 @@ fn latest_in(dir: &Path) -> io::Result<Option<PathBuf>> {
         .map(|entry| entry.path))
 }
 
+fn readable_in(dir: &Path, path: &Path) -> io::Result<PathBuf> {
+    let name = path.file_name().and_then(OsStr::to_str).unwrap_or_default();
+    if handoff_state(OsStr::new(name)) != Some(false) {
+        return Err(invalid(format!(
+            "{} is not an unused handoff",
+            path.display()
+        )));
+    }
+    let source = dir.join(name);
+    let used = dir.join(format!(
+        "{}{USED_SUFFIX}",
+        &name[..name.len() - UNUSED_SUFFIX.len()]
+    ));
+    match fs::hard_link(&source, &used) {
+        Ok(()) => {
+            sync_dir(dir);
+            Ok(used)
+        }
+        // An earlier delivery that was never confirmed left both names.
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists && same_contents(&source, &used) => {
+            Ok(used)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn same_contents(a: &Path, b: &Path) -> bool {
+    matches!((fs::read(a), fs::read(b)), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Accepts a path inside `dir` or a bare file name.
 fn consume_in(dir: &Path, path: &Path) -> io::Result<Consumed> {
     check_private_dir(dir)?;
@@ -351,6 +388,11 @@ fn consume_in(dir: &Path, path: &Path) -> io::Result<Consumed> {
     let source = dir.join(name);
     let used = dir.join(format!("{stem}{USED_SUFFIX}"));
     if used.symlink_metadata().is_ok() {
+        // Both names are there after `readable`. Removing one is the claim.
+        if same_contents(&source, &used) && fs::remove_file(&source).is_ok() {
+            sync_dir(dir);
+            return Ok(Consumed::Used(used));
+        }
         return Ok(Consumed::AlreadyUsed);
     }
     match fs::symlink_metadata(&source) {
