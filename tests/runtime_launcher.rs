@@ -847,3 +847,19 @@ fn isolated_homes_reach_no_other_runtime() {
         assert!(!text.contains(&*real.to_string_lossy()), "{text}");
     }
 }
+
+#[test]
+fn the_desktop_start_ends_nothing_and_restores() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    let output = home.run(&["runtime", "start"]);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "running");
+    assert!(alive(server));
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+    wait_until("the server to end", || !alive(server));
+
+    let output = home.run(&["runtime", "start"]);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "started");
+    assert!(UnixStream::connect(home.socket(None)).is_ok());
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}

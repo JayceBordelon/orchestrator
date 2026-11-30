@@ -126,6 +126,34 @@ pub(crate) fn fresh_start(config: &crate::config::Config) -> io::Result<()> {
         eprintln!("{PRODUCT_NAME}: could not install the teardown skill: {err}");
     }
 
+    start_server(startup, &data_dir)?;
+    drop(lock);
+    crate::client::run_client()
+}
+
+/// Starts the server for the desktop app, which has no terminal. Unlike a
+/// plain launch it ends nothing: a running runtime is left as it is, and a
+/// saved session is restored instead of set aside.
+fn start() -> io::Result<i32> {
+    let data_dir = crate::session::data_dir();
+    std::fs::create_dir_all(&data_dir)?;
+    let lock = std::fs::File::create(data_dir.join("build-launch.lock"))?;
+    lock.lock()?;
+    if is_runtime(&active_runtime())? {
+        println!("running");
+        return Ok(0);
+    }
+    let startup = if data_dir.join("session.json").exists() {
+        None
+    } else {
+        master_argv(&crate::config::Config::load().config.master_command)
+    };
+    start_server(startup, &data_dir)?;
+    println!("started");
+    Ok(0)
+}
+
+fn start_server(startup: Option<Vec<String>>, data_dir: &Path) -> io::Result<()> {
     match &startup {
         Some(argv) => std::env::set_var(STARTUP_COMMAND_ENV_VAR, serde_json::to_string(argv)?),
         None => std::env::remove_var(STARTUP_COMMAND_ENV_VAR),
@@ -145,8 +173,7 @@ pub(crate) fn fresh_start(config: &crate::config::Config) -> io::Result<()> {
             Err(err) => eprintln!("{PRODUCT_NAME}: could not read the handoff: {err}"),
         }
     }
-    drop(lock);
-    crate::client::run_client()
+    Ok(())
 }
 
 /// A saved session would bring the old panes and agents back. It stays next
@@ -263,6 +290,7 @@ pub(crate) fn run_runtime_command(args: &[String]) -> io::Result<i32> {
             }
         },
         Some((command, [])) if command == "pickup" => pickup(),
+        Some((command, [])) if command == "start" => start(),
         _ => {
             eprintln!("{USAGE}");
             Ok(2)
