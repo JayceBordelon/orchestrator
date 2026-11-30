@@ -796,8 +796,49 @@ impl App {
     }
 
     pub(super) fn emit_event(&mut self, event: crate::api::schema::EventEnvelope) {
+        self.record_orchestration(&event.data);
         self.run_plugin_event_hooks(&event);
         self.event_hub.push(event);
+    }
+
+    fn record_orchestration(&mut self, event: &crate::api::schema::EventData) {
+        use crate::api::schema::EventData;
+        match event {
+            EventData::PaneAgentStatusChanged {
+                pane_id,
+                agent_status,
+                ..
+            } => {
+                let name = self.agent_name_for_public_pane(pane_id);
+                self.orchestration
+                    .record_status(pane_id, *agent_status, name);
+            }
+            EventData::PaneClosed { pane_id, .. } | EventData::PaneExited { pane_id, .. } => {
+                self.orchestration.record_closed(pane_id);
+            }
+            _ => {}
+        }
+    }
+
+    fn agent_name_for_public_pane(&self, pane_id: &str) -> Option<String> {
+        let (ws_idx, pane_id) = self.parse_pane_id(pane_id)?;
+        self.agent_info(ws_idx, pane_id)?.name
+    }
+
+    fn handle_orchestration_history(
+        &self,
+        id: String,
+        params: crate::api::schema::OrchestrationHistoryParams,
+    ) -> String {
+        let limit = params.limit.unwrap_or(500).min(2000) as usize;
+        responses::encode_success(
+            id,
+            crate::api::schema::ResponseResult::OrchestrationHistory {
+                entries: self
+                    .orchestration
+                    .after(params.after_seq.unwrap_or(0), limit),
+            },
+        )
     }
 
     pub(crate) fn emit_pane_updated(&mut self, ws_idx: usize, pane_id: crate::layout::PaneId) {
@@ -1062,6 +1103,9 @@ impl App {
                 );
             }
             Method::SessionSnapshot(_) => return self.handle_session_snapshot(request.id),
+            Method::OrchestrationHistory(params) => {
+                return self.handle_orchestration_history(request.id, params);
+            }
             Method::WorkspaceList(_) => return self.handle_workspace_list(request.id),
             Method::WorkspaceGet(target) => return self.handle_workspace_get(request.id, target),
             Method::WorkspaceCreate(params) => {

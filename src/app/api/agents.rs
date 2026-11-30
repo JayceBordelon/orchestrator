@@ -76,6 +76,13 @@ impl App {
             Err(err) => return encode_error_body(id, self.agent_start_error_body(err)),
         };
 
+        self.orchestration.record(
+            crate::api::schema::OrchestrationKind::Started,
+            &agent.pane_id,
+            None,
+            agent.name.clone(),
+            agent.agent.as_deref(),
+        );
         encode_success(id, ResponseResult::AgentStarted { agent, argv })
     }
 
@@ -265,6 +272,13 @@ impl App {
                 submit_deadline,
             )
             .map_err(|err| encode_error(id.clone(), "agent_prompt_failed", err.to_string()))?;
+        self.orchestration.record(
+            crate::api::schema::OrchestrationKind::Prompted,
+            &agent.pane_id,
+            None,
+            agent.name.clone(),
+            Some(&params.text),
+        );
         Ok((id, agent, completion))
     }
 

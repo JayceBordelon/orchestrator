@@ -1,0 +1,42 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OrchestrationKind {
+    Spawned,
+    Started,
+    Prompted,
+    Working,
+    Asked,
+    Finished,
+    Closed,
+    /// A kind from a newer version.
+    #[serde(other)]
+    Other,
+}
+
+/// One step in the history of a session's agents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct OrchestrationEntry {
+    /// Grows by one per entry and continues after a server restart.
+    pub seq: u64,
+    pub at_ms: u64,
+    pub kind: OrchestrationKind,
+    pub pane_id: String,
+    /// The pane the new pane was split from. Only on `spawned`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_pane_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The prompt, or the kind of agent that was started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct OrchestrationHistoryParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_seq: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}

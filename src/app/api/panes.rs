@@ -110,6 +110,16 @@ impl App {
         self.schedule_session_save();
         self.emit_tab_created_events(ws_idx, tab_idx);
         let pane = self.pane_info(ws_idx, new_pane_id).unwrap();
+        let parent = self
+            .pane_info(ws_idx, target_pane_id)
+            .map(|parent| parent.pane_id);
+        self.orchestration.record(
+            crate::api::schema::OrchestrationKind::Spawned,
+            &pane.pane_id,
+            parent,
+            None,
+            None,
+        );
 
         encode_success(id, ResponseResult::PaneInfo { pane })
     }

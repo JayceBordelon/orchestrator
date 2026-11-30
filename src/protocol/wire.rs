@@ -1860,6 +1860,161 @@ mod tests {
         format!("{:x}", Sha256::digest(encoded))
     }
 
+    /// The desktop app has its own codec for these messages. The fixture holds
+    /// what this one writes, and `desktop/Tests` checks the app against it.
+    #[test]
+    fn desktop_wire_fixture_is_current() {
+        fn hex<T: Serialize>(value: &T) -> String {
+            bincode::serde::encode_to_vec(value, bincode::config::standard())
+                .unwrap()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        }
+        let client = [
+            (
+                "hello",
+                ClientMessage::TerminalHello {
+                    version: PROTOCOL_VERSION,
+                    cols: 300,
+                    rows: 50,
+                    cell_width_px: 16,
+                    cell_height_px: 70_000,
+                    pixel_mouse: false,
+                },
+            ),
+            (
+                "input",
+                ClientMessage::Input {
+                    data: b"\x1b[A\xff".to_vec(),
+                },
+            ),
+            (
+                "clipboard_image",
+                ClientMessage::ClipboardImage {
+                    target: ClientClipboardImageTarget::DirectTerminal,
+                    extension: "png".into(),
+                    data: vec![1, 2, 3],
+                },
+            ),
+            (
+                "resize",
+                ClientMessage::Resize {
+                    cols: 80,
+                    rows: 24,
+                    cell_width_px: 8,
+                    cell_height_px: 16,
+                    pixel_mouse: false,
+                },
+            ),
+            ("detach", ClientMessage::Detach),
+            (
+                "scroll",
+                ClientMessage::AttachScroll {
+                    source: AttachScrollSource::Wheel,
+                    direction: AttachScrollDirection::Down,
+                    lines: 3,
+                    column: Some(260),
+                    row: None,
+                    modifiers: 4,
+                },
+            ),
+            (
+                "observe",
+                ClientMessage::ObserveTerminal {
+                    target: "w1:p1".into(),
+                },
+            ),
+            (
+                "control",
+                ClientMessage::ControlTerminal {
+                    target: "w1:p1".into(),
+                    takeover: true,
+                },
+            ),
+            (
+                "mouse",
+                ClientMessage::AttachMouse {
+                    kind: ClientMouseKind::Drag(ClientMouseButton::Middle),
+                    position: ClientMousePosition::Cell { column: 9, row: 8 },
+                    geometry: None,
+                    modifiers: 1,
+                    lines: 1,
+                },
+            ),
+        ];
+        let server = [
+            (
+                "welcome",
+                ServerMessage::Welcome {
+                    version: PROTOCOL_VERSION,
+                    encoding: RenderEncoding::TerminalAnsi,
+                    error: Some("no".into()),
+                },
+            ),
+            (
+                "terminal",
+                ServerMessage::Terminal(TerminalFrame {
+                    seq: 70_000,
+                    width: 80,
+                    height: 24,
+                    full: true,
+                    bytes: b"\x1b[Hhi".to_vec(),
+                }),
+            ),
+            ("graphics", ServerMessage::Graphics { bytes: vec![9; 3] }),
+            ("shutdown", ServerMessage::ServerShutdown { reason: None }),
+            (
+                "notify",
+                ServerMessage::Notify {
+                    kind: NotifyKind::Toast,
+                    message: "m".into(),
+                    body: Some("b".into()),
+                },
+            ),
+            (
+                "clipboard",
+                ServerMessage::Clipboard {
+                    data: "aGk=".into(),
+                },
+            ),
+            (
+                "mouse_capture",
+                ServerMessage::MouseCapture {
+                    enabled: true,
+                    sgr_pixels: false,
+                },
+            ),
+            ("bell", ServerMessage::TerminalBell { count: 2 }),
+            (
+                "keyboard",
+                ServerMessage::DirectTerminalKeyboardProtocol {
+                    flags: 31,
+                    modify_other_keys_level: 2,
+                },
+            ),
+        ];
+        let mut lines = Vec::new();
+        lines.extend(
+            client
+                .iter()
+                .map(|(name, m)| format!("client {name} {}", hex(m))),
+        );
+        lines.extend(
+            server
+                .iter()
+                .map(|(name, m)| format!("server {name} {}", hex(m))),
+        );
+        let actual = lines.join("\n") + "\n";
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("desktop/Tests/BuildCoreTests/Fixtures/wire.txt");
+        if std::env::var_os("BUILD_RT_UPDATE_DESKTOP_WIRE").is_some() {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, &actual).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), actual);
+    }
+
     // These digests freeze representative generation-1 bincode payloads. A mismatch
     // requires a new named codec; do not update a v1 digest to bless a wire change.
     // They do not detect appended enum variants, so every type reachable from a v1

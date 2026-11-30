@@ -110,6 +110,7 @@ pub struct App {
     pub(crate) event_rx: mpsc::Receiver<AppEvent>,
     pub(crate) api_rx: tokio::sync::mpsc::UnboundedReceiver<crate::api::ApiRequestMessage>,
     pub(crate) event_hub: crate::api::EventHub,
+    pub(crate) orchestration: crate::orchestration::Journal,
     pub(crate) last_focus: Option<(usize, crate::layout::PaneId)>,
     pub(crate) policy: AppPolicy,
     pub(crate) config_diagnostic_deadline: Option<Instant>,
@@ -690,6 +691,11 @@ impl App {
             last_presentation_at: None,
             api_rx,
             event_hub,
+            orchestration: if policy.persist_session {
+                crate::orchestration::Journal::open(&crate::session::data_dir())
+            } else {
+                Default::default()
+            },
             last_focus,
             policy,
             render_notify,

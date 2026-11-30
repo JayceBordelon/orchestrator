@@ -1,0 +1,306 @@
+//! The journal of what master did with its agents: who was spawned from where,
+//! what each was asked to do, and how it went. A client reads it through
+//! `orchestration.history`. It holds prompts, so its file is private to the user.
+
+use std::collections::{HashMap, VecDeque};
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+
+use crate::api::schema::{AgentStatus, OrchestrationEntry, OrchestrationKind};
+
+const MAX_ENTRIES: usize = 2000;
+/// Lines on disk before the file is rewritten with the entries still kept.
+const MAX_FILE_LINES: usize = MAX_ENTRIES * 2;
+const MAX_TEXT_BYTES: usize = 8 * 1024;
+const FILE_NAME: &str = "orchestration.jsonl";
+
+#[derive(Default)]
+pub(crate) struct Journal {
+    entries: VecDeque<OrchestrationEntry>,
+    next_seq: u64,
+    last_status: HashMap<String, AgentStatus>,
+    file: Option<PathBuf>,
+    file_lines: usize,
+}
+
+impl Journal {
+    /// Continues the journal in `dir`. Lines it cannot read are skipped.
+    pub(crate) fn open(dir: &Path) -> Self {
+        let path = dir.join(FILE_NAME);
+        let text = match std::fs::read(&path) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(_) => String::new(),
+        };
+        let mut journal = Self {
+            file: Some(path),
+            ..Self::default()
+        };
+        for line in text.lines() {
+            journal.file_lines += 1;
+            if let Ok(entry) = serde_json::from_str::<OrchestrationEntry>(line) {
+                journal.next_seq = journal.next_seq.max(entry.seq);
+                journal.keep(entry);
+            }
+        }
+        // A crash can leave half a line behind. The next one starts clean.
+        if !text.is_empty() && !text.ends_with('\n') {
+            journal.rewrite();
+        }
+        journal
+    }
+
+    pub(crate) fn record(
+        &mut self,
+        kind: OrchestrationKind,
+        pane_id: &str,
+        parent_pane_id: Option<String>,
+        name: Option<String>,
+        text: Option<&str>,
+    ) {
+        self.next_seq += 1;
+        let entry = OrchestrationEntry {
+            seq: self.next_seq,
+            at_ms: now_ms(),
+            kind,
+            pane_id: pane_id.to_owned(),
+            parent_pane_id,
+            name,
+            text: text.map(cut),
+        };
+        self.append(&entry);
+        self.keep(entry);
+    }
+
+    /// Records a status only when it is a step of the work.
+    pub(crate) fn record_status(
+        &mut self,
+        pane_id: &str,
+        status: AgentStatus,
+        name: Option<String>,
+    ) {
+        let previous = self.last_status.insert(pane_id.to_owned(), status);
+        if previous == Some(status) {
+            return;
+        }
+        let kind = match status {
+            AgentStatus::Blocked => OrchestrationKind::Asked,
+            AgentStatus::Working => OrchestrationKind::Working,
+            AgentStatus::Idle | AgentStatus::Done
+                if matches!(previous, Some(AgentStatus::Working | AgentStatus::Blocked)) =>
+            {
+                OrchestrationKind::Finished
+            }
+            AgentStatus::Idle | AgentStatus::Done | AgentStatus::Unknown => return,
+        };
+        self.record(kind, pane_id, None, name, None);
+    }
+
+    pub(crate) fn record_closed(&mut self, pane_id: &str) {
+        self.last_status.remove(pane_id);
+        let closed_before = self
+            .entries
+            .iter()
+            .rev()
+            .find(|entry| entry.pane_id == pane_id)
+            .is_some_and(|entry| entry.kind == OrchestrationKind::Closed);
+        if !closed_before {
+            self.record(OrchestrationKind::Closed, pane_id, None, None, None);
+        }
+    }
+
+    /// Entries after `after_seq`, oldest first, the newest `limit` of them.
+    pub(crate) fn after(&self, after_seq: u64, limit: usize) -> Vec<OrchestrationEntry> {
+        let found = self
+            .entries
+            .iter()
+            .filter(|entry| entry.seq > after_seq)
+            .collect::<Vec<_>>();
+        found[found.len().saturating_sub(limit)..]
+            .iter()
+            .map(|entry| (*entry).clone())
+            .collect()
+    }
+
+    fn keep(&mut self, entry: OrchestrationEntry) {
+        self.entries.push_back(entry);
+        while self.entries.len() > MAX_ENTRIES {
+            self.entries.pop_front();
+        }
+    }
+
+    fn append(&mut self, entry: &OrchestrationEntry) {
+        let Some(path) = self.file.clone() else {
+            return;
+        };
+        if self.file_lines >= MAX_FILE_LINES {
+            self.rewrite();
+        }
+        let written = serde_json::to_string(entry)
+            .map_err(io::Error::other)
+            .and_then(|line| {
+                let mut file = private_file(&path, true)?;
+                file.write_all(format!("{line}\n").as_bytes())
+            });
+        match written {
+            Ok(()) => self.file_lines += 1,
+            Err(err) => tracing::warn!(err = %err, "orchestration journal not written"),
+        }
+    }
+
+    fn rewrite(&mut self) {
+        let Some(path) = self.file.clone() else {
+            return;
+        };
+        let temp = path.with_extension("jsonl.tmp");
+        let result = (|| -> io::Result<()> {
+            let _ = std::fs::remove_file(&temp);
+            let mut file = private_file(&temp, false)?;
+            for entry in &self.entries {
+                let line = serde_json::to_string(entry).map_err(io::Error::other)?;
+                file.write_all(format!("{line}\n").as_bytes())?;
+            }
+            std::fs::rename(&temp, &path)
+        })();
+        match result {
+            Ok(()) => self.file_lines = self.entries.len(),
+            Err(err) => tracing::warn!(err = %err, "orchestration journal not compacted"),
+        }
+    }
+}
+
+fn private_file(path: &Path, append: bool) -> io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).write(true).append(append);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+fn cut(text: &str) -> String {
+    if text.len() <= MAX_TEXT_BYTES {
+        return text.to_owned();
+    }
+    let mut end = MAX_TEXT_BYTES;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("build-journal-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn kinds(journal: &Journal) -> Vec<OrchestrationKind> {
+        journal
+            .after(0, 100)
+            .iter()
+            .map(|entry| entry.kind)
+            .collect()
+    }
+
+    #[test]
+    fn statuses_become_steps_once() {
+        let mut journal = Journal::default();
+        for status in [
+            AgentStatus::Idle,
+            AgentStatus::Working,
+            AgentStatus::Working,
+            AgentStatus::Blocked,
+            AgentStatus::Unknown,
+            AgentStatus::Working,
+            AgentStatus::Done,
+            AgentStatus::Idle,
+        ] {
+            journal.record_status("w1:p2", status, None);
+        }
+        use OrchestrationKind::*;
+        assert_eq!(kinds(&journal), [Working, Asked, Working, Finished]);
+    }
+
+    #[test]
+    fn a_closed_pane_is_recorded_once() {
+        let mut journal = Journal::default();
+        journal.record_closed("w1:p2");
+        journal.record_closed("w1:p2");
+        assert_eq!(kinds(&journal), [OrchestrationKind::Closed]);
+    }
+
+    #[test]
+    fn the_journal_survives_a_restart_and_a_torn_line() {
+        let dir = temp_dir("restart");
+        let mut journal = Journal::open(&dir);
+        journal.record(
+            OrchestrationKind::Spawned,
+            "w1:p2",
+            Some("w1:p1".into()),
+            None,
+            None,
+        );
+        journal.record(OrchestrationKind::Prompted, "w1:p2", None, None, Some("go"));
+        let path = dir.join(FILE_NAME);
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str("{\"seq\": 3, \"at");
+        std::fs::write(&path, text).unwrap();
+
+        let mut journal = Journal::open(&dir);
+        journal.record_closed("w1:p2");
+        let seqs = Journal::open(&dir)
+            .after(0, 100)
+            .iter()
+            .map(|entry| entry.seq)
+            .collect::<Vec<_>>();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(seqs, [1, 2, 3]);
+    }
+
+    #[test]
+    fn the_file_and_the_memory_stay_bounded() {
+        let dir = temp_dir("bounded");
+        let mut journal = Journal::open(&dir);
+        for _ in 0..MAX_FILE_LINES + 10 {
+            journal.record(OrchestrationKind::Prompted, "w1:p2", None, None, Some("x"));
+        }
+        let lines = std::fs::read_to_string(dir.join(FILE_NAME))
+            .unwrap()
+            .lines()
+            .count();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(journal.entries.len(), MAX_ENTRIES);
+        assert!(lines <= MAX_FILE_LINES, "{lines}");
+    }
+
+    #[test]
+    fn history_is_paged_and_long_text_is_cut_at_a_character() {
+        let mut journal = Journal::default();
+        let long = "ä".repeat(MAX_TEXT_BYTES);
+        for _ in 0..3 {
+            journal.record(OrchestrationKind::Prompted, "p", None, None, Some(&long));
+        }
+        let newest = journal.after(1, 1);
+        assert_eq!((newest.len(), newest[0].seq), (1, 3));
+        assert!(newest[0].text.as_ref().unwrap().len() <= MAX_TEXT_BYTES);
+    }
+}

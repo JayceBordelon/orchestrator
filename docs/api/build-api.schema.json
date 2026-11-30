@@ -2392,6 +2392,27 @@
           ],
           "type": "string"
         },
+        "OrchestrationHistoryParams": {
+          "properties": {
+            "after_seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "limit": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "OutputMatch": {
           "oneOf": [
             {
@@ -6312,6 +6333,22 @@
             "params"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "orchestration.history",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/OrchestrationHistoryParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -7783,6 +7820,76 @@
             "busy"
           ],
           "type": "string"
+        },
+        "OrchestrationEntry": {
+          "description": "One step in the history of a session's agents.",
+          "properties": {
+            "at_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "$ref": "#/schemas/success_response/$defs/OrchestrationKind"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pane_id": {
+              "type": "string"
+            },
+            "parent_pane_id": {
+              "description": "The pane the new pane was split from. Only on `spawned`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "seq": {
+              "description": "Grows by one per entry and continues after a server restart.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text": {
+              "description": "The prompt, or the kind of agent that was started.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "seq",
+            "at_ms",
+            "kind",
+            "pane_id"
+          ],
+          "type": "object"
+        },
+        "OrchestrationKind": {
+          "oneOf": [
+            {
+              "enum": [
+                "spawned",
+                "started",
+                "prompted",
+                "working",
+                "asked",
+                "finished",
+                "closed"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "other",
+              "description": "A kind from a newer version.",
+              "type": "string"
+            }
+          ]
         },
         "PaneDirection": {
           "enum": [
@@ -10413,6 +10520,25 @@
               },
               "required": [
                 "type"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "entries": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/OrchestrationEntry"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "orchestration_history",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "entries"
               ],
               "type": "object"
             }
