@@ -116,10 +116,13 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     /// Time from a key to the first frame after it, for the latency test.
     var onEcho: ((TimeInterval) -> Void)?
     private var keySent: CFAbsoluteTime?
-    /// Judges every input but master's before it leaves. Nil lets it pass.
-    var refuses: ((InputSource) -> Bool)?
-    /// When a click or a chosen command put the focus here.
-    var focusSince: TimeInterval?
+    /// Only master takes input. The pane of an agent is for seeing, and what
+    /// is typed there goes to master's input.
+    var toMaster: ((String) -> Void)?
+    /// The emergency switch, and nothing else, opens an agent for typing.
+    var writable: () -> Bool = { false }
+    /// Whether scrolling would reach a question, where a wheel is a key.
+    var scrolls: () -> Bool = { true }
     private let isMaster: Bool
 
     public init(paneID: String, location: RuntimeLocation, isMaster: Bool = false, metal: Bool = true) {
@@ -142,10 +145,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
             do { try screen.setUseMetal(true) } catch { Log.shared.error("metal: \(error)") }
         }
         screen.onPasteText = { [weak self] in self?.paste($0) }
-        screen.onPasteImage = { [weak self] in
-            guard let self, self.mayInput() else { return }
-            self.stream?.send(.clipboardImage(ext: "png", $0))
-        }
+        screen.onPasteImage = { [weak self] in self?.paste(image: $0) }
         Self.pool.add(self)
         setAccessibilityElement(false)
         screen.setAccessibilityLabel("Terminal of \(paneID)")
@@ -216,13 +216,18 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     }
 
     /// The one gate of all input of this terminal.
-    private func mayInput() -> Bool {
-        guard let refuses else { return true }
-        return !refuses(InputSources.current(for: window, focusSince: focusSince))
+    private func mayInput() -> Bool { isMaster || writable() }
+
+    /// What a person typed, without keys that would do something.
+    static func plain(_ data: Data) -> String {
+        guard let text = String(data: data, encoding: .utf8), !text.contains("\u{1b}") else { return "" }
+        return String(String.UnicodeScalarView(text.unicodeScalars.filter {
+            $0.properties.generalCategory != .control
+        }))
     }
 
     private func type(_ data: Data) {
-        guard mayInput() else { return }
+        guard mayInput() else { return toMaster?(Self.plain(data)) ?? () }
         keySent = CFAbsoluteTimeGetCurrent()
         screen.selectNone()
         stream?.input(data)
@@ -231,8 +236,14 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     /// As one bracketed paste. The server turns it into whatever the program
     /// asked for, and text can not end the bracket early.
     func paste(_ text: String) {
-        guard mayInput() else { return }
+        guard mayInput() else { return toMaster?(text) ?? () }
         stream?.input(Self.bracketed(text))
+    }
+
+    /// Puts an image where the focus is, if that is master.
+    func paste(image: Data) {
+        guard mayInput() else { return toMaster?("") ?? () }
+        stream?.send(.clipboardImage(ext: "png", image))
     }
 
     static func bracketed(_ text: String) -> Data {
@@ -351,14 +362,13 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     }
 
     private func reports(_ event: NSEvent) -> Bool {
-        mouseCaptured && !event.modifierFlags.contains(.option)
+        mayInput() && mouseCaptured && !event.modifierFlags.contains(.option)
             && !event.modifierFlags.contains(.command)
     }
 
     public override func mouseDown(with event: NSEvent) {
         // A click that only brings the window forward does nothing else.
         window?.makeFirstResponder(screen)
-        if focusSince == nil { focusSince = event.timestamp }
         onFocus?()
         if reports(event) {
             mouseButtonDown = true
@@ -397,7 +407,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         let lines = Int(scrollRest)
         guard lines != 0 else { return }
         scrollRest -= CGFloat(lines)
-        guard mayInput() else { return }
+        guard mayInput() || scrolls() else { return }
         screen.selectNone()
         let (column, row) = cell(event)
         stream?.send(.scroll(
@@ -408,7 +418,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     public override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
         menu.addItem(withTitle: "Copy", action: #selector(copyText), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Paste", action: #selector(pasteText), keyEquivalent: "").target = self
+        if mayInput() { menu.addItem(withTitle: "Paste", action: #selector(pasteText), keyEquivalent: "").target = self }
         return menu
     }
 
@@ -518,10 +528,6 @@ public final class TerminalPool {
         }
     }
 
-    /// Focus that was not chosen for a terminal does not count for it.
-    func clearFocus(except id: String? = nil) {
-        for (key, host) in hosts where key != id { host.focusSince = nil }
-    }
 
     func restyle() { hosts.values.forEach { $0.applyTheme() } }
 

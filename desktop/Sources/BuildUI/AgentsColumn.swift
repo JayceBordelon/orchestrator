@@ -49,8 +49,7 @@ struct AgentsColumn: View {
                     VStack(alignment: .leading, spacing: Theme.unit) {
                         ForEach(active) { row in
                             if row.state == .needsYou {
-                                NeedsYouCard(
-                                    model: model, store: store, row: row, now: now, height: height)
+                                NeedsYouCard(model: model, row: row, now: now)
                                     // A question is there at once.
                                     .transaction { $0.animation = nil }
                                     .transition(.identity)
@@ -232,118 +231,31 @@ struct Elapsed: View {
     }
 }
 
-/// A question with its exact text. Only a click here or a key in the agent's
-/// own terminal answers it, and `AnswerGuard` judges both.
+/// An agent that asks something. It is answered at master, never here.
 struct NeedsYouCard: View {
     @ObservedObject var model: AppModel
-    @ObservedObject var store: SessionStore
     let row: AgentRow
     var now: Date?
-    @Environment(\.textScale) private var scale
-    var height: CGFloat = 800
-    @State private var textHeight: CGFloat = 0
-    @State private var seenAll: String?
-
-    private struct HeightKey: PreferenceKey {
-        static var defaultValue: CGFloat { 0 }
-        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-            value = max(value, nextValue())
-        }
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1.25 * Theme.unit) {
-            RowHead(row: row, now: now)
-            if let question = row.question {
-                if !question.text.isEmpty { text(question) }
-                VStack(spacing: 6) {
-                    ForEach(Array(question.options.enumerated()), id: \.offset) { index, option in
-                        choice(index, option, question)
-                    }
-                }
-            } else {
-                Fit("Open the terminal to read the question.", color: Theme.muted)
-            }
-            Flow {
+        Button { model.askAbout(row.id) } label: {
+            VStack(alignment: .leading, spacing: Theme.unit) {
+                RowHead(row: row, now: now)
+                if !row.task.isEmpty { Fit(row.task, color: Theme.muted) }
+                Fit("Waiting for you. Answer at master.", color: Theme.color(.needsYou))
                 Fit(row.place, .small, color: Theme.muted)
-            } trailing: {
-                Button { model.toggle(row.id) } label: {
-                    Fit(model.open.contains(row.id) ? "Hide terminal" : "Open terminal", .small,
-                        color: Theme.color(.working))
-                }
-                .buttonStyle(.plain)
             }
-        }
-        .padding(1.5 * Theme.unit)
-        .modifier(Card(kind: .needsYou))
-        .port(row.id)
-        .onHover { model.hovered = $0 ? row.id : (model.hovered == row.id ? nil : model.hovered) }
-        .probe("row", group: row.number)
-        .background(CardVisibility(store: store, row: row))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(row.name) needs you")
-    }
-
-    /// The whole question. Only one that is taller than the column scrolls,
-    /// and then its answers wait until its end was on screen.
-    @ViewBuilder private func text(_ question: Question) -> some View {
-        let limit = max(height * 0.8, 120)
-        let body = Text(question.text.joined(separator: "\n"))
-            .font(TextStyle.mono.font(scale))
-            .foregroundStyle(Theme.text)
-            .textSelection(.enabled)
+            .padding(1.5 * Theme.unit)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .background(
-                GeometryReader { proxy in
-                    Theme.clear.preference(key: HeightKey.self, value: proxy.size.height)
-                })
-        if textHeight <= limit {
-            body.onPreferenceChange(HeightKey.self) { textHeight = $0 }
-        } else {
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(spacing: 0) {
-                    body
-                    // Only the end of the text makes the answers live.
-                    Theme.clear.frame(height: 1).onScrolledIntoView { seenAll = question.fingerprint }
-                }
-            }
-            .frame(height: limit)
-            .coordinateSpace(name: "question")
-            .onPreferenceChange(HeightKey.self) { textHeight = $0 }
-            if !canAnswer(question) {
-                Fit("This question is longer than the column. Scroll to its end to answer.", .small,
-                    color: Theme.color(.needsYou))
-            }
+            .modifier(Card(kind: .needsYou))
+            .port(row.id)
+            .probe("row", group: row.number)
         }
-    }
-
-    private func canAnswer(_ question: Question) -> Bool {
-        question.canBeAnsweredHere
-            && (textHeight <= max(height * 0.8, 120) || seenAll == question.fingerprint)
-    }
-
-    private func choice(_ index: Int, _ option: String, _ question: Question) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Theme.unit) {
-            Fit("\(index + 1)", .small, color: Theme.muted, whole: true)
-            Fit(option, color: canAnswer(question) ? Theme.text : Theme.muted)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 1.25 * Theme.unit)
-        .padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous).fill(Theme.white.opacity(0.08)))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous).strokeBorder(Theme.white.opacity(0.18), lineWidth: Theme.Stroke.rim))
-        .accessibilityHidden(true)
-        .overlay {
-            if canAnswer(question) {
-              ChoiceArea(
-                label: "Choice \(index + 1), \(option)", fingerprint: question.fingerprint,
-                ask: { model.askAloud(row, option: index) }
-            ) { source in
-                Task { await store.answer(row, option: index, source: source) }
-              }
-            }
-        }
+        .buttonStyle(.plain)
+        .onHover { model.hovered = $0 ? row.id : (model.hovered == row.id ? nil : model.hovered) }
+        .contextMenu { Button("Show terminal") { model.select(row.id) } }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(row.name) needs you. Goes to master's input.")
     }
 }
 
@@ -421,30 +333,6 @@ extension View {
                 Theme.clear
                     .onChange(of: bottom) { if bottom <= (proxy.bounds(of: .named("question"))?.height ?? -1) + 2 { action() } }
             })
-    }
-}
-
-/// Tells the guard which question is drawn, and that it left or moved.
-private struct CardVisibility: View {
-    @ObservedObject var store: SessionStore
-    let row: AgentRow
-
-    var body: some View {
-        GeometryReader { proxy in
-            Theme.clear
-                .onAppear { show() }
-                .onChange(of: row.question?.fingerprint) { show() }
-                .onChange(of: proxy.frame(in: .global)) {
-                    store.answers.moved(row.id, at: ProcessInfo.processInfo.systemUptime)
-                }
-                .onDisappear { store.answers.hide(row.id) }
-        }
-    }
-
-    private func show() {
-        guard let question = row.question else { return store.answers.hide(row.id) }
-        store.answers.show(
-            row.id, fingerprint: question.fingerprint, at: ProcessInfo.processInfo.systemUptime)
     }
 }
 

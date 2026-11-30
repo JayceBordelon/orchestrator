@@ -170,13 +170,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     public static let quiet = ProcessInfo.processInfo.environment["BUILD_RT_DESKTOP_QUIET"] == "1"
 
     public func windowDidBecomeKey(_ notification: Notification) {
-        if let window { InputSources.windowBecameKey(window) }
     }
 
     public func windowDidResignKey(_ notification: Notification) {
-        if let window { InputSources.windowResignedKey(window) }
-        // Coming back restores the focus, and restored focus answers nothing.
-        pool.clearFocus()
     }
 
     /// A window on a display that is gone comes back to one that is there.
@@ -284,7 +280,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 self.openWindow()
-                if let pane { self.model.select(pane) }
+                if let pane { self.model.askAbout(pane) }
             }
             done()
         }
@@ -314,6 +310,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc func togglePin(_ sender: Any?) {
         if let last = model.open.last { model.togglePin(last) }
     }
+    @objc func emergencyStop(_ sender: Any?) {
+        guard model.masterIsOut, let row = model.openRows.last else { return }
+        Task { await store.interrupt(row) }
+    }
+    @objc func emergencyType(_ sender: Any?) {
+        let last = model.open.last
+        model.setEmergency(model.emergency == last ? nil : last)
+    }
     @objc func larger(_ sender: Any?) { model.changeFont(by: 1) }
     @objc func smaller(_ sender: Any?) { model.changeFont(by: -1) }
     @objc func actualSize(_ sender: Any?) { model.changeFont(by: 0) }
@@ -321,7 +325,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc func showLogs(_ sender: Any?) { NSWorkspace.shared.open(Log.shared.directory) }
     @objc func openAgent(_ sender: NSMenuItem) {
         openWindow()
-        if let pane = sender.representedObject as? String { model.select(pane) }
+        if let pane = sender.representedObject as? String { model.askAbout(pane) }
     }
 
     /// Cmd F searches the scrollback of the terminal that has the focus.
@@ -344,6 +348,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         case #selector(nextWaiting(_:)): !store.waiting.isEmpty
         case #selector(hideDetail(_:)): !model.open.isEmpty || model.showsHistory
         case #selector(togglePin(_:)): !model.open.isEmpty
+        // Only while master can not be talked to.
+        case #selector(emergencyStop(_:)): model.masterIsOut && model.openRows.last?.state == .working
+        case #selector(emergencyType(_:)): model.masterIsOut && !model.open.isEmpty
         default: true
         }
     }
@@ -370,7 +377,7 @@ extension AppDelegate: NSMenuDelegate {
         }
         for row in store.waiting.prefix(8) {
             let item = NSMenuItem(
-                title: "Open \(row.name)", action: #selector(openAgent(_:)), keyEquivalent: "")
+                title: "Answer \(row.name) at master", action: #selector(openAgent(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = row.id
             menu.addItem(item)
@@ -450,6 +457,11 @@ enum MenuBuilder {
         agents += (2...9).map {
             item("Agent \($0 - 1)", #selector(AppDelegate.selectNumber(_:)), "\($0)", tag: $0)
         }
+        agents += [
+            .separator(),
+            item("Emergency: Stop Open Agent", #selector(AppDelegate.emergencyStop(_:))),
+            item("Emergency: Type into Open Agent", #selector(AppDelegate.emergencyType(_:))),
+        ]
         menu("Agents", agents)
         menu("Window", [
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m", own: false),

@@ -18,22 +18,11 @@ public final class AppModel: ObservableObject {
     @Published public var paletteShown = false
     @Published public var finding = false
     @Published public var doneExpanded = false
-    @Published public var confirmClose: AgentRow?
+    /// An agent opened for typing, because master can not be used.
+    @Published public private(set) var emergency: String?
+    private var hintShown = false
     @Published public var notice: String?
     @Published public var masterConnected = false
-
-    /// An answer VoiceOver asked for, waiting for its key.
-    public struct PendingAnswer: Equatable {
-        public var row: AgentRow
-        public var option: Int
-        public var since: TimeInterval
-
-        /// The whole question and the choice, as it is spoken and shown.
-        public var spoken: String {
-            ((row.question?.text ?? []) + ["Your answer: \(row.question?.options[option] ?? "")."])
-                .filter { !$0.isEmpty }.joined(separator: ". ")
-        }
-    }
 
     public let strands = StrandField()
     /// The step of the history to show first.
@@ -54,28 +43,6 @@ public final class AppModel: ObservableObject {
     public func showInHistory(_ entry: JournalEntry) {
         historyTarget = entry.seq
         showsHistory = true
-    }
-
-    @Published public private(set) var pendingAnswer: PendingAnswer?
-
-    func askAloud(_ row: AgentRow, option: Int) {
-        guard row.question?.options.indices.contains(option) == true else { return }
-        pendingAnswer = PendingAnswer(
-            row: row, option: option, since: ProcessInfo.processInfo.systemUptime)
-    }
-
-    func confirmAnswer(_ source: InputSource) {
-        guard let pending = pendingAnswer else { return }
-        // What is sent is what was spoken. The guard and the server compare it.
-        Task {
-            await store.answer(pending.row, option: pending.option, source: source)
-            if store.answerProblem == nil { cancelAnswer() }
-        }
-    }
-
-    func cancelAnswer() {
-        pendingAnswer = nil
-        focusMaster()
     }
 
     static let maxOpen = 3
@@ -107,9 +74,12 @@ public final class AppModel: ObservableObject {
 
     private func configure(_ host: TerminalHost) {
         let pane = host.paneID
-        // Master is the user's own conversation. Agents are guarded.
         if pane != store.master?.paneID {
-            host.refuses = { [weak self] in self?.refuses($0, pane: pane) ?? true }
+            host.toMaster = { [weak self] in self?.typedElsewhere($0) }
+            host.writable = { [weak self] in self?.emergency == pane && self?.masterIsOut == true }
+            host.scrolls = { [weak self] in
+                self?.store.rows.first { $0.id == pane }?.state != .needsYou
+            }
         }
         host.onState = { [weak self] connected in
             if pane == self?.store.master?.paneID { self?.masterConnected = connected }
@@ -119,18 +89,46 @@ public final class AppModel: ObservableObject {
         host.onNotice = { [weak self] in self?.notice = $0 }
     }
 
-    /// Whether an input may not go to an agent's terminal. Only an agent that
-    /// asks something is guarded, every other one takes what is typed.
-    private func refuses(_ source: InputSource, pane: String) -> Bool {
-        guard let row = store.rows.first(where: { $0.id == pane }), row.state == .needsYou else {
-            return false
+    // MARK: Master is the one place to type
+
+    /// Whether master can not be talked to: it is gone, or asks something
+    /// itself.
+    public var masterIsOut: Bool { store.master == nil || store.masterState == .blocked }
+
+    private func typedElsewhere(_ text: String) {
+        if !hintShown {
+            hintShown = true
+            notice = "Agents are for seeing. What you type goes to master."
         }
-        let verdict = store.answers.judge(
-            pane, fingerprint: row.question?.fingerprint ?? "", source: source)
-        Log.shared.info("terminal input to \(pane): \(verdict), \(source.description)")
-        guard case let .refused(reason) = verdict else { return false }
-        notice = "Nothing was sent to \(row.name), because \(reason)."
-        return true
+        putToMaster(text)
+    }
+
+    /// Puts text in master's input and leaves it to the person to send it.
+    /// Never while master asks something, because there a key is an answer.
+    public func putToMaster(_ text: String) {
+        focusMaster()
+        guard !text.isEmpty else { return }
+        guard let id = store.master?.paneID, let host = pool.existing(id) else {
+            notice = "Master is not there, so nothing was typed."
+            return
+        }
+        guard store.masterState != .blocked else {
+            notice = "Master asks something itself. Answer that first, then type."
+            return
+        }
+        host.paste(text)
+    }
+
+    /// A card that needs the person leads to master's input.
+    public func askAbout(_ id: String) {
+        guard let row = store.rows.first(where: { $0.id == id }) else { return focusMaster() }
+        putToMaster("\(row.name): ")
+    }
+
+    public func setEmergency(_ id: String?) {
+        guard id == nil || masterIsOut else { return }
+        emergency = id
+        Log.shared.info("emergency: \(id ?? "off")")
     }
 
     public var openRows: [AgentRow] {
@@ -138,13 +136,7 @@ public final class AppModel: ObservableObject {
     }
 
     private func prune(_ rows: [AgentRow]) {
-        if let pending = pendingAnswer,
-            rows.first(where: { $0.id == pending.row.id })?.question?.fingerprint
-                != pending.row.question?.fingerprint
-        {
-            pendingAnswer = nil
-            notice = "\(pending.row.name) has moved on, so nothing was sent."
-        }
+        if emergency != nil, !masterIsOut { emergency = nil }
         guard store.phase == .live, !rows.isEmpty else { return }
         let alive = Set(rows.map(\.id))
         let kept = open.filter(alive.contains)
@@ -202,8 +194,6 @@ public final class AppModel: ObservableObject {
         // After the view that holds it exists.
         DispatchQueue.main.async { [pool] in
             guard let host = pool.existing(id) else { return }
-            pool.clearFocus(except: id)
-            host.focusSince = ProcessInfo.processInfo.systemUptime
             host.window?.makeFirstResponder(host.screen)
         }
     }

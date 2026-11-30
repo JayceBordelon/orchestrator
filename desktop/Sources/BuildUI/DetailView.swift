@@ -9,7 +9,6 @@ struct DetailView: View {
     var now: Date?
     @Environment(\.textScale) private var scale
     @State private var tab = Tab.terminal
-    @State private var reply = ""
     @State private var changes: [String]?
 
     enum Tab: String, CaseIterable { case terminal = "Terminal", prompt = "Prompt", changes = "Changes", timeline = "Timeline" }
@@ -67,7 +66,6 @@ struct DetailView: View {
                     }
                 }
             }
-            footer
         }
         .task(id: tab) { if tab == .changes { changes = await Self.changes(in: row.cwd) } }
         .accessibilityElement(children: .contain)
@@ -127,56 +125,6 @@ struct DetailView: View {
                 }
             }
         }
-    }
-
-    private var footer: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: Theme.unit) {
-                field.frame(minWidth: 160, maxWidth: .infinity)
-                buttons.fixedSize()
-            }
-            VStack(alignment: .leading, spacing: Theme.unit) {
-                field.frame(maxWidth: .infinity)
-                buttons
-            }
-        }
-        .padding(.horizontal, 1.5 * Theme.unit)
-        .padding(.vertical, Theme.unit)
-        .frame(minHeight: 6 * Theme.unit)
-        .fixedSize(horizontal: false, vertical: true)
-        .modifier(Tall(limit: 130))
-    }
-
-    private var field: some View {
-        TextField("Reply to \(row.name)", text: $reply, axis: .vertical)
-            // Grows with what is typed, then scrolls.
-            .lineLimit(1...6)
-            .textFieldStyle(.plain).font(TextStyle.body.font(scale))
-            .padding(.horizontal, 1.25 * Theme.unit).padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.field, style: .continuous)
-                    .fill(Theme.white.opacity(0.07)))
-            .onSubmit { send() }
-            .disabled(row.state == .needsYou)
-    }
-
-    private var buttons: some View {
-        WrapLayout(spacing: Theme.unit) {
-            Button("Send") { send() }
-                .disabled(reply.isEmpty || row.state == .needsYou)
-            Button("Stop") { Task { await store.interrupt(row) } }
-                .help("Ends its current turn. The agent stays open.")
-                .disabled(row.state != .working)
-            Button("Close") { model.confirmClose = row }
-                .help("Ends the agent.")
-        }
-        .buttonStyle(GlassButton())
-    }
-
-    private func send() {
-        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        Task { if await store.reply(row, text: text) { reply = "" } }
     }
 
     private func Text_clean(_ text: String) -> String { BuildCore.Text.clean(text) }

@@ -74,9 +74,6 @@ public struct MainView: View {
                         .padding(.top, 10 * Theme.unit)
                 }
             }
-            .overlay {
-                if let pending = model.pendingAnswer { ConfirmAnswer(model: model, pending: pending) }
-            }
         }
         .background {
             ZStack {
@@ -99,15 +96,6 @@ public struct MainView: View {
         .onPreferenceChange(ProbeKey.self) { frames in Probes.last = frames }
         .environment(\.surfaces, surfaces)
         .environment(\.textScale, scale ?? Preferences.textScale)
-        .sheet(item: $model.confirmClose) { row in
-            CloseSheet(row: row) { confirmed in
-                model.confirmClose = nil
-                if confirmed {
-                    model.dismiss(row.id)
-                    Task { await store.close(row) }
-                }
-            }
-        }
         .onReceive(
             NSWorkspace.shared.notificationCenter.publisher(
                 for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
@@ -165,6 +153,7 @@ public struct MainView: View {
                 .frame(maxHeight: 220)
                 .fixedSize(horizontal: false, vertical: true)
             }
+            needs
             ZStack {
                 TerminalGlass()
                 if let pane = store.master {
@@ -173,6 +162,27 @@ public struct MainView: View {
                 }
                 PhaseView(store: store)
             }
+        }
+    }
+
+    /// What waits for the person, at the place where they answer it.
+    @ViewBuilder private var needs: some View {
+        if !store.waiting.isEmpty {
+            Button { model.askAbout(store.waiting[0].id) } label: {
+                Fit(
+                    store.waiting.count == 1
+                        ? "\(store.waiting[0].name) is waiting for you. Tell master what to answer."
+                        : store.waiting.map(\.name).joined(separator: ", ")
+                            + " are waiting for you. Tell master what to answer.",
+                    color: Theme.color(.needsYou))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 1.5 * Theme.unit).padding(.vertical, Theme.unit)
+                .modifier(Card(kind: .needsYou))
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, Theme.unit).padding(.bottom, Theme.unit)
+            .fixedSize(horizontal: false, vertical: true)
+            .modifier(Tall(limit: 110))
         }
     }
 
@@ -312,28 +322,6 @@ struct PhaseView: View {
     }
 }
 
-struct CloseSheet: View {
-    let row: AgentRow
-    let done: (Bool) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 1.5 * Theme.unit) {
-            Fit("Close \(row.name)?", .big)
-            Fit(
-                row.state == .working
-                    ? "It is working. Closing ends it now, and what it has not written is lost."
-                    : "Its terminal and everything in it ends.", color: Theme.muted)
-            HStack {
-                Spacer()
-                Button("Keep", role: .cancel) { done(false) }.keyboardShortcut(.cancelAction)
-                Button("Close agent", role: .destructive) { done(true) }
-            }
-        }
-        .padding(2.5 * Theme.unit)
-        .frame(width: 380)
-    }
-}
-
 /// Cmd K: agents, commands, and a request to master.
 struct PaletteView: View {
     @ObservedObject var model: AppModel
@@ -361,6 +349,17 @@ struct PaletteView: View {
                     model.select(row.id)
                 }
             }
+        // What changes something is said to master, where it can be read first.
+        if !needle.isEmpty {
+            for row in store.rows {
+                for (verb, fits) in [("Stop", row.state == .working), ("Close", true)]
+                where fits && matches("\(verb) \(row.name)") {
+                    items.append(Item(id: verb + row.id, title: "\(verb) \(row.name)", detail: "Tells master") {
+                        model.putToMaster("\(verb) \(row.name).")
+                    })
+                }
+            }
+        }
         let commands: [(String, String, @MainActor () -> Void)] = [
             ("Go to master", "⌘1", { model.focusMaster() }),
             ("Show history", "⌘Y", { model.showsHistory = true }),
@@ -372,9 +371,7 @@ struct PaletteView: View {
             items.append(Item(id: title, title: title, detail: keys, run: run))
         }
         if !needle.isEmpty {
-            items.append(Item(id: "ask", title: "Ask master", detail: query) {
-                Task { _ = await store.askMaster(query) }
-            })
+            items.append(Item(id: "ask", title: "Tell master", detail: query) { model.putToMaster(query) })
         }
         return items
     }

@@ -140,20 +140,58 @@ final class InputTests: XCTestCase {
         server.stop()
     }
 
-    func testAnAgentThatAsksTakesNothingFromAWindowThatIsNotKey() {
-        let (server, window, host) = make()
-        var asked = 0
-        host.refuses = { _ in
-            asked += 1
-            return true
-        }
+    func testAnAgentTakesNothingAndMasterGetsTheText() {
+        let server = FakeServer()
+        let host = TerminalHost(
+            paneID: "w1:p2", location: RuntimeLocation(directory: URL(fileURLWithPath: server.directory)),
+            metal: false)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        host.connect()
+        until("control") { server.tags.contains(8) }
+        var text: [String] = []
+        host.toMaster = { text.append($0) }
         host.screen.keyDown(with: key("1", 18, [], window))
-        host.paste("1\r")
+        host.screen.keyDown(with: key("\r", 36, [], window))
+        host.screen.keyDown(with: key("\u{1b}", 53, [], window))
+        host.screen.keyDown(with: key("c", 8, [.control], window))
+        host.paste("2\r")
+        host.paste(image: Data([1]))
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        XCTAssertEqual(asked, 2)
-        XCTAssertTrue(server.input.isEmpty)
+        XCTAssertTrue(server.input.isEmpty, "nothing reaches an agent")
+        XCTAssertFalse(server.tags.contains(9))
+        // Enter, Escape and control keys do nothing on their way to master.
+        XCTAssertEqual(text.filter { !$0.isEmpty }, ["1", "2\r"])
+        host.writable = { true }
+        host.paste("3")
+        until("emergency") { !server.input.isEmpty }
         host.disconnect()
         server.stop()
+    }
+
+    func testControlKeysAreNotText() {
+        for data in ["\r", "\n", "\u{3}", "\u{1b}[A", "\u{7f}", "\t"] {
+            XCTAssertEqual(TerminalHost.plain(Data(data.utf8)), "")
+        }
+        XCTAssertEqual(TerminalHost.plain(Data("é👩‍👩‍👧".utf8)), "é👩‍👩‍👧")
+    }
+
+    func testTextNeverGoesToAMasterThatAsks() {
+        for state in [AgentState.blocked, .working, .idle] {
+            let model = PictureTests().model()
+            model.store.show(
+                phase: .live, rows: PictureTests.rows(), journal: [], master: PictureTests.master,
+                masterState: state)
+            XCTAssertEqual(model.masterIsOut, state == .blocked)
+            model.setEmergency("w1:p2")
+            XCTAssertEqual(model.emergency, state == .blocked ? "w1:p2" : nil)
+            model.putToMaster("x")
+            if state == .blocked { XCTAssertTrue(model.notice!.contains("not") || model.notice!.contains("itself")) }
+        }
     }
 }
 

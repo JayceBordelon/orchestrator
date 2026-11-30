@@ -165,7 +165,6 @@ public final class SessionStore: ObservableObject {
         switch phase {
         case .live:
             phase = .reconnecting(since: Date())
-            answers.hideAll()
         case .versionMismatch, .offline: return
         case .starting, .reconnecting, .upgrading: break
         }
@@ -296,40 +295,6 @@ public final class SessionStore: ObservableObject {
 
     // MARK: Actions. Each one is a click or a key of the user.
 
-    /// What is on screen, and since when. See `AnswerGuard`.
-    public var answers = AnswerGuard()
-
-    /// Answers one question. Refuses unless a person saw exactly this one and
-    /// clicked this choice, and the server refuses once more if it changed on
-    /// the way.
-    public func answer(_ row: AgentRow, option: Int, source: InputSource) async {
-        guard let question = row.question, let screen = row.questionScreen,
-            question.options.indices.contains(option), question.canBeAnsweredHere
-        else { return }
-        let verdict = answers.judge(row.id, fingerprint: question.fingerprint, source: source)
-        Log.shared.info(
-            "answer \(row.id) option \(option + 1): \(verdict), \(source.description)")
-        if case let .refused(reason) = verdict {
-            answerProblem = "Nothing was sent to \(row.name), because \(reason)."
-            return
-        }
-        // Not twice, whatever else arrives before the next snapshot.
-        answers.hide(row.id)
-        do {
-            _ = try await api.call(
-                "agent.answer",
-                ["target": row.id, "expected_screen": screen, "option": option + 1])
-            answerProblem = nil
-        } catch let failure as ApiFailure where failure.code == "invalid_request" {
-            answerProblem = "This server can not check a question. Open the terminal of \(row.name) to answer."
-        } catch let failure as ApiFailure where failure.code == "question_changed" {
-            answerProblem = "\(row.name) has moved on, so nothing was sent."
-        } catch {
-            answerProblem = "The answer to \(row.name) was not sent."
-        }
-        await refresh()
-    }
-
     public func dismissAnswerProblem() { answerProblem = nil }
 
     @discardableResult
@@ -349,17 +314,6 @@ public final class SessionStore: ObservableObject {
         return false
     }
 
-    public func reply(_ row: AgentRow, text: String) async -> Bool {
-        await perform("Reply to \(row.name)", "agent.prompt", ["target": row.id, "text": text])
-    }
-
-    /// New agents are only ever made by master, so this asks it.
-    public func askMaster(_ text: String) async -> Bool {
-        guard let master else { return false }
-        return await perform(
-            "Ask master", "agent.prompt", ["target": master.paneID, "text": text])
-    }
-
     /// Escape, the agent's own way to stop a turn. The program stays. An agent
     /// that asks something would take it as an answer, so it is checked first.
     public func interrupt(_ row: AgentRow) async {
@@ -370,10 +324,6 @@ public final class SessionStore: ObservableObject {
             return
         }
         await perform("Stop \(row.name)", "pane.send_keys", ["pane_id": row.id, "keys": ["esc"]])
-    }
-
-    public func close(_ row: AgentRow) async {
-        await perform("Close \(row.name)", "pane.close", ["pane_id": row.id])
     }
 
     // MARK: Fixed content for tests and pictures.
