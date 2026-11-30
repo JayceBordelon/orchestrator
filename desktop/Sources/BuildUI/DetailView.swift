@@ -76,7 +76,7 @@ struct DetailView: View {
 
     private func icon(_ name: String, _ help: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: name).font(.system(size: 11)).foregroundStyle(Theme.muted)
+            Image(systemName: name).font(TextStyle.glyph.font(1)).foregroundStyle(Theme.muted)
                 .frame(width: 24, height: 24).contentShape(Rectangle())
         }
         .buttonStyle(.plain).help(help).accessibilityLabel(help)
@@ -144,8 +144,8 @@ struct DetailView: View {
             .textFieldStyle(.plain).font(TextStyle.body.font(scale))
             .padding(.horizontal, 1.25 * Theme.unit).padding(.vertical, 6)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.white.opacity(0.07)))
+                RoundedRectangle(cornerRadius: Theme.Radius.field, style: .continuous)
+                    .fill(Theme.white.opacity(0.07)))
             .onSubmit { send() }
             .disabled(row.state == .needsYou)
     }

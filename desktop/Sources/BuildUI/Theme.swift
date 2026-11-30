@@ -2,93 +2,6 @@ import AppKit
 import BuildCore
 import SwiftUI
 
-/// Design tokens. Everything sits on an 8 point grid, color only means state.
-enum Theme {
-    static let unit: CGFloat = 8
-
-    static func dynamic(_ light: UInt32, _ dark: UInt32) -> NSColor {
-        NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            return NSColor(hex: isDark ? dark : light)
-        }
-    }
-
-    /// Solid tones under every text, as seen with transparency reduced.
-    static let windowNS = dynamic(0xF2F4F8, 0x191C23)
-    static let terminalNS = dynamic(0xFBFCFE, 0x14171D)
-    static let terminalTextNS = dynamic(0x14171D, 0xF7F9FC)
-    static let textNS = dynamic(0x14171D, 0xF7F9FC)
-    static let mutedNS = dynamic(0x2A303A, 0xE3E8EF)
-
-    /// Contrast is even across a surface. In the dark look black lowers the
-    /// brightness of the blurred desktop and leaves its hue and saturation as
-    /// they are. In the light look white raises it. Nothing has a shape of
-    /// its own behind a text.
-    static let dimDark = 0.54
-    static let liftLight = 0.23
-    /// What a terminal adds, for the colors of its programs.
-    static let terminalDim = 0.32
-    /// The light tint of panels and cards.
-    static let tint = 0.04
-
-    /// A color of its own, so the glass is never grey: two deep hues over the
-    /// whole window, which tint a white, a grey and a black desktop alike.
-    static let livingDark: [(UInt32, Double)] = [(0x0A5F58, 0.38), (0x14308A, 0.38)]
-    static let livingLight: [(UInt32, Double)] = [(0x8FE6D4, 0.40), (0xA9BEFF, 0.40)]
-
-    /// Where the brightest backdrop ends up after the material, measured on
-    /// the compositor over white (dark look) and black (light look).
-    static let materialOverWhite = 0.72
-    static let materialOverBlack = 0.52
-
-    static let terminal = Color(nsColor: terminalNS)
-    static let panel = Color(nsColor: windowNS)
-    static let line = Color(nsColor: dynamic(0xC9CFDA, 0x3A404C))
-    static let hover = Color(nsColor: dynamic(0x14171D, 0xFFFFFF)).opacity(0.05)
-    static let selected = Color(nsColor: dynamic(0x3B5BDB, 0x8EA2FF)).opacity(0.14)
-    static let button = Color(nsColor: dynamic(0x14171D, 0xFFFFFF)).opacity(0.07)
-    static let text = Color(nsColor: textNS)
-    static let muted = Color(nsColor: mutedNS)
-
-    /// The palette of the logo.
-    static let violet = Color(nsColor: NSColor(hex: 0x6C7BFF))
-    static let teal = Color(nsColor: NSColor(hex: 0x3DD6C0))
-    static let coral = Color(nsColor: NSColor(hex: 0xFF7366))
-
-    static func nsColor(_ state: RowState) -> NSColor {
-        switch state {
-        case .needsYou: dynamic(0x760D05, 0xFFDAD4)
-        case .failed: dynamic(0x522600, 0xFBDFC0)
-        case .working: dynamic(0x083A75, 0xCFE4FF)
-        case .done: dynamic(0x0D4120, 0xBFEFCD)
-        case .idle: mutedNS
-        }
-    }
-
-    static func color(_ state: RowState) -> Color { Color(nsColor: nsColor(state)) }
-
-    /// The 16 colors of a terminal, light and dark.
-    static func ansi(dark: Bool) -> [UInt32] {
-        dark
-            ? [
-                0x1D1F23, 0xF2777A, 0x99CC99, 0xE6C07B, 0x74B4F5, 0xC99BE0, 0x66CCCC, 0xC9CCD1,
-                0x6B7079, 0xFF8F8F, 0xB0DFA8, 0xF5D79A, 0x97C8FA, 0xDBB5EE, 0x8BDDDD, 0xFFFFFF,
-            ]
-            : [
-                0x1D1F23, 0xB3261E, 0x1E6B38, 0x8A5A00, 0x0B5CAD, 0x7A3E9D, 0x0B6E75, 0x7A7F87,
-                0x5C6068, 0xC93A30, 0x2A7F46, 0x9E6A00, 0x1A6FC4, 0x8D4FB1, 0x15818A, 0x3A3D42,
-            ]
-    }
-}
-
-extension NSColor {
-    convenience init(hex: UInt32) {
-        self.init(
-            srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255,
-            blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
-    }
-}
-
 /// The text size of the interface, 1 is the system's own.
 private struct TextScaleKey: EnvironmentKey { static let defaultValue: CGFloat = 1 }
 
@@ -96,20 +9,6 @@ extension EnvironmentValues {
     var textScale: CGFloat {
         get { self[TextScaleKey.self] }
         set { self[TextScaleKey.self] = newValue }
-    }
-}
-
-enum TextStyle {
-    case title, body, small, big, mono
-
-    func font(_ scale: CGFloat) -> Font {
-        switch self {
-        case .title: .system(size: 13.5 * scale, weight: .semibold)
-        case .body: .system(size: 12.5 * scale)
-        case .small: .system(size: 11.5 * scale)
-        case .big: .system(size: 17 * scale, weight: .semibold)
-        case .mono: .system(size: 12 * scale, design: .monospaced)
-        }
     }
 }
 
@@ -182,7 +81,7 @@ struct HeldHeight: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(GeometryReader { Color.clear.preference(key: Key.self, value: $0.size.height) })
+            .background(GeometryReader { Theme.clear.preference(key: Key.self, value: $0.size.height) })
             .frame(minHeight: held, alignment: .top)
             .onPreferenceChange(Key.self) { height in
                 MainActor.assumeIsolated { take(height) }
@@ -200,7 +99,7 @@ struct HeldHeight: ViewModifier {
                 try? await Task.sleep(for: .seconds(hold))
                 guard !Task.isCancelled else { return }
                 shrink = nil
-                withAnimation(still ? nil : .easeOut(duration: 0.12)) { held = natural }
+                withAnimation(still ? nil : .easeOut(duration: Theme.Motion.quick)) { held = natural }
             }
         }
     }
@@ -247,8 +146,8 @@ struct StateLabel: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 10.5 * scale)).accessibilityHidden(true)
-            Text(state.word).font(.system(size: 11.5 * scale, weight: .semibold))
+            Image(systemName: symbol).font(TextStyle.glyph.font(scale)).accessibilityHidden(true)
+            Text(state.word).font(TextStyle.word.font(scale))
         }
         .foregroundStyle(Theme.color(state))
         .fixedSize()
@@ -263,17 +162,17 @@ struct GlassButton: ButtonStyle {
     @Environment(\.colorScheme) private var scheme
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
         configuration.label
-            .font(.system(size: 11.5 * scale, weight: .medium))
+            .font(TextStyle.label.font(scale))
             .foregroundStyle(enabled ? Theme.text : Theme.muted)
             .padding(.horizontal, 11).padding(.vertical, 5)
-            .background(shape.fill(Color.white.opacity(configuration.isPressed ? 0.22 : 0.08)))
+            .background(shape.fill(Theme.white.opacity(configuration.isPressed ? 0.22 : 0.08)))
             .overlay(
                 shape.strokeBorder(
                     LinearGradient(
-                        colors: [.white.opacity(scheme == .dark ? 0.24 : 0.9), .white.opacity(0.06)],
-                        startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                        colors: [Theme.white.opacity(scheme == .dark ? 0.24 : 0.9), Theme.white.opacity(0.06)],
+                        startPoint: .top, endPoint: .bottom), lineWidth: Theme.Stroke.rim))
             .contentShape(shape)
     }
 }
@@ -289,7 +188,7 @@ struct Card: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var still
 
-    static let radius: CGFloat = 15
+    static let radius = Theme.Radius.card
 
     private var tint: Double {
         let base = kind == .done ? 0.015 : 0.035
@@ -297,9 +196,9 @@ struct Card: ViewModifier {
     }
 
     private var accent: Color? {
-        if selected { return Theme.violet }
+        if selected { return Theme.accent }
         return switch kind {
-        case .needsYou: Theme.coral
+        case .needsYou: Theme.warm
         case .working: Theme.teal
         case .plain, .done: nil
         }
@@ -315,38 +214,38 @@ struct Card: ViewModifier {
                         shape.fill(Theme.panel)
                     } else {
                         ClearGlass(radius: Self.radius)
-                        shape.fill(Color.white.opacity(tint))
+                        shape.fill(Theme.white.opacity(tint))
                     }
                     if kind == .needsYou {
                         // Warm from inside, strongest at the foot.
                         shape.fill(
                             RadialGradient(
-                                colors: [Theme.coral.opacity(0.14), Theme.coral.opacity(0)],
+                                colors: [Theme.warm.opacity(0.14), Theme.warm.opacity(0)],
                                 center: .bottom, startRadius: 0, endRadius: 260))
                     }
                     // The inner glow from above.
                     shape.fill(
                         LinearGradient(
-                            colors: [.white.opacity(scheme == .dark ? 0.05 : 0.20), .clear],
+                            colors: [Theme.white.opacity(scheme == .dark ? 0.05 : 0.20), Theme.clear],
                             startPoint: .top, endPoint: .init(x: 0.5, y: 0.3)))
                 }
-                .shadow(color: .black.opacity(hovered ? 0.28 : 0.16), radius: hovered ? 12 : 7, y: hovered ? 6 : 3)
+                .shadow(color: Theme.shadow(hovered), radius: hovered ? 12 : 7, y: hovered ? 6 : 3)
             }
             .overlay { rim(shape) }
             .offset(y: hovered && !still ? -1 : 0)
             .contentShape(shape)
             .onHover { hovered = $0 }
-            .animation(still ? nil : .easeOut(duration: 0.12), value: hovered)
+            .animation(still ? nil : .easeOut(duration: Theme.Motion.quick), value: hovered)
     }
 
     /// Bright at the top left, faint at the bottom right, like an edge that
     /// catches the light.
     @ViewBuilder private func rim(_ shape: RoundedRectangle) -> some View {
         if surfaces.moreContrast {
-            shape.strokeBorder(Theme.text, lineWidth: 1)
+            shape.strokeBorder(Theme.text, lineWidth: Theme.Stroke.rim)
         } else {
             let top = scheme == .dark ? 0.55 : 1.0
-            let light = accent ?? .white
+            let light = accent ?? Theme.white
             shape.strokeBorder(
                 LinearGradient(
                     stops: [
@@ -354,7 +253,7 @@ struct Card: ViewModifier {
                         .init(color: light.opacity(0.10), location: 0.45),
                         .init(color: light.opacity(0.28), location: 1),
                     ], startPoint: .topLeading, endPoint: .bottomTrailing),
-                lineWidth: accent == nil ? 1 : 1.25)
+                lineWidth: accent == nil ? Theme.Stroke.rim : Theme.Stroke.accent)
             if kind == .working && !still { RimLight(radius: Self.radius) }
         }
     }
@@ -368,7 +267,7 @@ struct RimLight: NSViewRepresentable {
     final class LightView: NSView {
         let light = CAGradientLayer()
         let edge = CAShapeLayer()
-        var radius: CGFloat = 15
+        var radius = Theme.Radius.card
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -376,15 +275,15 @@ struct RimLight: NSViewRepresentable {
             light.type = .conic
             light.startPoint = CGPoint(x: 0.5, y: 0.5)
             light.endPoint = CGPoint(x: 0.5, y: 0)
-            let teal = NSColor(hex: 0x3DD6C0)
+            let teal = Theme.tealNS
             light.colors = [
                 teal.withAlphaComponent(0).cgColor, teal.withAlphaComponent(0).cgColor,
                 teal.withAlphaComponent(0.9).cgColor, teal.withAlphaComponent(0).cgColor,
             ]
             light.locations = [0, 0.72, 0.86, 1]
             edge.fillColor = nil
-            edge.strokeColor = NSColor.white.cgColor
-            edge.lineWidth = 1.5
+            edge.strokeColor = Theme.maskNS.cgColor
+            edge.lineWidth = Theme.Stroke.light
             let holder = CALayer()
             holder.addSublayer(light)
             holder.mask = edge
@@ -413,7 +312,7 @@ struct RimLight: NSViewRepresentable {
             let turn = CABasicAnimation(keyPath: "transform.rotation.z")
             turn.fromValue = 0
             turn.toValue = -2 * Double.pi
-            turn.duration = 9
+            turn.duration = Theme.Motion.turn
             turn.repeatCount = .infinity
             turn.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 24, preferred: 20)
             light.add(turn, forKey: "turn")

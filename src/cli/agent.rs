@@ -592,7 +592,8 @@ fn agent_rename(params: AgentRenameParams) -> std::io::Result<i32> {
     })?)
 }
 
-fn agent_prompt(params: AgentPromptParams) -> std::io::Result<i32> {
+fn agent_prompt(mut params: AgentPromptParams) -> std::io::Result<i32> {
+    params.caller_pane_id = crate::cli::target::caller_pane_id();
     let response = super::send_request(&Request {
         id: "cli:agent:prompt".into(),
         method: Method::AgentPrompt(params),
@@ -607,7 +608,8 @@ fn agent_send_keys(params: AgentSendKeysParams) -> std::io::Result<i32> {
     })?)
 }
 
-fn agent_read(params: AgentReadParams) -> std::io::Result<i32> {
+fn agent_read(mut params: AgentReadParams) -> std::io::Result<i32> {
+    params.caller_pane_id = crate::cli::target::caller_pane_id();
     let response = super::send_request(&Request {
         id: "cli:agent:read".into(),
         method: Method::AgentRead(params),

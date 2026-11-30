@@ -240,11 +240,11 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             // The panel under it is the background, so the glass is one piece.
-            screen.nativeBackgroundColor = (Theme.terminalNS.usingColorSpace(.sRGB) ?? .black)
+            screen.nativeBackgroundColor = (Theme.terminalNS.usingColorSpace(.sRGB) ?? Theme.terminalNS)
                 .withAlphaComponent(0)
-            screen.nativeForegroundColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? .white
+            screen.nativeForegroundColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? Theme.terminalTextNS
             screen.cellBackgroundOpacity = Preferences.terminalDensity >= 1 || SolidSurfaces().isSolid ? 1 : 0.82
-            screen.caretColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? .white
+            screen.caretColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? Theme.terminalTextNS
             screen.installColors(
                 Theme.ansi(dark: dark).map {
                     SwiftTerm.Color(

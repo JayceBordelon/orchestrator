@@ -12,11 +12,15 @@ const MAX_ENTRIES: usize = 2000;
 /// Lines on disk before the file is rewritten with the entries still kept.
 const MAX_FILE_LINES: usize = MAX_ENTRIES * 2;
 const MAX_TEXT_BYTES: usize = 8 * 1024;
+/// Reads are many and say little, so few are kept and none reach the disk.
+const MAX_READS: usize = 64;
+const READ_BATCH_MS: u64 = 2000;
 const FILE_NAME: &str = "orchestration.jsonl";
 
 #[derive(Default)]
 pub(crate) struct Journal {
     entries: VecDeque<OrchestrationEntry>,
+    reads: VecDeque<OrchestrationEntry>,
     next_seq: u64,
     last_status: HashMap<String, AgentStatus>,
     file: Option<PathBuf>,
@@ -57,6 +61,19 @@ impl Journal {
         name: Option<String>,
         text: Option<&str>,
     ) {
+        self.record_from(kind, pane_id, parent_pane_id, name, text, None);
+    }
+
+    /// Like `record`, with the pane it came from.
+    pub(crate) fn record_from(
+        &mut self,
+        kind: OrchestrationKind,
+        pane_id: &str,
+        parent_pane_id: Option<String>,
+        name: Option<String>,
+        text: Option<&str>,
+        from_pane_id: Option<String>,
+    ) {
         self.next_seq += 1;
         let entry = OrchestrationEntry {
             seq: self.next_seq,
@@ -65,10 +82,38 @@ impl Journal {
             pane_id: pane_id.to_owned(),
             parent_pane_id,
             name,
+            from_pane_id,
             text: text.map(cut),
         };
         self.append(&entry);
         self.keep(entry);
+    }
+
+    /// Reads in quick succession are one read.
+    pub(crate) fn record_read(&mut self, pane_id: &str, from_pane_id: &str) {
+        let now = now_ms();
+        let repeated = self.reads.iter().any(|entry| {
+            entry.pane_id == pane_id
+                && entry.from_pane_id.as_deref() == Some(from_pane_id)
+                && now.saturating_sub(entry.at_ms) < READ_BATCH_MS
+        });
+        if repeated || pane_id == from_pane_id {
+            return;
+        }
+        self.next_seq += 1;
+        self.reads.push_back(OrchestrationEntry {
+            seq: self.next_seq,
+            at_ms: now,
+            kind: OrchestrationKind::Read,
+            pane_id: pane_id.to_owned(),
+            parent_pane_id: None,
+            name: None,
+            from_pane_id: Some(from_pane_id.to_owned()),
+            text: None,
+        });
+        while self.reads.len() > MAX_READS {
+            self.reads.pop_front();
+        }
     }
 
     /// Records a status only when it is a step of the work.
@@ -110,11 +155,13 @@ impl Journal {
 
     /// Entries after `after_seq`, oldest first, the newest `limit` of them.
     pub(crate) fn after(&self, after_seq: u64, limit: usize) -> Vec<OrchestrationEntry> {
-        let found = self
+        let mut found = self
             .entries
             .iter()
+            .chain(&self.reads)
             .filter(|entry| entry.seq > after_seq)
             .collect::<Vec<_>>();
+        found.sort_by_key(|entry| entry.seq);
         found[found.len().saturating_sub(limit)..]
             .iter()
             .map(|entry| (*entry).clone())
@@ -213,6 +260,36 @@ mod tests {
             .iter()
             .map(|entry| entry.kind)
             .collect()
+    }
+
+    #[test]
+    fn reads_are_batched_ordered_and_never_written() {
+        let dir = temp_dir("reads");
+        let mut journal = Journal::open(&dir);
+        journal.record_read("w1:p2", "w1:p1");
+        journal.record_read("w1:p2", "w1:p1");
+        journal.record_read("w1:p1", "w1:p1");
+        journal.record_from(
+            OrchestrationKind::Prompted,
+            "w1:p2",
+            None,
+            None,
+            Some("go"),
+            Some("w1:p3".into()),
+        );
+        journal.record_read("w1:p3", "w1:p2");
+        let entries = journal.after(0, 10);
+        assert_eq!(
+            entries.iter().map(|e| e.kind).collect::<Vec<_>>(),
+            [
+                OrchestrationKind::Read,
+                OrchestrationKind::Prompted,
+                OrchestrationKind::Read
+            ]
+        );
+        assert_eq!(entries[1].from_pane_id.as_deref(), Some("w1:p3"));
+        let file = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap();
+        assert_eq!(file.lines().count(), 1);
     }
 
     #[test]

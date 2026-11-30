@@ -92,7 +92,7 @@ struct EvenDim: View {
         let dark = scheme == .dark
         let living = dark ? Theme.livingDark : Theme.livingLight
         ZStack {
-            dark ? Color.black.opacity(Theme.dimDark) : Color.white.opacity(Theme.liftLight)
+            dark ? Theme.black.opacity(Theme.dimDark) : Theme.white.opacity(Theme.liftLight)
             LinearGradient(
                 colors: living.map { Color(nsColor: NSColor(hex: $0.0)).opacity($0.1) },
                 startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -116,9 +116,9 @@ struct Glow: View {
 
     private var pair: (Color, Color) {
         switch mood {
-        case .calm: (Theme.violet, Theme.teal)
-        case .working: (Theme.violet, Color(nsColor: NSColor(hex: 0x4AA8FF)))
-        case .needsYou: (Theme.coral, Theme.violet)
+        case .calm: (Theme.deep, Theme.teal)
+        case .working: (Theme.teal, Theme.deep)
+        case .needsYou: (Theme.warm, Theme.deep)
         }
     }
 
@@ -223,26 +223,26 @@ struct Panel<Content: View>: View {
                             ClearGlass(radius: radius)
                             shape.fill(Theme.panel.opacity(0.82))
                         }
-                        shape.fill(Color.white.opacity(Theme.tint))
+                        shape.fill(Theme.white.opacity(Theme.tint))
                     }
                     shape.fill(
                         LinearGradient(
-                            colors: [.white.opacity(scheme == .dark ? 0 : 0.3), .clear],
+                            colors: [Theme.white.opacity(scheme == .dark ? 0 : 0.3), Theme.clear],
                             startPoint: .top, endPoint: .init(x: 0.5, y: 0.16)))
                 }
-                .shadow(color: .black.opacity(0.18), radius: 16, y: 7)
+                .shadow(color: Theme.black.opacity(0.18), radius: 16, y: 7)
             }
             .overlay {
                 if surfaces.moreContrast {
-                    shape.strokeBorder(Theme.text, lineWidth: 1)
+                    shape.strokeBorder(Theme.text, lineWidth: Theme.Stroke.rim)
                 } else {
                     shape.strokeBorder(
                         LinearGradient(
                             stops: [
-                                .init(color: .white.opacity(light), location: 0),
-                                .init(color: .white.opacity(0.08), location: 0.5),
-                                .init(color: .white.opacity(light * 0.45), location: 1),
-                            ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+                                .init(color: Theme.white.opacity(light), location: 0),
+                                .init(color: Theme.white.opacity(0.08), location: 0.5),
+                                .init(color: Theme.white.opacity(light * 0.45), location: 1),
+                            ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: Theme.Stroke.rim)
                 }
             }
     }
@@ -266,8 +266,8 @@ struct MarkView: View {
             .fill(
                 LinearGradient(
                     colors: scheme == .dark
-                        ? [.white, Color(nsColor: NSColor(hex: 0x8FE9DC))]
-                        : [Color(nsColor: NSColor(hex: 0x4A5BE8)), Color(nsColor: NSColor(hex: 0x0E9384))],
+                        ? Theme.mark(dark: true)
+                        : Theme.mark(dark: false),
                     startPoint: .topTrailing, endPoint: .bottomLeading))
             .frame(width: height * 0.8, height: height)
             .accessibilityHidden(true)
@@ -300,7 +300,7 @@ extension View {
         if Probes.on {
             background(
                 GeometryReader { proxy in
-                    Color.clear.preference(
+                    Theme.clear.preference(
                         key: ProbeKey.self,
                         value: [ProbeFrame(name: name, frame: proxy.frame(in: .global), group: group)])
                 })

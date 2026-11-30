@@ -8,6 +8,9 @@ pub enum OrchestrationKind {
     Prompted,
     Working,
     Asked,
+    Answered,
+    /// One pane read the screen of another. Kept in memory only.
+    Read,
     Finished,
     Closed,
     /// A kind from a newer version.
@@ -28,6 +31,9 @@ pub struct OrchestrationEntry {
     pub parent_pane_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The pane this came from, when the sender said so. Since 0.9.6.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_pane_id: Option<String>,
     /// The prompt, or the kind of agent that was started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,

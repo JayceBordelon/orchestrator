@@ -1019,6 +1019,7 @@ fn caller_timeout_dispatch_uses_timeout_error() {
         Request {
             id: "prompt-timeout".into(),
             method: Method::AgentPrompt(crate::api::schema::AgentPromptParams {
+                caller_pane_id: None,
                 target: "reviewer".into(),
                 text: "review this".into(),
                 wait: None,

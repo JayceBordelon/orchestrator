@@ -18,6 +18,9 @@ cli_params! {
             .input(bindings::format()).input(bindings::ansi()),
         #[serde(default = "super::common::default_true")]
         pub strip_ansi: bool => Field::new(true),
+        /// The pane that reads, for the history.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caller_pane_id: Option<String> => Field::new(None::<String>),
     }
 }
 
@@ -213,6 +216,9 @@ cli_params! {
         pub text: String => Field::new(String::new()).input(bindings::text_position("text", "TEXT", 1).verbatim()),
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub wait: Option<AgentPromptWaitOptions> => Field::new(None).input(bindings::wait_presence()),
+        /// The pane that asks, for the history.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caller_pane_id: Option<String> => Field::new(None::<String>),
     }
 }
 

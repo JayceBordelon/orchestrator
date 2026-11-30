@@ -1255,6 +1255,13 @@
         },
         "AgentPromptParams": {
           "properties": {
+            "caller_pane_id": {
+              "description": "The pane that asks, for the history.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "target": {
               "type": "string"
             },
@@ -1299,6 +1306,13 @@
         },
         "AgentReadParams": {
           "properties": {
+            "caller_pane_id": {
+              "description": "The pane that reads, for the history.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "format": {
               "$ref": "#/schemas/request/$defs/ReadFormat",
               "default": "text"
@@ -7870,6 +7884,13 @@
               "minimum": 0,
               "type": "integer"
             },
+            "from_pane_id": {
+              "description": "The pane this came from, when the sender said so. Since 0.9.6.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "kind": {
               "$ref": "#/schemas/success_response/$defs/OrchestrationKind"
             },
@@ -7920,9 +7941,15 @@
                 "prompted",
                 "working",
                 "asked",
+                "answered",
                 "finished",
                 "closed"
               ],
+              "type": "string"
+            },
+            {
+              "const": "read",
+              "description": "One pane read the screen of another. Kept in memory only.",
               "type": "string"
             },
             {

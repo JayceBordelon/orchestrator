@@ -35,7 +35,7 @@ public struct MainView: View {
     }
 
     /// Space around and between panels.
-    static let gap: CGFloat = 10
+    static let gap = Theme.gap
     /// The height of the window's own controls, which float on the glass.
     static let chrome: CGFloat = 38
 
@@ -202,10 +202,10 @@ struct TerminalGlass: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 13, style: .continuous)
-            .fill((scheme == .dark ? Color.black : .white).opacity(surfaces.isSolid ? 0 : surfaces.terminal))
+        RoundedRectangle(cornerRadius: Theme.Radius.pane, style: .continuous)
+            .fill((scheme == .dark ? Theme.black : Theme.white).opacity(surfaces.isSolid ? 0 : surfaces.terminal))
             .background(
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.pane, style: .continuous)
                     .fill(Theme.terminal.opacity(surfaces.isSolid || surfaces.terminal >= 1 ? 1 : 0)))
             .padding(.horizontal, 6).padding(.bottom, 6)
     }
@@ -371,7 +371,7 @@ struct PaletteView: View {
         let items = Self.items(query, model: model, store: store)
         VStack(spacing: 0) {
             TextField("Find an agent, a command, or ask master", text: $query)
-                .textFieldStyle(.plain).font(.system(size: 16))
+                .textFieldStyle(.plain).font(TextStyle.field.font(1))
                 .padding(2 * Theme.unit)
                 .focused($focused)
                 .onSubmit { run(items) }
@@ -398,7 +398,7 @@ struct PaletteView: View {
                     .frame(minHeight: 4.5 * Theme.unit)
                     .fixedSize(horizontal: false, vertical: true)
                     .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
                             .fill(row == index ? Theme.selected : .clear).padding(.horizontal, Theme.unit))
                     .contentShape(Rectangle())
                 }
@@ -411,8 +411,8 @@ struct PaletteView: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.bottom, Theme.unit)
-        .background(Panel(solid: true) { Color.clear })
-        .shadow(color: .black.opacity(0.25), radius: 30, y: 14)
+        .background(Panel(solid: true) { Theme.clear })
+        .shadow(color: Theme.black.opacity(0.25), radius: 30, y: 14)
         .onAppear { focused = true }
     }
 

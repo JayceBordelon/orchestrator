@@ -272,12 +272,14 @@ impl App {
                 submit_deadline,
             )
             .map_err(|err| encode_error(id.clone(), "agent_prompt_failed", err.to_string()))?;
-        self.orchestration.record(
+        let from = self.known_pane(params.caller_pane_id.as_deref());
+        self.orchestration.record_from(
             crate::api::schema::OrchestrationKind::Prompted,
             &agent.pane_id,
             None,
             agent.name.clone(),
             Some(&params.text),
+            from,
         );
         Ok((id, agent, completion))
     }
@@ -314,9 +316,26 @@ impl App {
             );
         }
         match runtime.try_send_bytes(Bytes::from(params.option.to_string())) {
-            Ok(()) => encode_success(id, ResponseResult::Ok {}),
+            Ok(()) => {
+                if let Some(pane) = self.public_pane_id(resolved.ws_idx, resolved.pane_id) {
+                    self.orchestration.record(
+                        crate::api::schema::OrchestrationKind::Answered,
+                        &pane,
+                        None,
+                        None,
+                        Some(&params.option.to_string()),
+                    );
+                }
+                encode_success(id, ResponseResult::Ok {})
+            }
             Err(err) => encode_error(id, "answer_failed", err.to_string()),
         }
+    }
+
+    /// A caller names itself. Only a pane that exists is written down.
+    fn known_pane(&self, caller: Option<&str>) -> Option<String> {
+        let (ws_idx, pane_id) = self.parse_pane_id(caller?)?;
+        self.public_pane_id(ws_idx, pane_id)
     }
 
     pub(super) fn handle_agent_read(
@@ -338,6 +357,11 @@ impl App {
             params.format,
             params.lines,
         );
+        let read = self.public_pane_id(resolved.ws_idx, resolved.pane_id);
+        let from = self.known_pane(params.caller_pane_id.as_deref());
+        if let (Some(read), Some(from)) = (read, from) {
+            self.orchestration.record_read(&read, &from);
+        }
 
         encode_success(
             id,
@@ -569,6 +593,7 @@ mod tests {
             &mut app,
             "req",
             AgentPromptParams {
+                caller_pane_id: None,
                 target: "reviewer".into(),
                 text: "A != B".into(),
                 wait: None,
@@ -669,6 +694,7 @@ mod tests {
             &mut app,
             "req",
             AgentPromptParams {
+                caller_pane_id: None,
                 target: public_pane_id,
                 text: "A != B".into(),
                 wait: None,
@@ -698,6 +724,7 @@ mod tests {
             &mut app,
             "req-raw",
             AgentPromptParams {
+                caller_pane_id: None,
                 target: "reviewer".into(),
                 text: "A != B".into(),
                 wait: None,
@@ -713,6 +740,7 @@ mod tests {
             &mut app,
             "req-label",
             AgentPromptParams {
+                caller_pane_id: None,
                 target: "opencode".into(),
                 text: "wrong target".into(),
                 wait: None,
@@ -741,6 +769,7 @@ mod tests {
             &mut app,
             "req",
             AgentPromptParams {
+                caller_pane_id: None,
                 target: "reviewer".into(),
                 text: "hello".into(),
                 wait: None,
@@ -775,6 +804,7 @@ mod tests {
                 &mut app,
                 "req",
                 AgentPromptParams {
+                    caller_pane_id: None,
                     target: target.into(),
                     text: text.into(),
                     wait: None,
@@ -808,6 +838,7 @@ mod tests {
             &mut app,
             "req",
             AgentPromptParams {
+                caller_pane_id: None,
                 target: "reviewer".into(),
                 text: "unrelated prompt".into(),
                 wait: None,
@@ -848,6 +879,7 @@ mod tests {
             &mut app,
             "req",
             AgentPromptParams {
+                caller_pane_id: None,
                 target: "reviewer".into(),
                 text: "A != B".into(),
                 wait: None,
@@ -927,6 +959,7 @@ mod tests {
             &mut app,
             "req-pending",
             AgentPromptParams {
+                caller_pane_id: None,
                 target: "reviewer".into(),
                 text: "A != B".into(),
                 wait: None,

@@ -67,7 +67,7 @@ struct AgentsColumn: View {
                 }
                 .background(
                     GeometryReader { proxy in
-                        Color.clear.onAppear { height = proxy.size.height }
+                        Theme.clear.onAppear { height = proxy.size.height }
                             .onChange(of: proxy.size.height) { height = proxy.size.height }
                     })
             }
@@ -116,7 +116,7 @@ struct AgentsColumn: View {
         VStack(alignment: .leading, spacing: 4) {
             Button { model.doneExpanded.toggle() } label: {
                 HStack(spacing: Theme.unit) {
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+                    Image(systemName: "chevron.right").font(TextStyle.hint.font(1))
                         .rotationEffect(.degrees(model.doneExpanded ? 90 : 0))
                         .foregroundStyle(Theme.muted)
                     Fit(
@@ -281,7 +281,7 @@ struct NeedsYouCard: View {
             .fixedSize(horizontal: false, vertical: true)
             .background(
                 GeometryReader { proxy in
-                    Color.clear.preference(key: HeightKey.self, value: proxy.size.height)
+                    Theme.clear.preference(key: HeightKey.self, value: proxy.size.height)
                 })
         if textHeight <= limit {
             body.onPreferenceChange(HeightKey.self) { textHeight = $0 }
@@ -290,7 +290,7 @@ struct NeedsYouCard: View {
                 VStack(spacing: 0) {
                     body
                     // Only the end of the text makes the answers live.
-                    Color.clear.frame(height: 1).onScrolledIntoView { seenAll = question.fingerprint }
+                    Theme.clear.frame(height: 1).onScrolledIntoView { seenAll = question.fingerprint }
                 }
             }
             .frame(height: limit)
@@ -316,8 +316,8 @@ struct NeedsYouCard: View {
         }
         .padding(.horizontal, 1.25 * Theme.unit)
         .padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.08)))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous).fill(Theme.white.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous).strokeBorder(Theme.white.opacity(0.18), lineWidth: Theme.Stroke.rim))
         .accessibilityHidden(true)
         .overlay {
             if canAnswer(question) {
@@ -403,7 +403,7 @@ extension View {
         background(
             GeometryReader { proxy in
                 let bottom = proxy.frame(in: .named("question")).maxY
-                Color.clear
+                Theme.clear
                     .onChange(of: bottom) { if bottom <= (proxy.bounds(of: .named("question"))?.height ?? -1) + 2 { action() } }
             })
     }
@@ -416,7 +416,7 @@ private struct CardVisibility: View {
 
     var body: some View {
         GeometryReader { proxy in
-            Color.clear
+            Theme.clear
                 .onAppear { show() }
                 .onChange(of: row.question?.fingerprint) { show() }
                 .onChange(of: proxy.frame(in: .global)) {
