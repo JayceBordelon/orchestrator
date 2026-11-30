@@ -119,7 +119,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             contentRect: NSRect(x: 0, y: 0, width: 1440, height: 880),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
-        window.title = Identity.productName
+        window.title = TestRun.isOn ? "TEST, not the app" : Identity.productName
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isOpaque = false
@@ -197,7 +197,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let waiting = store.count(.needsYou)
         let working = store.count(.working)
         NSApp.dockTile.badgeLabel = waiting > 0 ? "\(waiting)" : nil
-        statusItem?.button?.title = waiting > 0 ? " \(waiting)" : working > 0 ? " \(working)" : ""
+        let counts = waiting > 0 ? " \(waiting)" : working > 0 ? " \(working)" : ""
+        statusItem?.button?.title = (TestRun.isOn ? " TEST" : "") + counts
         statusItem?.button?.setAccessibilityLabel(
             "build, \(waiting) need you, \(working) working")
     }

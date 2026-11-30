@@ -102,7 +102,10 @@ public struct MainView: View {
         HStack(spacing: Theme.unit) {
             Spacer()
             MarkView(height: 16)
-            Fit("build", .title, lines: 1).fixedSize()
+            Fit(
+                TestRun.isOn ? "TEST, not the app" : Identity.productName, .title,
+                color: TestRun.isOn ? Theme.color(.needsYou) : Theme.text, lines: 1
+            ).fixedSize()
             Spacer()
         }
         .frame(height: Self.chrome)
