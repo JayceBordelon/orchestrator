@@ -4,7 +4,7 @@ import SwiftUI
 
 /// A run against a runtime of its own, which must not pass for the app.
 enum TestRun {
-    static let isOn = ProcessInfo.processInfo.environment["BUILD_RT_DESKTOP_DIR"] != nil
+    static let isOn = bundledTestDirectory != nil || ProcessInfo.processInfo.environment["BUILD_RT_DESKTOP_DIR"] != nil
 }
 
 /// Whether glass is off: the user's own switch, or the system's.

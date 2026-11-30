@@ -7,10 +7,13 @@ out=${1:?usage: bundle <output dir> [--server <binary>] [--id <bundle id>]}
 shift
 server=""
 id=dev.build.desktop
+test_runtime=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --server) server=$2; shift 2 ;;
         --id) id=$2; shift 2 ;;
+        # Binds the app to one test runtime and to no other.
+        --test-runtime) test_runtime=$2; shift 2 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -19,8 +22,9 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
 commit=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
 
 if [ -z "$server" ]; then
-    (cd "$root" && cargo build --release --locked -j "$jobs")
-    server="$root/target/release/build-cli"
+    # A target directory of its own, so a debug runtime keeps its binary.
+    (cd "$root" && CARGO_TARGET_DIR="$root/target/desktop" cargo build --release --locked -j "$jobs")
+    server="$root/target/desktop/release/build-cli"
 fi
 (cd "$root/desktop" && swift build -c release --product BuildDesktop -j "$jobs")
 products=$(cd "$root/desktop" && swift build -c release --show-bin-path)
@@ -59,6 +63,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+[ -z "$test_runtime" ] || plutil -insert BuildTestRuntime -string "$test_runtime" "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 # Inside out: the helper first, then the app that seals it.
 codesign --force --sign - "$app/Contents/Helpers/build"

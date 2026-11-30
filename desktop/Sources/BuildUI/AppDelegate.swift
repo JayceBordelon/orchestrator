@@ -53,6 +53,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             .sink { [weak self] _ in self?.model.focusMaster() }
             .store(in: &bag)
         store.start()
+        if bundledTestDirectory != nil {
+            // A test window closes by itself.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 55) { NSApp.terminate(nil) }
+        }
         TestHooks.install(self) { [weak self] in self?.window }
     }
 
@@ -71,7 +75,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let event = NSAppleEventManager.shared().currentAppleEvent
         if event?.attributeDescriptor(forKeyword: kAEQuitReason) != nil { return .terminateNow }
         let defaults = UserDefaults.standard
-        guard !defaults.bool(forKey: "quitWithoutAsking"), store.phase == .live else {
+        guard !defaults.bool(forKey: "quitWithoutAsking"), store.phase == .live, !TestRun.isOn else {
             return .terminateNow
         }
         let alert = NSAlert()

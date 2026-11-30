@@ -1,0 +1,146 @@
+#!/bin/bash
+# Builds build.app and installs it. Run it yourself: it writes to /Applications,
+# the Dock and the Desktop, and to nothing else. It never starts, stops or
+# changes a runtime, so sessions go on while it works.
+#   install-desktop                  build and install
+#   install-desktop --app <path>     install a bundle that is already built
+#   install-desktop --to <dir>       another place than /Applications
+#   install-desktop --no-dock        leave the Dock alone
+#   install-desktop --no-alias       leave the Desktop alone
+#   install-desktop --rollback       put the version before this one back
+#   install-desktop --uninstall      remove the app, its alias and Dock entry
+set -euo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+to=/Applications
+app=""
+dock=1
+alias_dir=$HOME/Desktop
+alias=1
+action=install
+keep="$HOME/Library/Application Support/dev.build.desktop"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --to) to=${2:?--to needs a directory}; shift 2 ;;
+        --app) app=${2:?--app needs a bundle}; shift 2 ;;
+        --alias-dir) alias_dir=${2:?--alias-dir needs a directory}; shift 2 ;;
+        --backup-dir) keep=${2:?--backup-dir needs a directory}; shift 2 ;;
+        --no-dock) dock=0; shift ;;
+        --no-alias) alias=0; shift ;;
+        --rollback) action=rollback; shift ;;
+        --uninstall) action=uninstall; shift ;;
+        -h|--help) sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "unknown option: $1" >&2; exit 2 ;;
+    esac
+done
+target="$to/build.app"
+previous="$keep/previous/build.app"
+
+fail() { echo "install-desktop: $*" >&2; exit 1; }
+ours() { [ "$(plutil -extract CFBundleIdentifier raw "$1/Contents/Info.plist" 2>/dev/null)" = dev.build.desktop ]; }
+stopped() {
+    if pgrep -f "^$target/Contents/MacOS/build-desktop" >/dev/null; then
+        fail "build is open. Quit it first (your sessions keep running), then run this again."
+    fi
+}
+# Another program with this name is not ours to replace or remove.
+mine_or_absent() { [ ! -e "$target" ] || ours "$target" || fail "$target is another app, nothing was changed"; }
+checked() {
+    ours "$1" || fail "$1 is not build"
+    codesign --verify --strict --deep "$1" || fail "the signature of $1 is broken"
+    [ -x "$1/Contents/Helpers/build" ] || fail "$1 has no server inside"
+}
+# In place in one step: a full copy beside it, then two renames.
+swap_in() {
+    local fresh
+    fresh=$(mktemp -d "$to/.build-install.XXXXXX")
+    ditto "$1" "$fresh/build.app"
+    checked "$fresh/build.app"
+    if [ -e "$target" ]; then
+        mkdir -p "$keep/previous"
+        rm -rf "$previous.old"
+        [ ! -e "$previous" ] || mv "$previous" "$previous.old"
+        # A copy and not a move, because the two may be on different volumes.
+        ditto "$target" "$previous"
+        rm -rf "$previous.old"
+        mv "$target" "$fresh/old.app"
+    fi
+    mv "$fresh/build.app" "$target"
+    rm -rf "$fresh"
+}
+dock_has() { defaults read com.apple.dock persistent-apps 2>/dev/null | grep -q "file://$target/"; }
+add_to_dock() {
+    if dock_has; then return; fi
+    defaults write com.apple.dock persistent-apps -array-add \
+        "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>file://$target/</string><key>_CFURLStringType</key><integer>15</integer></dict></dict></dict>"
+    killall Dock
+}
+remove_from_dock() {
+    dock_has || return 0
+    local list
+    list=$(mktemp)
+    defaults export com.apple.dock "$list"
+    local count index
+    count=$(plutil -extract persistent-apps raw "$list")
+    for ((index = count - 1; index >= 0; index--)); do
+        if [ "$(plutil -extract "persistent-apps.$index.tile-data.file-data._CFURLString" raw "$list" 2>/dev/null)" = "file://$target/" ]; then
+            plutil -remove "persistent-apps.$index" "$list"
+        fi
+    done
+    defaults import com.apple.dock "$list"
+    rm -f "$list"
+    killall Dock
+}
+make_alias() {
+    local link="$alias_dir/build"
+    if [ -e "$link" ] || [ -L "$link" ]; then
+        [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ] && return
+        echo "note: $link exists and is not ours, the Desktop was left alone"
+        return
+    fi
+    ln -s "$target" "$link"
+}
+remove_alias() {
+    local link="$alias_dir/build"
+    if [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ]; then rm "$link"; fi
+}
+# Only the installed place is announced, never a test folder.
+register() { [ "$to" = /Applications ] || return 0; /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$target" || true; }
+
+case "$action" in
+    install)
+        [ -d "$to" ] && [ -w "$to" ] || fail "$to can not be written to"
+        stopped
+        mine_or_absent
+        if [ -z "$app" ]; then
+            "$root/desktop/scripts/bundle" "$root/desktop/dist"
+            app="$root/desktop/dist/build.app"
+        fi
+        checked "$app"
+        swap_in "$app"
+        register
+        [ $alias = 0 ] || make_alias
+        [ $dock = 0 ] || add_to_dock
+        echo "installed $target ($(plutil -extract CFBundleVersion raw "$target/Contents/Info.plist"))"
+        [ ! -e "$previous" ] || echo "the version before it is kept, see --rollback"
+        ;;
+    rollback)
+        stopped
+        mine_or_absent
+        [ -e "$previous" ] || fail "there is no version to go back to"
+        back=$(mktemp -d)
+        ditto "$previous" "$back/build.app"
+        swap_in "$back/build.app"
+        rm -rf "$back"
+        register
+        echo "back to $(plutil -extract CFBundleVersion raw "$target/Contents/Info.plist")"
+        ;;
+    uninstall)
+        stopped
+        mine_or_absent
+        [ $alias = 0 ] || remove_alias
+        [ $dock = 0 ] || remove_from_dock
+        rm -rf "$target" "$keep/previous"
+        rmdir "$keep" 2>/dev/null || true
+        echo "removed $target. Your runtime, its sessions and ~/.config/build are untouched."
+        ;;
+esac

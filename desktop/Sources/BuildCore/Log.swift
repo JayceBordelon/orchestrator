@@ -5,7 +5,7 @@ import Foundation
 public final class Log: @unchecked Sendable {
     public static let shared: Log = {
         // A test run keeps its log beside its runtime.
-        if let directory = ProcessInfo.processInfo.environment["BUILD_RT_DESKTOP_DIR"] {
+        if let directory = bundledTestDirectory ?? ProcessInfo.processInfo.environment["BUILD_RT_DESKTOP_DIR"] {
             return Log(directory: URL(fileURLWithPath: directory).appendingPathComponent("desktop-logs"))
         }
         return Log(
