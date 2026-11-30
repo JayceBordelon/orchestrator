@@ -2,8 +2,8 @@
 # installed by build
 # managed by build; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
-# BUILD_RT_INTEGRATION_ID=codex
-# BUILD_RT_INTEGRATION_VERSION=10
+# ORCHESTRATOR_RT_INTEGRATION_ID=codex
+# ORCHESTRATOR_RT_INTEGRATION_VERSION=10
 
 set -eu
 
@@ -17,12 +17,12 @@ case "$action" in
   *) exit 0 ;;
 esac
 
-[ "${BUILD_RT_ENV:-}" = "1" ] || exit 0
-[ -n "${BUILD_RT_SOCKET_PATH:-}" ] || exit 0
-[ -n "${BUILD_RT_PANE_ID:-}" ] || exit 0
+[ "${ORCHESTRATOR_RT_ENV:-}" = "1" ] || exit 0
+[ -n "${ORCHESTRATOR_RT_SOCKET_PATH:-}" ] || exit 0
+[ -n "${ORCHESTRATOR_RT_PANE_ID:-}" ] || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 
-BUILD_RT_ACTION="$action" BUILD_RT_HOOK_INPUT_FILE="$hook_input_file" python3 - <<'PY'
+ORCHESTRATOR_RT_ACTION="$action" ORCHESTRATOR_RT_HOOK_INPUT_FILE="$hook_input_file" python3 - <<'PY'
 import json
 import os
 import random
@@ -30,10 +30,10 @@ import socket
 import time
 
 source = "build:codex"
-action = os.environ.get("BUILD_RT_ACTION", "")
-pane_id = os.environ.get("BUILD_RT_PANE_ID")
-socket_path = os.environ.get("BUILD_RT_SOCKET_PATH")
-hook_input_file = os.environ.get("BUILD_RT_HOOK_INPUT_FILE")
+action = os.environ.get("ORCHESTRATOR_RT_ACTION", "")
+pane_id = os.environ.get("ORCHESTRATOR_RT_PANE_ID")
+socket_path = os.environ.get("ORCHESTRATOR_RT_SOCKET_PATH")
+hook_input_file = os.environ.get("ORCHESTRATOR_RT_HOOK_INPUT_FILE")
 
 if not pane_id or not socket_path:
     raise SystemExit(0)

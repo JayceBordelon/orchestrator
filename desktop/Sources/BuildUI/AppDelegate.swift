@@ -26,7 +26,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         // A test run can show the same cells through the other renderer.
         pool = TerminalPool(
             location: location,
-            metal: !(TestRun.isOn && ProcessInfo.processInfo.environment["BUILD_RT_UI_CPU"] == "1"))
+            metal: !(TestRun.isOn && ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_CPU"] == "1"))
         model = AppModel(store: store, pool: pool)
         super.init()
     }
@@ -37,10 +37,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         CrashReports.install()
         Log.shared.info("started, runtime at \(store.location.directory.path)")
         NSApp.mainMenu = MenuBuilder.mainMenu(target: self)
-        if let look = ProcessInfo.processInfo.environment["BUILD_RT_UI_LOOK"], TestRun.isOn {
+        if let look = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_LOOK"], TestRun.isOn {
             NSApp.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua)
         }
-        if TestRun.isOn, ProcessInfo.processInfo.environment["BUILD_RT_UI_SHOTS"] != nil { Probes.on = true }
+        if TestRun.isOn, ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] != nil { Probes.on = true }
         openWindow()
         if !TestRun.isHidden { setUpStatusItem() }
         TestRun.leaveWhenTouched()
@@ -167,7 +167,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     /// For test runs on a Mac someone is typing on: never takes the focus.
     /// A test run that shows nothing at all.
     public static let hidden = TestRun.isHidden
-    public static let quiet = ProcessInfo.processInfo.environment["BUILD_RT_DESKTOP_QUIET"] == "1"
+    public static let quiet = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_DESKTOP_QUIET"] == "1"
 
     public func windowDidBecomeKey(_ notification: Notification) {
     }

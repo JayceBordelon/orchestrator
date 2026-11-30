@@ -200,12 +200,12 @@ fn setup_options(
         String::from_utf8(status.stdout).unwrap(),
     );
     for name in [
-        "BUILD_RT_ENV",
-        "BUILD_RT_SESSION",
-        "BUILD_RT_SOCKET_PATH",
-        "BUILD_RT_CLIENT_SOCKET_PATH",
-        "BUILD_RT_REMOTE_BINARY",
-        "BUILD_RT_CONFIG_PATH",
+        "ORCHESTRATOR_RT_ENV",
+        "ORCHESTRATOR_RT_SESSION",
+        "ORCHESTRATOR_RT_SOCKET_PATH",
+        "ORCHESTRATOR_RT_CLIENT_SOCKET_PATH",
+        "ORCHESTRATOR_RT_REMOTE_BINARY",
+        "ORCHESTRATOR_RT_CONFIG_PATH",
     ] {
         command.env_remove(name);
     }
@@ -330,12 +330,12 @@ fn machine_add_accepts_help_argument_order() {
     command.env("XDG_STATE_HOME", root.join("state"));
     command.env("XDG_RUNTIME_DIR", &root);
     for name in [
-        "BUILD_RT_ENV",
-        "BUILD_RT_SESSION",
-        "BUILD_RT_SOCKET_PATH",
-        "BUILD_RT_CLIENT_SOCKET_PATH",
-        "BUILD_RT_REMOTE_BINARY",
-        "BUILD_RT_CONFIG_PATH",
+        "ORCHESTRATOR_RT_ENV",
+        "ORCHESTRATOR_RT_SESSION",
+        "ORCHESTRATOR_RT_SOCKET_PATH",
+        "ORCHESTRATOR_RT_CLIENT_SOCKET_PATH",
+        "ORCHESTRATOR_RT_REMOTE_BINARY",
+        "ORCHESTRATOR_RT_CONFIG_PATH",
     ] {
         command.env_remove(name);
     }

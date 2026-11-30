@@ -857,7 +857,7 @@ fn outdated_integrations_detect_previous_pi_version() {
     let extension_path = ext_dir.join(PI_EXTENSION_INSTALL_NAME);
     fs::write(
         &extension_path,
-        "// BUILD_RT_INTEGRATION_ID=pi\n// BUILD_RT_INTEGRATION_VERSION=4\n",
+        "// ORCHESTRATOR_RT_INTEGRATION_ID=pi\n// ORCHESTRATOR_RT_INTEGRATION_VERSION=4\n",
     )
     .unwrap();
     std::env::set_var("HOME", &home);
@@ -887,7 +887,7 @@ fn outdated_integrations_detect_previous_omp_version() {
     let extension_path = ext_dir.join(OMP_EXTENSION_INSTALL_NAME);
     fs::write(
         &extension_path,
-        "// BUILD_RT_INTEGRATION_ID=omp\n// BUILD_RT_INTEGRATION_VERSION=4\n",
+        "// ORCHESTRATOR_RT_INTEGRATION_ID=omp\n// ORCHESTRATOR_RT_INTEGRATION_VERSION=4\n",
     )
     .unwrap();
     std::env::set_var("HOME", &home);
@@ -1124,7 +1124,7 @@ fn claude_v9_integration_status_is_outdated_until_reinstalled() {
     let hook_path = claude_hooks_dir.join(CLAUDE_HOOK_INSTALL_NAME);
     fs::write(
         &hook_path,
-        "#!/bin/sh\n# BUILD_RT_INTEGRATION_ID=claude\n# BUILD_RT_INTEGRATION_VERSION=9\n",
+        "#!/bin/sh\n# ORCHESTRATOR_RT_INTEGRATION_ID=claude\n# ORCHESTRATOR_RT_INTEGRATION_VERSION=9\n",
     )
     .unwrap();
     std::env::set_var("HOME", &home);
@@ -1163,7 +1163,7 @@ fn claude_v2_integration_status_is_outdated() {
     let hook_path = claude_hooks_dir.join(CLAUDE_HOOK_INSTALL_NAME);
     fs::write(
         &hook_path,
-        "#!/bin/sh\n# BUILD_RT_INTEGRATION_ID=claude\n# BUILD_RT_INTEGRATION_VERSION=2\n",
+        "#!/bin/sh\n# ORCHESTRATOR_RT_INTEGRATION_ID=claude\n# ORCHESTRATOR_RT_INTEGRATION_VERSION=2\n",
     )
     .unwrap();
     std::env::set_var("HOME", &home);
@@ -1256,7 +1256,7 @@ fn claude_windows_hook_reports_utf8_session_path() {
     let fake_build = base.join("build-capture.ps1");
     fs::write(
         &fake_build,
-        "$capture = $env:BUILD_RT_TEST_CAPTURE\n[System.IO.File]::WriteAllText($capture, ($args -join \"`n\"), [System.Text.UTF8Encoding]::new($false))\n",
+        "$capture = $env:ORCHESTRATOR_RT_TEST_CAPTURE\n[System.IO.File]::WriteAllText($capture, ($args -join \"`n\"), [System.Text.UTF8Encoding]::new($false))\n",
     )
     .unwrap();
 
@@ -1272,10 +1272,10 @@ fn claude_windows_hook_reports_utf8_session_path() {
         .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(&installed.hook_path)
         .arg("session")
-        .env("BUILD_RT_ENV", "1")
-        .env("BUILD_RT_PANE_ID", "w1:p2")
-        .env("BUILD_RT_BIN_PATH", &fake_build)
-        .env("BUILD_RT_TEST_CAPTURE", &capture)
+        .env("ORCHESTRATOR_RT_ENV", "1")
+        .env("ORCHESTRATOR_RT_PANE_ID", "w1:p2")
+        .env("ORCHESTRATOR_RT_BIN_PATH", &fake_build)
+        .env("ORCHESTRATOR_RT_TEST_CAPTURE", &capture)
         .env_remove("CURSOR_VERSION")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1422,7 +1422,7 @@ fn codex_v2_integration_status_is_outdated() {
     let hook_path = codex_dir.join(CODEX_HOOK_INSTALL_NAME);
     fs::write(
         &hook_path,
-        "#!/bin/sh\n# BUILD_RT_INTEGRATION_ID=codex\n# BUILD_RT_INTEGRATION_VERSION=2\n",
+        "#!/bin/sh\n# ORCHESTRATOR_RT_INTEGRATION_ID=codex\n# ORCHESTRATOR_RT_INTEGRATION_VERSION=2\n",
     )
     .unwrap();
     std::env::set_var("HOME", &home);
@@ -1904,7 +1904,7 @@ fn copilot_v1_integration_status_is_outdated() {
     let hook_path = copilot_hooks_dir.join(COPILOT_HOOK_INSTALL_NAME);
     fs::write(
         &hook_path,
-        "#!/bin/sh\n# BUILD_RT_INTEGRATION_ID=copilot\n# BUILD_RT_INTEGRATION_VERSION=1\n",
+        "#!/bin/sh\n# ORCHESTRATOR_RT_INTEGRATION_ID=copilot\n# ORCHESTRATOR_RT_INTEGRATION_VERSION=1\n",
     )
     .unwrap();
     std::env::set_var("HOME", &home);
@@ -2363,7 +2363,7 @@ fn droid_v1_integration_status_is_outdated() {
     let hook_path = droid_hooks_dir.join(DROID_HOOK_INSTALL_NAME);
     fs::write(
         &hook_path,
-        "#!/bin/sh\n# BUILD_RT_INTEGRATION_ID=droid\n# BUILD_RT_INTEGRATION_VERSION=1\n",
+        "#!/bin/sh\n# ORCHESTRATOR_RT_INTEGRATION_ID=droid\n# ORCHESTRATOR_RT_INTEGRATION_VERSION=1\n",
     )
     .unwrap();
     std::env::set_var("HOME", &home);
@@ -4134,8 +4134,8 @@ fn install_qwen_writes_session_hook_and_preserves_settings() {
     assert!(command.ends_with("session"));
     assert!(settings.get("permissions").is_some());
     let hook_asset = fs::read_to_string(&installed.hook_path).unwrap();
-    assert!(hook_asset.contains("BUILD_RT_INTEGRATION_ID=qwen"));
-    assert!(hook_asset.contains("BUILD_RT_INTEGRATION_VERSION=2"));
+    assert!(hook_asset.contains("ORCHESTRATOR_RT_INTEGRATION_ID=qwen"));
+    assert!(hook_asset.contains("ORCHESTRATOR_RT_INTEGRATION_VERSION=2"));
     assert!(hook_asset.contains("build:qwen"));
 
     install_qwen().unwrap();
@@ -4292,10 +4292,10 @@ fn letta_session_hook_is_silent_and_encodes_default_conversation() {
     let mut child = Command::new("sh")
         .arg(&installed.hook_path)
         .arg("session")
-        .env("BUILD_RT_ENV", "1")
-        .env("BUILD_RT_PANE_ID", "w1:p2")
-        .env("BUILD_RT_SOCKET_PATH", "/tmp/build.sock")
-        .env("BUILD_RT_BIN_PATH", &fake_build)
+        .env("ORCHESTRATOR_RT_ENV", "1")
+        .env("ORCHESTRATOR_RT_PANE_ID", "w1:p2")
+        .env("ORCHESTRATOR_RT_SOCKET_PATH", "/tmp/build.sock")
+        .env("ORCHESTRATOR_RT_BIN_PATH", &fake_build)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -4521,7 +4521,7 @@ fn cursor_v1_integration_status_is_outdated() {
     let hook_path = cursor_dir.join(CURSOR_HOOK_INSTALL_NAME);
     fs::write(
         &hook_path,
-        "#!/bin/sh\n# BUILD_RT_INTEGRATION_ID=cursor\n# BUILD_RT_INTEGRATION_VERSION=1\n",
+        "#!/bin/sh\n# ORCHESTRATOR_RT_INTEGRATION_ID=cursor\n# ORCHESTRATOR_RT_INTEGRATION_VERSION=1\n",
     )
     .unwrap();
     std::env::set_var(CURSOR_CONFIG_DIR_ENV_VAR, &cursor_dir);
@@ -5034,8 +5034,8 @@ fn antigravity_cli_v3_install_is_outdated_until_reinstalled() {
     fs::write(
         hook_dir.join(ANTIGRAVITY_CLI_HOOK_INSTALL_NAME),
         ANTIGRAVITY_CLI_HOOK_ASSET.replace(
-            "BUILD_RT_INTEGRATION_VERSION=4",
-            "BUILD_RT_INTEGRATION_VERSION=3",
+            "ORCHESTRATOR_RT_INTEGRATION_VERSION=4",
+            "ORCHESTRATOR_RT_INTEGRATION_VERSION=3",
         ),
     )
     .unwrap();
@@ -5131,7 +5131,7 @@ fn grok_v1_integration_status_is_outdated() {
     let hook_path = hooks_dir.join(GROK_HOOK_INSTALL_NAME);
     fs::write(
         &hook_path,
-        "#!/bin/sh\n# BUILD_RT_INTEGRATION_ID=grok\n# BUILD_RT_INTEGRATION_VERSION=1\n",
+        "#!/bin/sh\n# ORCHESTRATOR_RT_INTEGRATION_ID=grok\n# ORCHESTRATOR_RT_INTEGRATION_VERSION=1\n",
     )
     .unwrap();
     fs::write(

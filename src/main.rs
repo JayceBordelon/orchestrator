@@ -1,7 +1,7 @@
 use std::io;
 
-pub(crate) const BUILD_RT_ENV_VAR: &str = "BUILD_RT_ENV";
-pub(crate) const BUILD_RT_ENV_VALUE: &str = "1";
+pub(crate) const ORCHESTRATOR_RT_ENV_VAR: &str = "ORCHESTRATOR_RT_ENV";
+pub(crate) const ORCHESTRATOR_RT_ENV_VALUE: &str = "1";
 const NESTED_BUILD_MESSAGES: [&str; 6] = [
     "inception detected. we need to go deeper... said no one ever.",
     "recursion is a pathway to many abilities some consider to be... unnatural.",
@@ -38,6 +38,7 @@ mod legacy_migration;
 mod logging;
 mod metadata_tokens;
 mod noninteractive_process;
+mod old_name;
 mod orchestration;
 mod pane;
 use ghostty_vt::pane_graphics_files;
@@ -464,11 +465,11 @@ pane_history = false
 const SKILL: &str = include_str!("../skills/build/SKILL.md");
 
 fn should_block_nested(config: &config::Config) -> bool {
-    should_block_nested_for_env(config, std::env::var(BUILD_RT_ENV_VAR).ok().as_deref())
+    should_block_nested_for_env(config, std::env::var(ORCHESTRATOR_RT_ENV_VAR).ok().as_deref())
 }
 
 fn should_block_nested_for_env(config: &config::Config, build_env: Option<&str>) -> bool {
-    !config.experimental.allow_nested && build_env == Some(BUILD_RT_ENV_VALUE)
+    !config.experimental.allow_nested && build_env == Some(ORCHESTRATOR_RT_ENV_VALUE)
 }
 
 fn random_nested_message() -> &'static str {
@@ -523,6 +524,7 @@ fn finish_cli(outcome: io::Result<cli::CommandOutcome>) -> io::Result<()> {
 }
 
 fn main() -> io::Result<()> {
+    old_name::adopt_env();
     fork_identity::detach_from_legacy_runtime_env();
     legacy_migration::migrate_legacy_settings();
     let raw_args: Vec<String> = match args_as_utf8(std::env::args_os()) {
@@ -743,7 +745,7 @@ fn main() -> io::Result<()> {
         println!();
         println!("Config: {}", config::config_path().display());
         println!("Logs:   {}", logging::help_log_paths_summary());
-        println!("Env:    BUILD_RT_CONFIG_PATH overrides config file path");
+        println!("Env:    ORCHESTRATOR_RT_CONFIG_PATH overrides config file path");
         println!("Home:   https://github.com/JayceBordelon/build");
         println!();
         println!("{}", cli::AGENT_HELP_FOOTER);
@@ -888,7 +890,7 @@ mod tests {
         let config = config::Config::default();
         assert!(should_block_nested_for_env(
             &config,
-            Some(BUILD_RT_ENV_VALUE)
+            Some(ORCHESTRATOR_RT_ENV_VALUE)
         ));
     }
 
@@ -898,7 +900,7 @@ mod tests {
             toml::from_str("[experimental]\nallow_nested = true\n").unwrap();
         assert!(!should_block_nested_for_env(
             &config,
-            Some(BUILD_RT_ENV_VALUE)
+            Some(ORCHESTRATOR_RT_ENV_VALUE)
         ));
     }
 

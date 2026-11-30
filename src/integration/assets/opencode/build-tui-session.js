@@ -1,7 +1,7 @@
 // installed by build
 // managed by build; reinstalling or updating the integration overwrites this file.
-// BUILD_RT_INTEGRATION_ID=opencode-tui
-// BUILD_RT_INTEGRATION_VERSION=13
+// ORCHESTRATOR_RT_INTEGRATION_ID=opencode-tui
+// ORCHESTRATOR_RT_INTEGRATION_VERSION=13
 
 import net from "node:net";
 
@@ -11,8 +11,8 @@ const ROUTE_POLL_INTERVAL_MS = 100;
 const SELECTION_RETRY_DELAYS_MS = [100, 400, 1_000];
 
 function requestOnce(sessionID, state, seq, isCurrent = () => true) {
-  const paneId = process.env.BUILD_RT_PANE_ID;
-  const socketPath = process.env.BUILD_RT_SOCKET_PATH;
+  const paneId = process.env.ORCHESTRATOR_RT_PANE_ID;
+  const socketPath = process.env.ORCHESTRATOR_RT_SOCKET_PATH;
   if (!paneId || !socketPath) {
     return Promise.resolve(true);
   }
@@ -71,7 +71,7 @@ export default {
 };
 
 async function tui(api) {
-  if (process.env.BUILD_RT_ENV !== "1" || !process.env.BUILD_RT_SOCKET_PATH || !process.env.BUILD_RT_PANE_ID) return;
+  if (process.env.ORCHESTRATOR_RT_ENV !== "1" || !process.env.ORCHESTRATOR_RT_SOCKET_PATH || !process.env.ORCHESTRATOR_RT_PANE_ID) return;
 
   let disposed = false;
   let context;
@@ -404,7 +404,7 @@ async function tui(api) {
 }
 
 function setup(api) {
-  if (process.env.BUILD_RT_ENV !== "1" || !process.env.BUILD_RT_SOCKET_PATH || !process.env.BUILD_RT_PANE_ID) return;
+  if (process.env.ORCHESTRATOR_RT_ENV !== "1" || !process.env.ORCHESTRATOR_RT_SOCKET_PATH || !process.env.ORCHESTRATOR_RT_PANE_ID) return;
 
   let disposed = false;
   let selected;

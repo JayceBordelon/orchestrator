@@ -297,9 +297,9 @@ final class LauncherTests: XCTestCase {
         let found = ServerLauncher.loginEnvironment(
             base: [
                 "HOME": "/nonexistent", "SHELL": "/bin/sh", "PATH": "/usr/bin:/bin",
-                "BUILD_RT_SOCKET_PATH": "/x", "KEEP": "a=b\nc",
+                "ORCHESTRATOR_RT_SOCKET_PATH": "/x", "KEEP": "a=b\nc",
             ])
-        XCTAssertNil(found["BUILD_RT_SOCKET_PATH"])
+        XCTAssertNil(found["ORCHESTRATOR_RT_SOCKET_PATH"])
         XCTAssertEqual(found["KEEP"], "a=b\nc")
     }
 
@@ -310,10 +310,10 @@ final class LauncherTests: XCTestCase {
 
     func testTheInheritedSocketIsIgnored() {
         let location = RuntimeLocation.resolve(
-            environment: ["BUILD_RT_SOCKET_PATH": "/live/build.sock"], home: "/h")
+            environment: ["ORCHESTRATOR_RT_SOCKET_PATH": "/live/build.sock"], home: "/h")
         XCTAssertEqual(location.apiSocket, "/h/.config/build/build.sock")
         XCTAssertEqual(
-            RuntimeLocation.resolve(environment: ["BUILD_RT_DESKTOP_DIR": "/t"], home: "/h")
+            RuntimeLocation.resolve(environment: ["ORCHESTRATOR_RT_DESKTOP_DIR": "/t"], home: "/h")
                 .clientSocket, "/t/build-client.sock")
     }
 

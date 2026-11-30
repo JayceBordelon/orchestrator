@@ -1,6 +1,6 @@
 ---
 name: teardown
-description: "End this build runtime safely: wait for every subagent, write a handoff for the next session, then shut the runtime down. Use only when the user asks for it, for example with /teardown. Never invoke it on your own initiative. Requires BUILD_RT_ENV=1 and the master pane."
+description: "End this build runtime safely: wait for every subagent, write a handoff for the next session, then shut the runtime down. Use only when the user asks for it, for example with /teardown. Never invoke it on your own initiative. Requires ORCHESTRATOR_RT_ENV=1 and the master pane."
 ---
 <!-- managed by the build binary: refreshed on launch, delete this line to keep your own edits -->
 
@@ -11,13 +11,13 @@ This ends the whole build runtime: every agent, every pane and your own session.
 ## 1. Check that you may do this
 
 ```bash
-test "${BUILD_RT_ENV:-}" = 1 && build handoff check
+test "${ORCHESTRATOR_RT_ENV:-}" = 1 && build handoff check
 ```
 
 `check` changes nothing. It prints the state of every agent and pane as JSON, and its exit status decides:
 
 - 0: everything has finished. Go on to step 2 anyway, it covers work `check` cannot see.
-- 3, or `BUILD_RT_ENV` is not 1: refused. You are outside a build runtime, or you are not master. Say so and stop. Do not work around it.
+- 3, or `ORCHESTRATOR_RT_ENV` is not 1: refused. You are outside a build runtime, or you are not master. Say so and stop. Do not work around it.
 - 4: something is not finished, see step 2.
 - Anything else, including a missing command: report the error and stop.
 

@@ -33,22 +33,22 @@ function New-GauntletProcess($Exe, $Arguments, $Plan, [switch] $Capture) {
     $info.UseShellExecute = $false
     foreach ($argument in $Arguments) { $info.ArgumentList.Add([string]$argument) }
     foreach ($name in @($info.Environment.Keys)) {
-        if ($name -like 'BUILD_RT_*' -or $name -in @('SSH_CONNECTION', 'SSH_TTY')) { $null = $info.Environment.Remove($name) }
+        if ($name -like 'ORCHESTRATOR_RT_*' -or $name -in @('SSH_CONNECTION', 'SSH_TTY')) { $null = $info.Environment.Remove($name) }
     }
     if ($null -ne $Plan) {
-        $info.Environment['BUILD_RT_CONFIG_PATH'] = $Plan.config
+        $info.Environment['ORCHESTRATOR_RT_CONFIG_PATH'] = $Plan.config
         $info.Environment['XDG_CONFIG_HOME'] = $Plan.config_home
-        $info.Environment['BUILD_RT_SESSION'] = $Plan.session
-        if ($Plan.profile -ne 'default') { $info.Environment['BUILD_RT_WINDOWS_INPUT_PROBE'] = $Plan.profile }
-        if ($Plan.path -in @('build', 'build-remote')) { $info.Environment['BUILD_RT_WINDOWS_INPUT_TRACE_FILE'] = $Plan.input_trace }
+        $info.Environment['ORCHESTRATOR_RT_SESSION'] = $Plan.session
+        if ($Plan.profile -ne 'default') { $info.Environment['ORCHESTRATOR_RT_WINDOWS_INPUT_PROBE'] = $Plan.profile }
+        if ($Plan.path -in @('build', 'build-remote')) { $info.Environment['ORCHESTRATOR_RT_WINDOWS_INPUT_TRACE_FILE'] = $Plan.input_trace }
         if ($Plan.path -in @('build', 'build-remote')) {
             # Enable the mapper's client-event trace so a report can distinguish a
             # terminal-issued paste from a bridge reaction (see README, #4314).
-            $info.Environment['BUILD_RT_WINDOWS_INPUT_TRACE'] = '1'
-            $info.Environment['BUILD_RT_LOG'] = 'build=info'
+            $info.Environment['ORCHESTRATOR_RT_WINDOWS_INPUT_TRACE'] = '1'
+            $info.Environment['ORCHESTRATOR_RT_LOG'] = 'build=info'
         }
         if ($Plan.path -eq 'build-remote') {
-            $info.Environment['BUILD_RT_REMOTE_KEYBINDINGS'] = 'local'
+            $info.Environment['ORCHESTRATOR_RT_REMOTE_KEYBINDINGS'] = 'local'
         }
     }
     $info.RedirectStandardOutput = $Capture.IsPresent

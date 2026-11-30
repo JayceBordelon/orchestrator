@@ -199,7 +199,7 @@ fn apply_pane_launch_env(cmd: &mut CommandBuilder, launch_env: &PaneLaunchEnv) {
     for (key, value) in &launch_env.extra {
         cmd.env(key, value);
     }
-    cmd.env(crate::BUILD_RT_ENV_VAR, crate::BUILD_RT_ENV_VALUE);
+    cmd.env(crate::ORCHESTRATOR_RT_ENV_VAR, crate::ORCHESTRATOR_RT_ENV_VALUE);
     crate::integration::apply_pane_base_env(cmd);
     crate::platform::apply_pane_runtime_marker(cmd);
     match &launch_env.identity {
@@ -210,16 +210,17 @@ fn apply_pane_launch_env(cmd: &mut CommandBuilder, launch_env: &PaneLaunchEnv) {
             pane_id,
         } => {
             cmd.env(
-                crate::integration::BUILD_RT_WORKSPACE_ID_ENV_VAR,
+                crate::integration::ORCHESTRATOR_RT_WORKSPACE_ID_ENV_VAR,
                 workspace_id,
             );
-            cmd.env(crate::integration::BUILD_RT_TAB_ID_ENV_VAR, tab_id);
-            cmd.env(crate::integration::BUILD_RT_PANE_ID_ENV_VAR, pane_id);
+            cmd.env(crate::integration::ORCHESTRATOR_RT_TAB_ID_ENV_VAR, tab_id);
+            cmd.env(crate::integration::ORCHESTRATOR_RT_PANE_ID_ENV_VAR, pane_id);
         }
         PaneLaunchIdentity::OmitPane => {
-            cmd.env_remove(crate::integration::BUILD_RT_PANE_ID_ENV_VAR);
+            cmd.env_remove(crate::integration::ORCHESTRATOR_RT_PANE_ID_ENV_VAR);
         }
     }
+    crate::old_name::mirror_pane_env(cmd);
 }
 
 #[derive(Debug, Clone, Copy)]

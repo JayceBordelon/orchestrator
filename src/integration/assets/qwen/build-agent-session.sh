@@ -1,14 +1,14 @@
 #!/bin/sh
 # managed by build; reinstalling the integration replaces this file.
-# BUILD_RT_INTEGRATION_ID=qwen
-# BUILD_RT_INTEGRATION_VERSION=2
+# ORCHESTRATOR_RT_INTEGRATION_ID=qwen
+# ORCHESTRATOR_RT_INTEGRATION_VERSION=2
 
 [ "${1:-}" = "session" ] || exit 0
-[ "${BUILD_RT_ENV:-}" = "1" ] || exit 0
-[ -n "${BUILD_RT_PANE_ID:-}" ] || exit 0
-[ -n "${BUILD_RT_SOCKET_PATH:-}" ] || exit 0
-if [ -n "${BUILD_RT_BIN_PATH:-}" ]; then
-    [ -x "$BUILD_RT_BIN_PATH" ] || exit 0
+[ "${ORCHESTRATOR_RT_ENV:-}" = "1" ] || exit 0
+[ -n "${ORCHESTRATOR_RT_PANE_ID:-}" ] || exit 0
+[ -n "${ORCHESTRATOR_RT_SOCKET_PATH:-}" ] || exit 0
+if [ -n "${ORCHESTRATOR_RT_BIN_PATH:-}" ]; then
+    [ -x "$ORCHESTRATOR_RT_BIN_PATH" ] || exit 0
 else
     command -v build >/dev/null 2>&1 || exit 0
 fi
@@ -27,9 +27,9 @@ try:
     source = payload.get("source")
     if not isinstance(session_id, str) or not session_id:
         raise ValueError
-    command = os.environ.get("BUILD_RT_BIN_PATH") or "build"
+    command = os.environ.get("ORCHESTRATOR_RT_BIN_PATH") or "build"
     args = [
-        command, "pane", "report-agent-session", os.environ["BUILD_RT_PANE_ID"],
+        command, "pane", "report-agent-session", os.environ["ORCHESTRATOR_RT_PANE_ID"],
         "--source", "build:qwen", "--agent", "qwen",
         "--agent-session-id", session_id, "--seq", str(time.time_ns()),
     ]

@@ -10,7 +10,7 @@ use crate::fork_identity::PRODUCT_NAME;
 use crate::runtime_teardown::{self, RuntimeSockets};
 
 /// Private daemon-start hint: the argv of pane one, as a JSON array.
-pub(crate) const STARTUP_COMMAND_ENV_VAR: &str = "BUILD_RT_STARTUP_COMMAND";
+pub(crate) const STARTUP_COMMAND_ENV_VAR: &str = "ORCHESTRATOR_RT_STARTUP_COMMAND";
 
 const FALLBACK_MASTER_COMMAND: &str = "claude";
 /// An interactive shell reads the user's startup files, which can be slow.
@@ -26,13 +26,13 @@ const PICKUP_LOG: &str = "build-pickup.log";
 /// legacy marker is gone by now, so `main` recorded it before dropping it.
 fn inside_pane() -> bool {
     inside_pane_for(
-        std::env::var(crate::BUILD_RT_ENV_VAR).ok().as_deref(),
+        std::env::var(crate::ORCHESTRATOR_RT_ENV_VAR).ok().as_deref(),
         crate::fork_identity::started_inside_legacy_runtime(),
     )
 }
 
 fn inside_pane_for(marker: Option<&str>, legacy: bool) -> bool {
-    legacy || marker == Some(crate::BUILD_RT_ENV_VALUE)
+    legacy || marker == Some(crate::ORCHESTRATOR_RT_ENV_VALUE)
 }
 
 fn refusal() -> io::Error {
@@ -485,7 +485,7 @@ mod tests {
 
     #[test]
     fn both_current_and_legacy_panes_are_recognized() {
-        assert!(inside_pane_for(Some(crate::BUILD_RT_ENV_VALUE), false));
+        assert!(inside_pane_for(Some(crate::ORCHESTRATOR_RT_ENV_VALUE), false));
         assert!(inside_pane_for(None, true));
         assert!(!inside_pane_for(None, false));
     }

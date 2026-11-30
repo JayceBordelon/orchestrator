@@ -13,7 +13,7 @@ general engineering rules, and this file wins where they differ.
 - Cargo reserves a bin target named `build`, so the package and bin are
   `build-cli`, installed as `build`. Library identifiers use `build_cli`, and
   tracing targets follow it, so log filters use `build_cli=`.
-- Environment variables use `BUILD_RT_`, never bare `BUILD_`, because CI tools
+- Environment variables use `ORCHESTRATOR_RT_`, never bare `BUILD_`, because CI tools
   own names such as `BUILD_ID`.
 - Config lives in `~/.config/build` (`build-dev` for debug builds), with
   `build.sock`, `build-client.sock`, `build-server.log` and
@@ -75,7 +75,7 @@ everything that moves by itself is in `motion_key`, sits on one 200 ms grid,
 and repaints only when the key changes, so add new motion there.
 `board/layout.rs` decides rows, and master's size may only depend on the window
 and the number of agents. `board/draw.rs` is a pure function of the view.
-`BUILD_RT_UI_SHOTS=dir cargo nextest run --run-ignored only board_shots`
+`ORCHESTRATOR_RT_UI_SHOTS=dir cargo nextest run --run-ignored only board_shots`
 renders real frames to look at.
 
 Agents running inside build learn this model from `skills/build/SKILL.md`

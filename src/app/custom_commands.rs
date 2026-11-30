@@ -248,7 +248,7 @@ impl App {
         )];
         if let Ok(current_exe) = std::env::current_exe() {
             env.push((
-                "BUILD_RT_BIN_PATH".to_string(),
+                "ORCHESTRATOR_RT_BIN_PATH".to_string(),
                 current_exe.display().to_string(),
             ));
         }
@@ -256,23 +256,23 @@ impl App {
         let mut cwd = None;
         if let Some(ws_idx) = self.state.active {
             env.push((
-                "BUILD_RT_ACTIVE_WORKSPACE_ID".to_string(),
+                "ORCHESTRATOR_RT_ACTIVE_WORKSPACE_ID".to_string(),
                 self.public_workspace_id(ws_idx),
             ));
             if let Some(workspace) = self.state.workspaces.get(ws_idx) {
                 let tab_idx = workspace.active_tab_index();
                 if let Some(tab_id) = self.public_tab_id(ws_idx, tab_idx) {
-                    env.push(("BUILD_RT_ACTIVE_TAB_ID".to_string(), tab_id));
+                    env.push(("ORCHESTRATOR_RT_ACTIVE_TAB_ID".to_string(), tab_id));
                 }
                 if let Some(pane_id) = workspace.focused_pane_id() {
                     if let Some(public_pane_id) = self.public_pane_id(ws_idx, pane_id) {
-                        env.push(("BUILD_RT_ACTIVE_PANE_ID".to_string(), public_pane_id));
+                        env.push(("ORCHESTRATOR_RT_ACTIVE_PANE_ID".to_string(), public_pane_id));
                     }
                     if let Some(pane_cwd) = workspace.active_tab().and_then(|tab| {
                         tab.cwd_for_pane(pane_id, &self.state.terminals, &self.terminal_runtimes)
                     }) {
                         env.push((
-                            "BUILD_RT_ACTIVE_PANE_CWD".to_string(),
+                            "ORCHESTRATOR_RT_ACTIVE_PANE_CWD".to_string(),
                             pane_cwd.display().to_string(),
                         ));
                         if pane_cwd.is_dir() {
@@ -294,7 +294,8 @@ impl App {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let (env, cwd) = self.custom_command_env();
+        let (mut env, cwd) = self.custom_command_env();
+        crate::old_name::mirror_env_pairs(&mut env);
         command.envs(env);
         if let Some(cwd) = cwd {
             command.current_dir(cwd);

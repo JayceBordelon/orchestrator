@@ -147,15 +147,15 @@ fn server_integrity_requires_startup_consent_on_both_endpoints() {
             .stdout(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW);
         for name in [
-            "BUILD_RT_SOCKET_PATH",
-            "BUILD_RT_CLIENT_SOCKET_PATH",
-            "BUILD_RT_CONFIG_PATH",
-            "BUILD_RT_SESSION",
-            "BUILD_RT_WORKSPACE",
-            "BUILD_RT_TAB",
-            "BUILD_RT_PANE",
-            "BUILD_RT_TERMINAL",
-            "BUILD_RT_STARTUP_CWD",
+            "ORCHESTRATOR_RT_SOCKET_PATH",
+            "ORCHESTRATOR_RT_CLIENT_SOCKET_PATH",
+            "ORCHESTRATOR_RT_CONFIG_PATH",
+            "ORCHESTRATOR_RT_SESSION",
+            "ORCHESTRATOR_RT_WORKSPACE",
+            "ORCHESTRATOR_RT_TAB",
+            "ORCHESTRATOR_RT_PANE",
+            "ORCHESTRATOR_RT_TERMINAL",
+            "ORCHESTRATOR_RT_STARTUP_CWD",
         ] {
             command.env_remove(name);
         }

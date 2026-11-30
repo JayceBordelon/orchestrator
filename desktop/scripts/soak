@@ -40,7 +40,7 @@ start_server() {
     say "FAULT server did not start"
 }
 start_app() {
-    "$run" env BUILD_RT_UI_SHOTS="$out/shots" "$binary" >/dev/null 2>>"$out/app.err" &
+    "$run" env ORCHESTRATOR_RT_UI_SHOTS="$out/shots" "$binary" >/dev/null 2>>"$out/app.err" &
     pid=$!
 }
 agents() {

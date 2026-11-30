@@ -1272,10 +1272,10 @@ mod tests {
     fn procargs2_env_reads_agent_hint_after_argv() {
         let buf = build_procargs2(
             "/opt/homebrew/bin/nono",
-            &["nono", "run", "BUILD_RT_AGENT=codex", "--", "claude"],
+            &["nono", "run", "ORCHESTRATOR_RT_AGENT=codex", "--", "claude"],
             &[
                 "PATH=/usr/bin",
-                "BUILD_RT_AGENT=claude",
+                "ORCHESTRATOR_RT_AGENT=claude",
                 "TERM=xterm-256color",
             ],
         );
@@ -1291,7 +1291,7 @@ mod tests {
     fn procargs2_env_does_not_treat_argv_as_environment() {
         let buf = build_procargs2(
             "/opt/homebrew/bin/nono",
-            &["nono", "run", "BUILD_RT_AGENT=claude"],
+            &["nono", "run", "ORCHESTRATOR_RT_AGENT=claude"],
             &["PATH=/usr/bin"],
         );
 
@@ -1367,13 +1367,13 @@ mod tests {
             "build-terminal-notifier-args-{}",
             std::process::id()
         ));
-        let script = "printf '%s:%s\\n' \"$0\" \"$*\" >> \"$BUILD_RT_NOTIFY_ARGS\"";
+        let script = "printf '%s:%s\\n' \"$0\" \"$*\" >> \"$ORCHESTRATOR_RT_NOTIFY_ARGS\"";
         let mut command = |program: &str| {
             let mut cmd = Command::new("sh");
             cmd.arg("-c")
                 .arg(script)
                 .arg(program)
-                .env("BUILD_RT_NOTIFY_ARGS", &path);
+                .env("ORCHESTRATOR_RT_NOTIFY_ARGS", &path);
             cmd
         };
 
@@ -1401,14 +1401,14 @@ mod tests {
 if [ "$0" = "terminal-notifier" ]; then
   exit 1
 fi
-printf '%s\n' "$@" > "$BUILD_RT_NOTIFY_ARGS"
+printf '%s\n' "$@" > "$ORCHESTRATOR_RT_NOTIFY_ARGS"
 "#;
         let mut command = |program: &str| {
             let mut cmd = Command::new("sh");
             cmd.arg("-c")
                 .arg(script)
                 .arg(program)
-                .env("BUILD_RT_NOTIFY_ARGS", &path);
+                .env("ORCHESTRATOR_RT_NOTIFY_ARGS", &path);
             cmd
         };
         let shown = show_desktop_notification_with_command("title", Some("body"), &mut command)

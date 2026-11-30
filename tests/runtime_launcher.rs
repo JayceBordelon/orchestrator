@@ -389,8 +389,8 @@ impl Bystander {
         Self(
             Command::new("sleep")
                 .arg("600")
-                .env("BUILD_RT_SOCKET_PATH", home.socket(None))
-                .env("BUILD_RT_ENV", "1")
+                .env("ORCHESTRATOR_RT_SOCKET_PATH", home.socket(None))
+                .env("ORCHESTRATOR_RT_ENV", "1")
                 .current_dir(&home.dir)
                 .spawn()
                 .unwrap(),
@@ -509,7 +509,7 @@ fn teardown_leaves_a_foreign_socket_alone() {
     });
     let output = home
         .command(&["runtime", "teardown", "--foreground"])
-        .env("BUILD_RT_SOCKET_PATH", &socket)
+        .env("ORCHESTRATOR_RT_SOCKET_PATH", &socket)
         .output()
         .unwrap();
     // This test process owns the socket and would have been killed.
@@ -673,7 +673,7 @@ fn naming_a_socket_or_session_never_ends_a_runtime() {
     let mut home = Home::new();
     let server = home.start_server(None);
     let socket = home.socket(None).display().to_string();
-    let terminal = home.terminal_with(&[], &[("BUILD_RT_SOCKET_PATH", &socket)]);
+    let terminal = home.terminal_with(&[], &[("ORCHESTRATOR_RT_SOCKET_PATH", &socket)]);
     wait_until("the client to draw", || terminal.text().len() > 500);
     assert_eq!(home.server_pid(None), Some(server));
     let named = home.terminal(&["session", "attach", "work"]);
@@ -693,7 +693,7 @@ fn plain_launch_replaces_a_legacy_runtime_too() {
     let socket = legacy.join("vcer.sock");
     let mut child = home
         .command(&["server"])
-        .env("BUILD_RT_SOCKET_PATH", &socket)
+        .env("ORCHESTRATOR_RT_SOCKET_PATH", &socket)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -835,7 +835,7 @@ fn isolated_homes_reach_no_other_runtime() {
     for (name, _) in home.env() {
         assert!(
             !name.starts_with("HERDR_")
-                && !name.starts_with("BUILD_RT_")
+                && !name.starts_with("ORCHESTRATOR_RT_")
                 && !name.starts_with("XDG_")
         );
     }
@@ -927,7 +927,7 @@ fn an_answer_goes_only_to_the_question_that_was_seen() {
     let mut from_pane = |pane_of_caller: &str, question: &str, option: &str| {
         marks += 1;
         let text = format!(
-            "BUILD_RT_PANE_ID={master} {} agent answer {pane} {option} --question {question}; echo done$(({marks}+900))",
+            "ORCHESTRATOR_RT_PANE_ID={master} {} agent answer {pane} {option} --question {question}; echo done$(({marks}+900))",
             env!("CARGO_BIN_EXE_build-cli")
         );
         home.api(
@@ -966,4 +966,36 @@ fn an_answer_goes_only_to_the_question_that_was_seen() {
     assert!(text.starts_with("2\n") && text.contains("1. Yes"), "{text}");
     // The question is gone, so the same answer again is refused.
     assert!(from_pane(&master, &seen, "2").contains("question_changed"));
+}
+
+/// Hooks, scripts and shells from before the rename know the old names only.
+#[test]
+fn a_pane_and_the_command_know_the_variables_under_both_names() {
+    let mut home = Home::new();
+    home.start_server(None);
+    home.api(None, "workspace.create", json!({}));
+    let panes = home.api(None, "pane.list", json!({}));
+    let pane = panes["panes"][0]["pane_id"].as_str().unwrap().to_owned();
+    let text = format!(
+        "echo env:$BUILD_RT_PANE_ID:$ORCHESTRATOR_RT_PANE_ID:$BUILD_RT_ENV; \
+         env -u ORCHESTRATOR_RT_SOCKET_PATH -u ORCHESTRATOR_RT_PANE_ID {BIN} pane current | tr -d '\\n'; echo :end$((40+2))"
+    );
+    home.api(
+        None,
+        "pane.send_input",
+        json!({ "pane_id": pane, "text": text, "keys": ["enter"] }),
+    );
+    let shown = || {
+        let read = home.api(
+            None,
+            "pane.read",
+            json!({ "pane_id": pane, "source": "recent", "format": "text", "lines": 200 }),
+        );
+        read["read"]["text"].as_str().unwrap().replace('\n', "")
+    };
+    wait_until("the command", || shown().contains(":end42"));
+    let text = shown();
+    assert!(text.contains(&format!("env:{pane}:{pane}:1")), "{text}");
+    // With the old names alone the command found this runtime and this pane.
+    assert!(text.contains(&format!("\"pane_id\":\"{pane}\"")), "{text}");
 }

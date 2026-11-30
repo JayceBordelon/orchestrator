@@ -20,7 +20,7 @@ pub(crate) fn init_file_logging(file_name: &str) {
     };
 
     // Tracing targets follow the bin target name (build), not the package name.
-    let filter = EnvFilter::try_from_env("BUILD_RT_LOG")
+    let filter = EnvFilter::try_from_env("ORCHESTRATOR_RT_LOG")
         .unwrap_or_else(|_| EnvFilter::new("build_cli=info"));
 
     let _ = tracing_subscriber::fmt()

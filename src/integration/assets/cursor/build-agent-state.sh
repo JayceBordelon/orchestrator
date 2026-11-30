@@ -1,12 +1,12 @@
 #!/bin/sh
 # managed by build; reinstalling the integration replaces this file.
-# BUILD_RT_INTEGRATION_ID=cursor
-# BUILD_RT_INTEGRATION_VERSION=2
+# ORCHESTRATOR_RT_INTEGRATION_ID=cursor
+# ORCHESTRATOR_RT_INTEGRATION_VERSION=2
 
 [ "${1:-}" = "session" ] || exit 0
-[ "${BUILD_RT_ENV:-}" = "1" ] || exit 0
-[ -n "${BUILD_RT_SOCKET_PATH:-}" ] || exit 0
-[ -n "${BUILD_RT_PANE_ID:-}" ] || exit 0
+[ "${ORCHESTRATOR_RT_ENV:-}" = "1" ] || exit 0
+[ -n "${ORCHESTRATOR_RT_SOCKET_PATH:-}" ] || exit 0
+[ -n "${ORCHESTRATOR_RT_PANE_ID:-}" ] || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 
 python3 -c '
@@ -41,7 +41,7 @@ request = json.dumps({
     "id": f"build:cursor:{seq}",
     "method": "pane.report_agent_session",
     "params": {
-        "pane_id": os.environ["BUILD_RT_PANE_ID"],
+        "pane_id": os.environ["ORCHESTRATOR_RT_PANE_ID"],
         "source": "build:cursor",
         "agent": "cursor",
         "seq": seq,
@@ -51,7 +51,7 @@ request = json.dumps({
 try:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
         client.settimeout(0.5)
-        client.connect(os.environ["BUILD_RT_SOCKET_PATH"])
+        client.connect(os.environ["ORCHESTRATOR_RT_SOCKET_PATH"])
         client.sendall((request + "\n").encode())
         client.recv(4096)
 except Exception:

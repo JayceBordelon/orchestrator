@@ -110,10 +110,10 @@ fn spawn_server(
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
-    cmd.env("BUILD_RT_SOCKET_PATH", api_socket_path);
-    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
+    cmd.env("ORCHESTRATOR_RT_SOCKET_PATH", api_socket_path);
+    cmd.env_remove("ORCHESTRATOR_RT_CLIENT_SOCKET_PATH");
     cmd.env("SHELL", "/bin/sh");
-    cmd.env_remove("BUILD_RT_ENV");
+    cmd.env_remove("ORCHESTRATOR_RT_ENV");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
     register_spawned_build_pid(child.process_id());
@@ -155,10 +155,10 @@ fn spawn_build_auto(
     // No subcommand → auto-detect launch.
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
-    cmd.env("BUILD_RT_SOCKET_PATH", api_socket_path);
-    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
+    cmd.env("ORCHESTRATOR_RT_SOCKET_PATH", api_socket_path);
+    cmd.env_remove("ORCHESTRATOR_RT_CLIENT_SOCKET_PATH");
     cmd.env("SHELL", "/bin/sh");
-    cmd.env_remove("BUILD_RT_ENV");
+    cmd.env_remove("ORCHESTRATOR_RT_ENV");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
     register_spawned_build_pid(child.process_id());
@@ -204,7 +204,7 @@ fn wait_for_log_contains(path: &Path, needle: &str, timeout: Duration) {
 fn run_cli(socket_path: &Path, args: &[&str]) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_build-cli"));
     command.args(args);
-    command.env("BUILD_RT_SOCKET_PATH", socket_path);
+    command.env("ORCHESTRATOR_RT_SOCKET_PATH", socket_path);
     command.output().unwrap()
 }
 
@@ -262,14 +262,14 @@ fn session_attach_without_terminal_leaves_no_session() {
             .args(args)
             .env("XDG_CONFIG_HOME", &config_home)
             .env("XDG_RUNTIME_DIR", &runtime_dir)
-            .env_remove("BUILD_RT_CONFIG_PATH")
-            .env_remove("BUILD_RT_ENV")
-            .env_remove("BUILD_RT_SESSION")
-            .env_remove("BUILD_RT_SOCKET_PATH")
-            .env_remove("BUILD_RT_CLIENT_SOCKET_PATH")
-            .env_remove("BUILD_RT_WORKSPACE_ID")
-            .env_remove("BUILD_RT_TAB_ID")
-            .env_remove("BUILD_RT_PANE_ID");
+            .env_remove("ORCHESTRATOR_RT_CONFIG_PATH")
+            .env_remove("ORCHESTRATOR_RT_ENV")
+            .env_remove("ORCHESTRATOR_RT_SESSION")
+            .env_remove("ORCHESTRATOR_RT_SOCKET_PATH")
+            .env_remove("ORCHESTRATOR_RT_CLIENT_SOCKET_PATH")
+            .env_remove("ORCHESTRATOR_RT_WORKSPACE_ID")
+            .env_remove("ORCHESTRATOR_RT_TAB_ID")
+            .env_remove("ORCHESTRATOR_RT_PANE_ID");
         // Piped stdio alone can still leave /dev/tty usable. Match noninteractive
         // SSH by detaching the child from the test runner's controlling terminal.
         unsafe {
@@ -407,7 +407,7 @@ fn auto_detect_server_running_attaches_directly() {
 }
 
 /// Socket path resolution is consistent between server and client.
-/// Both derive the client socket from the `BUILD_RT_SOCKET_PATH` override,
+/// Both derive the client socket from the `ORCHESTRATOR_RT_SOCKET_PATH` override,
 /// so overriding the API socket keeps both endpoints aligned.
 #[test]
 fn auto_detect_socket_path_consistency() {
@@ -572,7 +572,7 @@ fn auto_detect_default_socket_path_from_config_dir() {
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
 
-    // Don't set BUILD_RT_SOCKET_PATH or BUILD_RT_CLIENT_SOCKET_PATH.
+    // Don't set ORCHESTRATOR_RT_SOCKET_PATH or ORCHESTRATOR_RT_CLIENT_SOCKET_PATH.
     // The default paths should come from the app config directory, not XDG_RUNTIME_DIR.
     let app_dir_name = if cfg!(debug_assertions) {
         "build-dev"
@@ -607,10 +607,10 @@ fn auto_detect_default_socket_path_from_config_dir() {
     cmd.env("XDG_CONFIG_HOME", &config_home);
     cmd.env("XDG_RUNTIME_DIR", &runtime_dir);
     cmd.env("SHELL", "/bin/sh");
-    cmd.env_remove("BUILD_RT_ENV");
+    cmd.env_remove("ORCHESTRATOR_RT_ENV");
     // Explicitly remove socket overrides to test default path resolution.
-    cmd.env_remove("BUILD_RT_SOCKET_PATH");
-    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
+    cmd.env_remove("ORCHESTRATOR_RT_SOCKET_PATH");
+    cmd.env_remove("ORCHESTRATOR_RT_CLIENT_SOCKET_PATH");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
     register_spawned_build_pid(child.process_id());
@@ -714,9 +714,9 @@ fn auto_detect_respects_nested_guard_before_auto_attach() {
     let output = Command::new(env!("CARGO_BIN_EXE_build-cli"))
         .env("XDG_CONFIG_HOME", &config_home)
         .env("XDG_RUNTIME_DIR", &runtime_dir)
-        .env("BUILD_RT_SOCKET_PATH", &api_socket)
-        .env_remove("BUILD_RT_CLIENT_SOCKET_PATH")
-        .env("BUILD_RT_ENV", "1")
+        .env("ORCHESTRATOR_RT_SOCKET_PATH", &api_socket)
+        .env_remove("ORCHESTRATOR_RT_CLIENT_SOCKET_PATH")
+        .env("ORCHESTRATOR_RT_ENV", "1")
         .output()
         .unwrap();
 

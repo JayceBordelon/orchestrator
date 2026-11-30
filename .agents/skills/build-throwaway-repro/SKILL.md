@@ -30,7 +30,7 @@ The installed binary is the authority. CLI syntax may have changed since this sk
 Confirm the caller is inside build and inspect the relevant help before doing anything:
 
 ```bash
-test "${BUILD_RT_ENV:-}" = 1
+test "${ORCHESTRATOR_RT_ENV:-}" = 1
 build --version
 build --help
 build session
@@ -53,7 +53,7 @@ Use `/var/tmp` or a dedicated reproduction directory as the new pane's cwd. Save
 Choose a short unique name such as `repro-<topic>-<timestamp>`.
 
 Before launching, explicitly allow nesting in the configuration the disposable
-client will actually load. `BUILD_RT_ENV=1` is inherited from the outer pane, so the
+client will actually load. `ORCHESTRATOR_RT_ENV=1` is inherited from the outer pane, so the
 launch is otherwise rejected unless `[experimental].allow_nested` is enabled.
 An isolated `XDG_CONFIG_HOME` does not inherit this setting from the user's global
 config, even when nesting is enabled there.
@@ -70,9 +70,9 @@ If reproducing with the user's configuration, copy that configuration into the
 test directory and enable `allow_nested` in its existing `[experimental]` table
 (or add the table if absent). Do not create duplicate tables or keys. Never edit
 the user's global configuration to permit a reproduction, and do not unset
-`BUILD_RT_ENV` to bypass the nesting check.
+`ORCHESTRATOR_RT_ENV` to bypass the nesting check.
 
-Pass the absolute test config path as `BUILD_RT_CONFIG_PATH` when launching below.
+Pass the absolute test config path as `ORCHESTRATOR_RT_CONFIG_PATH` when launching below.
 Use the same override for config validation and any commands that must load the
 test config. This override selects a config file; it does not isolate the saved
 machine catalog or other global state. Use test-only `XDG_CONFIG_HOME` and
@@ -83,13 +83,13 @@ Run the named session inside the new outer pane. Clear inherited session selecti
 
 ```bash
 env \
-  -u BUILD_RT_SOCKET_PATH \
-  -u BUILD_RT_CLIENT_SOCKET_PATH \
-  -u BUILD_RT_SESSION \
-  -u BUILD_RT_WORKSPACE_ID \
-  -u BUILD_RT_TAB_ID \
-  -u BUILD_RT_PANE_ID \
-  BUILD_RT_CONFIG_PATH=<absolute-test-config-path> \
+  -u ORCHESTRATOR_RT_SOCKET_PATH \
+  -u ORCHESTRATOR_RT_CLIENT_SOCKET_PATH \
+  -u ORCHESTRATOR_RT_SESSION \
+  -u ORCHESTRATOR_RT_WORKSPACE_ID \
+  -u ORCHESTRATOR_RT_TAB_ID \
+  -u ORCHESTRATOR_RT_PANE_ID \
+  ORCHESTRATOR_RT_CONFIG_PATH=<absolute-test-config-path> \
   build --session <session-name>
 ```
 
@@ -108,12 +108,12 @@ Every control command issued from the parent must clear inherited socket overrid
 
 ```bash
 env \
-  -u BUILD_RT_SOCKET_PATH \
-  -u BUILD_RT_CLIENT_SOCKET_PATH \
-  -u BUILD_RT_WORKSPACE_ID \
-  -u BUILD_RT_TAB_ID \
-  -u BUILD_RT_PANE_ID \
-  BUILD_RT_SESSION=<session-name> \
+  -u ORCHESTRATOR_RT_SOCKET_PATH \
+  -u ORCHESTRATOR_RT_CLIENT_SOCKET_PATH \
+  -u ORCHESTRATOR_RT_WORKSPACE_ID \
+  -u ORCHESTRATOR_RT_TAB_ID \
+  -u ORCHESTRATOR_RT_PANE_ID \
+  ORCHESTRATOR_RT_SESSION=<session-name> \
   build pane list
 ```
 

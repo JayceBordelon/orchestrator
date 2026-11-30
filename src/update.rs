@@ -25,13 +25,13 @@ use serde::{Deserialize, Deserializer};
 const STABLE_UPDATE_MANIFEST_URL: &str = "https://build.invalid/latest.json";
 const PREVIEW_UPDATE_MANIFEST_URL: &str = "https://build.invalid/preview.json";
 const HOMEBREW_FORMULA_API_URL: &str = "https://formulae.brew.sh/api/formula/build.json";
-const BUILD_RT_UPDATE_COMMAND: &str = "build update";
+const ORCHESTRATOR_RT_UPDATE_COMMAND: &str = "build update";
 const HOMEBREW_UPDATE_COMMAND: &str = "brew update && brew upgrade build";
 const MISE_UPDATE_COMMAND: &str = "mise upgrade build";
 const NIX_UPDATE_COMMAND: &str = "update through Nix";
 const MISE_INSTALLS_DIR_ENV: &str = "MISE_INSTALLS_DIR";
-const FAKE_UPDATE_VERSION_ENV: &str = "BUILD_RT_FAKE_UPDATE_VERSION";
-const FAKE_UPDATE_NOTES_VERSION_ENV: &str = "BUILD_RT_FAKE_UPDATE_NOTES_VERSION";
+const FAKE_UPDATE_VERSION_ENV: &str = "ORCHESTRATOR_RT_FAKE_UPDATE_VERSION";
+const FAKE_UPDATE_NOTES_VERSION_ENV: &str = "ORCHESTRATOR_RT_FAKE_UPDATE_NOTES_VERSION";
 const DEFAULT_FAKE_UPDATE_NOTES_VERSION: &str = "0.3.0";
 #[cfg(not(windows))]
 const SERVER_STOP_RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -833,7 +833,7 @@ fn install_windows_update_with_installer(
 
 #[cfg(windows)]
 fn windows_installed_build_exe_path() -> Result<PathBuf, String> {
-    if let Some(install_dir) = env::var_os("BUILD_RT_INSTALL_DIR").filter(|value| !value.is_empty())
+    if let Some(install_dir) = env::var_os("ORCHESTRATOR_RT_INSTALL_DIR").filter(|value| !value.is_empty())
     {
         return Ok(PathBuf::from(install_dir).join("build.exe"));
     }
@@ -852,11 +852,11 @@ fn windows_installed_build_exe_path() -> Result<PathBuf, String> {
 // ---------------------------------------------------------------------------
 
 fn running_inside_build_env(build_env: Option<&str>) -> bool {
-    build_env == Some(crate::BUILD_RT_ENV_VALUE)
+    build_env == Some(crate::ORCHESTRATOR_RT_ENV_VALUE)
 }
 
 fn running_inside_build() -> bool {
-    running_inside_build_env(env::var(crate::BUILD_RT_ENV_VAR).ok().as_deref())
+    running_inside_build_env(env::var(crate::ORCHESTRATOR_RT_ENV_VAR).ok().as_deref())
 }
 
 #[cfg(not(windows))]
@@ -1937,13 +1937,13 @@ pub(crate) fn update_install_command() -> &'static str {
     } else if is_nix_managed_install() {
         NIX_UPDATE_COMMAND
     } else {
-        BUILD_RT_UPDATE_COMMAND
+        ORCHESTRATOR_RT_UPDATE_COMMAND
     }
 }
 
 pub(crate) fn update_install_instruction(install_command: &str) -> String {
     match install_command {
-        BUILD_RT_UPDATE_COMMAND => {
+        ORCHESTRATOR_RT_UPDATE_COMMAND => {
             "detach, run `build update`, then run build again to reconnect".to_string()
         }
         HOMEBREW_UPDATE_COMMAND => {
@@ -3251,7 +3251,7 @@ mod tests {
     #[test]
     fn update_install_instruction_distinguishes_install_from_restart() {
         assert_eq!(
-            update_install_instruction(BUILD_RT_UPDATE_COMMAND),
+            update_install_instruction(ORCHESTRATOR_RT_UPDATE_COMMAND),
             "detach, run `build update`, then run build again to reconnect"
         );
         assert_eq!(
@@ -3279,7 +3279,7 @@ mod tests {
 
     #[test]
     fn running_inside_build_env_requires_marker() {
-        assert!(running_inside_build_env(Some(crate::BUILD_RT_ENV_VALUE)));
+        assert!(running_inside_build_env(Some(crate::ORCHESTRATOR_RT_ENV_VALUE)));
         assert!(!running_inside_build_env(None));
         assert!(!running_inside_build_env(Some("0")));
     }

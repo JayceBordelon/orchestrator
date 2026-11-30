@@ -1,8 +1,8 @@
 # installed by build
 # managed by build; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
-# BUILD_RT_INTEGRATION_ID=antigravity_cli
-# BUILD_RT_INTEGRATION_VERSION=4
+# ORCHESTRATOR_RT_INTEGRATION_ID=antigravity_cli
+# ORCHESTRATOR_RT_INTEGRATION_VERSION=4
 
 # Session-only: this hook reports the Antigravity conversation so build can
 # resume the pane. Lifecycle state comes from build's screen detection.
@@ -17,8 +17,8 @@ function Exit-Hook {
 }
 
 if ($Action -ne "session") { Exit-Hook }
-if ($env:BUILD_RT_ENV -ne "1") { Exit-Hook }
-if ([string]::IsNullOrWhiteSpace($env:BUILD_RT_PANE_ID)) { Exit-Hook }
+if ($env:ORCHESTRATOR_RT_ENV -ne "1") { Exit-Hook }
+if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_PANE_ID)) { Exit-Hook }
 
 # Read hook input as raw bytes so UTF-8 payloads decode correctly even when the
 # console input code page is not UTF-8 (for example CP949 on Korean Windows).
@@ -36,12 +36,12 @@ $conversationId = if ($payload.conversationId -is [string]) { $payload.conversat
 if ([string]::IsNullOrWhiteSpace($conversationId)) { Exit-Hook }
 
 $seq = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-$build = if ([string]::IsNullOrWhiteSpace($env:BUILD_RT_BIN_PATH)) { "build" } else { $env:BUILD_RT_BIN_PATH }
+$build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "build" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
 try {
     $sessionArgs = @(
         "pane",
         "report-agent-session",
-        $env:BUILD_RT_PANE_ID,
+        $env:ORCHESTRATOR_RT_PANE_ID,
         "--source",
         "build:antigravity_cli",
         "--agent",

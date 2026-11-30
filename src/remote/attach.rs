@@ -45,7 +45,7 @@ const REMOTE_SERVER_SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(100
 const CURRENT_PROTOCOL: u32 = crate::protocol::PROTOCOL_VERSION;
 const STABLE_UPDATE_MANIFEST_URL: &str = "https://build.invalid/latest.json";
 const PREVIEW_UPDATE_MANIFEST_URL: &str = "https://build.invalid/preview.json";
-const REMOTE_BINARY_ENV_VAR: &str = "BUILD_RT_REMOTE_BINARY";
+const REMOTE_BINARY_ENV_VAR: &str = "ORCHESTRATOR_RT_REMOTE_BINARY";
 const REMOTE_OUTPUT_READY_MARKER: &str = "build-remote-output-ready:1";
 const WINDOWS_REMOTE_PATH_MARKER: &str = "build-remote-path:1:";
 const WINDOWS_REMOTE_INSTALL_DIR_MARKER: &str = "build-remote-install-dir:1:";
@@ -1363,7 +1363,7 @@ fn windows_remote_install_command(remote_dir: &str, identity: &str, sha256: &str
     let package =
         crate::platform::quote_powershell_arg(&format!(r"{remote_dir}\build-windows-x86_64.zip"));
     windows_powershell_script_command(&format!(
-        r#"$buildInstaller = {installer}; $buildPackage = {package}; & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $buildInstaller -Channel {channel} -LocalPackagePath $buildPackage -LocalPackageFormat zip -LocalPackageIdentity {identity} -LocalPackageSha256 {sha256}; if ($LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}; $buildHome = if ([string]::IsNullOrWhiteSpace($env:BUILD_RT_HOME)) {{ Join-Path $env:USERPROFILE '.build' }} else {{ $env:BUILD_RT_HOME }}; $activeJunction = Join-Path $buildHome 'packages\standalone\current'; $activeTarget = [string](Get-Item -LiteralPath $activeJunction -Force -ErrorAction Stop).Target; if ([string]::IsNullOrWhiteSpace($activeTarget)) {{ throw 'build installer did not activate a concrete release.' }}; $installedBuild = Join-Path $activeTarget 'build.exe'; if (-not (Test-Path -LiteralPath $installedBuild -PathType Leaf)) {{ throw 'build installer result does not contain build.exe.' }}; $encodedResult = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes([System.IO.Path]::GetFullPath($installedBuild))); [Console]::Out.WriteLine('{WINDOWS_REMOTE_INSTALL_RESULT_MARKER}' + $encodedResult); exit 0"#,
+        r#"$buildInstaller = {installer}; $buildPackage = {package}; & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $buildInstaller -Channel {channel} -LocalPackagePath $buildPackage -LocalPackageFormat zip -LocalPackageIdentity {identity} -LocalPackageSha256 {sha256}; if ($LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}; $buildHome = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_HOME)) {{ Join-Path $env:USERPROFILE '.build' }} else {{ $env:ORCHESTRATOR_RT_HOME }}; $activeJunction = Join-Path $buildHome 'packages\standalone\current'; $activeTarget = [string](Get-Item -LiteralPath $activeJunction -Force -ErrorAction Stop).Target; if ([string]::IsNullOrWhiteSpace($activeTarget)) {{ throw 'build installer did not activate a concrete release.' }}; $installedBuild = Join-Path $activeTarget 'build.exe'; if (-not (Test-Path -LiteralPath $installedBuild -PathType Leaf)) {{ throw 'build installer result does not contain build.exe.' }}; $encodedResult = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes([System.IO.Path]::GetFullPath($installedBuild))); [Console]::Out.WriteLine('{WINDOWS_REMOTE_INSTALL_RESULT_MARKER}' + $encodedResult); exit 0"#,
         channel = crate::platform::quote_powershell_arg(current_channel()),
         identity = crate::platform::quote_powershell_arg(identity),
         sha256 = crate::platform::quote_powershell_arg(sha256),
@@ -1884,7 +1884,7 @@ fn remote_binary_candidates(
 
 fn windows_remote_binary_candidate_command() -> String {
     windows_powershell_script_command(&format!(
-        r#"function Emit-BuildPath([string]$CandidatePath) {{ if ([string]::IsNullOrWhiteSpace($CandidatePath) -or -not (Test-Path -LiteralPath $CandidatePath -PathType Leaf)) {{ return }}; $candidateFullPath = [System.IO.Path]::GetFullPath($CandidatePath); $encodedCandidate = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($candidateFullPath)); [Console]::Out.WriteLine('{WINDOWS_REMOTE_PATH_MARKER}' + $encodedCandidate) }}; $pathCommand = Get-Command build.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if ($null -ne $pathCommand) {{ Emit-BuildPath $pathCommand.Source }}; $userSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; Get-CimInstance Win32_Process -Filter "Name = 'build.exe' OR Name = 'build-dev.exe'" -ErrorAction SilentlyContinue | ForEach-Object {{ $owner = Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid -ErrorAction SilentlyContinue; if ($owner.ReturnValue -eq 0 -and $owner.Sid -eq $userSid) {{ Emit-BuildPath $_.ExecutablePath }} }}; $buildHome = if ([string]::IsNullOrWhiteSpace($env:BUILD_RT_HOME)) {{ Join-Path $env:USERPROFILE '.build' }} else {{ $env:BUILD_RT_HOME }}; $activeJunction = Get-Item -LiteralPath (Join-Path $buildHome 'packages\standalone\current') -Force -ErrorAction SilentlyContinue; if ($null -ne $activeJunction -and -not [string]::IsNullOrWhiteSpace([string]$activeJunction.Target)) {{ Emit-BuildPath (Join-Path ([string]$activeJunction.Target) 'build.exe') }}; exit 0"#
+        r#"function Emit-BuildPath([string]$CandidatePath) {{ if ([string]::IsNullOrWhiteSpace($CandidatePath) -or -not (Test-Path -LiteralPath $CandidatePath -PathType Leaf)) {{ return }}; $candidateFullPath = [System.IO.Path]::GetFullPath($CandidatePath); $encodedCandidate = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($candidateFullPath)); [Console]::Out.WriteLine('{WINDOWS_REMOTE_PATH_MARKER}' + $encodedCandidate) }}; $pathCommand = Get-Command build.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if ($null -ne $pathCommand) {{ Emit-BuildPath $pathCommand.Source }}; $userSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; Get-CimInstance Win32_Process -Filter "Name = 'build.exe' OR Name = 'build-dev.exe'" -ErrorAction SilentlyContinue | ForEach-Object {{ $owner = Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid -ErrorAction SilentlyContinue; if ($owner.ReturnValue -eq 0 -and $owner.Sid -eq $userSid) {{ Emit-BuildPath $_.ExecutablePath }} }}; $buildHome = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_HOME)) {{ Join-Path $env:USERPROFILE '.build' }} else {{ $env:ORCHESTRATOR_RT_HOME }}; $activeJunction = Get-Item -LiteralPath (Join-Path $buildHome 'packages\standalone\current') -Force -ErrorAction SilentlyContinue; if ($null -ne $activeJunction -and -not [string]::IsNullOrWhiteSpace([string]$activeJunction.Target)) {{ Emit-BuildPath (Join-Path ([string]$activeJunction.Target) 'build.exe') }}; exit 0"#
     ))
 }
 
@@ -2759,7 +2759,7 @@ fn preview_assets_for_build<'a>(
 fn remote_release_asset(asset_key: &str) -> io::Result<RemoteReleaseAsset> {
     if crate::build_info::is_preview() {
         let build_id = crate::build_info::build_id().ok_or_else(|| {
-            io::Error::other("preview client has no build id; set BUILD_RT_REMOTE_BINARY or install build on the remote manually")
+            io::Error::other("preview client has no build id; set ORCHESTRATOR_RT_REMOTE_BINARY or install build on the remote manually")
         })?;
         let manifest_bytes = fetch_remote_manifest(PREVIEW_UPDATE_MANIFEST_URL)?;
         let manifest: RemotePreviewManifest =
@@ -3688,9 +3688,9 @@ mod tests {
     #[test]
     #[ignore = "requires a private loopback OpenSSH fixture"]
     fn shared_transport_loopback_fixture() {
-        let config = std::env::var_os("BUILD_RT_SSH_FIXTURE_CONFIG").expect("fixture SSH config");
+        let config = std::env::var_os("ORCHESTRATOR_RT_SSH_FIXTURE_CONFIG").expect("fixture SSH config");
         let control =
-            std::env::var_os("BUILD_RT_SSH_FIXTURE_CONTROL").expect("fixture control socket");
+            std::env::var_os("ORCHESTRATOR_RT_SSH_FIXTURE_CONTROL").expect("fixture control socket");
         let directory = crate::platform::create_remote_ssh_config_dir("ctl").unwrap();
         let config_path = directory.join("config");
         fs::copy(config, &config_path).unwrap();
@@ -3707,13 +3707,13 @@ mod tests {
             noninteractive: true,
             cancelled: Arc::new(AtomicBool::new(false)),
         };
-        let mode = std::env::var("BUILD_RT_SSH_FIXTURE_MODE").unwrap_or_default();
+        let mode = std::env::var("ORCHESTRATOR_RT_SSH_FIXTURE_MODE").unwrap_or_default();
         let outcome = if mode == "baseline" {
             Ok(false)
         } else {
             ssh.prepare_shared_transport()
         };
-        let expected = std::env::var("BUILD_RT_SSH_FIXTURE_ERROR").unwrap_or_default();
+        let expected = std::env::var("ORCHESTRATOR_RT_SSH_FIXTURE_ERROR").unwrap_or_default();
         if expected.is_empty() {
             outcome.unwrap();
             if !mode.is_empty() {
@@ -3813,7 +3813,7 @@ mod tests {
             let mut command = Command::new(std::env::current_exe().unwrap());
             command.args(["--exact", "client::shell::tests::keybindings_settings::remote_client_preferences_process_child", "--nocapture"]);
             command
-                .env("BUILD_RT_TEST_PREFERENCES_CHILD", "1")
+                .env("ORCHESTRATOR_RT_TEST_PREFERENCES_CHILD", "1")
                 .env("XDG_STATE_HOME", &root);
             // A stale inherited identity must be replaced by this launch's identity.
             command.env(REMOTE_PREFERENCES_ENV_VAR, r#"["wrong", "session"]"#);
@@ -5375,7 +5375,7 @@ function Get-Command {}
 function Get-Item {}
 function Get-CimInstance {
     $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    [pscustomobject]@{ ExecutablePath=$env:BUILD_RT_TEST_EXE; OwnerSid=$sid; OwnerResult=0 }
+    [pscustomobject]@{ ExecutablePath=$env:ORCHESTRATOR_RT_TEST_EXE; OwnerSid=$sid; OwnerResult=0 }
     [pscustomobject]@{ ExecutablePath="$env:SystemRoot\System32\cmd.exe"; OwnerSid='S-1-0-0'; OwnerResult=0 }
     [pscustomobject]@{ ExecutablePath="$PSHOME\powershell.exe"; OwnerSid=$sid; OwnerResult=2 }
 }
@@ -5397,7 +5397,7 @@ function Get-Process {
         command
             .args(["-NoProfile", "-NonInteractive", "-EncodedCommand"])
             .arg(encoded.split_whitespace().last().unwrap())
-            .env("BUILD_RT_TEST_EXE", &executable);
+            .env("ORCHESTRATOR_RT_TEST_EXE", &executable);
         crate::platform::configure_background_command(&mut command);
         let output = command.output().unwrap();
         assert!(
@@ -6090,7 +6090,7 @@ function Get-Process {
         };
         assert_eq!(
             install_source_description_for(&platform, Some(Path::new("/tmp/build-aarch64")), false),
-            "BUILD_RT_REMOTE_BINARY (/tmp/build-aarch64)"
+            "ORCHESTRATOR_RT_REMOTE_BINARY (/tmp/build-aarch64)"
         );
     }
 

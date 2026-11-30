@@ -5,7 +5,7 @@ import XCTest
 @testable import BuildCore
 @testable import BuildUI
 
-/// Renders every state, light and dark. `BUILD_RT_UI_SHOTS=dir` keeps the
+/// Renders every state, light and dark. `ORCHESTRATOR_RT_UI_SHOTS=dir` keeps the
 /// pictures to look at. Without it the tests still lay everything out.
 @MainActor
 final class PictureTests: XCTestCase {
@@ -160,7 +160,7 @@ final class PictureTests: XCTestCase {
             XCTAssertGreaterThan(Set(stride(from: 0, to: bitmap.pixelsWide, by: 37).map {
                 bitmap.colorAt(x: $0, y: bitmap.pixelsHigh / 2)?.description ?? ""
             }).count, 1, "\(name) \(suffix) is blank")
-            if let directory = ProcessInfo.processInfo.environment["BUILD_RT_UI_SHOTS"] {
+            if let directory = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] {
                 try FileManager.default.createDirectory(
                     atPath: directory, withIntermediateDirectories: true)
                 // Layer backgrounds are not part of the cache, so they are put

@@ -3,8 +3,8 @@ setlocal
 
 set "INSTALLER_URL=https://build.invalid/install.ps1"
 set "CURL_PROTOCOL=--proto =https --tlsv1.2"
-if defined BUILD_RT_INSTALLER_URL (
-    set "INSTALLER_URL=%BUILD_RT_INSTALLER_URL%"
+if defined ORCHESTRATOR_RT_INSTALLER_URL (
+    set "INSTALLER_URL=%ORCHESTRATOR_RT_INSTALLER_URL%"
     set "CURL_PROTOCOL=--proto =http,https"
 )
 set "INSTALLER_PATH=%TEMP%\build-install-%RANDOM%-%RANDOM%.ps1"

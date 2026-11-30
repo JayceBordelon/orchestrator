@@ -1,8 +1,8 @@
 // installed by build
 // managed by build; reinstalling or updating the integration overwrites this file.
 // add custom hooks/plugins beside this file instead of editing it.
-// BUILD_RT_INTEGRATION_ID=opencode
-// BUILD_RT_INTEGRATION_VERSION=13
+// ORCHESTRATOR_RT_INTEGRATION_ID=opencode
+// ORCHESTRATOR_RT_INTEGRATION_VERSION=13
 
 import net from "node:net";
 
@@ -59,8 +59,8 @@ function request(method, params) {
 }
 
 function requestOnce(method, params) {
-  const paneId = process.env.BUILD_RT_PANE_ID;
-  const socketPath = process.env.BUILD_RT_SOCKET_PATH;
+  const paneId = process.env.ORCHESTRATOR_RT_PANE_ID;
+  const socketPath = process.env.ORCHESTRATOR_RT_SOCKET_PATH;
 
   if (!paneId || !socketPath) {
     return Promise.resolve();
@@ -135,9 +135,9 @@ function ownsLocalLifecycle() {
 export const BuildAgentStatePlugin = async () => {
   if (
     !ownsLocalLifecycle() ||
-    process.env.BUILD_RT_ENV !== "1" ||
-    !process.env.BUILD_RT_SOCKET_PATH ||
-    !process.env.BUILD_RT_PANE_ID
+    process.env.ORCHESTRATOR_RT_ENV !== "1" ||
+    !process.env.ORCHESTRATOR_RT_SOCKET_PATH ||
+    !process.env.ORCHESTRATOR_RT_PANE_ID
   ) {
     return {};
   }

@@ -18,15 +18,15 @@ pub(super) fn plugin_path_env(plugin: &InstalledPluginInfo) -> Vec<(String, Stri
 
     vec![
         (
-            "BUILD_RT_PLUGIN_ROOT".to_string(),
+            "ORCHESTRATOR_RT_PLUGIN_ROOT".to_string(),
             plugin.plugin_root.clone(),
         ),
         (
-            "BUILD_RT_PLUGIN_CONFIG_DIR".to_string(),
+            "ORCHESTRATOR_RT_PLUGIN_CONFIG_DIR".to_string(),
             config_dir.display().to_string(),
         ),
         (
-            "BUILD_RT_PLUGIN_STATE_DIR".to_string(),
+            "ORCHESTRATOR_RT_PLUGIN_STATE_DIR".to_string(),
             state_dir.display().to_string(),
         ),
     ]

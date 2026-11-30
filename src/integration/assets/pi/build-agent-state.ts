@@ -1,22 +1,22 @@
 // installed by build
 // managed by build; reinstalling or updating the integration overwrites this file.
 // add custom hooks/plugins beside this file instead of editing it.
-// BUILD_RT_INTEGRATION_ID=pi
-// BUILD_RT_INTEGRATION_VERSION=9
+// ORCHESTRATOR_RT_INTEGRATION_ID=pi
+// ORCHESTRATOR_RT_INTEGRATION_VERSION=9
 // @ts-nocheck
 
 import net from "node:net";
 import path from "node:path";
 
-const BUILD_RT_ENV = process.env.BUILD_RT_ENV;
-const socketPath = process.env.BUILD_RT_SOCKET_PATH;
+const ORCHESTRATOR_RT_ENV = process.env.ORCHESTRATOR_RT_ENV;
+const socketPath = process.env.ORCHESTRATOR_RT_SOCKET_PATH;
 const socketEndpoint =
   process.platform === "win32" && socketPath ? `\\\\.\\pipe\\${socketPath}` : socketPath;
-const paneId = process.env.BUILD_RT_PANE_ID;
+const paneId = process.env.ORCHESTRATOR_RT_PANE_ID;
 const source = "build:pi";
 
 function enabled() {
-  return BUILD_RT_ENV === "1" && !!socketPath && !!paneId;
+  return ORCHESTRATOR_RT_ENV === "1" && !!socketPath && !!paneId;
 }
 
 function sendRequestAttempt(request: unknown, timeoutMs: number): Promise<boolean> {

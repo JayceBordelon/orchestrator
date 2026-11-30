@@ -145,10 +145,10 @@ fn spawn_build_with_options(
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
-    cmd.env("BUILD_RT_SOCKET_PATH", socket_path);
-    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
+    cmd.env("ORCHESTRATOR_RT_SOCKET_PATH", socket_path);
+    cmd.env_remove("ORCHESTRATOR_RT_CLIENT_SOCKET_PATH");
     cmd.env("SHELL", shell);
-    cmd.env_remove("BUILD_RT_ENV");
+    cmd.env_remove("ORCHESTRATOR_RT_ENV");
     if let Some(path) = path_override {
         cmd.env("PATH", path);
     }
@@ -323,12 +323,12 @@ fn spawned_server_ignores_inherited_pane_env() {
     fs::create_dir_all(&startup_cwd).unwrap();
 
     // A shell inside a build pane passes these to every process it starts.
-    let saved: Vec<_> = ["BUILD_RT_STARTUP_CWD", "BUILD_RT_SESSION"]
+    let saved: Vec<_> = ["ORCHESTRATOR_RT_STARTUP_CWD", "ORCHESTRATOR_RT_SESSION"]
         .into_iter()
         .map(|name| (name, std::env::var_os(name)))
         .collect();
-    std::env::set_var("BUILD_RT_STARTUP_CWD", &startup_cwd);
-    std::env::set_var("BUILD_RT_SESSION", "inherited");
+    std::env::set_var("ORCHESTRATOR_RT_STARTUP_CWD", &startup_cwd);
+    std::env::set_var("ORCHESTRATOR_RT_SESSION", "inherited");
     let child = spawn_build(&config_home, &runtime_dir, &socket_path);
     for (name, value) in saved {
         match value {
@@ -1142,7 +1142,7 @@ fn agent_start_targets_existing_pane_over_socket() {
     let fake_pi = bin.join("pi");
     fs::write(
         &fake_pi,
-        "#!/bin/sh\nBUILD_RT_AGENT=pi exec /bin/sleep 20\n",
+        "#!/bin/sh\nORCHESTRATOR_RT_AGENT=pi exec /bin/sleep 20\n",
     )
     .unwrap();
     fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();

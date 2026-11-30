@@ -47,9 +47,9 @@ beforeEach(() => {
   requestWaiters.length = 0;
   autoAcknowledge = true;
   process.argv = ["bun", "/$bunfs/root/src/index.js", "run"];
-  process.env.BUILD_RT_ENV = "1";
-  process.env.BUILD_RT_SOCKET_PATH = "test.sock";
-  process.env.BUILD_RT_PANE_ID = "test:p1";
+  process.env.ORCHESTRATOR_RT_ENV = "1";
+  process.env.ORCHESTRATOR_RT_SOCKET_PATH = "test.sock";
+  process.env.ORCHESTRATOR_RT_PANE_ID = "test:p1";
 });
 
 async function loadPlugin() {

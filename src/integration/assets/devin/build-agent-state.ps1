@@ -1,14 +1,14 @@
 # installed by build
 # managed by build; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
-# BUILD_RT_INTEGRATION_ID=devin
-# BUILD_RT_INTEGRATION_VERSION=3
+# ORCHESTRATOR_RT_INTEGRATION_ID=devin
+# ORCHESTRATOR_RT_INTEGRATION_VERSION=3
 
 param([string]$Action = "")
 
 if ($Action -ne "session") { exit 0 }
-if ($env:BUILD_RT_ENV -ne "1") { exit 0 }
-if ([string]::IsNullOrWhiteSpace($env:BUILD_RT_PANE_ID)) { exit 0 }
+if ($env:ORCHESTRATOR_RT_ENV -ne "1") { exit 0 }
+if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_PANE_ID)) { exit 0 }
 
 # Read hook input as raw bytes so UTF-8 payloads decode correctly even when the
 # console input code page is not UTF-8 (for example CP949 on Korean Windows).
@@ -47,8 +47,8 @@ if ([string]::IsNullOrWhiteSpace($sessionId) -and $allowFallback) {
 if ([string]::IsNullOrWhiteSpace($sessionId)) { exit 0 }
 
 $seq = [DateTime]::UtcNow.Ticks
-$build = if ([string]::IsNullOrWhiteSpace($env:BUILD_RT_BIN_PATH)) { "build" } else { $env:BUILD_RT_BIN_PATH }
+$build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "build" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
 try {
-    & $build pane report-agent-session $env:BUILD_RT_PANE_ID --source build:devin --agent devin --seq $seq --agent-session-id $sessionId 2>$null | Out-Null
+    & $build pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source build:devin --agent devin --seq $seq --agent-session-id $sessionId 2>$null | Out-Null
 } catch {
 }

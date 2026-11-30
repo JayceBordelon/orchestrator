@@ -34,7 +34,7 @@ split() { "$run" pane split w1:p1 --direction right --cwd /tmp --no-focus 2>/dev
 "$run" agent start tests --kind claude --pane "$(split)" >/dev/null 2>&1
 "$run" agent prompt docs "work 600" >/dev/null 2>&1
 "$run" agent prompt tests "ask" >/dev/null 2>&1
-"$run" env BUILD_RT_UI_SESSION=1 BUILD_RT_UI_SHOTS="$out/shots" "$app/Contents/MacOS/build-desktop" >/dev/null 2>&1 & pid=$!
+"$run" env ORCHESTRATOR_RT_UI_SESSION=1 ORCHESTRATOR_RT_UI_SHOTS="$out/shots" "$app/Contents/MacOS/build-desktop" >/dev/null 2>&1 & pid=$!
 begin=$(date +%s)
 while kill -0 "$pid" 2>/dev/null; do
     if [ -e "$out/shots/FILMING" ]; then

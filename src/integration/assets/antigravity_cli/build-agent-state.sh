@@ -2,8 +2,8 @@
 # installed by build
 # managed by build; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
-# BUILD_RT_INTEGRATION_ID=antigravity_cli
-# BUILD_RT_INTEGRATION_VERSION=4
+# ORCHESTRATOR_RT_INTEGRATION_ID=antigravity_cli
+# ORCHESTRATOR_RT_INTEGRATION_VERSION=4
 
 # Session-only: this hook reports the Antigravity conversation so build can
 # resume the pane. Lifecycle state comes from build's screen detection.
@@ -18,9 +18,9 @@ emit_and_exit() {
 }
 
 [ "${1:-}" = "session" ] || emit_and_exit
-[ "${BUILD_RT_ENV:-}" = "1" ] || emit_and_exit
-[ -n "${BUILD_RT_SOCKET_PATH:-}" ] || emit_and_exit
-[ -n "${BUILD_RT_PANE_ID:-}" ] || emit_and_exit
+[ "${ORCHESTRATOR_RT_ENV:-}" = "1" ] || emit_and_exit
+[ -n "${ORCHESTRATOR_RT_SOCKET_PATH:-}" ] || emit_and_exit
+[ -n "${ORCHESTRATOR_RT_PANE_ID:-}" ] || emit_and_exit
 command -v python3 >/dev/null 2>&1 || emit_and_exit
 
 python3 -c '
@@ -48,7 +48,7 @@ if session_id is None:
 
 seq = time.time_ns()
 params = {
-    "pane_id": os.environ["BUILD_RT_PANE_ID"],
+    "pane_id": os.environ["ORCHESTRATOR_RT_PANE_ID"],
     "source": "build:antigravity_cli",
     "agent": "agy",
     "seq": seq,
@@ -67,7 +67,7 @@ request = json.dumps({
 try:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
         client.settimeout(0.5)
-        client.connect(os.environ["BUILD_RT_SOCKET_PATH"])
+        client.connect(os.environ["ORCHESTRATOR_RT_SOCKET_PATH"])
         client.sendall((request + "\n").encode())
         client.recv(4096)
 except Exception:

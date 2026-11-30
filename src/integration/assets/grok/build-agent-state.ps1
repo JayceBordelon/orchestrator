@@ -1,14 +1,14 @@
 # installed by build
 # managed by build; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
-# BUILD_RT_INTEGRATION_ID=grok
-# BUILD_RT_INTEGRATION_VERSION=3
+# ORCHESTRATOR_RT_INTEGRATION_ID=grok
+# ORCHESTRATOR_RT_INTEGRATION_VERSION=3
 
 param([string]$Action = "")
 
 if ($Action -ne "session") { exit 0 }
-if ($env:BUILD_RT_ENV -ne "1") { exit 0 }
-if ([string]::IsNullOrWhiteSpace($env:BUILD_RT_PANE_ID)) { exit 0 }
+if ($env:ORCHESTRATOR_RT_ENV -ne "1") { exit 0 }
+if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_PANE_ID)) { exit 0 }
 
 # Read hook input as raw bytes so UTF-8 payloads decode correctly even when the
 # console input code page is not UTF-8 (for example CP949 on Korean Windows).
@@ -43,9 +43,9 @@ if ([string]::IsNullOrWhiteSpace($sessionId) -and $null -ne $payload) {
 if ([string]::IsNullOrWhiteSpace($sessionId)) { exit 0 }
 
 $seq = [DateTime]::UtcNow.Ticks
-$build = if ([string]::IsNullOrWhiteSpace($env:BUILD_RT_BIN_PATH)) { "build" } else { $env:BUILD_RT_BIN_PATH }
+$build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "build" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
 $buildArgs = @(
-    "pane", "report-agent-session", $env:BUILD_RT_PANE_ID,
+    "pane", "report-agent-session", $env:ORCHESTRATOR_RT_PANE_ID,
     "--source", "build:grok",
     "--agent", "grok",
     "--seq", "$seq",

@@ -1,8 +1,8 @@
 // installed by build
 // managed by build; reinstalling or updating the integration overwrites this file.
 // add custom hooks/plugins beside this file instead of editing it.
-// BUILD_RT_INTEGRATION_ID=kilo
-// BUILD_RT_INTEGRATION_VERSION=4
+// ORCHESTRATOR_RT_INTEGRATION_ID=kilo
+// ORCHESTRATOR_RT_INTEGRATION_VERSION=4
 
 import net from "node:net";
 
@@ -41,8 +41,8 @@ function stateFromSessionStatus(status) {
 }
 
 function request(method, params) {
-  const paneId = process.env.BUILD_RT_PANE_ID;
-  const socketPath = process.env.BUILD_RT_SOCKET_PATH;
+  const paneId = process.env.ORCHESTRATOR_RT_PANE_ID;
+  const socketPath = process.env.ORCHESTRATOR_RT_SOCKET_PATH;
 
   if (!paneId || !socketPath) {
     return Promise.resolve();
@@ -104,9 +104,9 @@ function reportState(state, sessionID) {
 
 export const BuildAgentStatePlugin = async () => {
   if (
-    process.env.BUILD_RT_ENV !== "1" ||
-    !process.env.BUILD_RT_SOCKET_PATH ||
-    !process.env.BUILD_RT_PANE_ID
+    process.env.ORCHESTRATOR_RT_ENV !== "1" ||
+    !process.env.ORCHESTRATOR_RT_SOCKET_PATH ||
+    !process.env.ORCHESTRATOR_RT_PANE_ID
   ) {
     return {};
   }

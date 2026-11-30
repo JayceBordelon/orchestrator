@@ -263,7 +263,7 @@ pub(in crate::remote) mod tests {
 
         pub(in crate::remote) fn command(&self) -> Command {
             let mut command = fixture_command(self.mode);
-            command.env("BUILD_RT_PIPE_FIXTURE_ROOT", &self.root);
+            command.env("ORCHESTRATOR_RT_PIPE_FIXTURE_ROOT", &self.root);
             command
         }
 
@@ -306,7 +306,7 @@ pub(in crate::remote) mod tests {
                 "remote::process::tests::pipe_fixture",
                 "--nocapture",
             ])
-            .env("BUILD_RT_PIPE_FIXTURE", mode);
+            .env("ORCHESTRATOR_RT_PIPE_FIXTURE", mode);
         crate::platform::configure_background_command(&mut command);
         command
     }
@@ -315,11 +315,11 @@ pub(in crate::remote) mod tests {
     // This bounded fixture deliberately leaves inherited pipes open after its parent exits.
     #[allow(clippy::zombie_processes)]
     fn pipe_fixture() {
-        let Ok(mode) = std::env::var("BUILD_RT_PIPE_FIXTURE") else {
+        let Ok(mode) = std::env::var("ORCHESTRATOR_RT_PIPE_FIXTURE") else {
             return;
         };
         let root =
-            std::path::PathBuf::from(std::env::var_os("BUILD_RT_PIPE_FIXTURE_ROOT").unwrap());
+            std::path::PathBuf::from(std::env::var_os("ORCHESTRATOR_RT_PIPE_FIXTURE_ROOT").unwrap());
         let release = root.join("release");
         thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(30);

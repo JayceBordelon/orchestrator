@@ -236,10 +236,10 @@ fn dead_server_cli_reports_one_session_aware_json_line() {
         .args(["workspace", "create"])
         .env("XDG_CONFIG_HOME", &config_home)
         .env("XDG_RUNTIME_DIR", &runtime_dir)
-        .env("BUILD_RT_SOCKET_PATH", &stale_socket)
-        .env("BUILD_RT_SESSION", "unrelated")
-        .env_remove("BUILD_RT_CLIENT_SOCKET_PATH")
-        .env_remove("BUILD_RT_ENV")
+        .env("ORCHESTRATOR_RT_SOCKET_PATH", &stale_socket)
+        .env("ORCHESTRATOR_RT_SESSION", "unrelated")
+        .env_remove("ORCHESTRATOR_RT_CLIENT_SOCKET_PATH")
+        .env_remove("ORCHESTRATOR_RT_ENV")
         .output()
         .unwrap();
     assert_server_not_running(stale, &stale_socket, "build");
@@ -267,7 +267,7 @@ fn integration_commands_run_locally_when_server_is_missing() {
 
     let workspace_list = Command::new(env!("CARGO_BIN_EXE_build-cli"))
         .args(["workspace", "list"])
-        .env("BUILD_RT_SOCKET_PATH", &missing_socket)
+        .env("ORCHESTRATOR_RT_SOCKET_PATH", &missing_socket)
         .env("HOME", &home_dir)
         .output()
         .unwrap();
@@ -275,7 +275,7 @@ fn integration_commands_run_locally_when_server_is_missing() {
 
     let integration_install = Command::new(env!("CARGO_BIN_EXE_build-cli"))
         .args(["integration", "install", "pi"])
-        .env("BUILD_RT_SOCKET_PATH", &missing_socket)
+        .env("ORCHESTRATOR_RT_SOCKET_PATH", &missing_socket)
         .env("HOME", &home_dir)
         .output()
         .unwrap();
@@ -287,7 +287,7 @@ fn integration_commands_run_locally_when_server_is_missing() {
 
     let integration_status = Command::new(env!("CARGO_BIN_EXE_build-cli"))
         .args(["integration", "status"])
-        .env("BUILD_RT_SOCKET_PATH", &missing_socket)
+        .env("ORCHESTRATOR_RT_SOCKET_PATH", &missing_socket)
         .env("HOME", &home_dir)
         .output()
         .unwrap();
@@ -298,7 +298,7 @@ fn integration_commands_run_locally_when_server_is_missing() {
 
     let integration_uninstall = Command::new(env!("CARGO_BIN_EXE_build-cli"))
         .args(["integration", "uninstall", "pi"])
-        .env("BUILD_RT_SOCKET_PATH", &missing_socket)
+        .env("ORCHESTRATOR_RT_SOCKET_PATH", &missing_socket)
         .env("HOME", &home_dir)
         .output()
         .unwrap();
@@ -330,7 +330,7 @@ fn integration_status_outdated_only_prints_action_for_legacy_install() {
 
     let output = Command::new(env!("CARGO_BIN_EXE_build-cli"))
         .args(["integration", "status", "--outdated-only"])
-        .env("BUILD_RT_SOCKET_PATH", &missing_socket)
+        .env("ORCHESTRATOR_RT_SOCKET_PATH", &missing_socket)
         .env("HOME", &home_dir)
         .output()
         .unwrap();
@@ -356,7 +356,7 @@ fn integration_status_rejects_unknown_flags() {
 
     let output = Command::new(env!("CARGO_BIN_EXE_build-cli"))
         .args(["integration", "status", "--wat"])
-        .env("BUILD_RT_SOCKET_PATH", &missing_socket)
+        .env("ORCHESTRATOR_RT_SOCKET_PATH", &missing_socket)
         .env("HOME", &home_dir)
         .output()
         .unwrap();

@@ -8,10 +8,10 @@ const originalPlatform = process.platform;
 const originalArgv = process.argv;
 const originalCreateConnection = net.createConnection;
 const originalEnvironment = {
-  BUILD_RT_ENV: process.env.BUILD_RT_ENV,
-  BUILD_RT_OMP_IDLE_DEBOUNCE_MS: process.env.BUILD_RT_OMP_IDLE_DEBOUNCE_MS,
-  BUILD_RT_PANE_ID: process.env.BUILD_RT_PANE_ID,
-  BUILD_RT_SOCKET_PATH: process.env.BUILD_RT_SOCKET_PATH,
+  ORCHESTRATOR_RT_ENV: process.env.ORCHESTRATOR_RT_ENV,
+  ORCHESTRATOR_RT_OMP_IDLE_DEBOUNCE_MS: process.env.ORCHESTRATOR_RT_OMP_IDLE_DEBOUNCE_MS,
+  ORCHESTRATOR_RT_PANE_ID: process.env.ORCHESTRATOR_RT_PANE_ID,
+  ORCHESTRATOR_RT_SOCKET_PATH: process.env.ORCHESTRATOR_RT_SOCKET_PATH,
   OMPCODE: process.env.OMPCODE,
 };
 
@@ -90,9 +90,9 @@ function createExtensionHarness() {
 function configureIntegrationEnvironment(recordingSocketPath: string) {
   // Tests may run inside an OMP shell; nested-session cases opt in explicitly.
   delete process.env.OMPCODE;
-  process.env.BUILD_RT_ENV = "1";
-  process.env.BUILD_RT_SOCKET_PATH = recordingSocketPath;
-  process.env.BUILD_RT_PANE_ID = "test:p1";
+  process.env.ORCHESTRATOR_RT_ENV = "1";
+  process.env.ORCHESTRATOR_RT_SOCKET_PATH = recordingSocketPath;
+  process.env.ORCHESTRATOR_RT_PANE_ID = "test:p1";
 }
 
 function captureConnectionEndpoint() {
@@ -154,9 +154,9 @@ for (const socketPlugin of socketPlugins) {
 }
 
 test("OpenCode stays disabled without the build socket environment", async () => {
-  process.env.BUILD_RT_ENV = "1";
-  process.env.BUILD_RT_PANE_ID = "test:p1";
-  delete process.env.BUILD_RT_SOCKET_PATH;
+  process.env.ORCHESTRATOR_RT_ENV = "1";
+  process.env.ORCHESTRATOR_RT_PANE_ID = "test:p1";
+  delete process.env.ORCHESTRATOR_RT_SOCKET_PATH;
 
   const { BuildAgentStatePlugin } = await importFresh("./opencode/build-agent-state.js");
 
@@ -525,7 +525,7 @@ async function startDroppedFirstResponseServer(name: string) {
 
 test("Oh My Pi retries working before a queued idle state", async () => {
   const { attemptedRequests } = await startDroppedFirstResponseServer("omp-retry");
-  process.env.BUILD_RT_OMP_IDLE_DEBOUNCE_MS = "0";
+  process.env.ORCHESTRATOR_RT_OMP_IDLE_DEBOUNCE_MS = "0";
   const { handlers, pi } = createExtensionHarness();
 
   const { default: install } = await importFresh("./omp/build-agent-state.ts");
@@ -555,7 +555,7 @@ test("Oh My Pi retries working before a queued idle state", async () => {
 
 test("Oh My Pi keeps working when a turn ends with a scheduled continuation", async () => {
   const requests = await startRecordingServer("omp-will-continue");
-  process.env.BUILD_RT_OMP_IDLE_DEBOUNCE_MS = "0";
+  process.env.ORCHESTRATOR_RT_OMP_IDLE_DEBOUNCE_MS = "0";
   const { handlers, pi } = createExtensionHarness();
 
   const { default: install } = await importFresh("./omp/build-agent-state.ts");

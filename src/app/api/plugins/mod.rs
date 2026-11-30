@@ -1807,7 +1807,7 @@ command = ["cmd.exe", "/d", "/c", "slot.cmd", "default"]
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn plugin_launch_survives_executable_replacement() {
-        const CHILD_ROOT: &str = "BUILD_RT_TEST_PLUGIN_REPLACEMENT_ROOT";
+        const CHILD_ROOT: &str = "ORCHESTRATOR_RT_TEST_PLUGIN_REPLACEMENT_ROOT";
         if let Some(root) = std::env::var_os(CHILD_ROOT) {
             let root = std::path::PathBuf::from(root);
             let executable = std::env::current_exe().unwrap();
@@ -1835,12 +1835,12 @@ platforms = ["linux"]
 [[actions]]
 id = "probe"
 title = "Probe executable"
-command = ["sh", "-c", '"$BUILD_RT_BIN_PATH" --list >/dev/null; printf "%s\n" "$?" > action-status']
+command = ["sh", "-c", '"$ORCHESTRATOR_RT_BIN_PATH" --list >/dev/null; printf "%s\n" "$?" > action-status']
 
 [[panes]]
 id = "probe"
 title = "Probe executable"
-command = ["sh", "-c", '"$BUILD_RT_BIN_PATH" --list >/dev/null; printf "%s\n" "$?" > pane-status']
+command = ["sh", "-c", '"$ORCHESTRATOR_RT_BIN_PATH" --list >/dev/null; printf "%s\n" "$?" > pane-status']
 "#,
             );
             link_manifest(&mut app, &plugin_root);
@@ -1946,7 +1946,7 @@ platforms = ["linux", "macos"]
 [[panes]]
 id = "board"
 title = "Plugin Board"
-command = ["sh", "-c", "printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \"$PWD\" \"$BUILD_RT_PLUGIN_ID\" \"$BUILD_RT_PLUGIN_ENTRYPOINT_ID\" \"$BUILD_RT_WORKSPACE_ID\" \"$BUILD_RT_PANE_ID\" \"$BUILD_RT_BIN_PATH\" \"$BUILD_RT_PLUGIN_CONTEXT_JSON\" \"${{BUILD_RT_CELL_WIDTH_PX-unset}}\" \"${{BUILD_RT_CELL_HEIGHT_PX-unset}}\" > {}"]
+command = ["sh", "-c", "printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \"$PWD\" \"$ORCHESTRATOR_RT_PLUGIN_ID\" \"$ORCHESTRATOR_RT_PLUGIN_ENTRYPOINT_ID\" \"$ORCHESTRATOR_RT_WORKSPACE_ID\" \"$ORCHESTRATOR_RT_PANE_ID\" \"$ORCHESTRATOR_RT_BIN_PATH\" \"$ORCHESTRATOR_RT_PLUGIN_CONTEXT_JSON\" \"${{ORCHESTRATOR_RT_CELL_WIDTH_PX-unset}}\" \"${{ORCHESTRATOR_RT_CELL_HEIGHT_PX-unset}}\" > {}"]
 "#,
                 capture.display()
             ),
@@ -1968,19 +1968,19 @@ command = ["sh", "-c", "printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \"$PWD\" \
                 focus: true,
                 env: std::collections::HashMap::from([
                     (
-                        "BUILD_RT_PLUGIN_ID".to_string(),
+                        "ORCHESTRATOR_RT_PLUGIN_ID".to_string(),
                         "spoofed-plugin".to_string(),
                     ),
                     (
-                        "BUILD_RT_PLUGIN_ENTRYPOINT_ID".to_string(),
+                        "ORCHESTRATOR_RT_PLUGIN_ENTRYPOINT_ID".to_string(),
                         "spoofed-entrypoint".to_string(),
                     ),
                     (
-                        "BUILD_RT_PLUGIN_CONTEXT_JSON".to_string(),
+                        "ORCHESTRATOR_RT_PLUGIN_CONTEXT_JSON".to_string(),
                         "{\"spoofed\":true}".to_string(),
                     ),
                     (
-                        "BUILD_RT_BIN_PATH".to_string(),
+                        "ORCHESTRATOR_RT_BIN_PATH".to_string(),
                         "/tmp/spoofed-build".to_string(),
                     ),
                 ]),
@@ -2056,7 +2056,7 @@ platforms = ["linux", "macos"]
 [[panes]]
 id = "board"
 title = "Plugin Board"
-command = ["sh", "-c", "printf '%s\n%s\n%s\n' \"$BUILD_RT_PLUGIN_ROOT\" \"$BUILD_RT_PLUGIN_CONFIG_DIR\" \"$BUILD_RT_PLUGIN_STATE_DIR\" > {}"]
+command = ["sh", "-c", "printf '%s\n%s\n%s\n' \"$ORCHESTRATOR_RT_PLUGIN_ROOT\" \"$ORCHESTRATOR_RT_PLUGIN_CONFIG_DIR\" \"$ORCHESTRATOR_RT_PLUGIN_STATE_DIR\" > {}"]
 "#,
                 capture.display()
             ),
@@ -2078,15 +2078,15 @@ command = ["sh", "-c", "printf '%s\n%s\n%s\n' \"$BUILD_RT_PLUGIN_ROOT\" \"$BUILD
                 focus: true,
                 env: std::collections::HashMap::from([
                     (
-                        "BUILD_RT_PLUGIN_ROOT".to_string(),
+                        "ORCHESTRATOR_RT_PLUGIN_ROOT".to_string(),
                         "/tmp/spoofed-root".to_string(),
                     ),
                     (
-                        "BUILD_RT_PLUGIN_CONFIG_DIR".to_string(),
+                        "ORCHESTRATOR_RT_PLUGIN_CONFIG_DIR".to_string(),
                         "/tmp/spoofed-config".to_string(),
                     ),
                     (
-                        "BUILD_RT_PLUGIN_STATE_DIR".to_string(),
+                        "ORCHESTRATOR_RT_PLUGIN_STATE_DIR".to_string(),
                         "/tmp/spoofed-state".to_string(),
                     ),
                 ]),
@@ -2406,7 +2406,7 @@ title = "Plugin Popup"
 placement = "popup"
 width = "80%"
 height = "40%"
-command = ["sh", "-c", "printf %s ${{BUILD_RT_PANE_ID-unset}} > '{}'; sleep 1"]
+command = ["sh", "-c", "printf %s ${{ORCHESTRATOR_RT_PANE_ID-unset}} > '{}'; sleep 1"]
 "#,
             env_capture.display()
         );
@@ -2840,7 +2840,7 @@ platforms = ["linux", "macos"]
 [[actions]]
 id = "run"
 title = "Run"
-command = ["sh", "-c", "printf '%s' \"$BUILD_RT_PLUGIN_ACTION_ID\""]
+command = ["sh", "-c", "printf '%s' \"$ORCHESTRATOR_RT_PLUGIN_ACTION_ID\""]
 "#,
         );
         link_manifest(&mut app, &root);
@@ -2907,7 +2907,7 @@ platforms = ["linux", "macos"]
 [[actions]]
 id = "run"
 title = "Run"
-command = ["sh", "-c", "printf '%s\n%s\n%s' \"$BUILD_RT_PLUGIN_ROOT\" \"$BUILD_RT_PLUGIN_CONFIG_DIR\" \"$BUILD_RT_PLUGIN_STATE_DIR\""]
+command = ["sh", "-c", "printf '%s\n%s\n%s' \"$ORCHESTRATOR_RT_PLUGIN_ROOT\" \"$ORCHESTRATOR_RT_PLUGIN_CONFIG_DIR\" \"$ORCHESTRATOR_RT_PLUGIN_STATE_DIR\""]
 "#,
         );
         link_manifest(&mut app, &root);
@@ -3016,7 +3016,7 @@ min_build_version = "0.6.10"
 platforms = ["linux", "macos"]
 
 [[startup]]
-command = ["sh", "-c", "printf '%s:%s' \"$BUILD_RT_PLUGIN_ID\" \"$BUILD_RT_PLUGIN_EVENT\" > {}"]
+command = ["sh", "-c", "printf '%s:%s' \"$ORCHESTRATOR_RT_PLUGIN_ID\" \"$ORCHESTRATOR_RT_PLUGIN_EVENT\" > {}"]
 "#,
                 capture.display()
             ),
@@ -3064,7 +3064,7 @@ platforms = ["linux", "macos"]
 
 [[events]]
 on = "worktree.created"
-command = ["sh", "-c", "printf '%s' \"$BUILD_RT_PLUGIN_CONTEXT_JSON\" > {}"]
+command = ["sh", "-c", "printf '%s' \"$ORCHESTRATOR_RT_PLUGIN_CONTEXT_JSON\" > {}"]
 "#,
                 capture.display()
             ),
@@ -3283,7 +3283,7 @@ platforms = ["linux", "macos"]
 [[actions]]
 id = "open"
 title = "Open link"
-command = ["sh", "-c", "printf '%s|%s' \"$BUILD_RT_PLUGIN_LINK_HANDLER_ID\" \"$BUILD_RT_PLUGIN_CLICKED_URL\""]
+command = ["sh", "-c", "printf '%s|%s' \"$ORCHESTRATOR_RT_PLUGIN_LINK_HANDLER_ID\" \"$ORCHESTRATOR_RT_PLUGIN_CLICKED_URL\""]
 
 [[link_handlers]]
 id = "github-issue"

@@ -32,7 +32,7 @@ public final class ServerLauncher: @unchecked Sendable {
 
     private static func startBlocking(_ binary: URL, location: RuntimeLocation) -> Outcome {
         var environment = loginEnvironment(base: ProcessInfo.processInfo.environment)
-        environment["BUILD_RT_SOCKET_PATH"] = location.apiSocket
+        environment["ORCHESTRATOR_RT_SOCKET_PATH"] = location.apiSocket
         let process = Process()
         process.executableURL = binary
         process.arguments = ["runtime", "start"]
@@ -56,7 +56,7 @@ public final class ServerLauncher: @unchecked Sendable {
 
     /// Variables that would point a new server or its agents at another runtime.
     static func isOurs(_ name: String) -> Bool {
-        name.hasPrefix("BUILD_RT_") || name.hasPrefix("HERDR_") || name == "XPC_SERVICE_NAME"
+        name.hasPrefix("ORCHESTRATOR_RT_") || name.hasPrefix("HERDR_") || name == "XPC_SERVICE_NAME"
             || name == "__CFBundleIdentifier" || name.hasPrefix("DYLD_")
     }
 

@@ -1,5 +1,5 @@
 //! Renders real frames of the board to text and SVG, to look at.
-//! `BUILD_RT_UI_SHOTS=dir cargo nextest run --run-ignored only board_shots`
+//! `ORCHESTRATOR_RT_UI_SHOTS=dir cargo nextest run --run-ignored only board_shots`
 
 use super::*;
 use crate::api::schema::AgentStatus;
@@ -339,7 +339,7 @@ fn svg(buffer: &Buffer, light: bool) -> String {
 #[test]
 #[ignore = "writes frames to look at"]
 fn board_shots() {
-    let Some(dir) = std::env::var_os("BUILD_RT_UI_SHOTS") else {
+    let Some(dir) = std::env::var_os("ORCHESTRATOR_RT_UI_SHOTS") else {
         return;
     };
     let dir = std::path::PathBuf::from(dir);
@@ -397,7 +397,7 @@ fn board_shots() {
     ];
     // Captured panes, named after their files, at the sizes they came from.
     let mut scenes = scenes;
-    if let Some(panes) = std::env::var_os("BUILD_RT_UI_SCREENS") {
+    if let Some(panes) = std::env::var_os("ORCHESTRATOR_RT_UI_SCREENS") {
         let mut files = std::fs::read_dir(panes)
             .expect("screens directory")
             .filter_map(|entry| Some(entry.ok()?.path()))

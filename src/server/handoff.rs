@@ -94,7 +94,7 @@ pub(crate) fn spawn_handoff_import(
         .stderr(std::process::Stdio::null());
     if crate::session::explicit_session_requested() {
         // The import child no longer has the original `--session` argument, so
-        // stale socket overrides must not mask the inherited BUILD_RT_SESSION.
+        // stale socket overrides must not mask the inherited ORCHESTRATOR_RT_SESSION.
         command
             .env_remove(crate::api::SOCKET_PATH_ENV_VAR)
             .env_remove(crate::server::socket_paths::CLIENT_SOCKET_PATH_ENV_VAR);

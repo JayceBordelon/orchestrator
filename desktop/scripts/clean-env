@@ -1,8 +1,14 @@
 #!/bin/bash
 # Runs a command without the runtime variables of the pane it was started in,
-# and out of the user's launchd domain, where one of the tests makes a job.
-for name in $(env | sed -n 's/^\(BUILD_RT_[A-Z_]*\)=.*/\1/p'); do
-    case "$name" in BUILD_RT_UPDATE_*|BUILD_RT_UI_SHOTS) ;; *) unset "$name" ;; esac
+# under their name of today and the one before, and out of the user's launchd
+# domain, where one of the tests makes a job. A test that kept them would reach
+# the runtime the user works in, so it refuses to run when any is left.
+for name in $(env | sed -nE 's/^((ORCHESTRATOR_RT|BUILD_RT|HERDR)(_[A-Z_]*)?)=.*/\1/p'); do
+    case "$name" in ORCHESTRATOR_RT_UPDATE_*|ORCHESTRATOR_RT_UI_SHOTS) ;; *) unset "$name" ;; esac
 done
+if env | grep -E '^(ORCHESTRATOR_RT|BUILD_RT|HERDR)_(SOCKET|ENV|PANE|TAB|WORKSPACE|BIN|CLIENT|SESSION)' >/dev/null; then
+    echo "refused: runtime variables are left" >&2
+    exit 1
+fi
 export SSH_CONNECTION=isolated-test
 exec nice "$@"

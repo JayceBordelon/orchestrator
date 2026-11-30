@@ -2008,7 +2008,7 @@ mod tests {
         let actual = lines.join("\n") + "\n";
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("desktop/Tests/BuildCoreTests/Fixtures/wire.txt");
-        if std::env::var_os("BUILD_RT_UPDATE_DESKTOP_WIRE").is_some() {
+        if std::env::var_os("ORCHESTRATOR_RT_UPDATE_DESKTOP_WIRE").is_some() {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, &actual).unwrap();
         }

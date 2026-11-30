@@ -539,7 +539,7 @@ fn pane_shell_gets_build_socket_and_pane_env() {
             "run",
             "1-1",
             &format!(
-                "printf '%s\\n%s\\n' \"$BUILD_RT_SOCKET_PATH\" \"$BUILD_RT_PANE_ID\" > {}",
+                "printf '%s\\n%s\\n' \"$ORCHESTRATOR_RT_SOCKET_PATH\" \"$ORCHESTRATOR_RT_PANE_ID\" > {}",
                 env_capture.display()
             ),
         ],

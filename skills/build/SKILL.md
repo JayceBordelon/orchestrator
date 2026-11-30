@@ -1,6 +1,6 @@
 ---
 name: build
-description: "Control the build agent runtime, a terminal multiplexer for coding agents whose command is `build`. This is not about compiling code. Use only when the user explicitly means the build runtime or asks to use it to inspect or control panes, tabs, workspaces, commands, or another agent. Do not use merely because a task could benefit from a background terminal, delegation, or parallel work. Requires BUILD_RT_ENV=1."
+description: "Control the build agent runtime, a terminal multiplexer for coding agents whose command is `build`. This is not about compiling code. Use only when the user explicitly means the build runtime or asks to use it to inspect or control panes, tabs, workspaces, commands, or another agent. Do not use merely because a task could benefit from a background terminal, delegation, or parallel work. Requires ORCHESTRATOR_RT_ENV=1."
 ---
 
 # build
@@ -10,7 +10,7 @@ build organizes terminals into workspaces, tabs, and panes, recognizes coding ag
 Before issuing any control command, verify that this agent is running inside a build-managed pane:
 
 ```bash
-test "${BUILD_RT_ENV:-}" = 1
+test "${ORCHESTRATOR_RT_ENV:-}" = 1
 ```
 
 If the check fails, say that you are not running inside build and stop. Do not inspect or control the focused build session from outside build.
@@ -71,18 +71,18 @@ Closed tab and pane IDs are not reused. A pane moved into another workspace rece
 build injects the caller's context into each managed pane:
 
 ```bash
-printf '%s\n' "$BUILD_RT_WORKSPACE_ID" "$BUILD_RT_TAB_ID" "$BUILD_RT_PANE_ID"
+printf '%s\n' "$ORCHESTRATOR_RT_WORKSPACE_ID" "$ORCHESTRATOR_RT_TAB_ID" "$ORCHESTRATOR_RT_PANE_ID"
 ```
 
-Prefer `--current` when a pane command should target the calling pane. An omitted `pane split` target uses the calling pane when `BUILD_RT_PANE_ID` is available, otherwise the focused pane. Other commands may use the UI-focused pane, which can belong to the user or another client.
+Prefer `--current` when a pane command should target the calling pane. An omitted `pane split` target uses the calling pane when `ORCHESTRATOR_RT_PANE_ID` is available, otherwise the focused pane. Other commands may use the UI-focused pane, which can belong to the user or another client.
 
 Discover live state with:
 
 ```bash
 build workspace list
-build tab list --workspace "$BUILD_RT_WORKSPACE_ID"
+build tab list --workspace "$ORCHESTRATOR_RT_WORKSPACE_ID"
 build pane current --current
-build pane list --workspace "$BUILD_RT_WORKSPACE_ID"
+build pane list --workspace "$ORCHESTRATOR_RT_WORKSPACE_ID"
 build agent list
 ```
 

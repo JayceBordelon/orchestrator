@@ -607,7 +607,7 @@ pub(super) const LEAVES: &[Leaf] = &[
                 params.pane_id = crate::cli::target::caller_pane_id()
                     .map(|value| crate::cli::normalize_pane_id(&value))
                     .ok_or_else(|| {
-                        ParseError::Usage("--current requires BUILD_RT_PANE_ID".into())
+                        ParseError::Usage("--current requires ORCHESTRATOR_RT_PANE_ID".into())
                     })?;
             }
             Ok(Method::PaneInputSet(params))

@@ -36,7 +36,7 @@ case "${1:-}" in
     serve) exec "${clean[@]}" "$binary" server ;;
     env)
         shift
-        exec "${clean[@]}" "BUILD_RT_DESKTOP_DIR=$directory" BUILD_RT_DESKTOP_QUIET=1 "$@"
+        exec "${clean[@]}" "ORCHESTRATOR_RT_DESKTOP_DIR=$directory" ORCHESTRATOR_RT_DESKTOP_QUIET=1 "$@"
         ;;
     *) exec "${clean[@]}" "$binary" "$@" ;;
 esac

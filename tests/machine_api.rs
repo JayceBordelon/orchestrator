@@ -155,15 +155,15 @@ exec "$TEST_REMOTE_BUILD" "$@"
             .env("XDG_RUNTIME_DIR", &self.root)
             .env("TEST_ROOT", &self.root)
             .env("TEST_REMOTE_BUILD", self.root.join("remote build"))
-            .env("BUILD_RT_SOCKET_PATH", self.root.join("local.sock"))
+            .env("ORCHESTRATOR_RT_SOCKET_PATH", self.root.join("local.sock"))
             .env(
-                "BUILD_RT_CLIENT_SOCKET_PATH",
+                "ORCHESTRATOR_RT_CLIENT_SOCKET_PATH",
                 self.root.join("never-client.sock"),
             )
-            .env("BUILD_RT_SESSION", "wrong-inherited-session")
-            .env("BUILD_RT_PANE_ID", "wrong-local-pane")
-            .env_remove("BUILD_RT_CONFIG_PATH")
-            .env_remove("BUILD_RT_REMOTE_BINARY");
+            .env("ORCHESTRATOR_RT_SESSION", "wrong-inherited-session")
+            .env("ORCHESTRATOR_RT_PANE_ID", "wrong-local-pane")
+            .env_remove("ORCHESTRATOR_RT_CONFIG_PATH")
+            .env_remove("ORCHESTRATOR_RT_REMOTE_BINARY");
         command
     }
 
@@ -750,7 +750,7 @@ fn machine_api_server_stop_is_sent_only_to_the_selected_machine() {
     let output = harness
         .command(&["--machine", "mac", "server", "stop"])
         .env(
-            "BUILD_RT_SOCKET_PATH",
+            "ORCHESTRATOR_RT_SOCKET_PATH",
             harness.root.join("missing-local.sock"),
         )
         .output()
@@ -782,6 +782,6 @@ fn machine_api_protocol_mismatch_never_sends_the_mutation() {
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("protocol_mismatch"), "{error}");
     assert!(error.contains("machine 'mac'"), "{error}");
-    assert!(!error.contains("BUILD_RT_SOCKET_PATH="), "{error}");
+    assert!(!error.contains("ORCHESTRATOR_RT_SOCKET_PATH="), "{error}");
     harness.assert_local_untouched();
 }

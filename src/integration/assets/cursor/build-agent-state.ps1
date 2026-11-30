@@ -1,6 +1,6 @@
 # managed by build; reinstalling the integration replaces this file.
-# BUILD_RT_INTEGRATION_ID=cursor
-# BUILD_RT_INTEGRATION_VERSION=2
+# ORCHESTRATOR_RT_INTEGRATION_ID=cursor
+# ORCHESTRATOR_RT_INTEGRATION_VERSION=2
 
 param([string]$Action = "")
 
@@ -10,8 +10,8 @@ function Exit-Hook {
 }
 
 if ($Action -ne "session") { Exit-Hook }
-if ($env:BUILD_RT_ENV -ne "1") { Exit-Hook }
-if ([string]::IsNullOrWhiteSpace($env:BUILD_RT_PANE_ID)) { Exit-Hook }
+if ($env:ORCHESTRATOR_RT_ENV -ne "1") { Exit-Hook }
+if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_PANE_ID)) { Exit-Hook }
 
 # Read hook input as raw bytes so UTF-8 payloads decode correctly even when the
 # console input code page is not UTF-8 (for example CP949 on Korean Windows).
@@ -42,9 +42,9 @@ foreach ($name in @("session_id", "sessionId", "conversation_id", "conversationI
 if ([string]::IsNullOrWhiteSpace($sessionId)) { Exit-Hook }
 
 $seq = [DateTime]::UtcNow.Ticks
-$build = if ([string]::IsNullOrWhiteSpace($env:BUILD_RT_BIN_PATH)) { "build" } else { $env:BUILD_RT_BIN_PATH }
+$build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "build" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
 try {
-    & $build pane report-agent-session $env:BUILD_RT_PANE_ID --source build:cursor --agent cursor --seq $seq --agent-session-id $sessionId 2>$null | Out-Null
+    & $build pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source build:cursor --agent cursor --seq $seq --agent-session-id $sessionId 2>$null | Out-Null
 } catch {
 }
 

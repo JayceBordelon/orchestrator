@@ -55,9 +55,9 @@ foreach ($functionName in @("Prepend-PathEntry", "Update-PathRegistryEntry")) {
     Invoke-Expression $definition.Extent.Text
 }
 
-$pathTestVariable = "BUILD_RT_INSTALLER_PATH_TEST"
+$pathTestVariable = "ORCHESTRATOR_RT_INSTALLER_PATH_TEST"
 $oldPathTestVariable = [Environment]::GetEnvironmentVariable($pathTestVariable, "Process")
-$ownedPathTestVariable = "BUILD_RT_INSTALLER_OWNED_PATH_TEST"
+$ownedPathTestVariable = "ORCHESTRATOR_RT_INSTALLER_OWNED_PATH_TEST"
 $oldOwnedPathTestVariable = [Environment]::GetEnvironmentVariable($ownedPathTestVariable, "Process")
 $testRegistryPath = "Software\BuildInstallerTests-$([Guid]::NewGuid().ToString('N'))"
 $testEnvironmentKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($testRegistryPath)
@@ -154,8 +154,8 @@ $legacyStableManifest | Out-File -LiteralPath $stableManifestPath -Encoding utf8
 $customPreviewManifest | ConvertTo-Json -Depth 5 | Out-File -LiteralPath $customPreviewManifestPath -Encoding utf8
 
 $server = $null
-$oldBuildHome = $env:BUILD_RT_HOME
-$oldInstallerUrl = $env:BUILD_RT_INSTALLER_URL
+$oldBuildHome = $env:ORCHESTRATOR_RT_HOME
+$oldInstallerUrl = $env:ORCHESTRATOR_RT_INSTALLER_URL
 $oldProcessPath = $env:Path
 $registryOptions = [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames
 $realUserEnvironmentKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")
@@ -176,7 +176,7 @@ $realUserPathKind = if ($realUserPathExisted) {
 $realUserEnvironmentKey.Dispose()
 try {
     $server = Start-Process python -ArgumentList @("-m", "http.server", "$port", "--bind", "127.0.0.1", "--directory", $webRoot) -PassThru -WindowStyle Hidden
-    $env:BUILD_RT_HOME = Join-Path $root "unused\..\home"
+    $env:ORCHESTRATOR_RT_HOME = Join-Path $root "unused\..\home"
     $previewManifestUrl = "http://127.0.0.1:$port/preview.json"
     $stableManifestUrl = "http://127.0.0.1:$port/latest.json"
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
@@ -192,8 +192,8 @@ try {
     $freshStableHome = Join-Path $root "fresh-stable-home"
     $freshStableBin = Join-Path $root "fresh-stable-bin"
     $stableManifest | Out-File -LiteralPath $stableManifestPath -Encoding utf8
-    $env:BUILD_RT_HOME = $freshStableHome
-    $env:BUILD_RT_INSTALLER_URL = "http://127.0.0.1:$port/install.ps1"
+    $env:ORCHESTRATOR_RT_HOME = $freshStableHome
+    $env:ORCHESTRATOR_RT_INSTALLER_URL = "http://127.0.0.1:$port/install.ps1"
     $env:Path = $oldProcessPath
     & $bootstrapPath `
         -ManifestUrl $stableManifestUrl `
@@ -201,7 +201,7 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "CMD bootstrap failed with exit code $LASTEXITCODE"
     }
-    $env:BUILD_RT_INSTALLER_URL = $oldInstallerUrl
+    $env:ORCHESTRATOR_RT_INSTALLER_URL = $oldInstallerUrl
     $freshStableRelease = Get-ChildItem -LiteralPath (Join-Path $freshStableHome "packages\standalone\releases") -Directory |
         Where-Object { $_.Name.StartsWith("0.0.1-") } |
         Select-Object -First 1
@@ -210,7 +210,7 @@ try {
     }
 
     $legacyStableManifest | Out-File -LiteralPath $stableManifestPath -Encoding utf8
-    $env:BUILD_RT_HOME = Join-Path $root "unused\..\home"
+    $env:ORCHESTRATOR_RT_HOME = Join-Path $root "unused\..\home"
     $env:Path = $oldProcessPath
     & $installerPath `
         -ManifestUrl $stableManifestUrl `
@@ -221,7 +221,7 @@ try {
     & $installerPath "preview" $previewManifestUrl $installDir "installer-test" 3
 
     $localInstallDir = Join-Path $root "local-bin"
-    $env:BUILD_RT_HOME = Join-Path $root "local-home"
+    $env:ORCHESTRATOR_RT_HOME = Join-Path $root "local-home"
     $partialLocalModeRejected = $false
     try {
         & $installerPath `
@@ -266,7 +266,7 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $localInstallDir "build.exe") -PathType Leaf)) {
         throw "installer did not activate the verified local package"
     }
-    $env:BUILD_RT_HOME = $buildHome
+    $env:ORCHESTRATOR_RT_HOME = $buildHome
 
     $required = @(
         "build.exe",
@@ -302,19 +302,19 @@ try {
     if ($null -ne (Get-Command build -ErrorAction SilentlyContinue)) {
         throw "test PATH still resolves build before current-junction migration discovery"
     }
-    $oldConfigPath = $env:BUILD_RT_CONFIG_PATH
+    $oldConfigPath = $env:ORCHESTRATOR_RT_CONFIG_PATH
     try {
-        $env:BUILD_RT_CONFIG_PATH = Join-Path $root "preview-config.toml"
-        "[update]`nchannel = `"preview`"" | Out-File -LiteralPath $env:BUILD_RT_CONFIG_PATH -Encoding ascii
+        $env:ORCHESTRATOR_RT_CONFIG_PATH = Join-Path $root "preview-config.toml"
+        "[update]`nchannel = `"preview`"" | Out-File -LiteralPath $env:ORCHESTRATOR_RT_CONFIG_PATH -Encoding ascii
         & $installerPath `
             -ManifestUrl "http://127.0.0.1:$port/candidate.json" `
             -InstallDir $installDir `
             -ExpectedBuildId "installer-test"
     } finally {
         if ($null -eq $oldConfigPath) {
-            Remove-Item Env:BUILD_RT_CONFIG_PATH -ErrorAction SilentlyContinue
+            Remove-Item Env:ORCHESTRATOR_RT_CONFIG_PATH -ErrorAction SilentlyContinue
         } else {
-            $env:BUILD_RT_CONFIG_PATH = $oldConfigPath
+            $env:ORCHESTRATOR_RT_CONFIG_PATH = $oldConfigPath
         }
     }
     if ($null -eq (Get-ChildItem -LiteralPath $releasesDir -Directory |
@@ -584,7 +584,7 @@ exit /b 1
 
     $preserveHome = Join-Path $root "preserve-home"
     $preserveBin = Join-Path $root "preserve-bin"
-    $env:BUILD_RT_HOME = $preserveHome
+    $env:ORCHESTRATOR_RT_HOME = $preserveHome
     $env:Path = "$fakeBin;$oldProcessPath"
     $unrecognizedCommandRejected = $false
     try {
@@ -619,8 +619,8 @@ exit /b 1
         throw "installer invoked an unrecognized command despite an explicit channel"
     }
 } finally {
-    $env:BUILD_RT_HOME = $oldBuildHome
-    $env:BUILD_RT_INSTALLER_URL = $oldInstallerUrl
+    $env:ORCHESTRATOR_RT_HOME = $oldBuildHome
+    $env:ORCHESTRATOR_RT_INSTALLER_URL = $oldInstallerUrl
     $env:Path = $oldProcessPath
     if ($null -ne $server -and -not $server.HasExited) {
         Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue

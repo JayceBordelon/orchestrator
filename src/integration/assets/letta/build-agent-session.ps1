@@ -1,13 +1,13 @@
 # managed by build; reinstalling the integration replaces this file.
-# BUILD_RT_INTEGRATION_ID=letta
-# BUILD_RT_INTEGRATION_VERSION=2
+# ORCHESTRATOR_RT_INTEGRATION_ID=letta
+# ORCHESTRATOR_RT_INTEGRATION_VERSION=2
 
 param([string]$Action = "")
 
 if ($Action -ne "session") { exit 0 }
-if ($env:BUILD_RT_ENV -ne "1") { exit 0 }
-if ([string]::IsNullOrWhiteSpace($env:BUILD_RT_PANE_ID)) { exit 0 }
-if ([string]::IsNullOrWhiteSpace($env:BUILD_RT_SOCKET_PATH)) { exit 0 }
+if ($env:ORCHESTRATOR_RT_ENV -ne "1") { exit 0 }
+if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_PANE_ID)) { exit 0 }
+if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_SOCKET_PATH)) { exit 0 }
 
 # Read hook input as raw bytes so UTF-8 payloads decode correctly even when the
 # console input code page is not UTF-8 (for example CP949 on Korean Windows).
@@ -26,10 +26,10 @@ if ($sessionId -eq "default") {
     $sessionId = "default:" + [string]$payload.agent_id
 }
 
-$build = if ([string]::IsNullOrWhiteSpace($env:BUILD_RT_BIN_PATH)) { "build" } else { $env:BUILD_RT_BIN_PATH }
+$build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "build" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
 $source = if ($payload.is_new_session -eq $true) { "new" } else { "resume" }
 $commandArgs = @(
-    "pane", "report-agent-session", $env:BUILD_RT_PANE_ID,
+    "pane", "report-agent-session", $env:ORCHESTRATOR_RT_PANE_ID,
     "--source", "build:letta", "--agent", "letta",
     "--agent-session-id", $sessionId,
     "--seq", [string][DateTime]::UtcNow.Ticks,

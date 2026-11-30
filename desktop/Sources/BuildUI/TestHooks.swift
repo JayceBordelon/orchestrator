@@ -1,7 +1,7 @@
 import AppKit
 import BuildCore
 
-/// For test runs only. With `BUILD_RT_UI_SHOTS` set, SIGUSR1 writes a picture
+/// For test runs only. With `ORCHESTRATOR_RT_UI_SHOTS` set, SIGUSR1 writes a picture
 /// of the app's own window there, and the numbers of the run beside it.
 @MainActor
 enum TestHooks {
@@ -9,9 +9,9 @@ enum TestHooks {
     fileprivate static var shots = 0
 
     static func install(_ delegate: AppDelegate, window: @escaping @MainActor () -> NSWindow?) {
-        guard let directory = ProcessInfo.processInfo.environment["BUILD_RT_UI_SHOTS"] else { return }
+        guard let directory = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] else { return }
         Probes.on = true
-        if TestRun.mayBeSeen, let name = ProcessInfo.processInfo.environment["BUILD_RT_UI_WALLPAPER"] {
+        if TestRun.mayBeSeen, let name = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_WALLPAPER"] {
             wallpaper = makeWallpaper(name, under: window())
         }
         if TestRun.inSession {

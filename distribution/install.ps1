@@ -1,9 +1,9 @@
 [CmdletBinding()]
 param(
-    [string]$Channel = $env:BUILD_RT_CHANNEL,
-    [string]$ManifestUrl = $env:BUILD_RT_MANIFEST_URL,
-    [string]$InstallDir = $env:BUILD_RT_INSTALL_DIR,
-    [string]$ExpectedBuildId = $env:BUILD_RT_EXPECTED_BUILD_ID,
+    [string]$Channel = $env:ORCHESTRATOR_RT_CHANNEL,
+    [string]$ManifestUrl = $env:ORCHESTRATOR_RT_MANIFEST_URL,
+    [string]$InstallDir = $env:ORCHESTRATOR_RT_INSTALL_DIR,
+    [string]$ExpectedBuildId = $env:ORCHESTRATOR_RT_EXPECTED_BUILD_ID,
     [int]$Retain = 3,
     [string]$LocalPackagePath,
     [string]$LocalPackageFormat,
@@ -712,10 +712,10 @@ switch ($architecture) {
     }
 }
 
-$buildHome = if ([string]::IsNullOrWhiteSpace($env:BUILD_RT_HOME)) {
+$buildHome = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_HOME)) {
     Join-Path $env:USERPROFILE ".build"
 } else {
-    $env:BUILD_RT_HOME
+    $env:ORCHESTRATOR_RT_HOME
 }
 $buildHome = [System.IO.Path]::GetFullPath($buildHome)
 $standaloneRoot = Join-Path $buildHome "packages\standalone"

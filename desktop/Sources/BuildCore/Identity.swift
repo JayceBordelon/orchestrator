@@ -22,8 +22,8 @@ public struct RuntimeLocation: Equatable, Sendable {
     public var apiSocket: String { directory.appendingPathComponent("build.sock").path }
     public var clientSocket: String { directory.appendingPathComponent("build-client.sock").path }
 
-    /// `BUILD_RT_DESKTOP_DIR` wins, so tests name their own runtime. The
-    /// inherited `BUILD_RT_SOCKET_PATH` is ignored on purpose: an app started
+    /// `ORCHESTRATOR_RT_DESKTOP_DIR` wins, so tests name their own runtime. The
+    /// inherited `ORCHESTRATOR_RT_SOCKET_PATH` is ignored on purpose: an app started
     /// from a pane must not silently bind to that pane's runtime.
     ///
     /// A bundle made for a test names its runtime itself and has no other, so
@@ -34,7 +34,7 @@ public struct RuntimeLocation: Equatable, Sendable {
         if let bundled, bundled.hasPrefix("/") {
             return RuntimeLocation(directory: URL(fileURLWithPath: bundled))
         }
-        if let override = environment["BUILD_RT_DESKTOP_DIR"], override.hasPrefix("/") {
+        if let override = environment["ORCHESTRATOR_RT_DESKTOP_DIR"], override.hasPrefix("/") {
             return RuntimeLocation(directory: URL(fileURLWithPath: override))
         }
         let base: String

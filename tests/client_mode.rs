@@ -127,14 +127,14 @@ fn spawn_client_process_with_args_and_env(
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
     support::isolate_build_test_process(&mut cmd);
     cmd.args(args);
-    cmd.env("BUILD_RT_DISABLE_SOUND", "1");
+    cmd.env("ORCHESTRATOR_RT_DISABLE_SOUND", "1");
     cmd.env("XDG_STATE_HOME", runtime_dir.join("state"));
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
-    cmd.env("BUILD_RT_SOCKET_PATH", api_socket_path);
-    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
+    cmd.env("ORCHESTRATOR_RT_SOCKET_PATH", api_socket_path);
+    cmd.env_remove("ORCHESTRATOR_RT_CLIENT_SOCKET_PATH");
     cmd.env("SHELL", "/bin/sh");
-    cmd.env_remove("BUILD_RT_ENV");
+    cmd.env_remove("ORCHESTRATOR_RT_ENV");
     for (key, value) in extra_env {
         cmd.env(key, value);
     }
@@ -190,10 +190,10 @@ fn spawn_server_with_config(
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
-    cmd.env("BUILD_RT_SOCKET_PATH", api_socket_path);
-    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
+    cmd.env("ORCHESTRATOR_RT_SOCKET_PATH", api_socket_path);
+    cmd.env_remove("ORCHESTRATOR_RT_CLIENT_SOCKET_PATH");
     cmd.env("SHELL", "/bin/sh");
-    cmd.env_remove("BUILD_RT_ENV");
+    cmd.env_remove("ORCHESTRATOR_RT_ENV");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
     register_spawned_build_pid(child.process_id());
@@ -441,10 +441,10 @@ fn client_sees_headless_startup_config_diagnostic() {
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", &config_home);
     cmd.env("XDG_RUNTIME_DIR", &runtime_dir);
-    cmd.env("BUILD_RT_SOCKET_PATH", &api_socket);
-    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
+    cmd.env("ORCHESTRATOR_RT_SOCKET_PATH", &api_socket);
+    cmd.env_remove("ORCHESTRATOR_RT_CLIENT_SOCKET_PATH");
     cmd.env("SHELL", "/bin/sh");
-    cmd.env_remove("BUILD_RT_ENV");
+    cmd.env_remove("ORCHESTRATOR_RT_ENV");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
     register_spawned_build_pid(child.process_id());
@@ -500,13 +500,13 @@ fn server_unreachable_shows_clear_error() {
 
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_build-cli"))
         .arg("client")
-        .env("BUILD_RT_DISABLE_SOUND", "1")
+        .env("ORCHESTRATOR_RT_DISABLE_SOUND", "1")
         .env("XDG_CONFIG_HOME", &config_home)
         .env("XDG_RUNTIME_DIR", &runtime_dir)
         .env("XDG_STATE_HOME", runtime_dir.join("state"))
-        .env("BUILD_RT_SOCKET_PATH", &api_socket)
-        .env_remove("BUILD_RT_CLIENT_SOCKET_PATH")
-        .env_remove("BUILD_RT_ENV")
+        .env("ORCHESTRATOR_RT_SOCKET_PATH", &api_socket)
+        .env_remove("ORCHESTRATOR_RT_CLIENT_SOCKET_PATH")
+        .env_remove("ORCHESTRATOR_RT_ENV")
         .output()
         .expect("client command should run");
 
@@ -1050,7 +1050,7 @@ fn federated_client_starts_without_local_and_survives_its_restart() {
     let ssh_commands = base.join("ssh-commands");
     let bridge_pid = base.join("bridge-pid");
     fs::write(bin.join("ssh"), format!(
-        "#!/bin/sh\nexport HOME={} XDG_CONFIG_HOME={} XDG_RUNTIME_DIR={} BUILD_RT_SOCKET_PATH={}\nunset BUILD_RT_CLIENT_SOCKET_PATH BUILD_RT_SESSION\ncontrol=; previous=; configuration=\nfor arg do\n  if [ \"$previous\" = -S ]; then control=$arg; fi\n  if [ \"$arg\" = -G ]; then configuration=yes; fi\n  previous=$arg; last=$arg\ndone\nif [ -n \"$configuration\" ]; then printf 'controlpath %s\\n' \"$control\"; exit 0; fi\nprintf '%s\\n' \"$last\" >> {}\ncase \"$last\" in *remote-client-bridge*) printf '%s\\n' \"$$\" > {};; esac\nexec /bin/sh -c \"$last\"\n",
+        "#!/bin/sh\nexport HOME={} XDG_CONFIG_HOME={} XDG_RUNTIME_DIR={} ORCHESTRATOR_RT_SOCKET_PATH={}\nunset ORCHESTRATOR_RT_CLIENT_SOCKET_PATH ORCHESTRATOR_RT_SESSION\ncontrol=; previous=; configuration=\nfor arg do\n  if [ \"$previous\" = -S ]; then control=$arg; fi\n  if [ \"$arg\" = -G ]; then configuration=yes; fi\n  previous=$arg; last=$arg\ndone\nif [ -n \"$configuration\" ]; then printf 'controlpath %s\\n' \"$control\"; exit 0; fi\nprintf '%s\\n' \"$last\" >> {}\ncase \"$last\" in *remote-client-bridge*) printf '%s\\n' \"$$\" > {};; esac\nexec /bin/sh -c \"$last\"\n",
         quote(&base.join("home")), quote(&remote_config), quote(&remote_runtime), quote(&remote_api), quote(&ssh_commands), quote(&bridge_pid),
     )).unwrap();
     fs::set_permissions(bin.join("ssh"), fs::Permissions::from_mode(0o700)).unwrap();
@@ -2097,10 +2097,10 @@ fn client_receives_notify_on_agent_state_change() {
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", &config_home);
     cmd.env("XDG_RUNTIME_DIR", &runtime_dir);
-    cmd.env("BUILD_RT_SOCKET_PATH", &api_socket);
-    cmd.env_remove("BUILD_RT_CLIENT_SOCKET_PATH");
+    cmd.env("ORCHESTRATOR_RT_SOCKET_PATH", &api_socket);
+    cmd.env_remove("ORCHESTRATOR_RT_CLIENT_SOCKET_PATH");
     cmd.env("SHELL", "/bin/sh");
-    cmd.env_remove("BUILD_RT_ENV");
+    cmd.env_remove("ORCHESTRATOR_RT_ENV");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
     register_spawned_build_pid(child.process_id());

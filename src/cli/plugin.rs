@@ -1259,16 +1259,16 @@ fn scrub_build_runtime_env(command: &mut Command) {
         crate::api::SOCKET_PATH_ENV_VAR,
         crate::server::socket_paths::CLIENT_SOCKET_PATH_ENV_VAR,
         crate::session::SESSION_ENV_VAR,
-        "BUILD_RT_BIN_PATH",
-        "BUILD_RT_ENV",
-        "BUILD_RT_WORKSPACE_ID",
-        "BUILD_RT_TAB_ID",
-        "BUILD_RT_PANE_ID",
+        "ORCHESTRATOR_RT_BIN_PATH",
+        "ORCHESTRATOR_RT_ENV",
+        "ORCHESTRATOR_RT_WORKSPACE_ID",
+        "ORCHESTRATOR_RT_TAB_ID",
+        "ORCHESTRATOR_RT_PANE_ID",
     ] {
         command.env_remove(key);
     }
     for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("BUILD_RT_PLUGIN_") {
+        if key.to_string_lossy().starts_with("ORCHESTRATOR_RT_PLUGIN_") {
             command.env_remove(key);
         }
     }

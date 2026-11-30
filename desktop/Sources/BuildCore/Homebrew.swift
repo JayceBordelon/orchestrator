@@ -33,8 +33,8 @@ public final class Homebrew: @unchecked Sendable {
     /// or has none, so it can never upgrade this Mac.
     public static func forThisRun(environment: [String: String]) -> Homebrew {
         if bundledTestDirectory != nil { return Homebrew(binary: nil) }
-        if environment["BUILD_RT_DESKTOP_DIR"] != nil {
-            return Homebrew(binary: environment["BUILD_RT_DESKTOP_BREW"])
+        if environment["ORCHESTRATOR_RT_DESKTOP_DIR"] != nil {
+            return Homebrew(binary: environment["ORCHESTRATOR_RT_DESKTOP_BREW"])
         }
         return Homebrew(
             binary: places.first(where: FileManager.default.isExecutableFile(atPath:)))

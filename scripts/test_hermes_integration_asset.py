@@ -52,9 +52,9 @@ class HermesIntegrationAssetTests(unittest.TestCase):
     def test_send_session_uses_cli_with_the_active_pane(self):
         module = load_asset()
         environment = {
-            "BUILD_RT_ENV": "1",
-            "BUILD_RT_PANE_ID": "w1:p2",
-            "BUILD_RT_BIN_PATH": "C:/bin/build.exe",
+            "ORCHESTRATOR_RT_ENV": "1",
+            "ORCHESTRATOR_RT_PANE_ID": "w1:p2",
+            "ORCHESTRATOR_RT_BIN_PATH": "C:/bin/build.exe",
         }
         with mock.patch.dict(module.os.environ, environment, clear=True):
             with mock.patch.object(module.subprocess, "run") as run:

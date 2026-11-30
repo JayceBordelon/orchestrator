@@ -1,7 +1,7 @@
 #!/bin/sh
 # managed by build; reinstalling the integration replaces this file.
-# BUILD_RT_INTEGRATION_ID=kimi
-# BUILD_RT_INTEGRATION_VERSION=8
+# ORCHESTRATOR_RT_INTEGRATION_ID=kimi
+# ORCHESTRATOR_RT_INTEGRATION_VERSION=8
 
 action="${1:-}"
 case "$action" in
@@ -9,9 +9,9 @@ case "$action" in
   *) exit 0 ;;
 esac
 
-[ "${BUILD_RT_ENV:-}" = "1" ] || exit 0
-[ -n "${BUILD_RT_SOCKET_PATH:-}" ] || exit 0
-[ -n "${BUILD_RT_PANE_ID:-}" ] || exit 0
+[ "${ORCHESTRATOR_RT_ENV:-}" = "1" ] || exit 0
+[ -n "${ORCHESTRATOR_RT_SOCKET_PATH:-}" ] || exit 0
+[ -n "${ORCHESTRATOR_RT_PANE_ID:-}" ] || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 
 python3 -c '
@@ -33,7 +33,7 @@ if not isinstance(session_id, str) or not session_id:
 
 seq = time.time_ns()
 params = {
-    "pane_id": os.environ["BUILD_RT_PANE_ID"],
+    "pane_id": os.environ["ORCHESTRATOR_RT_PANE_ID"],
     "source": "build:kimi",
     "agent": "kimi",
     "seq": seq,
@@ -53,7 +53,7 @@ request = json.dumps({"id": f"build:kimi:{seq}", "method": method, "params": par
 try:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
         client.settimeout(0.5)
-        client.connect(os.environ["BUILD_RT_SOCKET_PATH"])
+        client.connect(os.environ["ORCHESTRATOR_RT_SOCKET_PATH"])
         client.sendall((request + "\n").encode())
         client.recv(4096)
 except Exception:

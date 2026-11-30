@@ -42,43 +42,43 @@ impl App {
                 crate::api::SOCKET_PATH_ENV_VAR.to_string(),
                 crate::api::socket_path().display().to_string(),
             ),
-            ("BUILD_RT_ENV".to_string(), "1".to_string()),
-            ("BUILD_RT_PLUGIN_ID".to_string(), plugin.plugin_id.clone()),
-            ("BUILD_RT_PLUGIN_CONTEXT_JSON".to_string(), context_json),
+            ("ORCHESTRATOR_RT_ENV".to_string(), "1".to_string()),
+            ("ORCHESTRATOR_RT_PLUGIN_ID".to_string(), plugin.plugin_id.clone()),
+            ("ORCHESTRATOR_RT_PLUGIN_CONTEXT_JSON".to_string(), context_json),
         ]);
         if let Ok(current_exe) = crate::platform::launch_executable() {
             env.push((
-                "BUILD_RT_BIN_PATH".to_string(),
+                "ORCHESTRATOR_RT_BIN_PATH".to_string(),
                 current_exe.display().to_string(),
             ));
         }
         if let Some(action_id) = action_id.as_ref() {
-            env.push(("BUILD_RT_PLUGIN_ACTION_ID".to_string(), action_id.clone()));
+            env.push(("ORCHESTRATOR_RT_PLUGIN_ACTION_ID".to_string(), action_id.clone()));
         }
         if let Some(event) = event.as_ref() {
-            env.push(("BUILD_RT_PLUGIN_EVENT".to_string(), event.clone()));
+            env.push(("ORCHESTRATOR_RT_PLUGIN_EVENT".to_string(), event.clone()));
         }
         if let Some(event_json) = event_json {
-            env.push(("BUILD_RT_PLUGIN_EVENT_JSON".to_string(), event_json));
+            env.push(("ORCHESTRATOR_RT_PLUGIN_EVENT_JSON".to_string(), event_json));
         }
         if let Some(workspace_id) = context.workspace_id.as_ref() {
-            env.push(("BUILD_RT_WORKSPACE_ID".to_string(), workspace_id.clone()));
+            env.push(("ORCHESTRATOR_RT_WORKSPACE_ID".to_string(), workspace_id.clone()));
         }
         if let Some(tab_id) = context.tab_id.as_ref() {
-            env.push(("BUILD_RT_TAB_ID".to_string(), tab_id.clone()));
+            env.push(("ORCHESTRATOR_RT_TAB_ID".to_string(), tab_id.clone()));
         }
         if let Some(pane_id) = context.focused_pane_id.as_ref() {
-            env.push(("BUILD_RT_PANE_ID".to_string(), pane_id.clone()));
+            env.push(("ORCHESTRATOR_RT_PANE_ID".to_string(), pane_id.clone()));
         }
         if let Some(clicked_url) = context.clicked_url.as_ref() {
             env.push((
-                "BUILD_RT_PLUGIN_CLICKED_URL".to_string(),
+                "ORCHESTRATOR_RT_PLUGIN_CLICKED_URL".to_string(),
                 clicked_url.clone(),
             ));
         }
         if let Some(link_handler_id) = context.link_handler_id.as_ref() {
             env.push((
-                "BUILD_RT_PLUGIN_LINK_HANDLER_ID".to_string(),
+                "ORCHESTRATOR_RT_PLUGIN_LINK_HANDLER_ID".to_string(),
                 link_handler_id.clone(),
             ));
         }
@@ -118,6 +118,7 @@ impl App {
             stderr: None,
             error: None,
         };
+        crate::old_name::mirror_env_pairs(&mut env);
         let event_tx = self.event_tx.clone();
         let installation_lease =
             crate::plugin_installations::command_lease(&self.plugin_installation_leases, plugin);

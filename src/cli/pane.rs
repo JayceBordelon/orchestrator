@@ -84,7 +84,7 @@ fn caller_target(
         let caller = caller.map(super::normalize_pane_id);
         if require_current_caller && caller.is_none() {
             return Err(ParseError::Usage(
-                "--current requires BUILD_RT_PANE_ID".into(),
+                "--current requires ORCHESTRATOR_RT_PANE_ID".into(),
             ));
         }
         return Ok(caller);

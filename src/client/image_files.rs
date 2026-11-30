@@ -85,12 +85,12 @@ fn allowed(stdin_tty: bool, stdout_tty: bool, env: impl Fn(&str) -> Option<OsStr
             "SSH_CLIENT",
             "TMUX",
             "STY",
-            "BUILD_RT_PANE_ID",
-            "BUILD_RT_PANE_RUNTIME_ID",
+            "ORCHESTRATOR_RT_PANE_ID",
+            "ORCHESTRATOR_RT_PANE_RUNTIME_ID",
         ]
         .iter()
         .all(|key| env(key).is_none())
-    // Named-session selection (BUILD_RT_SESSION) and BUILD_RT_REMOTE_KEYBINDINGS
+    // Named-session selection (ORCHESTRATOR_RT_SESSION) and ORCHESTRATOR_RT_REMOTE_KEYBINDINGS
     // deliberately do not affect client locality.
 }
 
@@ -101,8 +101,8 @@ mod tests {
     fn conservative_gate_without_process_environment_mutation() {
         let base = |key: &str| match key {
             "TERM_PROGRAM" => Some(OsString::from("ghostty")),
-            "BUILD_RT_SESSION" => Some(OsString::from("named-session")),
-            "BUILD_RT_REMOTE_KEYBINDINGS" => Some(OsString::from("1")),
+            "ORCHESTRATOR_RT_SESSION" => Some(OsString::from("named-session")),
+            "ORCHESTRATOR_RT_REMOTE_KEYBINDINGS" => Some(OsString::from("1")),
             _ => None,
         };
         assert!(allowed(true, true, base));
@@ -114,8 +114,8 @@ mod tests {
             "SSH_CLIENT",
             "TMUX",
             "STY",
-            "BUILD_RT_PANE_ID",
-            "BUILD_RT_PANE_RUNTIME_ID",
+            "ORCHESTRATOR_RT_PANE_ID",
+            "ORCHESTRATOR_RT_PANE_RUNTIME_ID",
         ] {
             assert!(!allowed(true, true, |name| if name == key {
                 Some(OsString::new())

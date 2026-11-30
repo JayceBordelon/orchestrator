@@ -4,8 +4,8 @@ import SwiftUI
 
 /// A run against a runtime of its own, which must not pass for the app.
 enum TestRun {
-    static let solid = isOn && ProcessInfo.processInfo.environment["BUILD_RT_UI_SOLID"] == "1"
-    static let isOn = bundledTestDirectory != nil || ProcessInfo.processInfo.environment["BUILD_RT_DESKTOP_DIR"] != nil
+    static let solid = isOn && ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SOLID"] == "1"
+    static let isOn = bundledTestDirectory != nil || ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_DESKTOP_DIR"] != nil
 }
 
 extension TestRun {
@@ -19,10 +19,10 @@ extension TestRun {
     /// The screen belongs to the person at the Mac. A test run shows nothing
     /// on it, unless it was asked to and nobody has been there for a while.
     static let mayBeSeen = isOn && !isLocked
-        && (inSession || ProcessInfo.processInfo.environment["BUILD_RT_UI_VISIBLE"] == "1" && idle >= patience)
+        && (inSession || ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_VISIBLE"] == "1" && idle >= patience)
 
     /// One run of all pictures, which the person at the Mac started.
-    static let inSession = isOn && ProcessInfo.processInfo.environment["BUILD_RT_UI_SESSION"] == "1"
+    static let inSession = isOn && ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SESSION"] == "1"
     /// From here on any key or mouse move ends it.
     nonisolated(unsafe) static var untouchedSince = CACurrentMediaTime() + 3600
 
@@ -47,7 +47,7 @@ extension TestRun {
             guard !isUntouched || isLocked else { return }
             MainActor.assumeIsolated {
                 for window in NSApp.windows { window.orderOut(nil) }
-                let directory = ProcessInfo.processInfo.environment["BUILD_RT_UI_SHOTS"] ?? NSTemporaryDirectory()
+                let directory = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] ?? NSTemporaryDirectory()
                 CaptureSession.leave(directory, isLocked ? "the screen was locked" : "someone touched the Mac")
             }
         }

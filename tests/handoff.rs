@@ -17,7 +17,7 @@ use support::{
 };
 
 const BIN: &str = env!("CARGO_BIN_EXE_build-cli");
-const ENV_PREFIX: &str = "BUILD_RT";
+const ENV_PREFIX: &str = "ORCHESTRATOR_RT";
 
 /// Short, because socket paths have a length limit.
 fn test_base() -> PathBuf {

@@ -104,7 +104,7 @@ final class StrandTests: XCTestCase {
         XCTAssertGreaterThan(Double(core.filter { $0 > peak * 0.6 }.count) / Double(core.count), 0.4)
     }
 
-    /// The scene as the GPU draws it, into a texture. `BUILD_RT_UI_SHOTS=dir`
+    /// The scene as the GPU draws it, into a texture. `ORCHESTRATOR_RT_UI_SHOTS=dir`
     /// keeps the steps of one prompt, a message and a question.
     func testTheSceneDrawsInATexture() throws {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
@@ -159,7 +159,7 @@ final class StrandTests: XCTestCase {
                     &bytes, bytesPerRow: 6000, from: MTLRegionMake2D(0, 0, 1500, 900), mipmapLevel: 0)
                 let background = Array(bytes[0..<4])
                 XCTAssert(stride(from: 0, to: bytes.count, by: 4).contains { Array(bytes[$0..<$0 + 4]) != background })
-                guard let directory = ProcessInfo.processInfo.environment["BUILD_RT_UI_SHOTS"] else { continue }
+                guard let directory = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] else { continue }
                 try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
                 let provider = CGDataProvider(data: Data(bytes) as CFData)!
                 let image = CGImage(

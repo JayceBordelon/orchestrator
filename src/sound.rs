@@ -15,9 +15,9 @@ use std::time::{Duration, Instant};
 
 use tracing::warn;
 
-const DISABLE_SOUND_ENV: &str = "BUILD_RT_DISABLE_SOUND";
+const DISABLE_SOUND_ENV: &str = "ORCHESTRATOR_RT_DISABLE_SOUND";
 #[cfg(any(windows, test))]
-const WINDOWS_SOUND_PATH_ENV: &str = "BUILD_RT_SOUND_PATH";
+const WINDOWS_SOUND_PATH_ENV: &str = "ORCHESTRATOR_RT_SOUND_PATH";
 #[cfg(not(any(windows, target_os = "macos")))]
 const AUDIO_PLAYER_TIMEOUT: Duration = Duration::from_secs(15);
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -132,8 +132,8 @@ fn run_player(path: &Path) -> Result<Output, String> {
 fn windows_media_player_script() -> &'static str {
     r#"
 $ErrorActionPreference = 'Stop'
-$Path = [Environment]::GetEnvironmentVariable('BUILD_RT_SOUND_PATH', 'Process')
-if ([string]::IsNullOrWhiteSpace($Path)) { throw 'BUILD_RT_SOUND_PATH is not set' }
+$Path = [Environment]::GetEnvironmentVariable('ORCHESTRATOR_RT_SOUND_PATH', 'Process')
+if ([string]::IsNullOrWhiteSpace($Path)) { throw 'ORCHESTRATOR_RT_SOUND_PATH is not set' }
 Add-Type -AssemblyName PresentationCore
 Add-Type -AssemblyName WindowsBase
 $resolved = (Resolve-Path -LiteralPath $Path).ProviderPath
@@ -447,7 +447,7 @@ mod tests {
                 .flatten()
         });
 
-        assert!(script.contains("GetEnvironmentVariable('BUILD_RT_SOUND_PATH', 'Process')"));
+        assert!(script.contains("GetEnvironmentVariable('ORCHESTRATOR_RT_SOUND_PATH', 'Process')"));
         assert!(!script.contains("param([string]$Path)"));
         assert!(script.contains("Resolve-Path -LiteralPath $Path"));
         assert!(script.contains("Dispatcher]::PushFrame"));

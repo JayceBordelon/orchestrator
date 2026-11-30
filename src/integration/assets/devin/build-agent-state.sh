@@ -2,8 +2,8 @@
 # installed by build
 # managed by build; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
-# BUILD_RT_INTEGRATION_ID=devin
-# BUILD_RT_INTEGRATION_VERSION=3
+# ORCHESTRATOR_RT_INTEGRATION_ID=devin
+# ORCHESTRATOR_RT_INTEGRATION_VERSION=3
 
 set -eu
 
@@ -17,12 +17,12 @@ case "$action" in
   *) exit 0 ;;
 esac
 
-[ "${BUILD_RT_ENV:-}" = "1" ] || exit 0
-[ -n "${BUILD_RT_SOCKET_PATH:-}" ] || exit 0
-[ -n "${BUILD_RT_PANE_ID:-}" ] || exit 0
+[ "${ORCHESTRATOR_RT_ENV:-}" = "1" ] || exit 0
+[ -n "${ORCHESTRATOR_RT_SOCKET_PATH:-}" ] || exit 0
+[ -n "${ORCHESTRATOR_RT_PANE_ID:-}" ] || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 
-BUILD_RT_HOOK_INPUT_FILE="$hook_input_file" python3 - <<'PY'
+ORCHESTRATOR_RT_HOOK_INPUT_FILE="$hook_input_file" python3 - <<'PY'
 from __future__ import annotations
 
 import json
@@ -51,7 +51,7 @@ def load_hook_input(path: str | None) -> dict:
 
 
 def load_session_list(project_dir: str | None):
-    injected = os.environ.get("BUILD_RT_DEVIN_LIST_JSON")
+    injected = os.environ.get("ORCHESTRATOR_RT_DEVIN_LIST_JSON")
     if injected is not None:
         try:
             parsed = json.loads(injected)
@@ -134,10 +134,10 @@ def resolve_session_id(project_dir: str, hook_input: dict) -> str | None:
     return None
 
 
-pane_id = os.environ.get("BUILD_RT_PANE_ID")
-socket_path = os.environ.get("BUILD_RT_SOCKET_PATH")
+pane_id = os.environ.get("ORCHESTRATOR_RT_PANE_ID")
+socket_path = os.environ.get("ORCHESTRATOR_RT_SOCKET_PATH")
 project_dir = os.environ.get("DEVIN_PROJECT_DIR") or os.getcwd()
-hook_input = load_hook_input(os.environ.get("BUILD_RT_HOOK_INPUT_FILE"))
+hook_input = load_hook_input(os.environ.get("ORCHESTRATOR_RT_HOOK_INPUT_FILE"))
 
 if not pane_id or not socket_path:
     raise SystemExit(0)

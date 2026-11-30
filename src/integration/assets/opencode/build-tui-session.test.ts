@@ -51,9 +51,9 @@ beforeEach(() => {
   holdConnections = false;
   failConnections = false;
   connections.length = 0;
-  process.env.BUILD_RT_ENV = "1";
-  process.env.BUILD_RT_SOCKET_PATH = "test.sock";
-  process.env.BUILD_RT_PANE_ID = "test:p1";
+  process.env.ORCHESTRATOR_RT_ENV = "1";
+  process.env.ORCHESTRATOR_RT_SOCKET_PATH = "test.sock";
+  process.env.ORCHESTRATOR_RT_PANE_ID = "test:p1";
 });
 
 afterEach(() => {

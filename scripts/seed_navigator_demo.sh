@@ -9,9 +9,9 @@ Seeds a running build server with navigator demo workspaces, tabs, panes,
 and fake agent states for recording the session navigator.
 
 Environment:
-  BUILD_RT_NAV_SOCKET_PATH  API socket to target. Defaults to $HOME/.config/build-dev/build.sock.
-  BUILD_RT_NAV_CWD          Workspace cwd for created panes. Defaults to the repo root.
-  BUILD_RT_NAV_BIN          build binary to call. Defaults to cargo run from the repo.
+  ORCHESTRATOR_RT_NAV_SOCKET_PATH  API socket to target. Defaults to $HOME/.config/build-dev/build.sock.
+  ORCHESTRATOR_RT_NAV_CWD          Workspace cwd for created panes. Defaults to the repo root.
+  ORCHESTRATOR_RT_NAV_BIN          build binary to call. Defaults to cargo run from the repo.
 USAGE
 }
 
@@ -36,28 +36,28 @@ done
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_dir="$(cd -- "$script_dir/.." && pwd)"
-workspace_cwd="${BUILD_RT_NAV_CWD:-$repo_dir}"
+workspace_cwd="${ORCHESTRATOR_RT_NAV_CWD:-$repo_dir}"
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 dev_socket="$config_home/build-dev/build.sock"
 main_socket="$config_home/build/build.sock"
-export BUILD_RT_SOCKET_PATH="${BUILD_RT_NAV_SOCKET_PATH:-$dev_socket}"
+export ORCHESTRATOR_RT_SOCKET_PATH="${ORCHESTRATOR_RT_NAV_SOCKET_PATH:-$dev_socket}"
 
-if [[ "$allow_main" != 1 && "$BUILD_RT_SOCKET_PATH" == "$main_socket" ]]; then
-  echo "refusing to seed main build session: $BUILD_RT_SOCKET_PATH" >&2
-  echo "use BUILD_RT_NAV_SOCKET_PATH for a dev socket, or pass --allow-main intentionally" >&2
+if [[ "$allow_main" != 1 && "$ORCHESTRATOR_RT_SOCKET_PATH" == "$main_socket" ]]; then
+  echo "refusing to seed main build session: $ORCHESTRATOR_RT_SOCKET_PATH" >&2
+  echo "use ORCHESTRATOR_RT_NAV_SOCKET_PATH for a dev socket, or pass --allow-main intentionally" >&2
   exit 1
 fi
 
-if [[ ! -S "$BUILD_RT_SOCKET_PATH" ]]; then
-  echo "build socket not found: $BUILD_RT_SOCKET_PATH" >&2
-  echo "start a dev server first, or set BUILD_RT_NAV_SOCKET_PATH" >&2
+if [[ ! -S "$ORCHESTRATOR_RT_SOCKET_PATH" ]]; then
+  echo "build socket not found: $ORCHESTRATOR_RT_SOCKET_PATH" >&2
+  echo "start a dev server first, or set ORCHESTRATOR_RT_NAV_SOCKET_PATH" >&2
   exit 1
 fi
 
 cd "$repo_dir"
 
-if [[ -n "${BUILD_RT_NAV_BIN:-}" ]]; then
-  run() { "$BUILD_RT_NAV_BIN" "$@"; }
+if [[ -n "${ORCHESTRATOR_RT_NAV_BIN:-}" ]]; then
+  run() { "$ORCHESTRATOR_RT_NAV_BIN" "$@"; }
 else
   run() { cargo run --quiet -- "$@"; }
 fi
@@ -158,7 +158,7 @@ for item in "${done_panes[@]}"; do
 done
 
 cat <<EOF
-Seeded navigator demo data via $BUILD_RT_SOCKET_PATH
+Seeded navigator demo data via $ORCHESTRATOR_RT_SOCKET_PATH
 
 Workspaces:
   $API_WS api     agents: blocked codex, working claude, idle shell; logs: working deploy

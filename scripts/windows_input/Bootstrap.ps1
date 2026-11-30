@@ -4,12 +4,12 @@ param([Parameter(Mandatory)][string] $PlanPath)
 $plan = Read-GauntletJson $PlanPath
 # Terminal activation can inherit another process's environment. Normalize here too.
 foreach ($item in @(Get-ChildItem Env:)) {
-    if ($item.Name -like 'BUILD_RT_*' -or $item.Name -in @('SSH_CONNECTION', 'SSH_TTY')) { Remove-Item "Env:$($item.Name)" }
+    if ($item.Name -like 'ORCHESTRATOR_RT_*' -or $item.Name -in @('SSH_CONNECTION', 'SSH_TTY')) { Remove-Item "Env:$($item.Name)" }
 }
-$env:BUILD_RT_CONFIG_PATH = $plan.config
+$env:ORCHESTRATOR_RT_CONFIG_PATH = $plan.config
 $env:XDG_CONFIG_HOME = $plan.config_home
-$env:BUILD_RT_SESSION = $plan.session
-if ($plan.profile -ne 'default') { $env:BUILD_RT_WINDOWS_INPUT_PROBE = $plan.profile }
+$env:ORCHESTRATOR_RT_SESSION = $plan.session
+if ($plan.profile -ne 'default') { $env:ORCHESTRATOR_RT_WINDOWS_INPUT_PROBE = $plan.profile }
 Add-Type -Path "$PSScriptRoot/Native.cs"
 $before = [BuildInputGauntlet.ConsoleProbe]::Geometry()
 $child = $null

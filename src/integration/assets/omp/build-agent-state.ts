@@ -1,18 +1,18 @@
 // installed by build
 // managed by build; reinstalling or updating the integration overwrites this file.
 // add custom hooks/plugins beside this file instead of editing it.
-// BUILD_RT_INTEGRATION_ID=omp
-// BUILD_RT_INTEGRATION_VERSION=10
+// ORCHESTRATOR_RT_INTEGRATION_ID=omp
+// ORCHESTRATOR_RT_INTEGRATION_VERSION=10
 // @ts-nocheck
 
 import net from "node:net";
 import path from "node:path";
 
-const BUILD_RT_ENV = process.env.BUILD_RT_ENV;
-const socketPath = process.env.BUILD_RT_SOCKET_PATH;
+const ORCHESTRATOR_RT_ENV = process.env.ORCHESTRATOR_RT_ENV;
+const socketPath = process.env.ORCHESTRATOR_RT_SOCKET_PATH;
 const socketEndpoint =
   process.platform === "win32" && socketPath ? `\\\\.\\pipe\\${socketPath}` : socketPath;
-const paneId = process.env.BUILD_RT_PANE_ID;
+const paneId = process.env.ORCHESTRATOR_RT_PANE_ID;
 const source = "build:omp";
 // OMP marks every shell it spawns with OMPCODE=1. A nested `omp` launched from
 // a parent session's shell inherits it, so that process is not the pane's root
@@ -20,7 +20,7 @@ const source = "build:omp";
 const nestedOmpSession = process.env.OMPCODE === "1";
 
 function enabled() {
-  return BUILD_RT_ENV === "1" && !!socketPath && !!paneId && !nestedOmpSession;
+  return ORCHESTRATOR_RT_ENV === "1" && !!socketPath && !!paneId && !nestedOmpSession;
 }
 
 let requestQueue = Promise.resolve();
@@ -76,8 +76,8 @@ type QueuedState = {
   seq: number;
 };
 
-const idleDebounceMs = parseDurationEnv("BUILD_RT_OMP_IDLE_DEBOUNCE_MS", 250);
-const retryGraceMs = parseDurationEnv("BUILD_RT_OMP_RETRY_GRACE_MS", 2500);
+const idleDebounceMs = parseDurationEnv("ORCHESTRATOR_RT_OMP_IDLE_DEBOUNCE_MS", 250);
+const retryGraceMs = parseDurationEnv("ORCHESTRATOR_RT_OMP_RETRY_GRACE_MS", 2500);
 const retryableErrorPattern =
   /overloaded|provider.?returned.?error|rate.?limit|too many requests|429|500|502|503|504|service.?unavailable|server.?error|internal.?error|network.?error|connection.?error|connection.?refused|connection.?lost|websocket.?closed|websocket.?error|other side closed|fetch failed|upstream.?connect|reset before headers|socket hang up|ended without|http2 request did not get a response|timed? out|timeout|terminated|retry delay/i;
 let reportSeq = Date.now() * 1000;
