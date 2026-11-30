@@ -1,0 +1,56 @@
+--- ../.build/checkouts/SwiftTerm/Sources/SwiftTerm/Apple/PowerlineRenderer.swift	2026-11-30 10:55:11
++++ SwiftTerm/Sources/SwiftTerm/Apple/PowerlineRenderer.swift	2026-11-30 13:50:05
+@@ -16,6 +16,7 @@
+ 
+     enum Shape: Equatable {
+         case triangle
++        case thin
+         case rounded
+     }
+ 
+@@ -27,6 +28,8 @@
+     static func glyph(for codePoint: UInt32) -> Glyph? {
+         switch codePoint {
+         case 0xE0B0: return Glyph(direction: .right, shape: .triangle)
++        case 0xE0B1: return Glyph(direction: .right, shape: .thin)
++        case 0xE0B3: return Glyph(direction: .left, shape: .thin)
+         case 0xE0B2: return Glyph(direction: .left, shape: .triangle)
+         case 0xE0B4: return Glyph(direction: .right, shape: .rounded)
+         case 0xE0B6: return Glyph(direction: .left, shape: .rounded)
+@@ -56,6 +59,18 @@
+             path.addLine(to: CGPoint(x: outerX, y: midY))
+             path.addLine(to: CGPoint(x: joinX, y: maxY))
+             path.closeSubpath()
++        case .thin:
++            // The outline of the triangle's two free sides, one pixel wide or
++            // more. It joins nothing, so it has no flat edge.
++            let w = max(1 / scaleX, (maxX - minX) * 0.14)
++            let inset = glyph.direction == .right ? -w : w
++            path.move(to: CGPoint(x: joinX, y: minY))
++            path.addLine(to: CGPoint(x: outerX, y: midY))
++            path.addLine(to: CGPoint(x: joinX, y: maxY))
++            path.addLine(to: CGPoint(x: joinX, y: maxY - w * 1.6))
++            path.addLine(to: CGPoint(x: outerX + inset * 1.4, y: midY))
++            path.addLine(to: CGPoint(x: joinX, y: minY + w * 1.6))
++            path.closeSubpath()
+         case .rounded:
+             path.move(to: CGPoint(x: joinX, y: minY))
+             // A half ellipse from the flat edge's top to its bottom.  The
+@@ -75,7 +90,7 @@
+     /// A one-device-pixel strip adjoining the flat edge of a cell that has
+     /// already been transformed into device-pixel coordinates.
+     static func devicePixelJoinRect(codePoint: UInt32, transformedCellRect: CGRect) -> CGRect? {
+-        guard let glyph = glyph(for: codePoint) else { return nil }
++        guard let glyph = glyph(for: codePoint), glyph.shape != .thin else { return nil }
+         let minX = min(transformedCellRect.minX, transformedCellRect.maxX)
+         let maxX = max(transformedCellRect.minX, transformedCellRect.maxX)
+         return glyph.direction == .right
+@@ -102,7 +117,7 @@
+             : CGRect(x: maxX, y: minY, width: pixel, height: maxY - minY)
+         context.saveGState()
+         context.setFillColor(color)
+-        if includeJoinOverdraw {
++        if includeJoinOverdraw && glyph.shape != .thin {
+             context.setShouldAntialias(false)
+             context.setAllowsAntialiasing(false)
+             context.fill(joinRect)

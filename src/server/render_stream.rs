@@ -574,6 +574,23 @@ pub(crate) fn render_tab_surface_virtual(
     )
 }
 
+/// Reverse video of the default colors is resolved to a fixed pair when a pane
+/// is rendered, which is wrong for a client that shows other defaults. A client
+/// attached to one terminal swaps its own pair instead.
+pub(crate) fn leave_default_reverse_to_client(
+    buffer: &mut ratatui::buffer::Buffer,
+    (foreground, background): (ratatui::style::Color, ratatui::style::Color),
+) {
+    use ratatui::style::{Color, Modifier};
+    for cell in &mut buffer.content {
+        if cell.fg == background && cell.bg == foreground && foreground != background {
+            cell.fg = Color::Reset;
+            cell.bg = Color::Reset;
+            cell.modifier.toggle(Modifier::REVERSED);
+        }
+    }
+}
+
 /// Renders one server-owned terminal directly for `terminal attach` clients.
 pub(crate) fn render_terminal_virtual(
     runtime: &crate::terminal::TerminalRuntime,
@@ -861,5 +878,21 @@ mod tests {
         ));
         state.commit_sent_frame(prepared);
         assert_eq!(state.last_pane_surface().unwrap().surface_revision, 2);
+    }
+
+    #[test]
+    fn default_reverse_video_is_left_to_the_attached_client() {
+        use ratatui::style::{Color, Modifier, Style};
+        let pair = (Color::Rgb(255, 255, 255), Color::Rgb(0, 0, 0));
+        let mut buffer = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 3, 1));
+        buffer[(0, 0)].set_style(Style::new().fg(pair.1).bg(pair.0));
+        buffer[(1, 0)].set_style(Style::new().fg(Color::Rgb(1, 2, 3)).bg(pair.0));
+        leave_default_reverse_to_client(&mut buffer, pair);
+        assert_eq!(buffer[(0, 0)].fg, Color::Reset);
+        assert_eq!(buffer[(0, 0)].bg, Color::Reset);
+        assert!(buffer[(0, 0)].modifier.contains(Modifier::REVERSED));
+        assert_eq!(buffer[(1, 0)].bg, pair.0);
+        assert!(!buffer[(1, 0)].modifier.contains(Modifier::REVERSED));
+        assert!(buffer[(2, 0)].modifier.is_empty());
     }
 }

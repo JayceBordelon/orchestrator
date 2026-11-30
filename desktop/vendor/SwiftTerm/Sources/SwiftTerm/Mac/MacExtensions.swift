@@ -50,7 +50,7 @@ extension NSColor {
         var bRed: CGFloat = 0.0, bGreen: CGFloat = 0.0, bBlue: CGFloat = 0.0, bAlpha: CGFloat = 1.0
         bg.getRed(&bRed, green: &bGreen, blue: &bBlue, alpha: &bAlpha)
         let cg = CGColor(colorSpace: Self.srgbColorSpace,
-                         components: [(fRed + bRed) * 0.5, (fGreen + bGreen) * 0.5, (fBlue + bBlue) * 0.5, fAlpha])!
+                         components: [fRed * 0.7 + bRed * 0.3, fGreen * 0.7 + bGreen * 0.3, fBlue * 0.7 + bBlue * 0.3, fAlpha])!
         return NSColor(cgColor: cg)!
     }
 

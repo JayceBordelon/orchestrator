@@ -4,6 +4,7 @@ import SwiftUI
 
 /// A run against a runtime of its own, which must not pass for the app.
 enum TestRun {
+    static let solid = isOn && ProcessInfo.processInfo.environment["BUILD_RT_UI_SOLID"] == "1"
     static let isOn = bundledTestDirectory != nil || ProcessInfo.processInfo.environment["BUILD_RT_DESKTOP_DIR"] != nil
 }
 
@@ -13,7 +14,7 @@ struct SolidSurfaces: Equatable {
     var moreContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     var chosen = Preferences.defaults.bool(forKey: "opaque")
     var terminal = Preferences.terminalDensity
-    var isSolid: Bool { reduceTransparency || moreContrast || chosen }
+    var isSolid: Bool { reduceTransparency || moreContrast || chosen || TestRun.solid }
     static let changed = Notification.Name("dev.build.desktop.surfaces")
 }
 

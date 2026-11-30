@@ -487,6 +487,10 @@ impl PaneTerminal {
         self.ghostty.synchronized_output_active()
     }
 
+    pub(crate) fn host_default_pair(&self) -> Option<(Color, Color)> {
+        self.ghostty.host_default_pair()
+    }
+
     pub(crate) fn synchronized_output_state(&self) -> (bool, u64) {
         self.ghostty.synchronized_output_state()
     }
@@ -2015,6 +2019,26 @@ impl GhosttyPaneTerminal {
                     .ok()
             })
             .unwrap_or(false)
+    }
+
+    /// The default foreground and background as this pane resolves them, when
+    /// it leaves both to whoever shows it.
+    pub(crate) fn host_default_pair(&self) -> Option<(Color, Color)> {
+        let core = self.core.lock().ok()?;
+        let host_theme = core.host_terminal_theme;
+        let initial_fg = core.initial_default_foreground;
+        let initial_bg = core.initial_default_background;
+        // Reads what the last render saw, so no dirty row is consumed here.
+        let colors = core.render_state.colors().ok()?;
+        if ghostty_default_fg(colors.foreground, host_theme, initial_fg).is_some()
+            || ghostty_default_bg(colors.background, host_theme, initial_bg).is_some()
+        {
+            return None;
+        }
+        Some((
+            ghostty_color(colors.foreground),
+            ghostty_color(colors.background),
+        ))
     }
 
     pub(crate) fn synchronized_output_state(&self) -> (bool, u64) {

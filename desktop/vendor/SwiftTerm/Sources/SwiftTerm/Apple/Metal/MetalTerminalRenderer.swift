@@ -2751,7 +2751,8 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         case .curly:
             let amplitude = max(thickness, patternScale)
             let wavelength = max(thickness * 4, patternScale * 4)
-            let step = max(thickness, patternScale)
+            // One pixel per step, so the wave is a line and not a row of dots.
+            let step: CGFloat = 1
             var x = x0
             while x < x1 {
                 let phase = Double((x - x0) / wavelength * (CGFloat.pi * 2))

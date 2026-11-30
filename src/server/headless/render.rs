@@ -793,8 +793,14 @@ impl HeadlessServer {
                         continue;
                     }
                     let render_started = crate::render_prof::timer();
-                    let (buffer, cursor) =
+                    let (mut buffer, cursor) =
                         crate::server::render_stream::render_terminal_virtual(runtime, area);
+                    if let Some(pair) = runtime.host_default_pair() {
+                        crate::server::render_stream::leave_default_reverse_to_client(
+                            &mut buffer,
+                            pair,
+                        );
+                    }
                     crate::render_prof::duration_since(
                         "full_render.render_terminal_virtual",
                         render_started,

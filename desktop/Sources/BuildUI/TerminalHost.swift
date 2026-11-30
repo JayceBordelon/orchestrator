@@ -243,7 +243,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
             screen.nativeBackgroundColor = (Theme.terminalNS.usingColorSpace(.sRGB) ?? .black)
                 .withAlphaComponent(0)
             screen.nativeForegroundColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? .white
-            screen.cellBackgroundOpacity = Preferences.terminalDensity >= 1 ? 1 : 0.82
+            screen.cellBackgroundOpacity = Preferences.terminalDensity >= 1 || SolidSurfaces().isSolid ? 1 : 0.82
             screen.caretColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? .white
             screen.installColors(
                 Theme.ansi(dark: dark).map {

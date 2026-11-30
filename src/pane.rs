@@ -3518,6 +3518,10 @@ impl PaneRuntime {
         self.terminal.synchronized_output_active()
     }
 
+    pub(crate) fn host_default_pair(&self) -> Option<(ratatui::style::Color, ratatui::style::Color)> {
+        self.terminal.host_default_pair()
+    }
+
     pub(crate) fn synchronized_output_state(&self) -> (bool, u64) {
         self.terminal.synchronized_output_state()
     }

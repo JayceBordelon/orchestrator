@@ -1,0 +1,36 @@
+--- /private/tmp/claude-501/-Users-jaycebordelon-Personal-vcer/6b6187a5-92ac-42c4-aaff-5de2082b779c/scratchpad/dl/st/Sources/SwiftTerm/Mac/MacExtensions.swift	2026-11-30 10:40:10
++++ desktop/vendor/SwiftTerm/Sources/SwiftTerm/Mac/MacExtensions.swift	2026-11-30 13:58:11
+@@ -50,7 +50,7 @@
+         var bRed: CGFloat = 0.0, bGreen: CGFloat = 0.0, bBlue: CGFloat = 0.0, bAlpha: CGFloat = 1.0
+         bg.getRed(&bRed, green: &bGreen, blue: &bBlue, alpha: &bAlpha)
+         let cg = CGColor(colorSpace: Self.srgbColorSpace,
+-                         components: [(fRed + bRed) * 0.5, (fGreen + bGreen) * 0.5, (fBlue + bBlue) * 0.5, fAlpha])!
++                         components: [fRed * 0.7 + bRed * 0.3, fGreen * 0.7 + bGreen * 0.3, fBlue * 0.7 + bBlue * 0.3, fAlpha])!
+         return NSColor(cgColor: cg)!
+     }
+ 
+--- /private/tmp/claude-501/-Users-jaycebordelon-Personal-vcer/6b6187a5-92ac-42c4-aaff-5de2082b779c/scratchpad/dl/st/Sources/SwiftTerm/Apple/Metal/MetalTerminalRenderer.swift	2026-11-30 10:40:10
++++ desktop/vendor/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalTerminalRenderer.swift	2026-11-30 13:53:54
+@@ -1157,7 +1157,11 @@
+                             let y1 = lineOriginPx.y + cellHeightPx
+                             let (tx0, ty0, tx1, ty1) = transformRect(x0: x0, y0: y0, x1: x1, y1: y1)
+                             if let clipped = self.clipRect(tx0, ty0, tx1, ty1, clipRect) {
+-                                let color = colorToSIMD(backgroundColor)
++                                var color = colorToSIMD(backgroundColor)
++                                // A selection stays as it is, so it is always seen.
++                                if !runAttributes.keys.contains(.selectionBackgroundColor) {
++                                    color.w *= Float(terminalView.cellBackgroundOpacity)
++                                }
+                             backgroundCells.append(makeColorCell(x0: clipped.0,
+                                                                   y0: clipped.1,
+                                                                   x1: clipped.2,
+@@ -2747,7 +2751,8 @@
+         case .curly:
+             let amplitude = max(thickness, patternScale)
+             let wavelength = max(thickness * 4, patternScale * 4)
+-            let step = max(thickness, patternScale)
++            // One pixel per step, so the wave is a line and not a row of dots.
++            let step: CGFloat = 1
+             var x = x0
+             while x < x1 {
+                 let phase = Double((x - x0) / wavelength * (CGFloat.pi * 2))

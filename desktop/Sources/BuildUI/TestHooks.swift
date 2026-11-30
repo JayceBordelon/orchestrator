@@ -21,10 +21,100 @@ enum TestHooks {
         }
         source.resume()
         signalSource = source
+        signal(SIGUSR2, SIG_IGN)
+        let gate = DispatchSource.makeSignalSource(signal: SIGUSR2, queue: .main)
+        gate.setEventHandler {
+            MainActor.assumeIsolated { runGate(window(), into: directory) }
+        }
+        gate.resume()
+        gateSource = gate
         FrameMeter.shared.start()
     }
 
     private static var wallpaper: NSWindow?
+    private static var gateSource: DispatchSourceSignal?
+
+    /// Changes one thing after the other in the running window and back. After
+    /// each the window has to look as it did before, and nothing in between
+    /// may be blank. The pictures are named after what was changed.
+    private static func runGate(_ window: NSWindow?, into directory: String) {
+        guard let window else { return }
+        try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        Task { @MainActor in
+            func wait(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
+            func snap(_ name: String) async {
+                await wait(900)
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                process.arguments = ["-x", "-o", "-l\(window.windowNumber)", "\(directory)/\(name).png"]
+                await withCheckedContinuation { done in
+                    process.terminationHandler = { _ in done.resume() }
+                    do { try process.run() } catch { done.resume() }
+                }
+            }
+            let frame = window.frame
+            let apply = { NotificationCenter.default.post(name: SolidSurfaces.changed, object: nil) }
+            await snap("00-before")
+            let look = NSApp.appearance
+            let other = look?.name == .aqua ? NSAppearance.Name.darkAqua : .aqua
+            NSApp.appearance = NSAppearance(named: other)
+            await snap("01-theme-changed")
+            NSApp.appearance = look
+            await snap("01-theme-back")
+            let scale = Preferences.textScale
+            Preferences.textScale = 1.6; apply()
+            await snap("02-text-largest")
+            Preferences.textScale = scale; apply()
+            await snap("02-text-back")
+            let font = Preferences.fontSize
+            Preferences.fontSize = font + 5; apply()
+            await snap("03-font-larger")
+            Preferences.fontSize = font; apply()
+            await snap("03-font-back")
+            let density = Preferences.terminalDensity
+            Preferences.terminalDensity = 1; apply()
+            await snap("04-opaque")
+            Preferences.terminalDensity = density; apply()
+            await snap("04-opaque-back")
+            Preferences.defaults.set(true, forKey: "opaque"); apply()
+            await snap("05-solid")
+            Preferences.defaults.set(false, forKey: "opaque"); apply()
+            await snap("05-solid-back")
+            // A drag both ways, with pictures while it moves.
+            for step in 0..<24 {
+                let t = step < 12 ? CGFloat(step) : CGFloat(24 - step)
+                window.setFrame(
+                    NSRect(x: frame.minX, y: frame.minY, width: frame.width - t * 34, height: frame.height - t * 22),
+                    display: true)
+                await wait(30)
+                if step % 5 == 3 { await snap("06-resizing-\(step)") }
+            }
+            window.setFrame(frame, display: true)
+            await wait(600)
+            await snap("06-resize-back")
+            window.orderOut(nil)
+            await wait(1200)
+            window.orderBack(nil)
+            await snap("07-hidden-back")
+            if nobodyIsHere() {
+                window.miniaturize(nil)
+                await wait(1800)
+                window.deminiaturize(nil)
+                window.orderBack(nil)
+                await wait(1500)
+                await snap("08-minimised-back")
+                window.toggleFullScreen(nil)
+                await wait(3000)
+                await snap("09-fullscreen")
+                window.toggleFullScreen(nil)
+                await wait(3000)
+                await snap("09-fullscreen-back")
+            } else {
+                Log.shared.info("gate: minimise and full screen skipped, someone is at the Mac")
+            }
+            Log.shared.info("gate: done")
+        }
+    }
 
     /// A colored window right behind the app's own, to judge the glass on.
     private static func makeWallpaper(_ name: String, under window: NSWindow?) -> NSWindow? {
@@ -114,17 +204,20 @@ enum TestHooks {
         guard let window else { return }
         // The compositor's own picture of the region, which is the only one
         // that has the desktop behind the glass.
-        guard nobodyIsHere() else {
+        // Without a backdrop only this window is taken, by its number, so what
+        // else is on the screen can not be in it.
+        let byNumber = wallpaper == nil
+        guard byNumber || nobodyIsHere() else {
             return Log.shared.error("no picture: someone is at the Mac")
         }
-        guard ownsRegion(of: window) else {
+        guard byNumber || ownsRegion(of: window) else {
             return Log.shared.error("no picture: something else is in front of the test window")
         }
         let screen = NSScreen.screens[0].frame
         let file = NSTemporaryDirectory() + "build-test-\(getpid()).png"
         let capture = Process()
         capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        capture.arguments = [
+        capture.arguments = byNumber ? ["-x", "-o", "-l\(window.windowNumber)", file] : [
             "-x", "-R",
             "\(Int(window.frame.minX)),\(Int(screen.height - window.frame.maxY)),\(Int(window.frame.width)),\(Int(window.frame.height))",
             file,
@@ -133,7 +226,7 @@ enum TestHooks {
         capture.waitUntilExit()
         defer { try? FileManager.default.removeItem(atPath: file) }
         // Something may have come in front while the picture was taken.
-        guard ownsRegion(of: window), nobodyIsHere() else {
+        guard byNumber || (ownsRegion(of: window) && nobodyIsHere()) else {
             return Log.shared.error("picture thrown away: something came in front")
         }
         guard let data = FileManager.default.contents(atPath: file), let source = NSBitmapImageRep(data: data),

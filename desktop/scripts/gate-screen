@@ -1,0 +1,21 @@
+#!/usr/bin/perl
+# Cells that show a renderer's faults, then nothing more, so frames compare.
+use strict; use warnings; use utf8;
+binmode STDOUT, ':utf8'; $| = 1;
+print "\e[2J\e[H\e[?25l";
+print "box  ┌──┬──┐ ╔══╦══╗ ┏━━┳━━┓ ╭──╮ ┌┄┄┐\r\n     │  │  │ ║  ║  ║ ┃  ┃  ┃ │  │ ┆  ┆\r\n     ├──┼──┤ ╠══╬══╣ ┣━━╋━━┫ │  │ ┆  ┆\r\n     └──┴──┘ ╚══╩══╝ ┗━━┻━━┛ ╰──╯ └┄┄┘ ╱╲╳\r\n";
+print "blk  █▉▊▋▌▍▎▏ ▁▂▃▄▅▆▇█ ░▒▓█ ▖▗▘▙▚▛▜▝▞▟ ████\r\n     ████████ ▀▀▀▀▄▄▄▄ ▌▌▌▌▐▐▐▐\r\n";
+print "pl   \x{E0B0}\x{E0B1}\x{E0B2}\x{E0B3} \e[44m a \e[0;34m\x{E0B0}\e[0m\r\n";
+print "wide 日本語 한국어 中文 ｆｕｌｌ |end\r\n";
+print "emoji 😀 👩‍👩‍👧‍👦 🇩🇪 ❤️ ☎︎ 👍🏽 |end\r\n";
+print "comb e\x{301} a\x{308}\x{323} n\x{303} ก็ ที่ |end\r\n";
+print "16   "; print "\e[4${_}m  \e[0m" for 0 .. 7; print "\e[10${_}m  \e[0m" for 0 .. 7; print "\r\n     ";
+print "\e[3${_}mab\e[0m" for 0 .. 7; print "\e[9${_}mab\e[0m" for 0 .. 7; print "\r\n";
+print "256  "; print "\e[48;5;${_}m \e[0m" for 16 .. 75; print "\r\n";
+print "true "; print "\e[48;2;", $_ * 4, ';', 255 - $_ * 4, ";128m \e[0m" for 0 .. 60; print "\r\n";
+print "sgr  \e[1mbold\e[0m \e[2mdim\e[0m \e[3mital\e[0m \e[7minverse\e[0m \e[9mstrike\e[0m \e[1;3mboth\e[0m\r\n";
+print "und  \e[4mone\e[0m \e[4:2mdouble\e[0m \e[4:3mcurl\e[0m \e[4:4mdots\e[0m \e[4:5mdash\e[0m \e[4;58;2;255;80;80mcolor\e[0m\r\n";
+print "lig  -> => != === >= fi fl\r\n";
+my $n = shift // 0;
+if ($n eq 'cursor') { print "\e[?25h\e[2 q"; }
+sleep 100000;

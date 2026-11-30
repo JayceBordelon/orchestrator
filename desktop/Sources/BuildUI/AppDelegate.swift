@@ -23,7 +23,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         store = SessionStore(
             location: location, launcher: ServerLauncher(binary: ServerLauncher.bundledBinary()),
             homebrew: Homebrew.forThisRun(environment: ProcessInfo.processInfo.environment))
-        pool = TerminalPool(location: location)
+        // A test run can show the same cells through the other renderer.
+        pool = TerminalPool(
+            location: location,
+            metal: !(TestRun.isOn && ProcessInfo.processInfo.environment["BUILD_RT_UI_CPU"] == "1"))
         model = AppModel(store: store, pool: pool)
         super.init()
     }
