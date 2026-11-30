@@ -16,6 +16,7 @@ final class LayoutTests: XCTestCase {
     /// Names, sentences and places from nothing to 400 characters.
     static let samples: [(name: String, text: String, place: String)] = [
         ("a", "x", "r"),
+        ("", "", ""),
         ("tests", "Run the full suite against the new renderer.", "vcer"),
         (String(repeating: "n", count: 32), String(repeating: "word ", count: 80),
             String(repeating: "deep/", count: 60)),
@@ -222,7 +223,7 @@ final class LayoutTests: XCTestCase {
 
     /// Text gets the height it needs at the width it has.
     func testWrappedTextHasItsFullHeight() {
-        for sample in Self.samples {
+        for sample in Self.samples where !sample.text.isEmpty {
             for width in [120, 240, 400] as [CGFloat] {
                 let view = NSHostingView(rootView: Fit(sample.text).frame(width: width))
                 let drawn = view.fittingSize

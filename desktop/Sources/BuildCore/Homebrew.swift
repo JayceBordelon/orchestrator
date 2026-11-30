@@ -112,8 +112,7 @@ public final class Homebrew: @unchecked Sendable {
     }
 
     static func words(_ line: String) -> String {
-        let text = line.drop { "=>🍺 ".contains($0) }
-        return text.count <= 80 ? String(text) : String(text.prefix(79)) + "…"
+        String(line.drop { "=>🍺 ".contains($0) })
     }
 
     private final class State: @unchecked Sendable {

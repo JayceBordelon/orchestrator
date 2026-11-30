@@ -1,0 +1,252 @@
+import AppKit
+import XCTest
+
+@testable import BuildCore
+@testable import BuildUI
+
+/// Keys and clicks as AppKit delivers them, down to the bytes that leave.
+@MainActor
+final class InputTests: XCTestCase {
+    /// A socket that plays the server and keeps what it is sent.
+    final class FakeServer: @unchecked Sendable {
+        let directory = "/tmp/build-input-\(getpid())-\(UUID().uuidString.prefix(4))"
+        private let lock = NSLock()
+        private var _input = Data()
+        private var _tags: [UInt64] = []
+        private let listener: Int32
+        var input: Data { lock.withLock { _input } }
+        var tags: [UInt64] { lock.withLock { _tags } }
+
+        init() {
+            try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+            listener = socket(AF_UNIX, SOCK_STREAM, 0)
+            var address = sockaddr_un()
+            address.sun_family = sa_family_t(AF_UNIX)
+            withUnsafeMutableBytes(of: &address.sun_path) {
+                $0.copyBytes(from: Array("\(directory)/build-client.sock".utf8))
+            }
+            _ = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                }
+            }
+            listen(listener, 4)
+            let thread = Thread { [self] in serve() }
+            thread.start()
+        }
+
+        private func serve() {
+            let client = accept(listener, nil, nil)
+            guard client >= 0 else { return }
+            let welcome = Data([4, 0, 0, 0, 0, 22, 1, 0])
+            _ = welcome.withUnsafeBytes { Darwin.write(client, $0.baseAddress, $0.count) }
+            var splitter = FrameSplitter()
+            var buffer = [UInt8](repeating: 0, count: 65536)
+            while true {
+                let count = Darwin.read(client, &buffer, buffer.count)
+                guard count > 0, let frames = try? splitter.push(Data(buffer[0..<count])) else { break }
+                for frame in frames {
+                    var reader = BincodeReader(frame)
+                    guard let tag = try? reader.uint() else { continue }
+                    lock.lock()
+                    _tags.append(tag)
+                    if tag == 1, let bytes = try? reader.bytes() { _input.append(bytes) }
+                    lock.unlock()
+                }
+            }
+            Darwin.close(client)
+        }
+
+        func stop() {
+            Darwin.close(listener)
+            try? FileManager.default.removeItem(atPath: directory)
+        }
+    }
+
+    private func until(_ what: String, _ done: () -> Bool) {
+        let end = Date().addingTimeInterval(5)
+        while Date() < end {
+            if done() { return }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTFail("timed out: \(what)")
+    }
+
+    private func key(
+        _ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags, _ window: NSWindow, plain: String? = nil
+    ) -> NSEvent {
+        NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 1,
+            windowNumber: window.windowNumber, context: nil, characters: text,
+            charactersIgnoringModifiers: plain ?? text, isARepeat: false, keyCode: code)!
+    }
+
+    private func make() -> (FakeServer, NSWindow, TerminalHost) {
+        let server = FakeServer()
+        let host = TerminalHost(
+            paneID: "w1:p1", location: RuntimeLocation(directory: URL(fileURLWithPath: server.directory)),
+            isMaster: true, metal: false)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        host.connect()
+        until("control") { server.tags.contains(8) }
+        return (server, window, host)
+    }
+
+    func testTypedTextArrivesInOrder() {
+        let (server, window, host) = make()
+        for (letter, code) in [("h", 4), ("i", 34), (" ", 49), ("y", 16)] as [(String, UInt16)] {
+            host.screen.keyDown(with: key(letter, code, [], window))
+        }
+        host.screen.keyDown(with: key("\r", 36, [], window))
+        until("the text") { server.input == Data("hi y\r".utf8) }
+        host.disconnect()
+        server.stop()
+    }
+
+    func testControlKeysAndArrows() {
+        let (server, window, host) = make()
+        host.screen.keyDown(with: key("\u{3}", 8, .control, window, plain: "c"))
+        host.screen.keyDown(with: key("\u{f700}", 126, [.numericPad, .function], window))
+        until("the keys") { server.input == Data([3, 0x1B, 0x5B, 0x41]) }
+        host.disconnect()
+        server.stop()
+    }
+
+    func testAClickGivesTheTerminalTheKeys() {
+        let (server, window, host) = make()
+        window.makeFirstResponder(nil)
+        let event = NSEvent.mouseEvent(
+            with: .leftMouseDown, location: NSPoint(x: 200, y: 200), modifierFlags: [], timestamp: 5,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        XCTAssertTrue(host.hitTest(NSPoint(x: 200, y: 200)) === host)
+        host.mouseDown(with: event)
+        XCTAssertTrue(window.firstResponder === host.screen)
+        host.disconnect()
+        server.stop()
+    }
+
+    func testAHundredThousandCharactersArePastedWhole() {
+        let (server, _, host) = make()
+        let text = String(repeating: "0123456789", count: 10_000)
+        host.paste(text)
+        until("the paste") { server.input.count == text.utf8.count + 12 }
+        XCTAssertEqual(server.input, TerminalHost.bracketed(text))
+        host.disconnect()
+        server.stop()
+    }
+
+    func testAnAgentThatAsksTakesNothingFromAWindowThatIsNotKey() {
+        let (server, window, host) = make()
+        var asked = 0
+        host.refuses = { _ in
+            asked += 1
+            return true
+        }
+        host.screen.keyDown(with: key("1", 18, [], window))
+        host.paste("1\r")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(asked, 2)
+        XCTAssertTrue(server.input.isEmpty)
+        host.disconnect()
+        server.stop()
+    }
+}
+
+/// Generated content for every surface, from a fixed seed.
+@MainActor
+final class FuzzTests: XCTestCase {
+    struct Seeded: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    static let pieces = [
+        "a", "word", " ", "  ", "\t", "\n", "/usr/local/lib/very/deep/path/file.swift", "0", "-1",
+        "99999999999999999999", "日本語", "ไทยไม่มีช่องว่าง", "مرحبا", "שלום", "👩‍👩‍👧‍👦", "🇩🇪", "e\u{301}\u{327}",
+        "\u{202E}gnp.exe\u{202C}", "\u{200B}", "\u{0}", "\u{7}", "\u{1B}[31m", "https://example.invalid/a?b=c&d=e#f",
+        "8d0de69d1944c43f1088699", "{\"k\":[1,2]}", "WWWWWWWWWW", "iiiiiiiiii", "%s%n", "\\u{0}", "﷽",
+    ]
+
+    static func text(_ random: inout Seeded, _ limit: Int) -> String {
+        (0..<Int.random(in: 0...limit, using: &random)).map { _ in pieces.randomElement(using: &random)! }.joined()
+    }
+
+    /// 5,000 cases through everything that turns text of others into words.
+    func testTextIsSafeInEveryCase() {
+        var random = Seeded(state: 20_261_130)
+        for index in 0..<5000 {
+            let screen = Self.text(&random, 40)
+            for shown in [
+                Text.clean(screen), Text.sentence(screen), Activity.line(screen: screen, state: .working) ?? "",
+                (Question.detect(screen: screen)?.text ?? []).joined(),
+                (Question.detect(screen: screen)?.options ?? []).joined(),
+            ] {
+                for scalar in shown.unicodeScalars {
+                    XCTAssertFalse(
+                        scalar.properties.generalCategory == .control && scalar != " ",
+                        "case \(index) shows a control character")
+                    XCTAssertFalse(
+                        (0x202A...0x202E).contains(scalar.value) || (0x2066...0x2069).contains(scalar.value),
+                        "case \(index) shows a bidi override")
+                }
+            }
+            let name = Self.text(&random, 12)
+            XCTAssertEqual(
+                Fit.breakable(name).replacingOccurrences(of: "\u{200B}", with: ""),
+                name.replacingOccurrences(of: "\u{200B}", with: ""), "case \(index) changes the text")
+        }
+    }
+
+    /// The same generator laid out for real, on every surface. Fewer, because
+    /// each one is a whole window.
+    func testGeneratedContentFits() {
+        var random = Seeded(state: 7)
+        Probes.on = true
+        defer { Probes.on = false }
+        let layout = LayoutTests()
+        for index in 0..<120 {
+            let sample = (
+                name: Text.clean(Self.text(&random, 8)), text: Text.clean(Self.text(&random, 30)),
+                place: Text.clean(Self.text(&random, 6))
+            )
+            let width = LayoutTests.widths.randomElement(using: &random)!
+            let scale = LayoutTests.scales.randomElement(using: &random)!
+            let model = layout.model(sample)
+            model.doneExpanded = Bool.random(using: &random)
+            if Bool.random(using: &random) { model.show(open: ["w1:p6"]) }
+            model.showsHistory = Int.random(in: 0..<4, using: &random) == 0
+            layout.check(
+                layout.frames(model, width: width, height: 600, scale: scale), width: width, height: 600,
+                "fuzz \(index), \(width), \(scale)")
+        }
+    }
+
+    /// Live resizes while rows change, the way a drag does it.
+    func testResizingWhileTextChanges() {
+        var random = Seeded(state: 99)
+        Probes.on = true
+        defer { Probes.on = false }
+        let layout = LayoutTests()
+        let model = layout.model(LayoutTests.samples[1])
+        for step in 0..<40 {
+            var rows = model.store.rows
+            for index in rows.indices { rows[index].activity = Text.clean(Self.text(&random, 14)) }
+            model.store.show(
+                phase: .live, rows: rows, journal: [], master: PictureTests.master, masterState: .working)
+            let width = 900 + CGFloat(step) * 40
+            layout.check(
+                layout.frames(model, width: width, height: 700, scale: 1), width: width, height: 700, "resize \(step)")
+        }
+    }
+}

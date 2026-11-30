@@ -46,7 +46,7 @@ struct StepLine: View {
             VStack(alignment: .leading, spacing: 2) {
                 Fit([name, entry.kind.sentence].compactMap { $0 }.joined(separator: " "))
                 if let text = entry.text, entry.kind == .prompted || entry.kind == .spawned {
-                    Fit(BuildCore.Text.sentence(text, limit: 400), color: Theme.muted)
+                    Fit(BuildCore.Text.sentence(text), color: Theme.muted)
                 }
             }
             Spacer(minLength: 0)

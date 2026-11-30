@@ -171,7 +171,7 @@ final class QuestionTests: XCTestCase {
         XCTAssertEqual(
             Text.sentence("Fix the login test that fails on CI. Then report back."),
             "Fix the login test that fails on CI.")
-        XCTAssertEqual(Text.sentence(String(repeating: "a", count: 300)).count, 140)
+        XCTAssertEqual(Text.sentence(String(repeating: "a", count: 300)).count, 300)
         XCTAssertEqual(Text.sentence(""), "")
     }
 

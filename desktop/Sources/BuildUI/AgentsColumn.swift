@@ -347,49 +347,52 @@ struct RowHead: View {
     }
 }
 
-/// Three views: the first may wrap, the others are whole. Measures and places
-/// with the same whole width, so a text is never drawn taller than measured.
+/// The first view may wrap, the others are whole, and the last one goes to the
+/// end of the line. Measures and places with the same whole width, so a text
+/// is never drawn taller than measured. Any number of views will do, because
+/// an empty text is no view at all.
 struct HeadLayout: Layout {
     var spacing: CGFloat
 
     private func sizes(_ width: CGFloat, _ subviews: Subviews) -> (one: Bool, sizes: [CGSize]) {
-        let free = subviews.map { view -> CGSize in
+        var sizes = subviews.map { view -> CGSize in
             let size = view.sizeThatFits(.unspecified)
             return CGSize(width: size.width.rounded(.up), height: size.height.rounded(.up))
         }
-        let sum = free.reduce(0) { $0 + $1.width } + spacing * CGFloat(free.count - 1)
-        if sum <= width { return (true, free) }
-        var stacked = free
-        let name = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
-        stacked[0] = CGSize(width: width, height: name.height.rounded(.up))
-        return (false, stacked)
+        let sum = sizes.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(sizes.count - 1, 0))
+        if sum <= width || sizes.count < 2 { return (true, sizes) }
+        let first = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
+        sizes[0] = CGSize(width: width, height: first.height.rounded(.up))
+        return (false, sizes)
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = (proposal.width ?? .infinity).rounded(.down)
         let (one, sizes) = sizes(width, subviews)
-        let full = width.isFinite ? width : sizes.reduce(0) { $0 + $1.width } + spacing * 2
+        let full = width.isFinite
+            ? width : sizes.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(sizes.count - 1, 0))
         if one { return CGSize(width: full, height: sizes.map(\.height).max() ?? 0) }
-        return CGSize(width: full, height: sizes[0].height + 2 + max(sizes[1].height, sizes[2].height))
+        return CGSize(
+            width: full, height: sizes[0].height + 2 + (sizes.dropFirst().map(\.height).max() ?? 0))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let width = bounds.width.rounded(.down)
         let (one, sizes) = sizes(width, subviews)
-        func put(_ index: Int, _ x: CGFloat, _ y: CGFloat) {
-            subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sizes[index]))
-        }
-        if one {
-            let height = sizes.map(\.height).max() ?? 0
-            func middle(_ index: Int) -> CGFloat { bounds.minY + (height - sizes[index].height) / 2 }
-            put(0, bounds.minX, middle(0))
-            put(1, bounds.minX + sizes[0].width + spacing, middle(1))
-            put(2, bounds.minX + width - sizes[2].width, middle(2))
-        } else {
-            put(0, bounds.minX, bounds.minY)
-            let y = bounds.minY + sizes[0].height + 2
-            put(1, bounds.minX, y)
-            put(2, bounds.minX + sizes[1].width + spacing, y)
+        var x = bounds.minX
+        let tallest = sizes.map(\.height).max() ?? 0
+        for index in sizes.indices {
+            let size = sizes[index]
+            var at = CGPoint(x: x, y: bounds.minY)
+            if one {
+                at.y += (tallest - size.height) / 2
+                if index == sizes.count - 1, index > 0 { at.x = bounds.minX + width - size.width }
+                x += size.width + spacing
+            } else if index > 0 {
+                at.y += sizes[0].height + 2
+                x += size.width + spacing
+            }
+            subviews[index].place(at: at, proposal: ProposedViewSize(size))
         }
     }
 }

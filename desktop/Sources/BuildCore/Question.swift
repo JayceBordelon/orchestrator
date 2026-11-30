@@ -141,7 +141,7 @@ public enum Text {
     }
 
     /// The first plain sentence of a prompt.
-    public static func sentence(_ prompt: String, limit: Int = 140) -> String {
+    public static func sentence(_ prompt: String) -> String {
         let line = prompt.split(whereSeparator: \.isNewline)
             .map { clean(String($0)).trimmingCharacters(in: .whitespaces) }
             .first { $0.contains(where: \.isLetter) } ?? ""
@@ -158,7 +158,6 @@ public enum Text {
             }
             index = next
         }
-        let first = String(text[..<end])
-        return first.count <= limit ? first : String(first.prefix(limit - 1)) + "…"
+        return String(text[..<end])
     }
 }

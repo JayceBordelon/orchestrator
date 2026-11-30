@@ -86,14 +86,16 @@ public enum RowBuilder {
             let status = agent?.agentStatus ?? .unknown
             let state = self.state(agent: agent, steps: steps)
             let prompt = steps.first { $0.kind == .prompted }?.text
-            let name = agent?.name ?? steps.last { $0.name != nil }?.name
-                ?? agent?.agent ?? pane.agent ?? pane.paneID
+            // The first of these that has something to read in it.
+            let name = [
+                agent?.name, steps.last { $0.name != nil }?.name, agent?.agent, pane.agent, pane.paneID,
+            ].compactMap { $0.map(Text.clean) }.first { $0.contains { !$0.isWhitespace } } ?? pane.paneID
             let cwd = agent?.foregroundCwd ?? agent?.cwd ?? pane.foregroundCwd ?? pane.cwd
             let place = cwd.flatMap { places[$0] }
             let title = agent?.title ?? agent?.terminalTitle ?? pane.title ?? ""
             let activity = Activity.line(screen: screen, state: status) ?? ""
             rows.append(AgentRow(
-                id: pane.paneID, number: rows.count + 1, name: Text.clean(name),
+                id: pane.paneID, number: rows.count + 1, name: name,
                 kind: agent?.agent ?? "",
                 task: prompt.map { Text.sentence($0) } ?? Text.sentence(title),
                 prompt: prompt, state: state, activity: activity,
