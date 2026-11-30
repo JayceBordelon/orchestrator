@@ -407,6 +407,20 @@ pub(crate) fn local_stream_peer_pid(stream: &crate::ipc::LocalStream) -> Option<
     super::socket_peer_pid(socket.as_fd().as_raw_fd())
 }
 
+/// `pid` and the processes it descends from, nearest first.
+pub(crate) fn process_ancestry(pid: u32) -> Vec<u32> {
+    let mut found = vec![pid];
+    let mut at = pid;
+    while let Some((_, parent)) = super::process_name_and_parent(at) {
+        if parent <= 1 || found.contains(&parent) || found.len() >= 64 {
+            break;
+        }
+        found.push(parent);
+        at = parent;
+    }
+    found
+}
+
 /// Describes the process on the other end of a local socket, for logs.
 pub(crate) fn local_stream_peer_description(stream: &crate::ipc::LocalStream) -> Option<String> {
     use std::os::fd::{AsFd as _, AsRawFd as _};

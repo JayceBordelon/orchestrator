@@ -179,9 +179,9 @@ struct AgentRowView: View {
         Button { model.toggle(row.id) } label: {
             VStack(alignment: .leading, spacing: 4) {
                 RowHead(row: row, now: now)
-                if !row.task.isEmpty { Fit(row.task) }
+                if !row.task.isEmpty { Crossing(text: row.task) }
                 if !row.activity.isEmpty {
-                    Fit(row.activity, color: Theme.muted).modifier(HeldHeight())
+                    Crossing(text: row.activity, color: Theme.muted).modifier(HeldHeight())
                 }
                 // The key hint goes before a word of the place does.
                 ViewThatFits(in: .horizontal) {

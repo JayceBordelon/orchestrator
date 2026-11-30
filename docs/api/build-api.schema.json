@@ -1231,12 +1231,6 @@
         "AgentAnswerParams": {
           "description": "Passes the user's answer on to an agent, if it still shows the same\nquestion. Only master's pane may call it.",
           "properties": {
-            "caller_pane_id": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
             "option": {
               "description": "The option, 1 to 9.",
               "type": "string"
@@ -1258,13 +1252,6 @@
         },
         "AgentPromptParams": {
           "properties": {
-            "caller_pane_id": {
-              "description": "The pane that asks, for the history.",
-              "type": [
-                "string",
-                "null"
-              ]
-            },
             "target": {
               "type": "string"
             },
@@ -1309,13 +1296,6 @@
         },
         "AgentReadParams": {
           "properties": {
-            "caller_pane_id": {
-              "description": "The pane that reads, for the history.",
-              "type": [
-                "string",
-                "null"
-              ]
-            },
             "format": {
               "$ref": "#/schemas/request/$defs/ReadFormat",
               "default": "text"

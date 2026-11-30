@@ -4318,7 +4318,7 @@ fn explicit_agent_history_read_requires_idle_on_alternate_screen() {
             let request = api::schema::Request {
                 id: "read".into(),
                 method: api::schema::Method::AgentRead(api::schema::AgentReadParams {
-                    caller_pane_id: None,
+                    caller_pid: None,
                     target: public_pane_id.clone(),
                     source: api::schema::ReadSource::Recent,
                     lines: Some(200),

@@ -458,7 +458,8 @@ fn handle_connection_with_stop(
             )?;
             finish_wait_response(&mut stream, response, &request_id, method, changes_ui)
         }
-        Method::AgentPrompt(params) => {
+        Method::AgentPrompt(mut params) => {
+            params.caller_pid = peer_pid(&stream);
             let response = prompt_agent(
                 request_id.clone(),
                 params,
@@ -485,7 +486,12 @@ fn handle_connection_with_stop(
                 wait_for_output(request_id.clone(), params, &mut stream, api_tx, running)?;
             finish_wait_response(&mut stream, response, &request_id, method, changes_ui)
         }
-        method_body => {
+        mut method_body => {
+            match &mut method_body {
+                Method::AgentAnswer(params) => params.caller_pid = peer_pid(&stream),
+                Method::AgentRead(params) => params.caller_pid = peer_pid(&stream),
+                _ => {}
+            }
             let (response_write_tx, response_write_rx) = std::sync::mpsc::channel();
             let stop_caller = matches!(method_body, Method::ServerStop(_))
                 .then(|| crate::platform::local_stream_peer_description(&stream))
@@ -516,6 +522,17 @@ fn handle_connection_with_stop(
             }
             result
         }
+    }
+}
+
+/// The process on the other end, from the kernel.
+fn peer_pid(stream: &LocalStream) -> Option<u32> {
+    #[cfg(unix)]
+    return crate::platform::local_stream_peer_pid(stream);
+    #[cfg(not(unix))]
+    {
+        let _ = stream;
+        None
     }
 }
 
@@ -1019,7 +1036,7 @@ fn caller_timeout_dispatch_uses_timeout_error() {
         Request {
             id: "prompt-timeout".into(),
             method: Method::AgentPrompt(crate::api::schema::AgentPromptParams {
-                caller_pane_id: None,
+                caller_pid: None,
                 target: "reviewer".into(),
                 text: "review this".into(),
                 wait: None,

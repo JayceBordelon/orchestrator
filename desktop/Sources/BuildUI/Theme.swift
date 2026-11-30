@@ -63,6 +63,22 @@ struct Fit: View {
     }
 }
 
+/// Text that becomes another one softly. The new one is there at once for
+/// VoiceOver and for layout, only its picture fades.
+struct Crossing: View {
+    @Environment(\.accessibilityReduceMotion) private var still
+    let text: String
+    var style: TextStyle = .body
+    var color: Color = Theme.text
+
+    var body: some View {
+        Fit(text, style, color: color)
+            .id(text)
+            .transition(.opacity)
+            .animation(still ? nil : .easeInOut(duration: Theme.Motion.settle), value: text)
+    }
+}
+
 /// Holds the tallest height for a while before it shrinks, so text that
 /// changes often does not make the rows under it jump.
 struct HeldHeight: ViewModifier {
@@ -143,6 +159,7 @@ struct StateLabel: View {
     }
 
     @Environment(\.textScale) private var scale
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         HStack(spacing: 4) {
@@ -150,6 +167,8 @@ struct StateLabel: View {
             Text(state.word).font(TextStyle.word.font(scale))
         }
         .foregroundStyle(Theme.color(state))
+        .contentTransition(.opacity)
+        .animation(still ? nil : .easeInOut(duration: Theme.Motion.settle), value: state)
         .fixedSize()
         .probe("state")
     }

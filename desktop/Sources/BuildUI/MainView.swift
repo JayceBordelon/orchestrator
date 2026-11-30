@@ -154,6 +154,7 @@ public struct MainView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             needs
+            passedAnswers
             ZStack {
                 TerminalGlass()
                 if let pane = store.master {
@@ -183,6 +184,19 @@ public struct MainView: View {
             .padding(.horizontal, Theme.unit).padding(.bottom, Theme.unit)
             .fixedSize(horizontal: false, vertical: true)
             .modifier(Tall(limit: 110))
+        }
+    }
+
+    /// What master answered for the person, at once and until dismissed.
+    @ViewBuilder private var passedAnswers: some View {
+        if !model.passed.isEmpty {
+            VStack(spacing: 0) {
+                ForEach(model.passed) { answer in
+                    Banner(text: answer.sentence) { model.dismissPassed(answer.id) }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .modifier(Tall(limit: 130))
         }
     }
 

@@ -10,6 +10,8 @@ use crate::app::App;
 
 use super::responses::{encode_error, encode_error_body, encode_success};
 
+/// How long nobody may have typed before master is told something.
+const QUIET: Duration = Duration::from_secs(2);
 const AGENT_PROMPT_SUBMIT_DELAY: Duration = Duration::from_millis(300);
 
 // Codex's Windows input reader does not surface bracketed paste. It detects the prompt as a
@@ -272,7 +274,7 @@ impl App {
                 submit_deadline,
             )
             .map_err(|err| encode_error(id.clone(), "agent_prompt_failed", err.to_string()))?;
-        let from = self.known_pane(params.caller_pane_id.as_deref());
+        let from = self.pane_of_process(params.caller_pid);
         self.orchestration.record_from(
             crate::api::schema::OrchestrationKind::Prompted,
             &agent.pane_id,
@@ -300,7 +302,7 @@ impl App {
         let master = self
             .master_pane()
             .and_then(|(ws_idx, pane)| self.public_pane_id(ws_idx, pane));
-        let caller = self.known_pane(params.caller_pane_id.as_deref());
+        let caller = self.pane_of_process(params.caller_pid);
         if master.is_none() || caller != master {
             return encode_error(id, "not_master", "only master passes an answer on");
         }
@@ -372,7 +374,7 @@ impl App {
     /// Tells master of one agent that waits. Not while master asks something
     /// itself, because Enter would answer it, and not over a half typed
     /// message, because Enter would send it. What is not told stays noted.
-    pub(super) fn tell_master_of_needs(&mut self) {
+    pub(crate) fn tell_master_of_needs(&mut self) {
         let Some(need) = self.orchestration.needs.first().cloned() else {
             return;
         };
@@ -384,7 +386,7 @@ impl App {
         };
         if self
             .lookup_runtime_sender(ws_idx, pane)
-            .is_none_or(|runtime| runtime.may_hold_draft())
+            .is_none_or(|runtime| runtime.may_hold_draft() || runtime.typed_within(QUIET))
         {
             return;
         }
@@ -401,7 +403,9 @@ impl App {
         };
         let name = self.agent_info(need_ws, need_pane).and_then(|info| info.name);
         let params = AgentPromptParams {
-            caller_pane_id: Some(need.clone()),
+            caller_pid: self
+                .lookup_runtime_sender(need_ws, need_pane)
+                .and_then(|runtime| runtime.child_pid()),
             target: master,
             text: crate::orchestration::need_prompt(
                 &need,
@@ -419,10 +423,29 @@ impl App {
         }
     }
 
-    /// A caller names itself. Only a pane that exists is written down.
-    fn known_pane(&self, caller: Option<&str>) -> Option<String> {
-        let (ws_idx, pane_id) = self.parse_pane_id(caller?)?;
-        self.public_pane_id(ws_idx, pane_id)
+    /// The pane whose program the process `pid` descends from. The pid is from
+    /// the kernel and the panes' programs are the server's own children, so
+    /// this is nothing a caller can claim.
+    fn pane_of_process(&self, pid: Option<u32>) -> Option<String> {
+        #[cfg(unix)]
+        let ancestry = crate::platform::process_ancestry(pid?);
+        #[cfg(not(unix))]
+        let ancestry: Vec<u32> = Vec::new();
+        #[cfg(not(unix))]
+        let _ = pid;
+        for (ws_idx, workspace) in self.state.workspaces.iter().enumerate() {
+            for tab in &workspace.tabs {
+                for pane_id in tab.layout.pane_ids() {
+                    let child = self
+                        .lookup_runtime_sender(ws_idx, pane_id)
+                        .and_then(|runtime| runtime.child_pid());
+                    if child.is_some_and(|child| ancestry.contains(&child)) {
+                        return self.public_pane_id(ws_idx, pane_id);
+                    }
+                }
+            }
+        }
+        None
     }
 
     pub(super) fn handle_agent_read(
@@ -445,7 +468,7 @@ impl App {
             params.lines,
         );
         let read = self.public_pane_id(resolved.ws_idx, resolved.pane_id);
-        let from = self.known_pane(params.caller_pane_id.as_deref());
+        let from = self.pane_of_process(params.caller_pid);
         if let (Some(read), Some(from)) = (read, from) {
             self.orchestration.record_read(&read, &from);
         }
@@ -680,7 +703,7 @@ mod tests {
             &mut app,
             "req",
             AgentPromptParams {
-                caller_pane_id: None,
+                caller_pid: None,
                 target: "reviewer".into(),
                 text: "A != B".into(),
                 wait: None,
@@ -781,7 +804,7 @@ mod tests {
             &mut app,
             "req",
             AgentPromptParams {
-                caller_pane_id: None,
+                caller_pid: None,
                 target: public_pane_id,
                 text: "A != B".into(),
                 wait: None,
@@ -811,7 +834,7 @@ mod tests {
             &mut app,
             "req-raw",
             AgentPromptParams {
-                caller_pane_id: None,
+                caller_pid: None,
                 target: "reviewer".into(),
                 text: "A != B".into(),
                 wait: None,
@@ -827,7 +850,7 @@ mod tests {
             &mut app,
             "req-label",
             AgentPromptParams {
-                caller_pane_id: None,
+                caller_pid: None,
                 target: "opencode".into(),
                 text: "wrong target".into(),
                 wait: None,
@@ -856,7 +879,7 @@ mod tests {
             &mut app,
             "req",
             AgentPromptParams {
-                caller_pane_id: None,
+                caller_pid: None,
                 target: "reviewer".into(),
                 text: "hello".into(),
                 wait: None,
@@ -891,7 +914,7 @@ mod tests {
                 &mut app,
                 "req",
                 AgentPromptParams {
-                    caller_pane_id: None,
+                    caller_pid: None,
                     target: target.into(),
                     text: text.into(),
                     wait: None,
@@ -925,7 +948,7 @@ mod tests {
             &mut app,
             "req",
             AgentPromptParams {
-                caller_pane_id: None,
+                caller_pid: None,
                 target: "reviewer".into(),
                 text: "unrelated prompt".into(),
                 wait: None,
@@ -966,7 +989,7 @@ mod tests {
             &mut app,
             "req",
             AgentPromptParams {
-                caller_pane_id: None,
+                caller_pid: None,
                 target: "reviewer".into(),
                 text: "A != B".into(),
                 wait: None,
@@ -1046,7 +1069,7 @@ mod tests {
             &mut app,
             "req-pending",
             AgentPromptParams {
-                caller_pane_id: None,
+                caller_pid: None,
                 target: "reviewer".into(),
                 text: "A != B".into(),
                 wait: None,

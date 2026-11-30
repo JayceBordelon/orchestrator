@@ -516,6 +516,7 @@ impl HeadlessServer {
             }
 
             self.poll_pending_alt_screen_reads(now);
+            self.app.tell_master_of_needs();
             if self.process_deferred_alt_screen_reads() {
                 needs_render = true;
                 needs_full_render = true;

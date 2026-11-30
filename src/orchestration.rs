@@ -17,6 +17,14 @@ const MAX_READS: usize = 64;
 const READ_BATCH_MS: u64 = 2000;
 const FILE_NAME: &str = "orchestration.jsonl";
 
+/// Focus and mouse reports are not typing.
+pub(crate) fn is_typing(bytes: &[u8]) -> bool {
+    !matches!(
+        bytes,
+        [] | b"\x1b[I" | b"\x1b[O" | [0x1b, b'[', b'<', ..] | [0x1b, b'[', b'M', ..]
+    )
+}
+
 /// Whether a draft may stand in a program's input after `bytes` were typed
 /// into it. Errs on the side of a draft: only Enter and control C end one.
 pub(crate) fn draft_after(draft: bool, bytes: &[u8]) -> bool {

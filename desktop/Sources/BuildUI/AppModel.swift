@@ -64,6 +64,10 @@ public final class AppModel: ObservableObject {
         store.onTraffic = { [weak self] entries in
             guard let self else { return }
             let failed = Set(self.store.rows.filter { $0.state == .failed }.map(\.id))
+            for entry in entries where entry.kind == .answered {
+                let name = self.store.rows.first { $0.id == entry.paneID }?.name ?? entry.paneID
+                self.passed.insert(Self.passedAnswer(entry, name: name), at: 0)
+            }
             for entry in entries {
                 if let pulse = Traffic.pulse(entry, master: self.store.master?.paneID, failed: failed) {
                     self.strands.send(pulse)
@@ -89,6 +93,31 @@ public final class AppModel: ObservableObject {
         host.onEcho = { FrameMeter.shared.echo($0) }
         host.onNotice = { [weak self] in self?.notice = $0 }
     }
+
+    /// Answers master passed on since the app looked, newest first. Each stays
+    /// until the person dismissed it.
+    @Published public private(set) var passed: [PassedAnswer] = []
+
+    public struct PassedAnswer: Identifiable, Equatable {
+        public let id: UInt64
+        public let pane: String
+        public let sentence: String
+    }
+
+    static func passedAnswer(_ entry: JournalEntry, name: String) -> PassedAnswer {
+        let parts = (entry.text ?? "").split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+        let option = parts.first.map(String.init) ?? "?"
+        let question = parts.count > 1 ? Question.detect(screen: String(parts[1])) : nil
+        var sentence = "Master answered \(name) with \(option)"
+        if let question, let number = Int(option), question.options.indices.contains(number - 1) {
+            sentence += ", \(question.options[number - 1])"
+        }
+        sentence += "."
+        if let asked = question?.text.last(where: { !$0.isEmpty }) { sentence += " It asked: \(asked)" }
+        return PassedAnswer(id: entry.seq, pane: entry.paneID, sentence: sentence)
+    }
+
+    public func dismissPassed(_ id: UInt64) { passed.removeAll { $0.id == id } }
 
     // MARK: Master is the one place to type
 

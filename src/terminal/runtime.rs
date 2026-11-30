@@ -356,6 +356,10 @@ impl TerminalRuntime {
         self.0.synchronized_output_active()
     }
 
+    pub(crate) fn typed_within(&self, span: std::time::Duration) -> bool {
+        self.0.typed_within(span)
+    }
+
     pub(crate) fn may_hold_draft(&self) -> bool {
         self.0.may_hold_draft()
     }

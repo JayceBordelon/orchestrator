@@ -877,6 +877,12 @@ fn an_answer_goes_only_to_the_question_that_was_seen() {
         json!({ "target_pane_id": master, "direction": "right", "focus": false }),
     );
     let pane = split["pane"]["pane_id"].as_str().unwrap().to_owned();
+    let third = home.api(
+        None,
+        "pane.split",
+        json!({ "target_pane_id": master, "direction": "right", "focus": false }),
+    );
+    let other = third["pane"]["pane_id"].as_str().unwrap().to_owned();
     let script = "printf 'Proceed?\\n1. Yes\\n2. No\\n'; read -n 1 x; echo got:$x:";
     home.api(
         None,
@@ -899,26 +905,58 @@ fn an_answer_goes_only_to_the_question_that_was_seen() {
         "pane.report_agent",
         json!({ "pane_id": pane, "source": "custom:test", "agent": "claude", "state": "blocked" }),
     );
-    let answer = |caller: &str, question: &str, option: &str| {
+    // From outside every pane, as any other process of the user.
+    let outside = |params: Value| {
         let stream = UnixStream::connect(home.socket(None)).unwrap();
-        let request = json!({ "id": "a", "method": "agent.answer", "params": {
-            "target": pane, "question": question, "option": option, "caller_pane_id": caller } });
+        let request = json!({ "id": "a", "method": "agent.answer", "params": params });
         writeln!(&stream, "{request}").unwrap();
         let mut line = String::new();
         BufReader::new(&stream).read_line(&mut line).unwrap();
         serde_json::from_str::<Value>(&line).unwrap()
+    };
+    let shown = |pane: &str| {
+        let read = home.api(
+            None,
+            "pane.read",
+            json!({ "pane_id": pane, "source": "recent", "format": "text", "lines": 200 }),
+        );
+        read["read"]["text"].as_str().unwrap().replace('\n', "")
+    };
+    // By a program that runs in a pane. The mark tells the answers apart.
+    let mut marks = 0;
+    let mut from_pane = |pane_of_caller: &str, question: &str, option: &str| {
+        marks += 1;
+        let text = format!(
+            "BUILD_RT_PANE_ID={master} {} agent answer {pane} {option} --question {question}; echo done$(({marks}+900))",
+            env!("CARGO_BIN_EXE_build-cli")
+        );
+        home.api(
+            None,
+            "pane.send_input",
+            json!({ "pane_id": pane_of_caller, "text": text, "keys": ["enter"] }),
+        );
+        let mark = format!("done{}", marks + 900);
+        wait_until("the command", || shown(pane_of_caller).contains(&mark));
+        let text = shown(pane_of_caller);
+        let upto = text.find(&mark).unwrap();
+        let before = format!("done{}", marks + 899);
+        let from = text[..upto].rfind(&before).unwrap_or(0);
+        text[from..upto].to_owned()
     };
     // FNV-1a, as the prompt to master names the question.
     let seen = screen(&home).bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
     });
     let seen = format!("{seen:016x}");
-    assert_eq!(answer(&pane, &seen, "1")["error"]["code"], "not_master");
-    assert_eq!(answer("w9:p9", &seen, "1")["error"]["code"], "not_master");
-    assert_eq!(answer(&master, "0", "1")["error"]["code"], "question_changed");
-    assert_eq!(answer(&master, &seen, "0")["error"]["code"], "invalid_answer");
+    let claim = json!({ "target": pane, "question": seen, "option": "1",
+        "caller_pane_id": master, "caller_pid": 1 });
+    assert_eq!(outside(claim)["error"]["code"], "not_master");
+    assert!(from_pane(&other, &seen, "1").contains("not_master"));
+    assert!(from_pane(&master, "0", "1").contains("question_changed"));
+    assert!(from_pane(&master, &seen, "0").contains("invalid_answer"));
     assert!(!screen(&home).contains("got:1") && !screen(&home).contains("got:2"));
-    assert_eq!(answer(&master, &seen, "2")["result"]["type"], "ok");
+    let said = from_pane(&master, &seen, "2");
+    assert!(said.contains("\"ok\""), "{said}");
     wait_until("the answer", || screen(&home).contains("got:2:"));
     let history = home.api(None, "orchestration.history", json!({}));
     let entries = history["entries"].as_array().unwrap();
@@ -927,5 +965,5 @@ fn an_answer_goes_only_to_the_question_that_was_seen() {
     let text = answered["text"].as_str().unwrap();
     assert!(text.starts_with("2\n") && text.contains("1. Yes"), "{text}");
     // The question is gone, so the same answer again is refused.
-    assert_eq!(answer(&master, &seen, "2")["error"]["code"], "question_changed");
+    assert!(from_pane(&master, &seen, "2").contains("question_changed"));
 }

@@ -18,9 +18,9 @@ cli_params! {
             .input(bindings::format()).input(bindings::ansi()),
         #[serde(default = "super::common::default_true")]
         pub strip_ansi: bool => Field::new(true),
-        /// The pane that reads, for the history.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub caller_pane_id: Option<String> => Field::new(None::<String>),
+        /// The process that asks, as the kernel names it. Never from the wire.
+        #[serde(skip)]
+        pub caller_pid: Option<u32> => Field::new(None::<u32>),
     }
 }
 
@@ -42,8 +42,9 @@ cli_params! {
         pub option: String => Field::new(String::new()).input(bindings::text_position("option", "OPTION", 1)),
         /// The question as master was told it. Any other screen refuses.
         pub question: String => Field::new(String::new()).input(bindings::question()),
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub caller_pane_id: Option<String> => Field::new(None::<String>),
+        /// The process that asks, as the kernel names it. Never from the wire.
+        #[serde(skip)]
+        pub caller_pid: Option<u32> => Field::new(None::<u32>),
     }
 }
 
@@ -221,9 +222,9 @@ cli_params! {
         pub text: String => Field::new(String::new()).input(bindings::text_position("text", "TEXT", 1).verbatim()),
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub wait: Option<AgentPromptWaitOptions> => Field::new(None).input(bindings::wait_presence()),
-        /// The pane that asks, for the history.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub caller_pane_id: Option<String> => Field::new(None::<String>),
+        /// The process that asks, as the kernel names it. Never from the wire.
+        #[serde(skip)]
+        pub caller_pid: Option<u32> => Field::new(None::<u32>),
     }
 }
 
