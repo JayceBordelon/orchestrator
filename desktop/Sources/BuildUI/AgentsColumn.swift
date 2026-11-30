@@ -74,20 +74,22 @@ struct AgentsColumn: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Rows scroll under the glass of the header.
-        .safeAreaInset(edge: .top, spacing: 0) { header.background(GlassBar()) }
+        .safeAreaInset(edge: .top, spacing: 0) { header }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Agents")
     }
 
     private var header: some View {
         Flow {
-            Fit("Agents", .title).modifier(Scrim())
+            Fit("Agents", .title)
         } trailing: {
-            Fit(summary(RowState.allCases), .small, color: Theme.muted).modifier(Scrim())
+            Fit(summary(RowState.allCases), .small, color: Theme.muted)
         }
-        .padding(.horizontal, 1.25 * Theme.unit)
-        .padding(.vertical, Theme.unit)
-        .frame(minHeight: 6 * Theme.unit)
+        .padding(.horizontal, 2 * Theme.unit)
+        .padding(.top, Theme.unit)
+        .frame(minHeight: 5 * Theme.unit)
+        .fixedSize(horizontal: false, vertical: true)
+        .modifier(TextPools())
     }
 
     private func summary(_ states: [RowState]) -> String {
@@ -100,11 +102,13 @@ struct AgentsColumn: View {
     private var empty: some View {
         VStack(spacing: 1.5 * Theme.unit) {
             MarkView(height: 44)
-            Fit("No agents yet", .title).modifier(Scrim())
+            Fit("No agents yet", .title)
             Fit("Ask master for work. The agents it starts appear here.", color: Theme.muted)
-                .multilineTextAlignment(.center).modifier(Scrim())
+                .multilineTextAlignment(.center)
         }
-        .padding(3 * Theme.unit)
+        .padding(2 * Theme.unit)
+        .modifier(Card())
+        .padding(2 * Theme.unit)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -125,7 +129,8 @@ struct AgentsColumn: View {
                 }
                 .padding(.horizontal, 1.5 * Theme.unit).padding(.vertical, Theme.unit)
                 .frame(minHeight: 4.5 * Theme.unit)
-                .modifier(Card())
+                .fixedSize(horizontal: false, vertical: true)
+                .modifier(Card(kind: .done))
             }
             .buttonStyle(.plain)
             if model.doneExpanded {
@@ -149,7 +154,7 @@ private struct DoneLine: View {
             .padding(.horizontal, 1.5 * Theme.unit)
             .padding(.vertical, Theme.unit)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(Card(selected: model.open.contains(row.id)))
+            .modifier(Card(kind: .done, selected: model.open.contains(row.id)))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(row.name), done. \(row.activity)")
@@ -181,7 +186,7 @@ struct AgentRowView: View {
             }
             .padding(1.5 * Theme.unit)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(Card(selected: model.open.contains(row.id)))
+            .modifier(Card(kind: row.state == .working ? .working : .plain, selected: model.open.contains(row.id)))
             .probe("row", group: row.number)
         }
         .buttonStyle(.plain)
@@ -211,7 +216,7 @@ struct Elapsed: View {
     private func label(_ now: Date) -> some View {
         Text(Clock.short(now.timeIntervalSince(since)))
             .font(TextStyle.small.font(scale).monospacedDigit()).foregroundStyle(Theme.muted)
-            .fixedSize().probe("time")
+            .fixedSize().modifier(TextScrim()).probe("time")
     }
 }
 
@@ -258,7 +263,7 @@ struct NeedsYouCard: View {
             }
         }
         .padding(1.5 * Theme.unit)
-        .modifier(Card(accent: Theme.color(.needsYou)))
+        .modifier(Card(kind: .needsYou))
         .probe("row", group: row.number)
         .background(CardVisibility(store: store, row: row))
         .accessibilityElement(children: .contain)
@@ -272,6 +277,7 @@ struct NeedsYouCard: View {
         let body = Text(question.text.joined(separator: "\n"))
             .font(TextStyle.mono.font(scale))
             .foregroundStyle(Theme.text)
+            .modifier(TextScrim())
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
@@ -312,7 +318,8 @@ struct NeedsYouCard: View {
         }
         .padding(.horizontal, 1.25 * Theme.unit)
         .padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.button))
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 1))
         .accessibilityHidden(true)
         .overlay {
             if canAnswer(question) {
@@ -333,20 +340,58 @@ struct RowHead: View {
     var now: Date?
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: Theme.unit) {
-                Fit(row.name, .title, whole: true)
-                StateLabel(state: row.state)
-                Spacer(minLength: 0)
-                Elapsed(since: row.since, now: now)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Fit(row.name, .title)
-                HStack(spacing: Theme.unit) {
-                    StateLabel(state: row.state)
-                    Elapsed(since: row.since, now: now)
-                }
-            }
+        HeadLayout(spacing: Theme.unit) {
+            Fit(row.name, .title)
+            StateLabel(state: row.state)
+            Elapsed(since: row.since, now: now)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Three views: the first may wrap, the others are whole. Measures and places
+/// with the same whole width, so a text is never drawn taller than measured.
+struct HeadLayout: Layout {
+    var spacing: CGFloat
+
+    private func sizes(_ width: CGFloat, _ subviews: Subviews) -> (one: Bool, sizes: [CGSize]) {
+        let free = subviews.map { view -> CGSize in
+            let size = view.sizeThatFits(.unspecified)
+            return CGSize(width: size.width.rounded(.up), height: size.height.rounded(.up))
+        }
+        let sum = free.reduce(0) { $0 + $1.width } + spacing * CGFloat(free.count - 1)
+        if sum <= width { return (true, free) }
+        var stacked = free
+        let name = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
+        stacked[0] = CGSize(width: width, height: name.height.rounded(.up))
+        return (false, stacked)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = (proposal.width ?? .infinity).rounded(.down)
+        let (one, sizes) = sizes(width, subviews)
+        let full = width.isFinite ? width : sizes.reduce(0) { $0 + $1.width } + spacing * 2
+        if one { return CGSize(width: full, height: sizes.map(\.height).max() ?? 0) }
+        return CGSize(width: full, height: sizes[0].height + 2 + max(sizes[1].height, sizes[2].height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let width = bounds.width.rounded(.down)
+        let (one, sizes) = sizes(width, subviews)
+        func put(_ index: Int, _ x: CGFloat, _ y: CGFloat) {
+            subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sizes[index]))
+        }
+        if one {
+            let height = sizes.map(\.height).max() ?? 0
+            func middle(_ index: Int) -> CGFloat { bounds.minY + (height - sizes[index].height) / 2 }
+            put(0, bounds.minX, middle(0))
+            put(1, bounds.minX + sizes[0].width + spacing, middle(1))
+            put(2, bounds.minX + width - sizes[2].width, middle(2))
+        } else {
+            put(0, bounds.minX, bounds.minY)
+            let y = bounds.minY + sizes[0].height + 2
+            put(1, bounds.minX, y)
+            put(2, bounds.minX + sizes[1].width + spacing, y)
         }
     }
 }
@@ -384,18 +429,5 @@ private struct CardVisibility: View {
         guard let question = row.question else { return store.answers.hide(row.id) }
         store.answers.show(
             row.id, fingerprint: question.fingerprint, at: ProcessInfo.processInfo.systemUptime)
-    }
-}
-
-/// The glass of a header that content scrolls under.
-struct GlassBar: View {
-    @Environment(\.surfaces) private var surfaces
-
-    var body: some View {
-        if surfaces.isSolid {
-            Theme.panel
-        } else {
-            Rectangle().fill(.ultraThinMaterial)
-        }
     }
 }

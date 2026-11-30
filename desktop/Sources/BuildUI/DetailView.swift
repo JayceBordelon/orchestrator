@@ -18,8 +18,11 @@ struct DetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            VStack(spacing: 0) {
             HStack(alignment: .top, spacing: Theme.unit) {
-                RowHead(row: row, now: now).modifier(Scrim())
+                RowHead(row: row, now: now)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 4)
                 icon(model.pinned.contains(row.id) ? "pin.fill" : "pin",
                     model.pinned.contains(row.id) ? "Unpin" : "Keep beside master") {
                     model.togglePin(row.id)
@@ -29,13 +32,14 @@ struct DetailView: View {
             .padding(.leading, 1.25 * Theme.unit).padding(.trailing, Theme.unit)
             .padding(.vertical, Theme.unit)
             .frame(minHeight: 6 * Theme.unit)
+            .fixedSize(horizontal: false, vertical: true)
             WrapLayout(spacing: 4) {
                 ForEach(Tab.allCases, id: \.self) { item in
                     Button { tab = item } label: {
                         Fit(item.rawValue, .small, color: tab == item ? Theme.text : Theme.muted)
-                            .modifier(Scrim())
+                            .padding(.horizontal, 10).padding(.vertical, 4)
                             .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                Capsule()
                                     .fill(tab == item ? Theme.button : .clear))
                             .contentShape(Capsule())
                     }
@@ -46,6 +50,9 @@ struct DetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, Theme.unit)
             .padding(.bottom, Theme.unit)
+            }
+            .modifier(Tall(limit: 200))
+            .modifier(TextPools())
             // The terminal stays in place under the other tabs, so leaving it
             // and coming back costs nothing.
             ZStack {
@@ -57,6 +64,7 @@ struct DetailView: View {
                     ScrollView {
                         content.padding(1.5 * Theme.unit)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .modifier(Card()).padding(Theme.unit)
                     }
                 }
             }
@@ -126,6 +134,9 @@ struct DetailView: View {
         .padding(.horizontal, 1.5 * Theme.unit)
         .padding(.vertical, Theme.unit)
         .frame(minHeight: 6 * Theme.unit)
+        .fixedSize(horizontal: false, vertical: true)
+        .modifier(Tall(limit: 130))
+        .modifier(TextPools())
     }
 
     private var field: some View {
@@ -136,7 +147,7 @@ struct DetailView: View {
             .padding(.horizontal, 1.25 * Theme.unit).padding(.vertical, 6)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Theme.panel.opacity(Theme.scrimOpacity)))
+                    .fill(Theme.panel.opacity(Theme.textScrim)))
             .onSubmit { send() }
             .disabled(row.state == .needsYou)
     }
@@ -151,7 +162,7 @@ struct DetailView: View {
             Button("Close") { model.confirmClose = row }
                 .help("Ends the agent.")
         }
-        .controlSize(.small)
+        .buttonStyle(GlassButton())
     }
 
     private func send() {

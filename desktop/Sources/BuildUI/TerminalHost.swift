@@ -18,7 +18,7 @@ public enum Preferences {
     /// How clear the panes are. The middle one is the clearest that keeps the
     /// contrast on its own, without counting on the wallpaper.
     enum Clarity: Double, CaseIterable, Identifiable {
-        case clear = 0.54, frosted = 0.78, opaque = 1
+        case clear = 0.06, frosted = 0.45, opaque = 1
         var id: Double { rawValue }
         var name: String {
             switch self {
@@ -29,7 +29,7 @@ public enum Preferences {
         }
     }
 
-    /// The density of a terminal's own pane, 0.54 to 1.
+    /// The density of a terminal's own pane, 0.06 to 1.
     static var terminalDensity: Double {
         get {
             let value = defaults.double(forKey: "terminalDensity")
@@ -101,6 +101,9 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     private var mouseButtonDown = false
     private var resizeWork: DispatchWorkItem?
     private(set) var connected = false
+    /// Only for the test hooks.
+    static var live: [TerminalHost] { pool.allObjects }
+    private static let pool = NSHashTable<TerminalHost>.weakObjects()
 
     var onState: ((Bool) -> Void)?
     var onEnded: ((String?) -> Void)?
@@ -129,7 +132,11 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         screen.allowMouseReporting = false
         screen.changeScrollback(0)
         rowScrim.zPosition = -1
-        rowScrim.actions = ["path": NSNull(), "fillColor": NSNull(), "position": NSNull(), "bounds": NSNull()]
+        rowScrim.fillColor = nil
+        rowScrim.shadowOpacity = Float(Theme.rowScrim)
+        rowScrim.shadowRadius = 7
+        rowScrim.shadowOffset = .zero
+        rowScrim.actions = ["path": NSNull(), "shadowPath": NSNull(), "fillColor": NSNull(), "position": NSNull(), "bounds": NSNull()]
         layer?.addSublayer(rowScrim)
         addSubview(screen)
         registerForDraggedTypes([.fileURL, .string])
@@ -143,6 +150,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
             guard let self, self.mayInput() else { return }
             self.stream?.send(.clipboardImage(ext: "png", $0))
         }
+        Self.pool.add(self)
         setAccessibilityElement(false)
         screen.setAccessibilityLabel("Terminal of \(paneID)")
     }
@@ -225,7 +233,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     private func updateScrim() {
         let terminal = screen.getTerminal()
         guard Preferences.terminalDensity < 1, terminal.rows > 0, terminal.cols > 0 else {
-            rowScrim.path = nil
+            rowScrim.shadowPath = nil
             return
         }
         let width = screen.frame.width / CGFloat(terminal.cols)
@@ -235,12 +243,31 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
             guard let line = terminal.getLine(row: row) else { continue }
             let end = line.getTrimmedLength()
             guard end > 0 else { continue }
-            path.addRect(
-                CGRect(
-                    x: screen.frame.minX - 4, y: screen.frame.maxY - CGFloat(row + 1) * height,
-                    width: CGFloat(end) * width + 8, height: height))
+            // Runs of text, so wide gaps stay clear.
+            var start = 0, blank = 0, inRun = false
+            let y = screen.frame.maxY - CGFloat(row + 1) * height
+            func close(_ stop: Int) {
+                guard inRun, stop > start else { return }
+                path.addRect(
+                    CGRect(
+                        x: screen.frame.minX + CGFloat(start) * width - 14, y: y - 10,
+                        width: CGFloat(stop - start) * width + 28, height: height + 20))
+                inRun = false
+            }
+            for column in 0..<min(end, terminal.cols) {
+                let empty = line[column].isNullOrSpace
+                if empty {
+                    blank += 1
+                    if blank == 14 { close(column - 13) }
+                } else {
+                    if !inRun { start = column; inRun = true }
+                    blank = 0
+                }
+            }
+            close(end)
         }
-        rowScrim.path = path
+        // Only the soft shadow of the rows is drawn, so there is no edge.
+        rowScrim.shadowPath = path
     }
 
     /// The one gate of all input of this terminal.
@@ -277,7 +304,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
             screen.nativeBackgroundColor = (Theme.terminalNS.usingColorSpace(.sRGB) ?? .black)
                 .withAlphaComponent(0)
             screen.nativeForegroundColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? .white
-            rowScrim.fillColor = Theme.terminalNS.withAlphaComponent(Theme.rowScrim).cgColor
+            rowScrim.shadowColor = Theme.terminalNS.cgColor
             screen.cellBackgroundOpacity = Preferences.terminalDensity >= 1 ? 1 : 0.82
             screen.caretColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? .white
             screen.installColors(
@@ -310,6 +337,29 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         guard frame.width > 20, frame.height > 20, screen.frame != frame else { return }
         screen.frame = frame
         scheduleScrim()
+    }
+
+    /// Where each row is in the window, for the contrast check on frames.
+    func rowRects() -> [(row: Int, rect: CGRect)] {
+        guard let content = window?.contentView else { return [] }
+        let terminal = screen.getTerminal()
+        let height = screen.frame.height / CGFloat(max(terminal.rows, 1))
+        let width = screen.frame.width / CGFloat(max(terminal.cols, 1))
+        return (0..<terminal.rows).compactMap { row in
+            // Letters and digits only: rules and padding are not text to read.
+            guard let line = terminal.getLine(row: row) else { return nil }
+            let columns = (0..<min(line.getTrimmedLength(), terminal.cols)).filter {
+                line[$0].getCharacter().isLetter || line[$0].getCharacter().isNumber
+            }
+            guard columns.count > 3, let end = columns.last.map({ $0 + 1 }) else { return nil }
+            let rect = CGRect(
+                x: screen.frame.minX, y: screen.frame.maxY - CGFloat(row + 1) * height,
+                width: CGFloat(end) * width, height: height)
+            let inContent = convert(rect, to: content)
+            return (row, CGRect(
+                x: inContent.minX, y: content.isFlipped ? inContent.minY : content.bounds.height - inContent.maxY,
+                width: rect.width, height: rect.height))
+        }
     }
 
     private func gridSize() -> TerminalSize {
@@ -477,6 +527,13 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         guard let url = URL(string: link), ["https", "http", "mailto"].contains(url.scheme?.lowercased())
         else { return }
         NSWorkspace.shared.open(url)
+    }
+}
+
+extension CharData {
+    var isNullOrSpace: Bool {
+        let character = getCharacter()
+        return character == " " || character == "\u{0}"
     }
 }
 

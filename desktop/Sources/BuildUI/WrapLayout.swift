@@ -45,3 +45,18 @@ struct WrapLayout: Layout {
         }
     }
 }
+
+/// Its whole height up to a limit. Past that it scrolls, which is the one way
+/// text that is taller than its pane can be shown.
+struct Tall: ViewModifier {
+    let limit: CGFloat
+
+    func body(content: Content) -> some View {
+        ViewThatFits(in: .vertical) {
+            content
+            ScrollView { content }
+        }
+        .frame(maxHeight: limit)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}

@@ -4,9 +4,6 @@ import SwiftUI
 
 /// A run against a runtime of its own, which must not pass for the app.
 enum TestRun {
-    /// A window capture has a flat tone in place of the blurred desktop. With
-    /// a wallpaper of its own inside the window, a test frame shows the glass.
-    static let wallpaper = isOn ? ProcessInfo.processInfo.environment["BUILD_RT_UI_WALLPAPER"] : nil
     static let isOn = ProcessInfo.processInfo.environment["BUILD_RT_DESKTOP_DIR"] != nil
 }
 
@@ -29,69 +26,60 @@ extension EnvironmentValues {
     }
 }
 
-/// The blurred desktop behind the window. One view for the whole window, so
-/// the system blurs once and nothing that moves is under a blur.
-struct Backdrop: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.identifier = NSUserInterfaceItemIdentifier("backdrop")
-        // The clearest of the materials that still blur what is behind.
-        view.material = .hudWindow
-        view.blendingMode = TestRun.wallpaper == nil ? .behindWindow : .withinWindow
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
-}
-
-/// The test wallpaper, drawn in the window.
-struct TestWallpaper: View {
-    let name: String
-
-    var body: some View {
-        if name.hasPrefix("/"), let image = NSImage(contentsOfFile: name) {
-            GeometryReader { proxy in
-                Image(nsImage: image).resizable().scaledToFill()
-                    .frame(width: proxy.size.width, height: proxy.size.height).clipped()
-            }
-        } else {
-            let colors: [Color] = switch name {
-            case "white": [.white, .white]
-            case "black": [.black, .black]
-            case "warm": [Color(nsColor: NSColor(hex: 0xFF9A6B)), Color(nsColor: NSColor(hex: 0x6B3FA0))]
-            default: [Color(nsColor: NSColor(hex: 0x0B2A3F)), Color(nsColor: NSColor(hex: 0x2B6E8F))]
-            }
-            LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-        }
-    }
-}
-
-/// The material of a panel inside the window. Newer systems have a glass
-/// view of their own. Its class is looked up, because this SDK is older.
-struct PanelMaterial: NSViewRepresentable {
-    let radius: CGFloat
+/// Clear glass over what is behind the window. Measured on the compositor,
+/// the clear style of the system's glass keeps 65 to 84 percent of the
+/// color of a wallpaper. Older systems get the material that keeps most.
+struct ClearGlass: NSViewRepresentable {
+    var radius: CGFloat = 0
 
     func makeNSView(context: Context) -> NSView {
         if let glass = NSClassFromString("NSGlassEffectView") as? NSView.Type {
             let view = glass.init(frame: .zero)
-            if view.responds(to: Selector(("setCornerRadius:"))) {
-                view.setValue(radius, forKey: "cornerRadius")
-                return view
-            }
+            if view.responds(to: Selector(("setStyle:"))) { view.setValue(1, forKey: "style") }
+            if view.responds(to: Selector(("setCornerRadius:"))) { view.setValue(radius, forKey: "cornerRadius") }
+            return view
         }
         let view = NSVisualEffectView()
         view.material = .hudWindow
-        view.blendingMode = .withinWindow
+        view.blendingMode = .behindWindow
         view.state = .active
-        view.wantsLayer = true
-        view.layer?.cornerRadius = radius
-        view.layer?.cornerCurve = .continuous
-        view.layer?.masksToBounds = true
+        if radius > 0 {
+            let mask = NSImage(
+                size: NSSize(width: radius * 2 + 1, height: radius * 2 + 1), flipped: false
+            ) { rect in
+                NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+                return true
+            }
+            mask.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+            mask.resizingMode = .stretch
+            view.maskImage = mask
+        }
         return view
     }
 
     func updateNSView(_ view: NSView, context: Context) {}
+}
+
+/// The blurred desktop behind the whole window.
+struct Backdrop: View {
+    @Environment(\.colorScheme) private var scheme
+
+    /// Each look gets the one that kept the most color when measured.
+    var body: some View {
+        if scheme == .dark { Blur() } else { ClearGlass() }
+    }
+
+    private struct Blur: NSViewRepresentable {
+        func makeNSView(context: Context) -> NSVisualEffectView {
+            let view = NSVisualEffectView()
+            view.material = .hudWindow
+            view.blendingMode = .behindWindow
+            view.state = .active
+            return view
+        }
+
+        func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+    }
 }
 
 /// The light behind the panels, from the colors of the logo. It only changes
@@ -118,7 +106,7 @@ struct Glow: View {
 
     var body: some View {
         Aurora(
-            colors: (NSColor(pair.0), NSColor(pair.1)), strength: scheme == .dark ? 0.55 : 0.42,
+            colors: (NSColor(pair.0), NSColor(pair.1)), strength: scheme == .dark ? 0.24 : 0.14,
             moves: mood == .working && !still)
             .accessibilityHidden(true)
             .allowsHitTesting(false)
@@ -194,11 +182,10 @@ struct Aurora: NSViewRepresentable {
     }
 }
 
-/// A translucent panel: material, its own dense tint, an inner highlight at
-/// the top and a hairline of light around it.
+/// A panel: a thin light tint with an edge that catches light. Its glass is
+/// the window's, so nothing is blurred twice.
 struct Panel<Content: View>: View {
-    var opacity = Theme.panelOpacity
-    var tint = Theme.panel
+    var solid = false
     var radius: CGFloat = 18
     @ViewBuilder let content: Content
     @Environment(\.surfaces) private var surfaces
@@ -206,20 +193,26 @@ struct Panel<Content: View>: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let light = scheme == .dark ? 0.34 : 0.95
+        let light = scheme == .dark ? 0.5 : 1.0
         content
             .clipShape(shape)
             .background {
                 ZStack {
-                    if !surfaces.isSolid { PanelMaterial(radius: radius) }
-                    shape.fill(tint.opacity(surfaces.isSolid ? 1 : opacity))
+                    if surfaces.isSolid {
+                        shape.fill(Theme.panel)
+                    } else {
+                        if solid {
+                            ClearGlass(radius: radius)
+                            shape.fill(Theme.panel.opacity(0.82))
+                        }
+                        shape.fill(Color.white.opacity(Theme.tint))
+                    }
                     shape.fill(
                         LinearGradient(
-                            colors: [.white.opacity(scheme == .dark ? 0.07 : 0.4), .clear],
-                            startPoint: .top, endPoint: .init(x: 0.5, y: 0.22)))
+                            colors: [.white.opacity(scheme == .dark ? 0.09 : 0.4), .clear],
+                            startPoint: .top, endPoint: .init(x: 0.5, y: 0.16)))
                 }
-                .clipShape(shape)
-                .shadow(color: .black.opacity(scheme == .dark ? 0.3 : 0.12), radius: 14, y: 6)
+                .shadow(color: .black.opacity(0.18), radius: 16, y: 7)
             }
             .overlay {
                 if surfaces.moreContrast {
@@ -227,8 +220,11 @@ struct Panel<Content: View>: View {
                 } else {
                     shape.strokeBorder(
                         LinearGradient(
-                            colors: [.white.opacity(light), .white.opacity(light * 0.25), .white.opacity(light * 0.4)],
-                            startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+                            stops: [
+                                .init(color: .white.opacity(light), location: 0),
+                                .init(color: .white.opacity(0.08), location: 0.5),
+                                .init(color: .white.opacity(light * 0.45), location: 1),
+                            ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
                 }
             }
     }
@@ -277,6 +273,7 @@ struct ProbeKey: PreferenceKey {
 
 enum Probes {
     nonisolated(unsafe) static var on = false
+    nonisolated(unsafe) static var last: [ProbeFrame] = []
 }
 
 extension View {

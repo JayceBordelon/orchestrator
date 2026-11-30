@@ -66,6 +66,11 @@ final class LayoutTests: XCTestCase {
     final class Box { var frames: [ProbeFrame] = [] }
 
     func frames(_ model: AppModel, width: CGFloat, height: CGFloat, scale: CGFloat) -> [ProbeFrame] {
+        // Without a pool of its own every layout stays until the test ends.
+        autoreleasepool { layOut(model, width: width, height: height, scale: scale) }
+    }
+
+    private func layOut(_ model: AppModel, width: CGFloat, height: CGFloat, scale: CGFloat) -> [ProbeFrame] {
         let box = Box()
         let view = NSHostingView(
             rootView: MainView(model: model, now: PictureTests.now, scale: scale)
@@ -121,7 +126,7 @@ final class LayoutTests: XCTestCase {
             for text in texts {
                 XCTAssertFalse(
                     fixed.frame.insetBy(dx: 1, dy: 1).intersects(text.frame.insetBy(dx: 1, dy: 1)),
-                    "\(fixed.name) under a text in \(context)", line: line)
+                    "\(fixed.name) at \(fixed.frame) under a text at \(text.frame) in \(context)", line: line)
             }
         }
     }
@@ -173,6 +178,29 @@ final class LayoutTests: XCTestCase {
                 }
             }
         }
+    }
+
+    /// A window that is gone leaves nothing behind.
+    func testAClosedViewTreeIsReleased() {
+        weak var kept: NSView?
+        weak var keptModel: AppModel?
+        autoreleasepool {
+            let model = model(Self.samples[1])
+            let view = NSHostingView(rootView: MainView(model: model, now: PictureTests.now))
+            view.frame = NSRect(x: 0, y: 0, width: 1200, height: 800)
+            view.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            model.pool.closeAll()
+            kept = view
+            keptModel = model
+        }
+        // Held heights wait a few seconds before they shrink.
+        let end = Date().addingTimeInterval(8)
+        while (kept != nil || keptModel != nil), Date() < end {
+            autoreleasepool { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+        }
+        XCTAssertNil(kept)
+        XCTAssertNil(keptModel)
     }
 
     /// No view of ours may cut text. A growing input is the one use of a

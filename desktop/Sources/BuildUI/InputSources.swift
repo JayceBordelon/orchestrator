@@ -115,7 +115,7 @@ struct ConfirmAnswer: View {
         }
         .padding(2.5 * Theme.unit)
         .frame(width: 440, alignment: .leading)
-        .background(Panel(opacity: 0.96) { Color.clear })
+        .background(Panel(solid: true) { Color.clear })
         .background(KeyCatcher(digit: pending.option + 1, since: pending.since) { source in
             model.confirmAnswer(source)
         } cancel: {

@@ -54,7 +54,7 @@ public struct MainView: View {
                     if panel {
                         detail.frame(width: columns.detail - Self.gap)
                     }
-                    Panel { AgentsColumn(model: model, store: store, now: now) }
+                    AgentsColumn(model: model, store: store, now: now)
                         .frame(maxWidth: .infinity)
                         .probe("panel", group: 3)
                 }
@@ -77,7 +77,6 @@ public struct MainView: View {
                 if surfaces.isSolid {
                     Theme.panel
                 } else {
-                    if let name = TestRun.wallpaper { TestWallpaper(name: name) }
                     Backdrop()
                     Glow(mood: Glow.mood(store.rows))
                 }
@@ -85,6 +84,7 @@ public struct MainView: View {
             .ignoresSafeArea()
         }
         .ignoresSafeArea()
+        .onPreferenceChange(ProbeKey.self) { frames in Probes.last = frames }
         .environment(\.surfaces, surfaces)
         .environment(\.textScale, scale ?? Preferences.textScale)
         .sheet(item: $model.confirmClose) { row in
@@ -116,10 +116,11 @@ public struct MainView: View {
                 color: TestRun.isOn ? Theme.color(.needsYou) : Theme.text
                 ).fixedSize()
             }
-            .modifier(Scrim())
+            .padding(.horizontal, 8)
             Spacer()
         }
         .frame(height: Self.chrome)
+        .modifier(TextPools())
         .accessibilityHidden(true)
     }
 
@@ -130,19 +131,21 @@ public struct MainView: View {
                     Fit("Master", .title, whole: true)
                     Fit(masterWord, .small, color: Theme.muted, whole: true)
                 }
-                .modifier(Scrim())
             } trailing: {
                 Button { model.showsHistory.toggle() } label: {
                     Fit("History", .small, color: model.showsHistory ? Theme.text : Theme.muted)
                         .fixedSize()
-                        .modifier(Scrim())
+                        .padding(.horizontal, Theme.unit).padding(.vertical, 4)
                         .background(Capsule().fill(model.showsHistory ? Theme.button : .clear))
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(model.showsHistory ? .isSelected : [])
             }
-            .padding(.horizontal, 1.25 * Theme.unit).padding(.vertical, Theme.unit)
-            .frame(minHeight: 6 * Theme.unit)
+            .padding(.horizontal, 2 * Theme.unit).padding(.top, Theme.unit)
+            .frame(minHeight: 5 * Theme.unit)
+            .fixedSize(horizontal: false, vertical: true)
+            .modifier(TextPools())
+            
             if let problem = store.answerProblem ?? model.notice {
                 ViewThatFits(in: .vertical) {
                     banner(problem)
@@ -201,9 +204,6 @@ struct TerminalGlass: View {
     var body: some View {
         RoundedRectangle(cornerRadius: 13, style: .continuous)
             .fill(Theme.terminal.opacity(surfaces.isSolid ? 1 : surfaces.terminal))
-            .overlay(
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .strokeBorder(.white.opacity(0.08), lineWidth: 1))
             .padding(.horizontal, 6).padding(.bottom, 6)
     }
 }
@@ -213,7 +213,7 @@ struct Banner: View {
     let dismiss: () -> Void
 
     var body: some View {
-        Flow { Fit(text) } trailing: { Button("Dismiss", action: dismiss).controlSize(.small) }
+        Flow { Fit(text) } trailing: { Button("Dismiss", action: dismiss).buttonStyle(GlassButton()) }
         .padding(.horizontal, 2 * Theme.unit)
         .padding(.vertical, Theme.unit)
         .modifier(Card())
@@ -242,7 +242,7 @@ struct PhaseView: View {
                     Fit(line, color: Theme.muted)
                 }
                 .frame(maxWidth: 420)
-                Button("Skip") { store.skipUpgrade() }.padding(.top, Theme.unit)
+                Button("Skip") { store.skipUpgrade() }.buttonStyle(GlassButton()).padding(.top, Theme.unit)
             }
             .padding(3 * Theme.unit)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -286,11 +286,13 @@ struct PhaseView: View {
             Fit(text, color: Theme.muted)
                 .multilineTextAlignment(.center).frame(maxWidth: 400)
             if let action {
-                Button(action) { store.tryAgain() }.padding(.top, Theme.unit)
+                Button(action) { store.tryAgain() }.buttonStyle(GlassButton()).padding(.top, Theme.unit)
             }
         }
         .multilineTextAlignment(.center)
         .padding(3 * Theme.unit)
+        .modifier(Card())
+        .padding(2 * Theme.unit)
         .frame(maxWidth: .infinity)
     }
 }
@@ -391,6 +393,7 @@ struct PaletteView: View {
                     }
                     .padding(.horizontal, 2 * Theme.unit).padding(.vertical, 6)
                     .frame(minHeight: 4.5 * Theme.unit)
+                    .fixedSize(horizontal: false, vertical: true)
                     .background(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .fill(row == index ? Theme.selected : .clear).padding(.horizontal, Theme.unit))
@@ -405,7 +408,7 @@ struct PaletteView: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.bottom, Theme.unit)
-        .background(Panel(opacity: 0.94) { Color.clear })
+        .background(Panel(solid: true) { Color.clear })
         .shadow(color: .black.opacity(0.25), radius: 30, y: 14)
         .onAppear { focused = true }
     }

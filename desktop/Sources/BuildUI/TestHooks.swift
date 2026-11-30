@@ -10,6 +10,7 @@ enum TestHooks {
 
     static func install(_ delegate: AppDelegate, window: @escaping @MainActor () -> NSWindow?) {
         guard let directory = ProcessInfo.processInfo.environment["BUILD_RT_UI_SHOTS"] else { return }
+        Probes.on = true
         if let name = ProcessInfo.processInfo.environment["BUILD_RT_UI_WALLPAPER"] {
             wallpaper = makeWallpaper(name, under: window())
         }
@@ -36,6 +37,11 @@ enum TestHooks {
         let colors: [NSColor]
         switch name {
         case "warm": colors = [NSColor(hex: 0xFF9A6B), NSColor(hex: 0x6B3FA0), NSColor(hex: 0x1B2B5E)]
+        case "red": colors = [NSColor(hex: 0xE8452C), NSColor(hex: 0xE8452C)]
+        case "green": colors = [NSColor(hex: 0x2FA84F), NSColor(hex: 0x2FA84F)]
+        case "blue": colors = [NSColor(hex: 0x2C6BE8), NSColor(hex: 0x2C6BE8)]
+        case "yellow": colors = [NSColor(hex: 0xF2B22E), NSColor(hex: 0xF2B22E)]
+        case "split": colors = [NSColor(hex: 0x2C6BE8), NSColor(hex: 0xF2B22E)]
         case "white": colors = [.white, .white]
         case "black": colors = [.black, .black]
         default: colors = [NSColor(hex: 0x0B2A3F), NSColor(hex: 0x2B6E8F), NSColor(hex: 0x2B1B4B)]
@@ -51,26 +57,54 @@ enum TestHooks {
         } else {
             let layer = CAGradientLayer()
             layer.colors = colors.map(\.cgColor)
+            if name == "split" { layer.locations = [0.499, 0.501] }
             layer.startPoint = CGPoint(x: 0, y: 1)
             layer.endPoint = CGPoint(x: 1, y: 0)
             view.layer = layer
         }
         back.contentView = view
-        back.order(.below, relativeTo: window.windowNumber)
+        back.title = "TEST"
+        // In front for the seconds the picture takes, and never the focus.
+        back.level = .floating
+        window.level = .floating
+        back.orderFrontRegardless()
+        window.orderFrontRegardless()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 40) { NSApp.terminate(nil) }
         return back
     }
 
     private static func capture(_ window: NSWindow?, into directory: String) {
         guard let window else { return }
-        var ids: [UnsafeRawPointer?] = [UnsafeRawPointer(bitPattern: UInt(window.windowNumber))]
-        if let wallpaper { ids.append(UnsafeRawPointer(bitPattern: UInt(wallpaper.windowNumber))) }
-        let list = CFArrayCreate(nil, &ids, ids.count, nil)
-        guard let list,
-            let image = CGImage(
-                windowListFromArrayScreenBounds: .null, windowArray: list,
-                imageOption: [.boundsIgnoreFraming, .bestResolution])
+        // The compositor's own picture of the region, which is the only one
+        // that has the desktop behind the glass.
+        let screen = NSScreen.screens[0].frame
+        let file = NSTemporaryDirectory() + "build-test-\(getpid()).png"
+        let capture = Process()
+        capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        capture.arguments = [
+            "-x", "-R",
+            "\(Int(window.frame.minX)),\(Int(screen.height - window.frame.maxY)),\(Int(window.frame.width)),\(Int(window.frame.height))",
+            file,
+        ]
+        try? capture.run()
+        capture.waitUntilExit()
+        defer { try? FileManager.default.removeItem(atPath: file) }
+        guard let data = FileManager.default.contents(atPath: file), let source = NSBitmapImageRep(data: data),
+            let image = source.cgImage
         else { return Log.shared.error("no picture of the window") }
         shots += 1
+        var lines = ""
+        for host in TerminalHost.live {
+            for (row, rect) in host.rowRects() {
+                lines += "\(host.paneID) \(row) \(rect.minX) \(rect.minY) \(rect.width) \(rect.height)\n"
+            }
+        }
+        for probe in Probes.last where probe.name == "row" || probe.name == "panel" {
+            lines += "\(probe.name) \(probe.group) \(probe.frame.minX) \(probe.frame.minY) \(probe.frame.width) \(probe.frame.height)\n"
+        }
+        try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        try? "\(window.frame.width) \(window.frame.height)\n\(lines)".write(
+            toFile: "\(directory)/window-\(shots).rows", atomically: true, encoding: .utf8)
         let bitmap = NSBitmapImageRep(cgImage: image)
         try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         try? bitmap.representation(using: .png, properties: [:])?.write(

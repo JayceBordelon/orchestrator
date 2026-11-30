@@ -37,6 +37,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if let look = ProcessInfo.processInfo.environment["BUILD_RT_UI_LOOK"], TestRun.isOn {
             NSApp.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua)
         }
+        if TestRun.isOn, ProcessInfo.processInfo.environment["BUILD_RT_UI_SHOTS"] != nil { Probes.on = true }
         openWindow()
         setUpStatusItem()
         setUpNotifications()

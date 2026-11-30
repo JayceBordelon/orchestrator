@@ -12,21 +12,38 @@ $SIG{WINCH} = sub { ($rows, $cols) = split ' ', (`stty size` || '24 80') };
 my @log = ("\x{23FA} Ready");
 my $typed = '';
 sub rule { "\x{2500}" x ($cols > 4 ? $cols : 80) }
+# Wraps by words like a real agent does, with the indent of the line.
+sub wrapped {
+    my @out;
+    for my $line (@_) {
+        if ($line =~ /[\x{2500}-\x{257F}]/ || length $line <= $cols) { push @out, $line; next }
+        my ($indent) = $line =~ /^(\s*(?:\x{23FA} |> )?)/;
+        my ($rest, $row) = (substr($line, length $indent), $indent);
+        my $pad = ' ' x length $indent;
+        for my $word (split / /, $rest) {
+            if (length("$row$word") > $cols - 1 && $row =~ /\S/) { push @out, $row; $row = $pad }
+            $row .= ($row =~ /\S$/ && $row ne $indent ? ' ' : '') . $word;
+        }
+        push @out, $row;
+    }
+    return @out;
+}
+sub tail { my ($n) = @_; my @all = wrapped(@log); return @all > $n ? @all[-$n .. -1] : @all }
 sub idle {
     print "\e[2J\e[H\e[1mClaude Code\e[0m (fake)\r\n\r\n";
-    print "$_\r\n" for @log > 26 ? @log[-26 .. -1] : @log;
+    print "$_\r\n" for tail($rows - 9);
     print "\r\n", rule(), "\r\n\x{276F} $typed\r\n", rule(), "\r\n  ? for shortcuts";
 }
 sub working {
     my ($what, $seconds) = @_;
     print "\e[2J\e[H\e[1mClaude Code\e[0m (fake)\r\n\r\n";
-    print "$_\r\n" for @log > 26 ? @log[-26 .. -1] : @log;
+    print "$_\r\n" for tail($rows - 9);
     print "\r\n\x{273B} $what\x{2026} (${seconds}s \x{00B7} esc to interrupt)\r\n\r\n";
     print rule(), "\r\n\x{276F} \r\n", rule(), "\r\n  \x{23F5}\x{23F5} auto \x{00B7} esc to interrupt";
 }
 sub ask {
     print "\e[2J\e[H\e[1mClaude Code\e[0m (fake)\r\n\r\n";
-    print "$_\r\n" for @log > 8 ? @log[-8 .. -1] : @log;
+    print "$_\r\n" for tail(8);
     print "\r\n", rule(), "\r\n Bash command\r\n\r\n   touch /tmp/from-the-agent\r\n\r\n";
     print " Do you want to proceed?\r\n \x{276F} 1. Yes\r\n   2. Yes, and do not ask again\r\n   3. No\r\n\r\n";
     print " Enter to confirm \x{00B7} Esc to cancel";
@@ -61,19 +78,15 @@ sub run {
             push @log, "\x{23FA} You chose " . substr($k, 0, 1);
         } elsif ($word eq 'say') {
             $did = 1;
-            push @log, "\x{23FA} Here is where the session stands. Four agents are still running, one has",
-                "  finished and one has a question for you.", "",
+            push @log, "\x{23FA} Here is where the session stands. Four agents are still running, one has finished and one has a question for you.", "",
                 "  \x{250C}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{252C}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{252C}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2510}",
                 map({ sprintf "  \x{2502} %-8s \x{2502} %-7s \x{2502} %-24s \x{2502}", @$_ } ['Agent', 'State', 'Result so far'],
                     ['renderer', 'working', 'atlas draws, 2 tests red'], ['docs', 'working', '31 of 48 keys written'],
                     ['audit', 'working', 'no race found yet'], ['lint', 'done', '14 files, no warnings'],
                     ['icons', 'working', 'ten sizes of twelve'], ['tests', 'asks', 'wants to run the suite']),
                 "  \x{2514}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2534}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2534}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2500}\x{2518}", "",
-                "  The renderer is the one that holds up the rest. Both red tests are about", "  glyphs wider than one cell, so I sent it the three files that decide the",
-                "  width and asked it to stop guessing. I will not merge anything before the",
-                "  suite is green, and the suite waits on your answer.", "",
-                "  Next I will read the audit report, then decide whether docs can ship";
-            push @log, "  without the two keys that are still undecided.";
+                "  The renderer is the one that holds up the rest. Both red tests are about glyphs wider than one cell, so I sent it the three files that decide the width and asked it to stop guessing. I will not merge anything before the suite is green, and the suite waits on your answer.", "",
+                "  Next I will read the audit report, then decide whether docs can ship without the two keys that are still undecided.";
             idle(); return;
         } elsif ($word eq 'crash') { working('Failing', 0); sleep 2; system 'stty sane'; exit 1 }
     }

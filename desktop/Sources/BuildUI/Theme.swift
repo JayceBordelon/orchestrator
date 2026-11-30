@@ -20,20 +20,18 @@ enum Theme {
     static let textNS = dynamic(0x14171D, 0xF1F3F7)
     static let mutedNS = dynamic(0x434A57, 0xC3C9D4)
 
-    /// How dense a panel is over the blurred desktop. The panel lets the
-    /// wallpaper through. What keeps the contrast is the scrim or the card
-    /// right behind each text.
-    static let panelOpacity = 0.58
-    static let scrimOpacity = 0.70
-    /// Over a panel, so the terminal comes to about 80 percent.
-    static let terminalScrim = 0.54
+    /// Glass is light, not fill. A panel or card only adds a thin light tint,
+    /// and the contrast comes from a scrim that hugs each text. Measured on
+    /// the compositor: any dense fill takes the color out of the wallpaper.
+    static let tint = 0.05
+    static let textScrim = 0.88
+    /// A terminal's own pane at its clearest. Rows with text have a scrim.
+    static let terminalScrim = 0.06
+    static let rowScrim = 0.92
 
-    /// What is behind a text: the panel and the scrim on top of it.
-    static var textDensity: Double { 1 - (1 - panelOpacity) * (1 - scrimOpacity) }
-    static let rowScrim = 0.30
-    static var terminalDensity: Double {
-        1 - (1 - panelOpacity) * (1 - terminalScrim) * (1 - rowScrim)
-    }
+    /// What is behind a text at least.
+    static var textDensity: Double { textScrim }
+    static var terminalDensity: Double { 1 - (1 - terminalScrim) * (1 - rowScrim) }
 
     static let terminal = Color(nsColor: terminalNS)
     static let panel = Color(nsColor: windowNS)
@@ -134,6 +132,7 @@ struct Fit: View {
             .foregroundStyle(color)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: whole, vertical: true)
+            .modifier(TextScrim())
             .probe("text")
             .accessibilityLabel(text)
     }
@@ -246,65 +245,228 @@ struct StateLabel: View {
         }
         .foregroundStyle(Theme.color(state))
         .fixedSize()
+        .modifier(TextScrim())
         .probe("state")
     }
 }
 
-/// A scrim right behind a text on open glass.
-struct Scrim: ViewModifier {
-    @Environment(\.surfaces) private var surfaces
-    var radius: CGFloat = 10
-
-    func body(content: Content) -> some View {
-        content
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(Theme.panel.opacity(surfaces.isSolid ? 1 : Theme.scrimOpacity)))
+/// Where the texts of a container are, so one soft pool can be drawn under
+/// all of them. A pool per text would lie over its neighbors' letters.
+struct TextBounds: PreferenceKey {
+    static var defaultValue: [Anchor<CGRect>] { [] }
+    static func reduce(value: inout [Anchor<CGRect>], nextValue: () -> [Anchor<CGRect>]) {
+        value.append(contentsOf: nextValue())
     }
 }
 
-/// The third layer: a card on a panel. It is the scrim of its own text.
+/// Marks a text that stands on open glass.
+struct TextScrim: ViewModifier {
+    func body(content: Content) -> some View {
+        content.anchorPreference(key: TextBounds.self, value: .bounds) { [$0] }
+    }
+}
+
+/// Draws the pool of every text inside, with no edge of its own.
+struct TextPools: ViewModifier {
+    @Environment(\.surfaces) private var surfaces
+
+    func body(content: Content) -> some View {
+        content
+            .backgroundPreferenceValue(TextBounds.self) { anchors in
+                if !surfaces.isSolid {
+                    GeometryReader { proxy in
+                        Path { path in
+                            for anchor in anchors {
+                                path.addRoundedRect(
+                                    in: proxy[anchor].insetBy(dx: -16, dy: -11),
+                                    cornerSize: CGSize(width: 14, height: 14))
+                            }
+                        }
+                        .fill(Theme.panel)
+                        .blur(radius: 9)
+                        .opacity(Theme.textScrim)
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+            // The container around this one has no business with them.
+            .transformPreference(TextBounds.self) { $0 = [] }
+    }
+}
+
+/// A button of glass, in place of the system's grey one.
+struct GlassButton: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.textScale) private var scale
+    @Environment(\.colorScheme) private var scheme
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        configuration.label
+            .font(.system(size: 11.5 * scale, weight: .medium))
+            .foregroundStyle(enabled ? Theme.text : Theme.muted)
+            .modifier(TextScrim())
+            .padding(.horizontal, 11).padding(.vertical, 5)
+            .background(shape.fill(Color.white.opacity(configuration.isPressed ? 0.22 : 0.08)))
+            .overlay(
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [.white.opacity(scheme == .dark ? 0.24 : 0.9), .white.opacity(0.06)],
+                        startPoint: .top, endPoint: .bottom), lineWidth: 1))
+            .contentShape(shape)
+    }
+}
+
+/// A card: a piece of clear glass of its own. Light makes it, not fill.
 struct Card: ViewModifier {
+    enum Kind: Equatable { case plain, working, needsYou, done }
+
+    var kind = Kind.plain
     var selected = false
-    var accent: Color?
     @State private var hovered = false
     @Environment(\.surfaces) private var surfaces
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    static let radius: CGFloat = 15
+
+    private var tint: Double {
+        let base = kind == .done ? 0.02 : 0.05
+        return base + (selected ? 0.08 : 0) + (hovered ? 0.04 : 0)
+    }
+
+    private var accent: Color? {
+        if selected { return Theme.violet }
+        return switch kind {
+        case .needsYou: Theme.coral
+        case .working: Theme.teal
+        case .plain, .done: nil
+        }
+    }
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        let light = scheme == .dark ? 0.20 : 0.95
+        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
         content
+            .modifier(TextPools())
+            .clipShape(shape)
             .background {
                 ZStack {
-                    shape.fill(Theme.panel.opacity(surfaces.isSolid ? 1 : Theme.scrimOpacity))
-                    if let accent { shape.fill(accent.opacity(0.08)) }
-                    if selected { shape.fill(Theme.selected) } else if hovered { shape.fill(Theme.hover) }
-                    // A faint glow inside, from the top.
+                    if surfaces.isSolid {
+                        shape.fill(Theme.panel)
+                    } else {
+                        ClearGlass(radius: Self.radius)
+                        shape.fill(Color.white.opacity(tint))
+                    }
+                    if kind == .needsYou {
+                        // Warm from inside, strongest at the foot.
+                        shape.fill(
+                            RadialGradient(
+                                colors: [Theme.coral.opacity(0.14), Theme.coral.opacity(0)],
+                                center: .bottom, startRadius: 0, endRadius: 260))
+                    }
+                    // The inner glow from above.
                     shape.fill(
                         LinearGradient(
-                            colors: [.white.opacity(scheme == .dark ? 0.045 : 0.4), .clear],
-                            startPoint: .top, endPoint: .center))
+                            colors: [.white.opacity(scheme == .dark ? 0.10 : 0.22), .clear],
+                            startPoint: .top, endPoint: .init(x: 0.5, y: 0.3)))
                 }
-                .compositingGroup()
-                .shadow(color: .black.opacity(scheme == .dark ? 0.22 : 0.08), radius: 6, y: 3)
+                .shadow(color: .black.opacity(hovered ? 0.28 : 0.16), radius: hovered ? 12 : 7, y: hovered ? 6 : 3)
             }
-            .overlay {
-                if surfaces.moreContrast {
-                    shape.strokeBorder(Theme.text, lineWidth: 1)
-                } else if let accent {
-                    shape.strokeBorder(accent.opacity(0.7), lineWidth: 1)
-                } else {
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: [.white.opacity(light), .white.opacity(light * 0.2)],
-                            startPoint: .top, endPoint: .bottom), lineWidth: 1)
-                }
-            }
+            .overlay { rim(shape) }
+            .offset(y: hovered && !still ? -1 : 0)
             .contentShape(shape)
             .onHover { hovered = $0 }
+            .animation(still ? nil : .easeOut(duration: 0.12), value: hovered)
     }
+
+    /// Bright at the top left, faint at the bottom right, like an edge that
+    /// catches the light.
+    @ViewBuilder private func rim(_ shape: RoundedRectangle) -> some View {
+        if surfaces.moreContrast {
+            shape.strokeBorder(Theme.text, lineWidth: 1)
+        } else {
+            let top = scheme == .dark ? 0.55 : 1.0
+            let light = accent ?? .white
+            shape.strokeBorder(
+                LinearGradient(
+                    stops: [
+                        .init(color: light.opacity(kind == .done ? top * 0.6 : top), location: 0),
+                        .init(color: light.opacity(0.10), location: 0.45),
+                        .init(color: light.opacity(0.28), location: 1),
+                    ], startPoint: .topLeading, endPoint: .bottomTrailing),
+                lineWidth: accent == nil ? 1 : 1.25)
+            if kind == .working && !still { RimLight(radius: Self.radius) }
+        }
+    }
+}
+
+/// A light that walks slowly around the rim of a card that works. The render
+/// server turns it, the app does nothing.
+struct RimLight: NSViewRepresentable {
+    let radius: CGFloat
+
+    final class LightView: NSView {
+        let light = CAGradientLayer()
+        let edge = CAShapeLayer()
+        var radius: CGFloat = 15
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            light.type = .conic
+            light.startPoint = CGPoint(x: 0.5, y: 0.5)
+            light.endPoint = CGPoint(x: 0.5, y: 0)
+            let teal = NSColor(hex: 0x3DD6C0)
+            light.colors = [
+                teal.withAlphaComponent(0).cgColor, teal.withAlphaComponent(0).cgColor,
+                teal.withAlphaComponent(0.9).cgColor, teal.withAlphaComponent(0).cgColor,
+            ]
+            light.locations = [0, 0.72, 0.86, 1]
+            edge.fillColor = nil
+            edge.strokeColor = NSColor.white.cgColor
+            edge.lineWidth = 1.5
+            let holder = CALayer()
+            holder.addSublayer(light)
+            holder.mask = edge
+            layer?.addSublayer(holder)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer?.sublayers?.first?.frame = bounds
+            edge.frame = bounds
+            edge.path = CGPath(
+                roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), cornerWidth: radius, cornerHeight: radius,
+                transform: nil)
+            let side = hypot(bounds.width, bounds.height)
+            light.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            light.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            CATransaction.commit()
+            guard light.animation(forKey: "turn") == nil else { return }
+            let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+            turn.fromValue = 0
+            turn.toValue = -2 * Double.pi
+            turn.duration = 9
+            turn.repeatCount = .infinity
+            turn.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 24, preferred: 20)
+            light.add(turn, forKey: "turn")
+        }
+    }
+
+    func makeNSView(context: Context) -> LightView {
+        let view = LightView()
+        view.radius = radius
+        return view
+    }
+
+    func updateNSView(_ view: LightView, context: Context) {}
 }
 
 struct Hairline: View {

@@ -99,12 +99,15 @@ struct HistoryView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Fit("History", .title).modifier(Scrim())
+                Fit("History", .title)
                 Spacer()
-                Button("Done") { model.showsHistory = false }.controlSize(.small)
+                Button("Done") { model.showsHistory = false }.buttonStyle(GlassButton())
             }
             .padding(.horizontal, 2 * Theme.unit)
             .frame(minHeight: 6 * Theme.unit)
+            .fixedSize(horizontal: false, vertical: true)
+            .modifier(TextPools())
+            
             if !store.hasHistory {
                 message("This server keeps no history. It starts with the next version of the server.")
             } else if shown.isEmpty {
@@ -132,7 +135,7 @@ struct HistoryView: View {
 
     private func message(_ text: String) -> some View {
         Fit(text, color: Theme.muted)
-            .multilineTextAlignment(.center).modifier(Scrim()).padding(3 * Theme.unit)
+            .multilineTextAlignment(.center).padding(2 * Theme.unit).modifier(Card()).padding(2 * Theme.unit)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
