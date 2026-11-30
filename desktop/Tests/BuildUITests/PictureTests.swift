@@ -131,6 +131,13 @@ final class PictureTests: XCTestCase {
         _ name: String, size: NSSize = NSSize(width: 1440, height: 880), _ make: () -> AppModel
     ) throws {
         for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            // Glass and Metal are not in a cached picture, so the surfaces are
+            // solid here. Real glass is only judged on real windows.
+            let before = Preferences.defaults
+            let solid = UserDefaults(suiteName: "pictures-solid")!
+            solid.set(true, forKey: "opaque")
+            Preferences.defaults = solid
+            defer { Preferences.defaults = before }
             let model = make()
             let view = NSHostingView(rootView: MainView(model: model, now: Self.now))
             view.frame = NSRect(origin: .zero, size: size)

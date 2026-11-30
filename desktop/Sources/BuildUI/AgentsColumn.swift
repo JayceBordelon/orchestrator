@@ -15,6 +15,7 @@ struct AgentsColumn: View {
     private var done: [AgentRow] { shown.filter { $0.state == .done } }
     @StateObject private var calm = Calm()
     @State private var height: CGFloat = 800
+    @Environment(\.accessibilityReduceMotion) private var still
 
     /// Keeps the rows while the pointer rests or moves here, and lets go a
     /// moment after it stopped, so a question can not stay hidden.
@@ -50,12 +51,19 @@ struct AgentsColumn: View {
                             if row.state == .needsYou {
                                 NeedsYouCard(
                                     model: model, store: store, row: row, now: now, height: height)
+                                    // A question is there at once.
+                                    .transaction { $0.animation = nil }
+                                    .transition(.identity)
                             } else {
                                 AgentRowView(model: model, row: row, now: now)
+                                    .transition(.eased)
                             }
                         }
-                        if !done.isEmpty { doneSection }
+                        if !done.isEmpty { doneSection.transition(.eased) }
                     }
+                    .animation(
+                        still || now != nil ? nil : .smooth(duration: Theme.Motion.card),
+                        value: shown.map(\.id) + done.map(\.id))
                     .padding(.horizontal, 1.5 * Theme.unit)
                     .padding(.bottom, 1.5 * Theme.unit)
                 }
@@ -437,5 +445,19 @@ private struct CardVisibility: View {
         guard let question = row.question else { return store.answers.hide(row.id) }
         store.answers.show(
             row.id, fingerprint: question.fingerprint, at: ProcessInfo.processInfo.systemUptime)
+    }
+}
+
+/// How a card comes and goes: it clears up and takes its room.
+private struct Easing: ViewModifier {
+    let shown: Double
+    func body(content: Content) -> some View {
+        content.opacity(shown).blur(radius: (1 - shown) * Theme.unit)
+    }
+}
+
+extension AnyTransition {
+    static var eased: AnyTransition {
+        .modifier(active: Easing(shown: 0), identity: Easing(shown: 1))
     }
 }

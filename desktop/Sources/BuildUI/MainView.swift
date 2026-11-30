@@ -42,7 +42,8 @@ public struct MainView: View {
     public var body: some View {
         GeometryReader { proxy in
             let strandGap = Theme.strandGap(proxy.size.width)
-            let width = proxy.size.width - 2 * Self.gap - strandGap
+            let gutter = Theme.gutter(proxy.size.width)
+            let width = proxy.size.width - 2 * Self.gap - strandGap - gutter
             let panel = !model.openRows.isEmpty || model.showsHistory
             let columns = Columns.split(
                 width, open: model.openRows.count, showsPanel: model.showsHistory)
@@ -58,6 +59,8 @@ public struct MainView: View {
                     }
                     AgentsColumn(model: model, store: store, now: now)
                         .frame(maxWidth: .infinity)
+                        .padding(.trailing, gutter)
+                        .port("@right")
                         .padding(.leading, strandGap)
                         .probe("panel", group: 3)
                 }

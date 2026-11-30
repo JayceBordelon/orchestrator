@@ -45,7 +45,7 @@ final class TrafficTests: XCTestCase {
         }
         XCTAssertLessThanOrEqual(queue.waiting.count, 24)
         var now = 0.0
-        while !queue.isEmpty { now += 0.1; queue.drop(at: now); XCTAssertLessThan(now, 10) }
+        while !queue.isEmpty { now += 0.1; queue.drop(at: now); XCTAssertLessThan(now, 30) }
     }
 
     func testTheSameWayMergesAndGoneAgentsLoseTheirs() {

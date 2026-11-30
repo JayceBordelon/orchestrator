@@ -14,6 +14,9 @@ enum Theme {
     /// The gap the strands run in.
     static func strandGap(_ width: CGFloat) -> CGFloat { min(max(width * 0.05, 26), 72) }
 
+    /// Beside the cards, for what agents send each other.
+    static func gutter(_ width: CGFloat) -> CGFloat { min(max(width * 0.055, 24), 84) }
+
     enum Radius {
         static let panel: CGFloat = 18
         static let card: CGFloat = 15
@@ -35,7 +38,16 @@ enum Theme {
     /// Durations in seconds. With motion reduced nothing travels.
     enum Motion {
         static let quick = 0.12
-        static let travel = 0.9
+        /// A strand that grows, and one that draws back.
+        static let travel = 2.0
+        static let leave = 1.4
+        /// A card that comes or goes. Only the picture is slow: it can be
+        /// used at once.
+        static let card = 1.4
+        /// How hard an end is pulled to its card, per second.
+        static let spring = 5.0
+        /// How fast one color becomes another, per second.
+        static let cross = 3.0
         static let linger = 1.0
         static let settle = 0.6
         static let turn = 9.0

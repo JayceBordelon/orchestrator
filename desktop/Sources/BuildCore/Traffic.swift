@@ -27,9 +27,9 @@ public struct Pulse: Equatable, Sendable, Identifiable {
     /// Seconds from one end to the other.
     public var duration: Double {
         switch kind {
-        case .spawn: 0.9
-        case .message: 1.4
-        default: 1.15
+        case .spawn: 2.0
+        case .message: 3.0
+        default: 2.6
         }
     }
 

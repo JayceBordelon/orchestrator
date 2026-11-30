@@ -35,6 +35,15 @@ public final class StrandField: ObservableObject {
     private(set) var held: Set<String> = []
     private(set) var lit: [String: Double] = [:]
     private(set) var born: [String: Double] = [:]
+    /// Where the ends are drawn. They follow their cards.
+    private(set) var ends: [String: CGRect] = [:]
+    private var speed: [String: SIMD4<Double>] = [:]
+    /// Agents that are gone, whose strands draw back.
+    private(set) var leaving: [String: (card: CGRect, at: Double, tone: SIMD4<Double>)] = [:]
+    /// The color of each strand now, on its way to that of its state.
+    private(set) var tones: [String: SIMD4<Double>] = [:]
+    var dark = true
+    private var last = 0.0
     /// How many cards are above and below what the column shows.
     @Published private(set) var outside = Outside()
 
@@ -48,9 +57,12 @@ public final class StrandField: ObservableObject {
 
     func place(_ found: [String: CGRect]) {
         guard found != ports else { return }
+        let before = ports
         ports = found
         space = StrandSpace(
-            master: found["@master"] ?? .zero, detail: found["@detail"], column: found["@column"] ?? .zero)
+            master: found["@master"] ?? .zero, detail: found["@detail"], column: found["@column"] ?? .zero,
+            right: found["@right"]?.maxX ?? 0)
+        follow(found, from: before)
         let cards = states.keys.compactMap { found[$0] }
         let next = Outside(
             above: cards.filter { $0.midY < space.column.minY }.count,
@@ -59,10 +71,88 @@ public final class StrandField: ObservableObject {
         wake()
     }
 
+    /// Scrolling and a moved window take the ends along at once. What moves by
+    /// itself is followed softly.
+    private func follow(_ found: [String: CGRect], from before: [String: CGRect]) {
+        let moves = states.keys.compactMap { id -> CGVector? in
+            guard let a = before[id], let b = found[id] else { return nil }
+            return CGVector(dx: b.minX - a.minX, dy: b.minY - a.minY)
+        }
+        let together = moves.first.map { first in
+            moves.allSatisfy { abs($0.dx - first.dx) < 0.5 && abs($0.dy - first.dy) < 0.5 }
+        } ?? false
+        for id in states.keys {
+            guard let target = found[id] else {
+                ends[id] = nil
+                continue
+            }
+            guard let shown = ends[id] else {
+                ends[id] = target
+                continue
+            }
+            if together, let move = moves.first { ends[id] = shown.offsetBy(dx: move.dx, dy: move.dy) }
+        }
+    }
+
     func follow(_ rows: [AgentRow]) {
-        states = Dictionary(rows.map { ($0.id, $0.state) }) { first, _ in first }
+        let next = Dictionary(rows.map { ($0.id, $0.state) }) { first, _ in first }
+        let now = Self.now
+        for id in states.keys where next[id] == nil {
+            if let card = ends[id] { leaving[id] = (card, now, tones[id] ?? .zero) }
+            ends[id] = nil
+            speed[id] = nil
+            tones[id] = nil
+        }
+        // One that came while the app looked grows its strand.
+        if !states.isEmpty || wasFollowed {
+            for id in next.keys where states[id] == nil { born[id] = now }
+        }
+        wasFollowed = true
+        states = next
         queue.keep(Set(states.keys))
         wake()
+    }
+
+    private var wasFollowed = false
+
+    /// The color of a state at rest, with its strength.
+    func rest(_ state: RowState) -> SIMD4<Double> {
+        let waits = state == .needsYou
+        let color = waits ? Theme.signal(.question, dark: dark) : Theme.strand(dark: dark)
+        let alpha = waits ? Theme.Strand.waiting : state == .done ? Theme.Strand.done : Theme.Strand.rest
+        return SIMD4<Double>(Double(color.redComponent), Double(color.greenComponent), Double(color.blueComponent), alpha)
+    }
+
+    /// Moves ends and colors by one step. True while any is on its way.
+    private func settle(_ step: Double) -> Bool {
+        var moves = false
+        for (id, state) in states {
+            let want = rest(state)
+            let have = tones[id] ?? want
+            let next = have + (want - have) * (1 - exp(-Theme.Motion.cross * step))
+            let far = (want - next).max() > 0.004 || (next - want).max() > 0.004
+            tones[id] = far ? next : want
+            moves = moves || far
+            guard let target = ports[id], let shown = ends[id] else { continue }
+            let to = SIMD4<Double>(Double(target.minX), Double(target.minY), Double(target.width), Double(target.height))
+            let at = SIMD4<Double>(Double(shown.minX), Double(shown.minY), Double(shown.width), Double(shown.height))
+            // Critically damped, exact for any step.
+            let w = Theme.Motion.spring
+            let gap = at - to, v = speed[id] ?? .zero
+            let k = (v + gap * w) * step
+            let fade = exp(-w * step)
+            let place = to + (gap + k) * fade
+            let left = place - to
+            if max(left.max(), -left.min()) < 0.2 {
+                ends[id] = target
+                speed[id] = nil
+            } else {
+                ends[id] = CGRect(x: place.x, y: place.y, width: place.z, height: place.w)
+                speed[id] = (v - k * w) * fade
+                moves = true
+            }
+        }
+        return moves
     }
 
     func hold(_ ids: Set<String>) {
@@ -73,7 +163,7 @@ public final class StrandField: ObservableObject {
 
     func send(_ pulse: Pulse) {
         let now = Self.now
-        if pulse.kind == .spawn, case let .agent(id) = pulse.to { born[id] = now }
+        if pulse.kind == .spawn, case let .agent(id) = pulse.to, states[id] != nil, born[id] == nil { born[id] = now }
         queue.add(pulse, at: now)
         onPulse(pulse)
         wake()
@@ -81,6 +171,10 @@ public final class StrandField: ObservableObject {
 
     /// Moves on to `now`. False when nothing moves any more.
     func advance(_ now: Double) -> Bool {
+        let step = min(max(now - last, 0), 1.0 / 30)
+        last = now
+        let settles = settle(step == 0 ? 1.0 / 120 : step)
+        leaving = leaving.filter { now - $0.value.at < Theme.Motion.leave }
         queue.drop(at: now)
         for moving in queue.alive where now - moving.start >= moving.pulse.duration * 0.8 {
             for case let .agent(id) in [moving.pulse.from, moving.pulse.to] where !moving.pulse.isFaint {
@@ -89,7 +183,7 @@ public final class StrandField: ObservableObject {
         }
         lit = lit.filter { now - $0.value < Theme.Motion.linger + Theme.Motion.settle }
         born = born.filter { now - $0.value < Theme.Motion.travel }
-        return !queue.isEmpty || !lit.isEmpty || !born.isEmpty
+        return settles || !leaving.isEmpty || !queue.isEmpty || !lit.isEmpty || !born.isEmpty
     }
 
     /// 1 just after light passed, then 0.
@@ -101,10 +195,10 @@ public final class StrandField: ObservableObject {
     func line(_ pulse: Pulse) -> [CGPoint]? {
         switch (pulse.from, pulse.to) {
         case (.master, .master): nil
-        case let (.master, .agent(id)): ports[id].map { space.path(to: $0) }
-        case let (.agent(id), .master): ports[id].map { space.path(to: $0).reversed() }
+        case let (.master, .agent(id)): ends[id].map { space.path(to: $0) }
+        case let (.agent(id), .master): ends[id].map { space.path(to: $0).reversed() }
         case let (.agent(a), .agent(b)):
-            if let from = ports[a], let to = ports[b] { space.path(from: from, to: to) } else { nil }
+            if let from = ends[a], let to = ends[b] { space.path(from: from, to: to) } else { nil }
         }
     }
 }
@@ -125,12 +219,11 @@ enum StrandScene {
         guard field.space.master != .zero else { return [] }
         var out: [StrandVertex] = []
         for (id, state) in field.states.sorted(by: { $0.key < $1.key }) {
-            guard let card = field.ports[id] else { continue }
+            guard let card = field.ends[id] else { continue }
             let line = Measured(field.space.path(to: card))
-            let waits = state == .needsYou
-            let color = waits ? Theme.signal(.question, dark: dark) : Theme.strand(dark: dark)
-            var alpha = waits ? Theme.Strand.waiting : state == .done ? Theme.Strand.done : Theme.Strand.rest
-            alpha += field.glow(id, now) * Theme.Strand.glow
+            let rest = field.tones[id] ?? field.rest(state)
+            let color = NSColor(srgbRed: rest.x, green: rest.y, blue: rest.z, alpha: 1)
+            var alpha = rest.w + field.glow(id, now) * Theme.Strand.glow
             if field.held.contains(id) { alpha = max(alpha, Theme.Strand.held) }
             var grown: CGFloat = 1
             if let born = field.born[id], !still {
@@ -139,6 +232,15 @@ enum StrandScene {
             ribbon(line, 0, grown, Float(Theme.Stroke.strand), &out) { _ in tone(color, alpha) }
             if grown >= 1 {
                 spot(line.at(1), Float(Theme.Stroke.port), tone(color, min(1, alpha * 2)), &out)
+            }
+        }
+        // One that left takes its strand back.
+        for (_, gone) in field.leaving.sorted(by: { $0.key < $1.key }) {
+            let t = min(1, max(0, (now - gone.at) / Theme.Motion.leave))
+            let color = NSColor(srgbRed: gone.tone.x, green: gone.tone.y, blue: gone.tone.z, alpha: 1)
+            let line = Measured(field.space.path(to: gone.card))
+            ribbon(line, 0, still ? 1 : 1 - CGFloat(ease(t)), Float(Theme.Stroke.strand), &out) { _ in
+                tone(color, gone.tone.w * (1 - t * 0.5))
             }
         }
         if !field.states.isEmpty {
@@ -176,7 +278,7 @@ enum StrandScene {
         guard end > start else { return }
         func shape(_ at: CGFloat) -> Double {
             let back = Double((at - (head - length)) / length)
-            return smooth(back / 0.75) * smooth((1 - back) / 0.12)
+            return smooth(back / 0.7) * smooth((1 - back) / 0.3)
         }
         ribbon(line, start, end, Float(Theme.Strand.halo), &out) { tone(color, 0.22 * full * shape($0)) }
         ribbon(line, start, end, Float(Theme.Stroke.pulse) / 2, &out) { tone(color, 0.95 * full * shape($0)) }
@@ -346,6 +448,7 @@ final class StrandView: NSView {
     private func draw(_ now: Double) {
         guard bounds.width > 1, bounds.height > 1, let pipeline, let commands, let device = metal.device else { return }
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        field.dark = dark
         let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let vertices = Preferences.strands
             ? StrandScene.vertices(field, now: now, dark: dark, still: still) : []

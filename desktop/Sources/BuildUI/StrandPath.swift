@@ -8,6 +8,8 @@ struct StrandSpace: Equatable {
     var detail: CGRect?
     /// The part of the column that shows cards.
     var column: CGRect = .zero
+    /// Where the gutter beside the cards ends.
+    var right: CGFloat = 0
 
     /// The cards' left edge and what is above and below the visible part.
     func end(_ card: CGRect) -> CGPoint {
@@ -35,14 +37,15 @@ struct StrandSpace: Equatable {
              CGPoint(x: second, y: b.y), b], radius: Theme.gap / 2)
     }
 
-    /// From one card to another, through the gap beside the column.
+    /// From one card to another, outside on the right, so it is never taken
+    /// for something master sent.
     func path(from: CGRect, to: CGRect) -> [CGPoint] {
-        let a = end(from)
-        let b = end(to)
-        let edge = detail?.maxX ?? master.maxX
-        let room = max(min(a.x, b.x) - edge - 2, 2)
-        let reach = min(max(38, abs(a.y - b.y) * 0.35), room * 1.3)
-        return Self.curve(a, CGPoint(x: a.x - reach, y: a.y), CGPoint(x: b.x - reach, y: b.y), b)
+        let a = CGPoint(x: from.maxX, y: end(from).y)
+        let b = CGPoint(x: to.maxX, y: end(to).y)
+        let room = max(right - max(a.x, b.x) - 4, 2)
+        // A curve reaches three quarters of its handles.
+        let reach = min(max(38, abs(a.y - b.y) * 0.35), room / 0.75)
+        return Self.curve(a, CGPoint(x: a.x + reach, y: a.y), CGPoint(x: b.x + reach, y: b.y), b)
     }
 
     static func curve(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ d: CGPoint, steps: Int = 40) -> [CGPoint] {
