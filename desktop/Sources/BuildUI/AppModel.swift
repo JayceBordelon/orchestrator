@@ -31,17 +31,36 @@ public final class AppModel: ObservableObject {
         pool.configure = { [weak self] host in self?.configure(host) }
         pinned = Set(defaults.stringArray(forKey: "pinnedAgents") ?? [])
         open = defaults.stringArray(forKey: "openAgents") ?? []
+        store.$master.sink { [weak pool] in pool?.masterID = $0?.paneID }.store(in: &bag)
         store.$rows.sink { [weak self] rows in self?.prune(rows) }.store(in: &bag)
     }
 
     private func configure(_ host: TerminalHost) {
         let pane = host.paneID
+        // Master is the user's own conversation. Agents are guarded.
+        if pane != store.master?.paneID {
+            host.refuses = { [weak self] in self?.refuses($0, pane: pane) ?? true }
+        }
         host.onState = { [weak self] connected in
             if pane == self?.store.master?.paneID { self?.masterConnected = connected }
         }
         host.onMismatch = { [weak self] in self?.store.reportMismatch(server: $0) }
         host.onEcho = { FrameMeter.shared.echo($0) }
         host.onNotice = { [weak self] in self?.notice = $0 }
+    }
+
+    /// Whether an input may not go to an agent's terminal. Only an agent that
+    /// asks something is guarded, every other one takes what is typed.
+    private func refuses(_ source: InputSource, pane: String) -> Bool {
+        guard let row = store.rows.first(where: { $0.id == pane }), row.state == .needsYou else {
+            return false
+        }
+        let verdict = store.answers.judge(
+            pane, fingerprint: row.question?.fingerprint ?? "", source: source)
+        Log.shared.info("terminal input to \(pane): \(verdict), \(source.description)")
+        guard case let .refused(reason) = verdict else { return false }
+        notice = "Nothing was sent to \(row.name), because \(reason)."
+        return true
     }
 
     public var openRows: [AgentRow] {
@@ -106,6 +125,8 @@ public final class AppModel: ObservableObject {
         // After the view that holds it exists.
         DispatchQueue.main.async { [pool] in
             guard let host = pool.existing(id) else { return }
+            pool.clearFocus(except: id)
+            host.focusSince = ProcessInfo.processInfo.systemUptime
             host.window?.makeFirstResponder(host.screen)
         }
     }

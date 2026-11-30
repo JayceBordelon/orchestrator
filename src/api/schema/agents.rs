@@ -29,6 +29,16 @@ cli_params! {
     }
 }
 
+/// Answers the numbered question an agent shows, if it is still the same one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentAnswerParams {
+    pub target: String,
+    /// The `detection` screen the user decided on. Any other screen refuses.
+    pub expected_screen: String,
+    /// The option, 1 to 9.
+    pub option: u8,
+}
+
 cli_params! {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
     pub struct AgentWaitParams => AgentWaitProjection {

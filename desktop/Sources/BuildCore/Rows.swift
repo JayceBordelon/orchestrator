@@ -33,12 +33,14 @@ public struct AgentRow: Equatable, Identifiable, Sendable {
     public var parent: String?
     public var question: Question?
     public var terminalID: String
+    /// The screen the question was read from, to answer exactly that one.
+    public var questionScreen: String?
 
     public init(
         id: String, number: Int = 0, name: String, kind: String = "", task: String = "",
         prompt: String? = nil, state: RowState, activity: String = "", since: Date,
         repo: String? = nil, branch: String? = nil, cwd: String? = nil, parent: String? = nil,
-        question: Question? = nil, terminalID: String = ""
+        question: Question? = nil, terminalID: String = "", questionScreen: String? = nil
     ) {
         self.id = id
         self.number = number
@@ -55,6 +57,7 @@ public struct AgentRow: Equatable, Identifiable, Sendable {
         self.parent = parent
         self.question = question
         self.terminalID = terminalID
+        self.questionScreen = questionScreen
     }
 
     /// Where it works, in words.
@@ -98,7 +101,8 @@ public enum RowBuilder {
                 repo: place?.repo, branch: place?.branch, cwd: cwd,
                 parent: steps.first { $0.kind == .spawned }?.parentPaneID,
                 question: state == .needsYou ? Question.detect(screen: screen) : nil,
-                terminalID: pane.terminalID))
+                terminalID: pane.terminalID,
+                questionScreen: state == .needsYou ? screens[pane.paneID] : nil))
         }
         return rows
     }

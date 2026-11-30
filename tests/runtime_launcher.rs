@@ -863,3 +863,54 @@ fn the_desktop_start_ends_nothing_and_restores() {
     assert!(UnixStream::connect(home.socket(None)).is_ok());
     home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
 }
+
+#[test]
+fn an_answer_goes_only_to_the_question_that_was_seen() {
+    let mut home = Home::new();
+    home.start_server(None);
+    home.api(None, "workspace.create", json!({}));
+    let panes = home.api(None, "pane.list", json!({}));
+    let pane = panes["panes"][0]["pane_id"].as_str().unwrap().to_owned();
+    let script = "printf 'Proceed?\\n1. Yes\\n2. No\\n'; read -n 1 x; echo got:$x:";
+    home.api(
+        None,
+        "pane.send_input",
+        json!({ "pane_id": pane, "text": script, "keys": ["enter"] }),
+    );
+    let screen = |home: &Home| {
+        let read = home.api(
+            None,
+            "pane.read",
+            json!({ "pane_id": pane, "source": "detection", "format": "text" }),
+        );
+        read["read"]["text"].as_str().unwrap().to_owned()
+    };
+    wait_until("the question", || {
+        screen(&home).contains("2. No\n") || screen(&home).ends_with("2. No")
+    });
+    home.api(
+        None,
+        "pane.report_agent",
+        json!({ "pane_id": pane, "source": "custom:test", "agent": "claude", "state": "blocked" }),
+    );
+    let answer = |expected: &str, option: u8| {
+        let stream = UnixStream::connect(home.socket(None)).unwrap();
+        let request = json!({ "id": "a", "method": "agent.answer", "params": {
+            "target": pane, "expected_screen": expected, "option": option } });
+        writeln!(&stream, "{request}").unwrap();
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()
+    };
+    let seen = screen(&home);
+    assert_eq!(
+        answer(&format!("{seen}x"), 1)["error"]["code"],
+        "question_changed"
+    );
+    assert_eq!(answer(&seen, 0)["error"]["code"], "invalid_answer");
+    assert!(!screen(&home).contains("got:1") && !screen(&home).contains("got:2"));
+    assert_eq!(answer(&seen, 2)["result"]["type"], "ok");
+    wait_until("the answer", || screen(&home).contains("got:2:"));
+    // The question is gone, so the same answer again is refused.
+    assert_eq!(answer(&seen, 2)["error"]["code"], "question_changed");
+}

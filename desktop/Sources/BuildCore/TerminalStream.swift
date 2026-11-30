@@ -48,6 +48,8 @@ public final class TerminalStream: @unchecked Sendable {
     }
 
     static let queuedInputLimit = 64 * 1024
+    /// Older keys were typed for a screen nobody sees any more.
+    static let queuedInputAge: TimeInterval = 20
 
     private let path: String
     private let target: String
@@ -59,15 +61,18 @@ public final class TerminalStream: @unchecked Sendable {
     private var closed = false
     private var queued = Data()
     private var queuedFor: ServerIdentity?
+    private var queuedSince: Date?
+    private let keepsInput: Bool
     private let writer = DispatchQueue(label: "build.terminal.write", qos: .userInteractive)
 
     public init(
-        location: RuntimeLocation, target: String, size: TerminalSize,
+        location: RuntimeLocation, target: String, size: TerminalSize, keepsInput: Bool,
         onEvents: @escaping @Sendable ([Event]) -> Void
     ) {
         path = location.clientSocket
         self.target = target
         self.size = size
+        self.keepsInput = keepsInput
         self.onEvents = onEvents
     }
 
@@ -95,7 +100,8 @@ public final class TerminalStream: @unchecked Sendable {
         condition.lock()
         if !live {
             if queuedFor == nil { queuedFor = lastIdentity ?? ServerIdentity.of(socket: path) }
-            if queued.count + data.count <= Self.queuedInputLimit { queued.append(data) }
+            if queuedSince == nil { queuedSince = Date() }
+            if keepsInput, queued.count + data.count <= Self.queuedInputLimit { queued.append(data) }
             condition.unlock()
             return
         }
@@ -236,8 +242,10 @@ public final class TerminalStream: @unchecked Sendable {
         condition.lock()
         live = true
         lastIdentity = identity
-        let pending = queuedFor != nil && queuedFor == identity ? queued : Data()
+        let fresh = queuedSince.map { Date().timeIntervalSince($0) < Self.queuedInputAge } ?? false
+        let pending = fresh && queuedFor != nil && queuedFor == identity ? queued : Data()
         queued = Data()
+        queuedSince = nil
         queuedFor = nil
         let now = size
         condition.unlock()

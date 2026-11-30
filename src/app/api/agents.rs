@@ -282,6 +282,43 @@ impl App {
         Ok((id, agent, completion))
     }
 
+    /// The screen is compared and the digit sent in one step of this thread,
+    /// so no other request and no parsed output comes between them.
+    pub(super) fn handle_agent_answer(
+        &mut self,
+        id: String,
+        params: crate::api::schema::AgentAnswerParams,
+    ) -> String {
+        if !(1..=9).contains(&params.option) {
+            return encode_error(id, "invalid_answer", "an answer is an option from 1 to 9");
+        }
+        let resolved = match self.resolve_agent_target(&params.target) {
+            Ok(resolved) => resolved,
+            Err(err) => return encode_error_body(id, self.agent_target_error_body(err)),
+        };
+        let blocked = self
+            .state
+            .workspaces
+            .get(resolved.ws_idx)
+            .and_then(|workspace| workspace.terminal_id(resolved.pane_id))
+            .and_then(|terminal_id| self.state.terminals.get(terminal_id))
+            .is_some_and(|terminal| terminal.state == crate::detect::AgentState::Blocked);
+        let Some(runtime) = self.lookup_runtime_sender(resolved.ws_idx, resolved.pane_id) else {
+            return agent_not_found(id, &params.target);
+        };
+        if !blocked || runtime.detection_text() != params.expected_screen {
+            return encode_error(
+                id,
+                "question_changed",
+                "the agent does not show this question any more, nothing was sent",
+            );
+        }
+        match runtime.try_send_bytes(Bytes::from(params.option.to_string())) {
+            Ok(()) => encode_success(id, ResponseResult::Ok {}),
+            Err(err) => encode_error(id, "answer_failed", err.to_string()),
+        }
+    }
+
     pub(super) fn handle_agent_read(
         &mut self,
         id: String,

@@ -1228,6 +1228,31 @@
     },
     "request": {
       "$defs": {
+        "AgentAnswerParams": {
+          "description": "Answers the numbered question an agent shows, if it is still the same one.",
+          "properties": {
+            "expected_screen": {
+              "description": "The `detection` screen the user decided on. Any other screen refuses.",
+              "type": "string"
+            },
+            "option": {
+              "description": "The option, 1 to 9.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target",
+            "expected_screen",
+            "option"
+          ],
+          "type": "object"
+        },
         "AgentPromptParams": {
           "properties": {
             "target": {
@@ -6326,6 +6351,22 @@
             },
             "params": {
               "$ref": "#/schemas/request/$defs/PluginPaneCloseParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "agent.answer",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AgentAnswerParams"
             }
           },
           "required": [

@@ -1103,6 +1103,7 @@ impl App {
                 );
             }
             Method::SessionSnapshot(_) => return self.handle_session_snapshot(request.id),
+            Method::AgentAnswer(params) => return self.handle_agent_answer(request.id, params),
             Method::OrchestrationHistory(params) => {
                 return self.handle_orchestration_history(request.id, params);
             }

@@ -75,8 +75,14 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     /// Time from a key to the first frame after it, for the latency test.
     var onEcho: ((TimeInterval) -> Void)?
     private var keySent: CFAbsoluteTime?
+    /// Judges every input but master's before it leaves. Nil lets it pass.
+    var refuses: ((InputSource) -> Bool)?
+    /// When a click or a chosen command put the focus here.
+    var focusSince: TimeInterval?
+    private let isMaster: Bool
 
-    public init(paneID: String, location: RuntimeLocation, metal: Bool = true) {
+    public init(paneID: String, location: RuntimeLocation, isMaster: Bool = false, metal: Bool = true) {
+        self.isMaster = isMaster
         self.paneID = paneID
         self.location = location
         screen = ScreenView(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
@@ -96,7 +102,8 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         }
         screen.onPasteText = { [weak self] in self?.paste($0) }
         screen.onPasteImage = { [weak self] in
-            self?.stream?.send(.clipboardImage(ext: "png", $0))
+            guard let self, self.mayInput() else { return }
+            self.stream?.send(.clipboardImage(ext: "png", $0))
         }
         setAccessibilityElement(false)
         screen.setAccessibilityLabel("Terminal of \(paneID)")
@@ -109,7 +116,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
 
     func connect() {
         guard stream == nil else { return }
-        let stream = TerminalStream(location: location, target: paneID, size: gridSize()) {
+        let stream = TerminalStream(location: location, target: paneID, size: gridSize(), keepsInput: isMaster) {
             [weak self] events in
             // One hop for a batch, so a flood can not queue a million blocks.
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.handle(events) } }
@@ -166,7 +173,14 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         screen.feeding = false
     }
 
+    /// The one gate of all input of this terminal.
+    private func mayInput() -> Bool {
+        guard let refuses else { return true }
+        return !refuses(InputSources.current(for: window, focusSince: focusSince))
+    }
+
     private func type(_ data: Data) {
+        guard mayInput() else { return }
         keySent = CFAbsoluteTimeGetCurrent()
         screen.selectNone()
         stream?.input(data)
@@ -175,6 +189,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     /// As one bracketed paste. The server turns it into whatever the program
     /// asked for, and text can not end the bracket early.
     func paste(_ text: String) {
+        guard mayInput() else { return }
         stream?.input(Self.bracketed(text))
     }
 
@@ -231,6 +246,8 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
             cellWidth: UInt32(max(width, 1)), cellHeight: UInt32(max(height, 1)))
     }
 
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { false }
+
     // MARK: Mouse
 
     // Every mouse event comes here first. The program gets it when it asked
@@ -259,6 +276,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     }
 
     private func report(_ action: MouseAction, _ event: NSEvent) {
+        guard mayInput() else { return }
         let (column, row) = cell(event)
         stream?.send(.mouse(action, column: column, row: row, modifiers: modifiers(event)))
     }
@@ -269,7 +287,9 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     }
 
     public override func mouseDown(with event: NSEvent) {
+        // A click that only brings the window forward does nothing else.
         window?.makeFirstResponder(screen)
+        if focusSince == nil { focusSince = event.timestamp }
         onFocus?()
         if reports(event) {
             mouseButtonDown = true
@@ -308,6 +328,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         let lines = Int(scrollRest)
         guard lines != 0 else { return }
         scrollRest -= CGFloat(lines)
+        guard mayInput() else { return }
         screen.selectNone()
         let (column, row) = cell(event)
         stream?.send(.scroll(
@@ -389,6 +410,7 @@ public final class TerminalPool {
     private var hosts: [String: TerminalHost] = [:]
     let location: RuntimeLocation
     let metal: Bool
+    var masterID: String?
     /// What a host shows without a server, for pictures.
     var fixtures: [String: String]?
     var configure: ((TerminalHost) -> Void)?
@@ -400,7 +422,8 @@ public final class TerminalPool {
 
     func host(_ paneID: String) -> TerminalHost {
         if let host = hosts[paneID] { return host }
-        let host = TerminalHost(paneID: paneID, location: location, metal: metal)
+        let host = TerminalHost(
+            paneID: paneID, location: location, isMaster: paneID == masterID, metal: metal)
         hosts[paneID] = host
         configure?(host)
         if let fixtures {
@@ -417,6 +440,11 @@ public final class TerminalPool {
             host.removeFromSuperview()
             hosts[id] = nil
         }
+    }
+
+    /// Focus that was not chosen for a terminal does not count for it.
+    func clearFocus(except id: String? = nil) {
+        for (key, host) in hosts where key != id { host.focusSince = nil }
     }
 
     func restyle() { hosts.values.forEach { $0.applyTheme() } }

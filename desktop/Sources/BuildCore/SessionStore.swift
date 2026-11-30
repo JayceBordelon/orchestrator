@@ -148,7 +148,9 @@ public final class SessionStore: ObservableObject {
         events?.stop()
         events = nil
         switch phase {
-        case .live: phase = .reconnecting(since: Date())
+        case .live:
+            phase = .reconnecting(since: Date())
+            answers.hideAll()
         case .versionMismatch, .offline: return
         case .starting, .reconnecting: break
         }
@@ -260,22 +262,34 @@ public final class SessionStore: ObservableObject {
 
     // MARK: Actions. Each one is a click or a key of the user.
 
-    /// Answers with the option's digit, if the screen still shows the question
-    /// the user was looking at.
-    public func answer(_ row: AgentRow, option: Int, cause: String) async {
-        guard let shown = row.question, shown.options.indices.contains(option) else { return }
+    /// What is on screen, and since when. See `AnswerGuard`.
+    public var answers = AnswerGuard()
+
+    /// Answers one question. Refuses unless a person saw exactly this one and
+    /// clicked this choice, and the server refuses once more if it changed on
+    /// the way.
+    public func answer(_ row: AgentRow, option: Int, source: InputSource) async {
+        guard let question = row.question, let screen = row.questionScreen,
+            question.options.indices.contains(option)
+        else { return }
+        let verdict = answers.judge(row.id, fingerprint: question.fingerprint, source: source)
+        Log.shared.info(
+            "answer \(row.id) option \(option + 1): \(verdict), \(source.description)")
+        if case let .refused(reason) = verdict {
+            answerProblem = "Nothing was sent to \(row.name), because \(reason)."
+            return
+        }
+        // Not twice, whatever else arrives before the next snapshot.
+        answers.hide(row.id)
         do {
-            let screen = try await api.screen(pane: row.id)
-            guard Question.detect(screen: screen)?.fingerprint == shown.fingerprint else {
-                answerProblem = "\(row.name) has moved on, so nothing was sent."
-                await refresh()
-                return
-            }
-            // The one place that answers, so it always leaves a trace.
-            Log.shared.info("answered \(row.id) with option \(option + 1), \(cause)")
             _ = try await api.call(
-                "pane.send_text", ["pane_id": row.id, "text": "\(option + 1)"])
+                "agent.answer",
+                ["target": row.id, "expected_screen": screen, "option": option + 1])
             answerProblem = nil
+        } catch let failure as ApiFailure where failure.code == "invalid_request" {
+            answerProblem = "This server can not check a question. Open the terminal of \(row.name) to answer."
+        } catch let failure as ApiFailure where failure.code == "question_changed" {
+            answerProblem = "\(row.name) has moved on, so nothing was sent."
         } catch {
             answerProblem = "The answer to \(row.name) was not sent."
         }
@@ -312,8 +326,15 @@ public final class SessionStore: ObservableObject {
             "Ask master", "agent.prompt", ["target": master.paneID, "text": text])
     }
 
-    /// Escape, the agent's own way to stop a turn. The program stays.
+    /// Escape, the agent's own way to stop a turn. The program stays. An agent
+    /// that asks something would take it as an answer, so it is checked first.
     public func interrupt(_ row: AgentRow) async {
+        guard let now = try? await api.snapshot(),
+            now.agents.first(where: { $0.paneID == row.id })?.agentStatus == .working
+        else {
+            answerProblem = "\(row.name) is not working any more, so nothing was sent."
+            return
+        }
         await perform("Stop \(row.name)", "pane.send_keys", ["pane_id": row.id, "keys": ["esc"]])
     }
 

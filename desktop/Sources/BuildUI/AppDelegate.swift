@@ -144,6 +144,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     /// For test runs on a Mac someone is typing on: never takes the focus.
     static let quiet = ProcessInfo.processInfo.environment["BUILD_RT_DESKTOP_QUIET"] == "1"
 
+    public func windowDidBecomeKey(_ notification: Notification) {
+        if let window { InputSources.windowBecameKey(window) }
+    }
+
+    public func windowDidResignKey(_ notification: Notification) {
+        if let window { InputSources.windowResignedKey(window) }
+        // Coming back restores the focus, and restored focus answers nothing.
+        pool.clearFocus()
+    }
+
     /// A window on a display that is gone comes back to one that is there.
     public func windowDidChangeScreen(_ notification: Notification) {
         guard let window, window.screen == nil, let screen = NSScreen.main else { return }

@@ -254,27 +254,26 @@ struct NeedsYouCard: View {
                 }
                 VStack(spacing: 4) {
                     ForEach(Array(question.options.enumerated()), id: \.offset) { index, option in
-                        Button {
-                            let event = NSApp.currentEvent
-                            let cause = "event \(event.map { "\($0.type.rawValue)" } ?? "none")"
-                            Task { await store.answer(row, option: index, cause: cause) }
-                        } label: {
-                            HStack(alignment: .firstTextBaseline, spacing: Theme.unit) {
-                                Text("\(index + 1)").font(.system(size: 11).monospacedDigit())
-                                    .foregroundStyle(Theme.muted)
-                                Text(option).font(.rowText).foregroundStyle(Theme.text)
-                                    .multilineTextAlignment(.leading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, Theme.unit)
-                            .padding(.vertical, 6)
-                            .background(Theme.button)
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                            .contentShape(Rectangle())
+                        HStack(alignment: .firstTextBaseline, spacing: Theme.unit) {
+                            Text("\(index + 1)").font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(Theme.muted)
+                            Text(option).font(.rowText).foregroundStyle(Theme.text)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Answer \(row.name) with \(option)")
+                        .padding(.horizontal, Theme.unit)
+                        .padding(.vertical, 6)
+                        .background(Theme.button)
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .accessibilityHidden(true)
+                        .overlay(
+                            ChoiceArea(
+                                label: "Choice \(index + 1), \(option). Open the terminal to answer with a key.",
+                                fingerprint: question.fingerprint
+                            ) { source in
+                                Task { await store.answer(row, option: index, source: source) }
+                            })
                     }
                 }
             } else {
@@ -295,7 +294,32 @@ struct NeedsYouCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .overlay(
             RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.color(.needsYou), lineWidth: 1))
+        .background(CardVisibility(store: store, row: row))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(row.name) needs you")
+    }
+}
+
+/// Tells the guard which question is drawn, and that it left.
+private struct CardVisibility: View {
+    @ObservedObject var store: SessionStore
+    let row: AgentRow
+
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear
+                .onAppear { show() }
+                .onChange(of: row.question?.fingerprint) { show() }
+                .onChange(of: proxy.frame(in: .global)) {
+                    store.answers.moved(row.id, at: ProcessInfo.processInfo.systemUptime)
+                }
+                .onDisappear { store.answers.hide(row.id) }
+        }
+    }
+
+    private func show() {
+        guard let question = row.question else { return store.answers.hide(row.id) }
+        store.answers.show(
+            row.id, fingerprint: question.fingerprint, at: ProcessInfo.processInfo.systemUptime)
     }
 }
