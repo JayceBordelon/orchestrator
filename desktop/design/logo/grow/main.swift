@@ -58,17 +58,16 @@ func attractors(_ blobs: [Blob], _ count: Int, _ random: inout Random) -> [V] {
 func colonise(_ start: [Node], _ points: [V], step: Double, reach: Double, kill: Double, pull: V, _ random: inout Random) -> [Node] {
     var nodes = start, left = points
     for _ in 0..<260 where !left.isEmpty {
-        var force: [ObjectIdentifier: (Node, V)] = [:]
+        var force: [Int: V] = [:]
         for a in left {
-            var near: Node?, best = reach
-            for n in nodes { let d = length(a - n.p); if d < best { best = d; near = n } }
+            var near: Int?, best = reach
+            for (i, n) in nodes.enumerated() { let d = length(a - n.p); if d < best { best = d; near = i } }
             guard let near else { continue }
-            let d = (a - near.p) / max(length(a - near.p), 1e-6)
-            force[ObjectIdentifier(near), default: (near, .zero)].1 += d
+            force[near, default: .zero] += (a - nodes[near].p) / max(length(a - nodes[near].p), 1e-6)
         }
         if force.isEmpty { break }
-        for key in force.values.sorted(by: { ($0.0.p.x, $0.0.p.y) < ($1.0.p.x, $1.0.p.y) }) {
-            let (n, f) = key
+        for index in force.keys.sorted() {
+            let n = nodes[index], f = force[index]!
             guard n.children.count < 3 else { continue }
             var d = f / max(length(f), 1e-6) + pull + V(random.range(-0.16, 0.16), random.range(-0.16, 0.16))
             if let parent = n.parent { d += (n.p - parent.p) / max(length(n.p - parent.p), 1e-6) * 0.55 }
@@ -93,7 +92,7 @@ func limbs(_ root: Node, minimum: Int) -> [Limb] {
         var at: Node? = first
         while let n = at {
             chain.append(n)
-            let sorted = n.children.sorted { $0.radius > $1.radius }
+            let sorted = n.children.sorted { ($0.radius, $0.p.x) > ($1.radius, $1.p.x) }
             for side in sorted.dropFirst() { walk(n, side) }
             at = sorted.first
         }
@@ -187,7 +186,7 @@ func grow(_ plan: Plan, dense: Int) -> Grown {
         leaf(p, away / max(length(away), 1), 1.05, random.next() < 0.45 ? 0 : random.next() < 0.5 ? 1 : 2)
     }
     // As many as asked for and no more, spread evenly over the crown.
-    leaves.sort { ($0.layer, $0.at.y) < ($1.layer, $1.at.y) }
+    leaves.sort { ($0.layer, $0.at.y, $0.at.x) < ($1.layer, $1.at.y, $1.at.x) }
     let want = 150
     if leaves.count > want {
         let stride = Double(leaves.count) / Double(want)
