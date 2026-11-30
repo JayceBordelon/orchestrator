@@ -9,21 +9,22 @@ func stroke(_ d: String, _ w: Int) -> String {
 func svg(_ body: String) -> String {
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1024 1024\" color=\"COLOR\" fill=\"currentColor\">\(body)</svg>\n"
 }
-// A: trunk, two ribbons in the bowl, one tip. At 16 the inner one goes.
-let a32 = stroke("M316 190 V600 A212 212 0 0 0 528 812 A212 212 0 0 0 740 600 A212 212 0 0 0 560 391", 92)
-    + stroke("M316 600 C316 640 420 690 528 690 C600 690 628 640 628 596", 52)
-let a16 = stroke("M316 190 V600 A212 212 0 1 0 560 391", 128)
-// B: a trunk that opens into two ribbons and closes again in a tip.
-let b32 = stroke("M512 850 V690 C512 600 320 560 320 420 C320 300 512 280 512 170", 84)
-    + stroke("M512 690 C512 600 704 560 704 420 C704 300 512 280 512 170", 84)
-let b16 = stroke("M512 860 V690 C512 590 300 560 300 420 C300 290 512 280 512 170", 120)
-    + stroke("M512 690 C512 590 724 560 724 420 C724 290 512 280 512 170", 120)
-// C: a block with the b left out of it.
-func block(_ w: Int) -> String {
-    "<mask id=\"m\"><rect width=\"1024\" height=\"1024\" fill=\"#fff\"/><path d=\"M376 270 V580 A146 146 0 1 0 538 435\" fill=\"none\" stroke=\"#000\" stroke-width=\"\(w)\" stroke-linecap=\"round\"/></mask><rect x=\"120\" y=\"120\" width=\"784\" height=\"784\" rx=\"200\" mask=\"url(#m)\"/>"
-}
+// One trunk and three roots, with the calm split at 32 and up.
+let roots32 = stroke("M512 520 C512 700 420 800 250 800", 74) + stroke("M512 520 V850", 74)
+    + stroke("M512 520 C512 700 604 800 774 800", 74)
+let beads32 = "<circle cx=\"236\" cy=\"800\" r=\"74\"/><circle cx=\"512\" cy=\"852\" r=\"74\"/><circle cx=\"788\" cy=\"800\" r=\"74\"/>"
+let roots16 = stroke("M512 500 C512 690 400 800 220 810", 124) + stroke("M512 500 V880", 124)
+    + stroke("M512 500 C512 690 624 800 804 810", 124)
+let t1b = stroke("M512 150 C512 230 400 260 400 350 C400 440 512 450 512 540", 84)
+    + stroke("M512 150 C512 230 624 260 624 350 C624 440 512 450 512 540", 84)
+let t2b = stroke("M456 150 C456 270 568 270 568 390 C568 470 512 480 512 540", 74)
+    + stroke("M568 150 C568 270 456 270 456 390 C456 470 512 480 512 540", 74)
+let t3b = stroke("M512 170 V560", 130)
+let t16 = stroke("M512 150 V560", 150)
 let forms: [(String, String, String)] = [
-    ("a-ribbon", a32, a16), ("b-trunk", b32, b16), ("c-block", block(84), block(112)),
+    ("t1-split", t1b + roots32 + beads32, t16 + roots16),
+    ("t2-twist", t2b + roots32 + beads32, t16 + roots16),
+    ("t3-plain", t3b + roots32 + beads32, t16 + roots16),
 ]
 func image(_ body: String, _ color: String) -> NSImage {
     NSImage(data: Data(svg(body).replacingOccurrences(of: "COLOR", with: color).utf8))!

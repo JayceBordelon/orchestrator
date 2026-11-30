@@ -47,15 +47,15 @@ static float scene(float3 p, constant Params &q, constant float4 *pts, thread fl
     for (int s = 0; s < q.strands; s++) {
         float t;
         float one = ribbon(p, pts + s * q.points, q.points, t);
-        if (one < d) along = t;
-        d = smin(d, one, 0.05);
+        if (one < d) along = s < q.light ? t * 0.8 : t;
+        d = smin(d, one, 0.045);
     }
     return d;
 }
 
 static float3 normalAt(float3 p, constant Params &q, constant float4 *pts) {
     float t;
-    float2 e = float2(0.0012, 0);
+    float2 e = float2(0.004, 0);
     return normalize(float3(
         scene(p + e.xyy, q, pts, t) - scene(p - e.xyy, q, pts, t),
         scene(p + e.yxy, q, pts, t) - scene(p - e.yxy, q, pts, t),
@@ -113,7 +113,7 @@ static float3 trace(float3 ro, float3 rd, float2 uv, constant Params &q, constan
         float throughput = 1;
         for (int bounce = 0; bounce < 4; bounce++) {
             float s = 0, a2 = along;
-            for (int i = 0; i < 90; i++) {
+            for (int i = 0; i < 140; i++) {
                 float d = -scene(o + dir * s, q, pts, a2);
                 if (d < 0.0007 && s > 0.01) break;
                 s += max(d, 0.0015);
@@ -131,6 +131,8 @@ static float3 trace(float3 ro, float3 rd, float2 uv, constant Params &q, constan
                 light += throughput * mix(TEAL, VIOLET, 1.0 - at) * near * s * 2.6;
             } else {
                 light += throughput * hue * (0.01 + 0.24 * depth * depth) * s;
+                // The beads at the ends of the roots glow.
+                light += throughput * TEAL * smoothstep(0.945, 0.975, a2) * s * 4.0;
             }
             path += s;
             float3 e = o + dir * s;

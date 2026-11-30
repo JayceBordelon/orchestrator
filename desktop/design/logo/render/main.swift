@@ -26,48 +26,47 @@ func spine(_ t: Float, sweep: Float = 4.55) -> (SIMD2<Float>, SIMD2<Float>) {
     return (center + normal * radius, -normal)
 }
 
-func ribbonB(_ count: Int) -> [[P]] {
-    (0..<3).map { strand in
-        let k = Float(strand) - 1
-        return (0..<count).map { index in
-            let t = Float(index) / Float(count - 1)
-            let (point, normal) = spine(t)
-            // One trunk, three ribbons in the bowl, one tip.
-            let spread = ease((t - 0.20) / 0.22) * (1 - ease((t - 0.80) / 0.18))
-            let weave = sin((t - 0.2) * 7.2 + k * 2.1)
-            let offset = normal * (k * 0.185 * spread)
-            let z = spread * (0.12 * weave + 0.05 * k)
-            let width = 0.152 - 0.080 * spread
-            return P(point.x + offset.x + 0.02, point.y + offset.y, z, width)
+/// One strand for each root, whole from the crown to its bead. Together they
+/// are the trunk, below it they part.
+func tree(_ count: Int, roots: [Float], open: Float, turns: Float, reach: Float, thick: Float, fine: Float) -> [[P]] {
+    let top: Float = 0.82, foot: Float = 0.02
+    return roots.enumerated().map { index, k in
+        let phase = Float(index) * 2 * .pi / Float(roots.count) + 0.6
+        return (0..<count).map { step in
+            let t = Float(step) / Float(count - 1)
+            let split: Float = 0.46
+            if t < split {
+                let u = t / split
+                // The calm split: parted in the middle, whole at both ends.
+                let wide = open * sin(.pi * u) * sin(.pi * u)
+                let angle = phase + u * turns
+                let pull = ease((u - 0.72) / 0.28)
+                let x = wide * cos(angle) * (1 - pull) + k * 0.055 * pull
+                let slim = open == 0 ? thick * (0.60 + 0.40 * u) : thick * (1 - 0.42 * sin(.pi * u)) * (0.72 + 0.28 * ease(u * 2.4))
+                return P(x, top + (foot - top) * u, 0.8 * wide * sin(angle) * (1 - pull), slim - (slim - fine * 1.5) * pull)
+            }
+            // A root: straight down out of the trunk, then out and away.
+            let u = (t - split) / (1 - split)
+            let a = SIMD2<Float>(k * 0.055, foot)
+            let b = SIMD2<Float>(k * 0.075, foot - 0.46)
+            let c = SIMD2<Float>(k * reach * 0.62, foot - 0.60)
+            let d = SIMD2<Float>(k * reach, foot - 0.84 + 0.17 * k * k)
+            let v = 1 - u
+            let at = a * (v * v * v) + b * (3 * v * v * u) + c * (3 * v * u * u) + d * (u * u * u)
+            let z = 0.07 * sin(u * 3.0 + phase) * u
+            let body = fine * (1.5 - 0.8 * u)
+            let bead = u > 0.91 ? 0.070 * sqrt(max(0, 1 - pow((u - 0.968) / 0.058, 2))) : 0
+            return P(at.x, at.y, z, max(body, bead))
         }
     }
-}
-
-/// One trunk opens into three ribbons that twist around each other and meet
-/// again in one tip, like a flame.
-func splitTrunk(_ count: Int) -> [[P]] {
-    (0..<3).map { strand in
-        let phase = Float(strand) * 2 * .pi / 3 + 0.5
-        return (0..<count).map { index in
-            let t = Float(index) / Float(count - 1)
-            let open = sin(.pi * ease((t - 0.16) / 0.80))
-            let turn = phase + t * 3.0
-            let width = 0.165 - 0.085 * open - 0.075 * ease((t - 0.72) / 0.28)
-            return P(0.40 * open * cos(turn), -0.80 + 1.62 * t, 0.30 * open * sin(turn), width)
-        }
-    }
-}
-
-func cutB(_ count: Int) -> [[P]] {
-    [(0..<count).map { index in
-        let (p, _) = spine(Float(index) / Float(count - 1))
-        return P(p.x * 0.66 + 0.02, p.y * 0.66, 0, 0.088)
-    }]
 }
 
 for (scene, name, strands) in [
-    (0, "a-ribbon", ribbonB(150)), (1, "b-trunk", splitTrunk(130)), (2, "c-block", cutB(120)),
+    (0, "t1-split", tree(170, roots: [-1, -0.5, 0, 0.5, 1], open: 0.21, turns: 1.8, reach: 0.74, thick: 0.102, fine: 0.052)),
+    (1, "t2-twist", tree(170, roots: [-1, -0.5, 0, 0.5, 1], open: 0.15, turns: 5.4, reach: 0.74, thick: 0.088, fine: 0.052)),
+    (3, "t3-plain", tree(170, roots: [-1, 0, 1], open: 0, turns: 0, reach: 0.68, thick: 0.15, fine: 0.07)),
 ] {
+    let heads = 0
     let points = strands.flatMap { $0 }
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(
         pixelFormat: .rgba8Unorm, width: size, height: size, mipmapped: false)
@@ -79,7 +78,7 @@ for (scene, name, strands) in [
     for y in stride(from: 0, to: size, by: tile) {
         var params = Params(
             scene: Int32(scene), strands: Int32(strands.count), points: Int32(strands[0].count),
-            size: Int32(size), tileY: Int32(y), tileH: Int32(tile), aa: 2, light: 0)
+            size: Int32(size), tileY: Int32(y), tileH: Int32(tile), aa: 2, light: Int32(heads))
         let commands = queue.makeCommandBuffer()!
         let encoder = commands.makeComputeCommandEncoder()!
         encoder.setComputePipelineState(pipeline)
