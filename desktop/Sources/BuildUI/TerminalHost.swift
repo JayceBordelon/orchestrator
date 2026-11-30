@@ -15,6 +15,29 @@ public enum Preferences {
         set { defaults.set(Double(min(max(newValue, 8), 32)), forKey: "terminalFontSize") }
     }
 
+    /// How clear the panes are. The middle one is the clearest that keeps the
+    /// contrast on its own, without counting on the wallpaper.
+    enum Clarity: Double, CaseIterable, Identifiable {
+        case clear = 0.54, frosted = 0.78, opaque = 1
+        var id: Double { rawValue }
+        var name: String {
+            switch self {
+            case .clear: "Clear"
+            case .frosted: "Frosted"
+            case .opaque: "Opaque"
+            }
+        }
+    }
+
+    /// The density of a terminal's own pane, 0.54 to 1.
+    static var terminalDensity: Double {
+        get {
+            let value = defaults.double(forKey: "terminalDensity")
+            return value == 0 ? Clarity.clear.rawValue : min(max(value, Clarity.clear.rawValue), 1)
+        }
+        set { defaults.set(min(max(newValue, Clarity.clear.rawValue), 1), forKey: "terminalDensity") }
+    }
+
     /// The text of the interface, not of terminals.
     static var textScale: CGFloat {
         get {
@@ -68,6 +91,9 @@ final class ScreenView: TerminalView {
 public final class TerminalHost: NSView, TerminalViewDelegate {
     public let paneID: String
     let screen: ScreenView
+    /// Dark (or light) behind the rows that have text, and only there.
+    private let rowScrim = CAShapeLayer()
+    private var scrimPending = false
     private let location: RuntimeLocation
     private var stream: TerminalStream?
     private var mouseCaptured = false
@@ -102,6 +128,9 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         screen.optionAsMetaKey = true
         screen.allowMouseReporting = false
         screen.changeScrollback(0)
+        rowScrim.zPosition = -1
+        rowScrim.actions = ["path": NSNull(), "fillColor": NSNull(), "position": NSNull(), "bounds": NSNull()]
+        layer?.addSublayer(rowScrim)
         addSubview(screen)
         registerForDraggedTypes([.fileURL, .string])
         applyTheme()
@@ -180,6 +209,38 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
             screen.feed(byteArray: ArraySlice(raw.bindMemory(to: UInt8.self)))
         }
         screen.feeding = false
+        scheduleScrim()
+    }
+
+    /// At most once a turn, whatever arrived in it.
+    private func scheduleScrim() {
+        guard !scrimPending else { return }
+        scrimPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
+            self?.scrimPending = false
+            self?.updateScrim()
+        }
+    }
+
+    private func updateScrim() {
+        let terminal = screen.getTerminal()
+        guard Preferences.terminalDensity < 1, terminal.rows > 0, terminal.cols > 0 else {
+            rowScrim.path = nil
+            return
+        }
+        let width = screen.frame.width / CGFloat(terminal.cols)
+        let height = screen.frame.height / CGFloat(terminal.rows)
+        let path = CGMutablePath()
+        for row in 0..<terminal.rows {
+            guard let line = terminal.getLine(row: row) else { continue }
+            let end = line.getTrimmedLength()
+            guard end > 0 else { continue }
+            path.addRect(
+                CGRect(
+                    x: screen.frame.minX - 4, y: screen.frame.maxY - CGFloat(row + 1) * height,
+                    width: CGFloat(end) * width + 8, height: height))
+        }
+        rowScrim.path = path
     }
 
     /// The one gate of all input of this terminal.
@@ -216,6 +277,8 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
             screen.nativeBackgroundColor = (Theme.terminalNS.usingColorSpace(.sRGB) ?? .black)
                 .withAlphaComponent(0)
             screen.nativeForegroundColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? .white
+            rowScrim.fillColor = Theme.terminalNS.withAlphaComponent(Theme.rowScrim).cgColor
+            screen.cellBackgroundOpacity = Preferences.terminalDensity >= 1 ? 1 : 0.82
             screen.caretColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? .white
             screen.installColors(
                 Theme.ansi(dark: dark).map {
@@ -246,6 +309,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
             height: bounds.height - Self.inset - 4)
         guard frame.width > 20, frame.height > 20, screen.frame != frame else { return }
         screen.frame = frame
+        scheduleScrim()
     }
 
     private func gridSize() -> TerminalSize {

@@ -298,7 +298,7 @@ public final class SessionStore: ObservableObject {
     /// the way.
     public func answer(_ row: AgentRow, option: Int, source: InputSource) async {
         guard let question = row.question, let screen = row.questionScreen,
-            question.options.indices.contains(option)
+            question.options.indices.contains(option), question.canBeAnsweredHere
         else { return }
         let verdict = answers.judge(row.id, fingerprint: question.fingerprint, source: source)
         Log.shared.info(

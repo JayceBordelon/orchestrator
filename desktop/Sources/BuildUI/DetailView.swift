@@ -18,14 +18,8 @@ struct DetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: Theme.unit) {
-                HStack(spacing: Theme.unit) {
-                    Fit(row.name, .title, lines: 1)
-                    StateLabel(state: row.state).layoutPriority(1)
-                    Elapsed(since: row.since, now: now).layoutPriority(1)
-                }
-                .modifier(Scrim())
-                Spacer(minLength: 0)
+            HStack(alignment: .top, spacing: Theme.unit) {
+                RowHead(row: row, now: now).modifier(Scrim())
                 icon(model.pinned.contains(row.id) ? "pin.fill" : "pin",
                     model.pinned.contains(row.id) ? "Unpin" : "Keep beside master") {
                     model.togglePin(row.id)
@@ -33,11 +27,12 @@ struct DetailView: View {
                 icon("xmark", "Hide. The agent keeps running.") { model.dismiss(row.id) }
             }
             .padding(.leading, 1.25 * Theme.unit).padding(.trailing, Theme.unit)
+            .padding(.vertical, Theme.unit)
             .frame(minHeight: 6 * Theme.unit)
-            HStack(spacing: 4) {
+            WrapLayout(spacing: 4) {
                 ForEach(Tab.allCases, id: \.self) { item in
                     Button { tab = item } label: {
-                        Fit(item.rawValue, .small, color: tab == item ? Theme.text : Theme.muted, lines: 1)
+                        Fit(item.rawValue, .small, color: tab == item ? Theme.text : Theme.muted)
                             .modifier(Scrim())
                             .background(
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -47,8 +42,8 @@ struct DetailView: View {
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(tab == item ? .isSelected : [])
                 }
-                Spacer(minLength: 0)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, Theme.unit)
             .padding(.bottom, Theme.unit)
             // The terminal stays in place under the other tabs, so leaving it
@@ -99,7 +94,7 @@ struct DetailView: View {
                         Text("Nothing").font(TextStyle.body.font(scale)).foregroundStyle(Theme.muted)
                     }
                     ForEach(changes, id: \.self) {
-                        Text($0).font(TextStyle.mono.font(scale))
+                        Text(Fit.breakable($0)).font(TextStyle.mono.font(scale))
                             .foregroundStyle(Theme.text).textSelection(.enabled)
                     }
                 } else {
@@ -118,24 +113,32 @@ struct DetailView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: Theme.unit) {
-            TextField("Reply to \(row.name)", text: $reply)
+        Flow {
+            TextField("Reply to \(row.name)", text: $reply, axis: .vertical)
+                // Grows with what is typed, then scrolls.
+                .lineLimit(1...6)
                 .textFieldStyle(.plain).font(TextStyle.body.font(scale))
                 .padding(.horizontal, 1.25 * Theme.unit).padding(.vertical, 6)
-                .background(Capsule().fill(Theme.panel.opacity(Theme.scrimOpacity)))
-                .background(Capsule().fill(Theme.button))
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Theme.panel.opacity(Theme.scrimOpacity)))
+                .frame(minWidth: 180, maxWidth: .infinity)
                 .onSubmit { send() }
                 .disabled(row.state == .needsYou)
-            Button("Send") { send() }
-                .disabled(reply.isEmpty || row.state == .needsYou)
-            Button("Stop") { Task { await store.interrupt(row) } }
-                .help("Ends its current turn. The agent stays open.")
-                .disabled(row.state != .working)
-            Button("Close") { model.confirmClose = row }
-                .help("Ends the agent.")
+        } trailing: {
+            WrapLayout(spacing: Theme.unit) {
+                Button("Send") { send() }
+                    .disabled(reply.isEmpty || row.state == .needsYou)
+                Button("Stop") { Task { await store.interrupt(row) } }
+                    .help("Ends its current turn. The agent stays open.")
+                    .disabled(row.state != .working)
+                Button("Close") { model.confirmClose = row }
+                    .help("Ends the agent.")
+            }
+            .controlSize(.small)
         }
-        .controlSize(.small)
         .padding(.horizontal, 1.5 * Theme.unit)
+        .padding(.vertical, Theme.unit)
         .frame(minHeight: 6 * Theme.unit)
     }
 

@@ -8,10 +8,36 @@ struct AgentsColumn: View {
     @ObservedObject var store: SessionStore
     var now: Date?
 
-    private var active: [AgentRow] {
-        store.rows.filter { $0.state != .needsYou && $0.state != .done }
+    /// While the pointer is over the column the rows it shows are kept, so
+    /// nothing moves under it. Words of state still change.
+    private var shown: [AgentRow] { calm.held ?? store.rows }
+    private var active: [AgentRow] { shown.filter { $0.state != .done } }
+    private var done: [AgentRow] { shown.filter { $0.state == .done } }
+    @StateObject private var calm = Calm()
+    @State private var height: CGFloat = 800
+
+    /// Keeps the rows while the pointer rests or moves here, and lets go a
+    /// moment after it stopped, so a question can not stay hidden.
+    @MainActor
+    final class Calm: ObservableObject {
+        @Published private(set) var held: [AgentRow]?
+        private var release: Task<Void, Never>?
+        static let patience: Double = 6
+
+        func pointer(_ rows: [AgentRow]) {
+            if held == nil { held = rows }
+            release?.cancel()
+            release = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Self.patience))
+                if !Task.isCancelled { self?.held = nil }
+            }
+        }
+
+        func left() {
+            release?.cancel()
+            held = nil
+        }
     }
-    private var done: [AgentRow] { store.rows.filter { $0.state == .done } }
 
     var body: some View {
         Group {
@@ -20,17 +46,30 @@ struct AgentsColumn: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Theme.unit) {
-                        ForEach(store.waiting) { row in
-                            NeedsYouCard(model: model, store: store, row: row, now: now)
+                        ForEach(active) { row in
+                            if row.state == .needsYou {
+                                NeedsYouCard(
+                                    model: model, store: store, row: row, now: now, height: height)
+                            } else {
+                                AgentRowView(model: model, row: row, now: now)
+                            }
                         }
-                        ForEach(active) { row in AgentRowView(model: model, row: row, now: now) }
                         if !done.isEmpty { doneSection }
                     }
                     .padding(.horizontal, 1.5 * Theme.unit)
                     .padding(.bottom, 1.5 * Theme.unit)
                 }
-                // Rows do not move while the pointer is over them.
-                .onHover { store.frozen = $0 }
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active: calm.pointer(store.rows)
+                    case .ended: calm.left()
+                    }
+                }
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.onAppear { height = proxy.size.height }
+                            .onChange(of: proxy.size.height) { height = proxy.size.height }
+                    })
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -41,24 +80,14 @@ struct AgentsColumn: View {
     }
 
     private var header: some View {
-        HStack(spacing: Theme.unit) {
-            Fit("Agents", .title, lines: 1).fixedSize().layoutPriority(1).modifier(Scrim())
-            Spacer(minLength: 0)
-            // The short form counts only what is in motion or waits.
-            ViewThatFits(in: .horizontal) {
-                count(RowState.allCases)
-                count([.needsYou, .failed, .working])
-                Fit("\(store.rows.count)", .small, color: Theme.muted, lines: 1, tip: summary(RowState.allCases))
-                    .fixedSize().modifier(Scrim())
-            }
+        Flow {
+            Fit("Agents", .title).modifier(Scrim())
+        } trailing: {
+            Fit(summary(RowState.allCases), .small, color: Theme.muted).modifier(Scrim())
         }
         .padding(.horizontal, 1.25 * Theme.unit)
+        .padding(.vertical, Theme.unit)
         .frame(minHeight: 6 * Theme.unit)
-    }
-
-    private func count(_ states: [RowState]) -> some View {
-        Fit(summary(states), .small, color: Theme.muted, lines: 1, tip: summary(RowState.allCases))
-            .fixedSize().modifier(Scrim())
     }
 
     private func summary(_ states: [RowState]) -> String {
@@ -72,7 +101,7 @@ struct AgentsColumn: View {
         VStack(spacing: 1.5 * Theme.unit) {
             MarkView(height: 44)
             Fit("No agents yet", .title).modifier(Scrim())
-            Fit("Ask master for work. The agents it starts appear here.", color: Theme.muted, lines: 4)
+            Fit("Ask master for work. The agents it starts appear here.", color: Theme.muted)
                 .multilineTextAlignment(.center).modifier(Scrim())
         }
         .padding(3 * Theme.unit)
@@ -87,14 +116,14 @@ struct AgentsColumn: View {
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
                         .rotationEffect(.degrees(model.doneExpanded ? 90 : 0))
                         .foregroundStyle(Theme.muted)
-                    Fit("\(done.count) done", .body, color: Theme.muted, lines: 1)
-                        .layoutPriority(1)
-                    if !model.doneExpanded {
-                        Fit(done.map(\.name).joined(separator: ", "), .small, color: Theme.muted, lines: 1)
-                    }
+                    Fit(
+                        model.doneExpanded
+                            ? "\(done.count) done"
+                            : "\(done.count) done: " + done.map(\.name).joined(separator: ", "),
+                        color: Theme.muted)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 1.5 * Theme.unit)
+                .padding(.horizontal, 1.5 * Theme.unit).padding(.vertical, Theme.unit)
                 .frame(minHeight: 4.5 * Theme.unit)
                 .modifier(Card())
             }
@@ -114,11 +143,7 @@ private struct DoneLine: View {
     var body: some View {
         Button { model.toggle(row.id) } label: {
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: Theme.unit) {
-                    Fit(row.name, .title, lines: 1)
-                    StateLabel(state: .done).layoutPriority(1)
-                    Spacer(minLength: 0)
-                }
+                Flow { Fit(row.name, .title) } trailing: { StateLabel(state: .done) }
                 Fit(row.activity.isEmpty ? row.task : row.activity, color: Theme.muted)
             }
             .padding(.horizontal, 1.5 * Theme.unit)
@@ -139,21 +164,19 @@ struct AgentRowView: View {
     var body: some View {
         Button { model.toggle(row.id) } label: {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: Theme.unit) {
-                    Fit(row.name, .title, lines: 1)
-                    StateLabel(state: row.state).layoutPriority(1)
-                    Spacer(minLength: 0)
-                    Elapsed(since: row.since, now: now).layoutPriority(1)
+                RowHead(row: row, now: now)
+                if !row.task.isEmpty { Fit(row.task) }
+                if !row.activity.isEmpty {
+                    Fit(row.activity, color: Theme.muted).modifier(HeldHeight())
                 }
-                if !row.task.isEmpty { Fit(row.task, tip: row.prompt ?? row.task) }
-                if !row.activity.isEmpty { Fit(row.activity, color: Theme.muted) }
-                HStack(spacing: Theme.unit) {
-                    if !row.place.isEmpty { Fit(row.place, .small, color: Theme.muted, lines: 1) }
-                    Spacer(minLength: 0)
-                    if row.number < 9 {
-                        Fit("⌘\(row.number + 1)", .small, color: Theme.muted, lines: 1)
-                            .fixedSize().layoutPriority(1)
+                // The key hint goes before a word of the place does.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Theme.unit) {
+                        Fit(row.place, .small, color: Theme.muted, whole: true)
+                        Spacer(minLength: 0)
+                        if row.number < 9 { Fit("⌘\(row.number + 1)", .small, color: Theme.muted, whole: true) }
                     }
+                    Fit(row.place, .small, color: Theme.muted)
                 }
             }
             .padding(1.5 * Theme.unit)
@@ -200,9 +223,9 @@ struct NeedsYouCard: View {
     let row: AgentRow
     var now: Date?
     @Environment(\.textScale) private var scale
+    var height: CGFloat = 800
     @State private var textHeight: CGFloat = 0
-
-    static let maxTextHeight: CGFloat = 240
+    @State private var seenAll: String?
 
     private struct HeightKey: PreferenceKey {
         static var defaultValue: CGFloat { 0 }
@@ -213,12 +236,7 @@ struct NeedsYouCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1.25 * Theme.unit) {
-            HStack(spacing: Theme.unit) {
-                Fit(row.name, .title, lines: 1)
-                StateLabel(state: .needsYou).layoutPriority(1)
-                Spacer(minLength: 0)
-                Elapsed(since: row.since, now: now).layoutPriority(1)
-            }
+            RowHead(row: row, now: now)
             if let question = row.question {
                 if !question.text.isEmpty { text(question) }
                 VStack(spacing: 6) {
@@ -229,14 +247,14 @@ struct NeedsYouCard: View {
             } else {
                 Fit("Open the terminal to read the question.", color: Theme.muted)
             }
-            HStack(spacing: Theme.unit) {
-                if !row.place.isEmpty { Fit(row.place, .small, color: Theme.muted, lines: 1) }
-                Spacer(minLength: 0)
+            Flow {
+                Fit(row.place, .small, color: Theme.muted)
+            } trailing: {
                 Button { model.toggle(row.id) } label: {
                     Fit(model.open.contains(row.id) ? "Hide terminal" : "Open terminal", .small,
-                        color: Theme.color(.working), lines: 1).fixedSize()
+                        color: Theme.color(.working))
                 }
-                .buttonStyle(.plain).layoutPriority(1)
+                .buttonStyle(.plain)
             }
         }
         .padding(1.5 * Theme.unit)
@@ -247,44 +265,100 @@ struct NeedsYouCard: View {
         .accessibilityLabel("\(row.name) needs you")
     }
 
-    /// Cut text must look cut: what is agreed to has to be read.
+    /// The whole question. Only one that is taller than the column scrolls,
+    /// and then its answers wait until its end was on screen.
     @ViewBuilder private func text(_ question: Question) -> some View {
-        ScrollView(.vertical, showsIndicators: true) {
-            Text(question.text.joined(separator: "\n"))
-                .font(TextStyle.mono.font(scale))
-                .foregroundStyle(Theme.text)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .background(
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: HeightKey.self, value: proxy.size.height)
-                    })
+        let limit = max(height * 0.8, 120)
+        let body = Text(question.text.joined(separator: "\n"))
+            .font(TextStyle.mono.font(scale))
+            .foregroundStyle(Theme.text)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(key: HeightKey.self, value: proxy.size.height)
+                })
+        if textHeight <= limit {
+            body.onPreferenceChange(HeightKey.self) { textHeight = $0 }
+        } else {
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(spacing: 0) {
+                    body
+                    // Only the end of the text makes the answers live.
+                    Color.clear.frame(height: 1).onScrolledIntoView { seenAll = question.fingerprint }
+                }
+            }
+            .frame(height: limit)
+            .coordinateSpace(name: "question")
+            .onPreferenceChange(HeightKey.self) { textHeight = $0 }
+            if !canAnswer(question) {
+                Fit("This question is longer than the column. Scroll to its end to answer.", .small,
+                    color: Theme.color(.needsYou))
+            }
         }
-        .frame(height: min(max(textHeight, 16), Self.maxTextHeight))
-        .onPreferenceChange(HeightKey.self) { textHeight = $0 }
-        if textHeight > Self.maxTextHeight {
-            Fit("There is more above the answers. Scroll to read all of it.", .small, color: Theme.color(.needsYou))
-        }
+    }
+
+    private func canAnswer(_ question: Question) -> Bool {
+        question.canBeAnsweredHere
+            && (textHeight <= max(height * 0.8, 120) || seenAll == question.fingerprint)
     }
 
     private func choice(_ index: Int, _ option: String, _ question: Question) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.unit) {
-            Fit("\(index + 1)", .small, color: Theme.muted, lines: 1).fixedSize()
-            // An answer is shown whole, whatever its length.
-            Fit(option, lines: 20)
+            Fit("\(index + 1)", .small, color: Theme.muted, whole: true)
+            Fit(option, color: canAnswer(question) ? Theme.text : Theme.muted)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 1.25 * Theme.unit)
         .padding(.vertical, 7)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.button))
         .accessibilityHidden(true)
-        .overlay(
-            ChoiceArea(
+        .overlay {
+            if canAnswer(question) {
+              ChoiceArea(
                 label: "Choice \(index + 1), \(option)", fingerprint: question.fingerprint,
                 ask: { model.askAloud(row, option: index) }
             ) { source in
                 Task { await store.answer(row, option: index, source: source) }
+              }
+            }
+        }
+    }
+}
+
+/// Name, state and time. They go under each other when they do not fit.
+struct RowHead: View {
+    let row: AgentRow
+    var now: Date?
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Theme.unit) {
+                Fit(row.name, .title, whole: true)
+                StateLabel(state: row.state)
+                Spacer(minLength: 0)
+                Elapsed(since: row.since, now: now)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Fit(row.name, .title)
+                HStack(spacing: Theme.unit) {
+                    StateLabel(state: row.state)
+                    Elapsed(since: row.since, now: now)
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    /// Runs once this is inside the visible part of its scroll area.
+    func onScrolledIntoView(_ action: @escaping () -> Void) -> some View {
+        background(
+            GeometryReader { proxy in
+                let bottom = proxy.frame(in: .named("question")).maxY
+                Color.clear
+                    .onChange(of: bottom) { if bottom <= (proxy.bounds(of: .named("question"))?.height ?? -1) + 2 { action() } }
             })
     }
 }

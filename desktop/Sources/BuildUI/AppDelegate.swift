@@ -271,6 +271,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc func larger(_ sender: Any?) { model.changeFont(by: 1) }
     @objc func smaller(_ sender: Any?) { model.changeFont(by: -1) }
     @objc func actualSize(_ sender: Any?) { model.changeFont(by: 0) }
+    @objc func showSettings(_ sender: Any?) { SettingsWindow.show() }
     @objc func showLogs(_ sender: Any?) { NSWorkspace.shared.open(Log.shared.directory) }
     @objc func openAgent(_ sender: NSMenuItem) {
         openWindow()
@@ -363,6 +364,8 @@ enum MenuBuilder {
         }
         menu("build", [
             item("About build", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), own: false),
+            .separator(),
+            item("Settings", #selector(AppDelegate.showSettings(_:)), ","),
             .separator(),
             item("Hide build", #selector(NSApplication.hide(_:)), "h", own: false),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option], own: false),

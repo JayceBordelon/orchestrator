@@ -175,16 +175,41 @@ final class LayoutTests: XCTestCase {
         }
     }
 
-    /// Shortened text must carry its whole text, so only `Fit` may shorten.
-    func testOnlyFitShortensText() throws {
+    /// No view of ours may cut text. A growing input is the one use of a
+    /// line count, and it scrolls.
+    func testNothingCutsText() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/BuildUI")
         for file in try FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil)
-        where file.pathExtension == "swift" && file.lastPathComponent != "Theme.swift" {
-            let text = try String(contentsOf: file, encoding: .utf8)
-            XCTAssertFalse(text.contains(".lineLimit("), "\(file.lastPathComponent) shortens text itself")
-            XCTAssertFalse(text.contains(".truncationMode("), file.lastPathComponent)
+        where file.pathExtension == "swift" {
+            for line in try String(contentsOf: file, encoding: .utf8).split(separator: "\n") {
+                guard !line.contains(".lineLimit(1...6)") else { continue }
+                for cut in [".lineLimit(", ".truncationMode(", ".minimumScaleFactor(", "lineBreakMode"] {
+                    XCTAssertFalse(line.contains(cut), "\(file.lastPathComponent): \(line)")
+                }
+            }
+        }
+    }
+
+    /// Text gets the height it needs at the width it has.
+    func testWrappedTextHasItsFullHeight() {
+        for sample in Self.samples {
+            for width in [120, 240, 400] as [CGFloat] {
+                let view = NSHostingView(rootView: Fit(sample.text).frame(width: width))
+                let drawn = view.fittingSize
+                let storage = NSTextStorage(
+                    string: Fit.breakable(sample.text),
+                    attributes: [.font: NSFont.systemFont(ofSize: 12.5)])
+                let manager = NSLayoutManager()
+                let container = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
+                container.lineFragmentPadding = 0
+                manager.addTextContainer(container)
+                storage.addLayoutManager(manager)
+                manager.ensureLayout(for: container)
+                let needed = manager.usedRect(for: container).height
+                XCTAssertGreaterThan(drawn.height, needed * 0.85, "\(sample.name.prefix(8)) at \(width)")
+            }
         }
     }
 

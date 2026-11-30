@@ -110,8 +110,8 @@ struct ConfirmAnswer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1.5 * Theme.unit) {
             Fit("Answer \(pending.row.name)?", .big)
-            Fit(pending.spoken, lines: 12)
-            Fit("Press \(pending.option + 1) to send it, Escape to keep it open.", color: Theme.muted, lines: 4)
+            Fit(pending.spoken)
+            Fit("Press \(pending.option + 1) to send it, Escape to keep it open.", color: Theme.muted)
         }
         .padding(2.5 * Theme.unit)
         .frame(width: 440, alignment: .leading)

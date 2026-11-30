@@ -30,7 +30,10 @@ enum Theme {
 
     /// What is behind a text: the panel and the scrim on top of it.
     static var textDensity: Double { 1 - (1 - panelOpacity) * (1 - scrimOpacity) }
-    static var terminalDensity: Double { 1 - (1 - panelOpacity) * (1 - terminalScrim) }
+    static let rowScrim = 0.30
+    static var terminalDensity: Double {
+        1 - (1 - panelOpacity) * (1 - terminalScrim) * (1 - rowScrim)
+    }
 
     static let terminal = Color(nsColor: terminalNS)
     static let panel = Color(nsColor: windowNS)
@@ -104,22 +107,21 @@ enum TextStyle {
     }
 }
 
-/// The one way to show text that may not fit. It wraps to `lines` and always
-/// carries the whole text as a tooltip, so nothing is ever cut without a trace.
+/// The one way to show text. It wraps as far as it has to and is never cut:
+/// what comes after it moves. Long strings break at their separators first.
 struct Fit: View {
     @Environment(\.textScale) private var scale
     let text: String
     var style: TextStyle = .body
     var color: Color = Theme.text
-    var lines = 2
-    var tip: String?
+    /// Keeps ids, numbers and times on one line.
+    var whole = false
 
-    init(_ text: String, _ style: TextStyle = .body, color: Color = Theme.text, lines: Int = 2, tip: String? = nil) {
+    init(_ text: String, _ style: TextStyle = .body, color: Color = Theme.text, whole: Bool = false) {
         self.text = text
         self.style = style
         self.color = color
-        self.lines = lines
-        self.tip = tip
+        self.whole = whole
     }
 
     var body: some View {
@@ -127,15 +129,96 @@ struct Fit: View {
     }
 
     private var label: some View {
-        SwiftUI.Text(text)
+        SwiftUI.Text(whole ? text : Self.breakable(text))
             .font(style.font(scale))
             .foregroundStyle(color)
-            .lineLimit(lines)
-            .truncationMode(.tail)
             .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .help(tip ?? text)
+            .fixedSize(horizontal: whole, vertical: true)
             .probe("text")
+            .accessibilityLabel(text)
+    }
+
+    /// A zero width space after each separator of a long run, so a path or an
+    /// address breaks there. Text without long runs is left as it is.
+    static func breakable(_ text: String) -> String {
+        var run = 0
+        var long = false
+        for character in text {
+            run = character.isWhitespace ? 0 : run + 1
+            if run > 18 { long = true; break }
+        }
+        guard long else { return text }
+        var out = ""
+        out.reserveCapacity(text.count + 16)
+        for character in text {
+            out.append(character)
+            if "/\\._-:?&=,;@+".contains(character) { out.append("\u{200B}") }
+        }
+        return out
+    }
+}
+
+/// Holds the tallest height for a while before it shrinks, so text that
+/// changes often does not make the rows under it jump.
+struct HeldHeight: ViewModifier {
+    var hold: TimeInterval = 4
+    @State private var held: CGFloat = 0
+    @State private var natural: CGFloat = 0
+    @State private var shrink: Task<Void, Never>?
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    private struct Key: PreferenceKey {
+        static var defaultValue: CGFloat { 0 }
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+            value = max(value, nextValue())
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .background(GeometryReader { Color.clear.preference(key: Key.self, value: $0.size.height) })
+            .frame(minHeight: held, alignment: .top)
+            .onPreferenceChange(Key.self) { height in
+                MainActor.assumeIsolated { take(height) }
+            }
+    }
+
+    private func take(_ height: CGFloat) {
+        natural = height
+        if height >= held {
+            shrink?.cancel()
+            shrink = nil
+            held = height
+        } else if shrink == nil {
+            shrink = Task {
+                try? await Task.sleep(for: .seconds(hold))
+                guard !Task.isCancelled else { return }
+                shrink = nil
+                withAnimation(still ? nil : .easeOut(duration: 0.12)) { held = natural }
+            }
+        }
+    }
+}
+
+/// Side by side when it fits, else one under the other. Nothing is cut.
+struct Flow<Leading: View, Trailing: View>: View {
+    var spacing: CGFloat = Theme.unit
+    @ViewBuilder let leading: Leading
+    @ViewBuilder let trailing: Trailing
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: spacing) {
+                leading.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                trailing.fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: spacing / 2) {
+                leading
+                trailing
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 

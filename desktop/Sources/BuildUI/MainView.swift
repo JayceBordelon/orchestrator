@@ -99,6 +99,10 @@ public struct MainView: View {
             NSWorkspace.shared.notificationCenter.publisher(
                 for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
         ) { _ in surfaces = SolidSurfaces() }
+        .onReceive(NotificationCenter.default.publisher(for: SolidSurfaces.changed)) { _ in
+            surfaces = SolidSurfaces()
+            model.pool.restyle()
+        }
     }
 
     private var chrome: some View {
@@ -107,7 +111,7 @@ public struct MainView: View {
             MarkView(height: 16)
             Fit(
                 TestRun.isOn ? "TEST, not the app" : Identity.productName, .title,
-                color: TestRun.isOn ? Theme.color(.needsYou) : Theme.text, lines: 1
+                color: TestRun.isOn ? Theme.color(.needsYou) : Theme.text
             ).fixedSize().modifier(Scrim())
             Spacer()
         }
@@ -117,15 +121,15 @@ public struct MainView: View {
 
     private var master: some View {
         VStack(spacing: 0) {
-            HStack(spacing: Theme.unit) {
+            Flow {
                 HStack(spacing: Theme.unit) {
-                    Fit("Master", .title, lines: 1).fixedSize()
-                    Fit(masterWord, .small, color: Theme.muted, lines: 1)
+                    Fit("Master", .title, whole: true)
+                    Fit(masterWord, .small, color: Theme.muted, whole: true)
                 }
                 .modifier(Scrim())
-                Spacer(minLength: 0)
+            } trailing: {
                 Button { model.showsHistory.toggle() } label: {
-                    Fit("History", .small, color: model.showsHistory ? Theme.text : Theme.muted, lines: 1)
+                    Fit("History", .small, color: model.showsHistory ? Theme.text : Theme.muted)
                         .fixedSize()
                         .modifier(Scrim())
                         .background(Capsule().fill(model.showsHistory ? Theme.button : .clear))
@@ -133,13 +137,15 @@ public struct MainView: View {
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(model.showsHistory ? .isSelected : [])
             }
-            .padding(.horizontal, 1.25 * Theme.unit)
+            .padding(.horizontal, 1.25 * Theme.unit).padding(.vertical, Theme.unit)
             .frame(minHeight: 6 * Theme.unit)
             if let problem = store.answerProblem ?? model.notice {
-                Banner(text: problem) {
-                    store.dismissAnswerProblem()
-                    model.notice = nil
+                ViewThatFits(in: .vertical) {
+                    banner(problem)
+                    ScrollView { banner(problem) }
                 }
+                .frame(maxHeight: 220)
+                .fixedSize(horizontal: false, vertical: true)
             }
             ZStack {
                 TerminalGlass()
@@ -149,6 +155,13 @@ public struct MainView: View {
                 }
                 PhaseView(store: store)
             }
+        }
+    }
+
+    private func banner(_ text: String) -> some View {
+        Banner(text: text) {
+            store.dismissAnswerProblem()
+            model.notice = nil
         }
     }
 
@@ -183,7 +196,7 @@ struct TerminalGlass: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: 13, style: .continuous)
-            .fill(Theme.terminal.opacity(surfaces.isSolid ? 1 : Theme.terminalScrim))
+            .fill(Theme.terminal.opacity(surfaces.isSolid ? 1 : surfaces.terminal))
             .overlay(
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
                     .strokeBorder(.white.opacity(0.08), lineWidth: 1))
@@ -196,11 +209,7 @@ struct Banner: View {
     let dismiss: () -> Void
 
     var body: some View {
-        HStack(spacing: Theme.unit) {
-            Fit(text, lines: 3)
-            Spacer(minLength: 0)
-            Button("Dismiss", action: dismiss).controlSize(.small)
-        }
+        Flow { Fit(text) } trailing: { Button("Dismiss", action: dismiss).controlSize(.small) }
         .padding(.horizontal, 2 * Theme.unit)
         .padding(.vertical, Theme.unit)
         .modifier(Card())
@@ -226,7 +235,7 @@ struct PhaseView: View {
                 Fit("Getting ready", .big)
                 HStack(spacing: Theme.unit) {
                     ProgressView().controlSize(.small)
-                    Fit(line, color: Theme.muted, lines: 1)
+                    Fit(line, color: Theme.muted)
                 }
                 .frame(maxWidth: 420)
                 Button("Skip") { store.skipUpgrade() }.padding(.top, Theme.unit)
@@ -258,10 +267,19 @@ struct PhaseView: View {
     }
 
     private func card(_ title: String, _ text: String, _ action: String?) -> some View {
+        // Taller than the pane, it scrolls. It is never cut.
+        ViewThatFits(in: .vertical) {
+            cardBody(title, text, action)
+            ScrollView { cardBody(title, text, action) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func cardBody(_ title: String, _ text: String, _ action: String?) -> some View {
         VStack(spacing: 1.5 * Theme.unit) {
             MarkView(height: 52)
-            Fit(title, .big, lines: 3)
-            Fit(text, color: Theme.muted, lines: 8)
+            Fit(title, .big)
+            Fit(text, color: Theme.muted)
                 .multilineTextAlignment(.center).frame(maxWidth: 400)
             if let action {
                 Button(action) { store.tryAgain() }.padding(.top, Theme.unit)
@@ -269,7 +287,7 @@ struct PhaseView: View {
         }
         .multilineTextAlignment(.center)
         .padding(3 * Theme.unit)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -283,7 +301,7 @@ struct CloseSheet: View {
             Fit(
                 row.state == .working
                     ? "It is working. Closing ends it now, and what it has not written is lost."
-                    : "Its terminal and everything in it ends.", color: Theme.muted, lines: 4)
+                    : "Its terminal and everything in it ends.", color: Theme.muted)
             HStack {
                 Spacer()
                 Button("Keep", role: .cancel) { done(false) }.keyboardShortcut(.cancelAction)
@@ -357,17 +375,17 @@ struct PaletteView: View {
                 }
                 .onChange(of: query) { index = 0 }
             Hairline()
+            ScrollView {
+              VStack(spacing: 0) {
             ForEach(Array(items.prefix(9).enumerated()), id: \.element.id) { row, item in
                 Button {
                     index = row
                     run(items)
                 } label: {
                     HStack(spacing: Theme.unit) {
-                        Fit(item.title, .title, lines: 1).layoutPriority(1)
-                        Fit(item.detail, color: Theme.muted, lines: 1)
-                        Spacer(minLength: 0)
+                        Flow { Fit(item.title, .title) } trailing: { Fit(item.detail, color: Theme.muted) }
                     }
-                    .padding(.horizontal, 2 * Theme.unit)
+                    .padding(.horizontal, 2 * Theme.unit).padding(.vertical, 6)
                     .frame(minHeight: 4.5 * Theme.unit)
                     .background(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -377,6 +395,10 @@ struct PaletteView: View {
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(row == index ? .isSelected : [])
             }
+              }
+            }
+            .frame(maxHeight: 420)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.bottom, Theme.unit)
         .background(Panel(opacity: 0.94) { Color.clear })

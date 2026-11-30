@@ -46,7 +46,7 @@ struct StepLine: View {
             VStack(alignment: .leading, spacing: 2) {
                 Fit([name, entry.kind.sentence].compactMap { $0 }.joined(separator: " "))
                 if let text = entry.text, entry.kind == .prompted || entry.kind == .spawned {
-                    Fit(BuildCore.Text.sentence(text, limit: 400), color: Theme.muted, lines: 3, tip: text)
+                    Fit(BuildCore.Text.sentence(text, limit: 400), color: Theme.muted)
                 }
             }
             Spacer(minLength: 0)
@@ -99,7 +99,7 @@ struct HistoryView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Fit("History", .title, lines: 1).modifier(Scrim())
+                Fit("History", .title).modifier(Scrim())
                 Spacer()
                 Button("Done") { model.showsHistory = false }.controlSize(.small)
             }
@@ -131,7 +131,7 @@ struct HistoryView: View {
     }
 
     private func message(_ text: String) -> some View {
-        Fit(text, color: Theme.muted, lines: 6)
+        Fit(text, color: Theme.muted)
             .multilineTextAlignment(.center).modifier(Scrim()).padding(3 * Theme.unit)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

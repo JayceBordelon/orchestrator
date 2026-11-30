@@ -11,8 +11,11 @@ public struct Question: Equatable, Sendable {
     /// Two reads with the same fingerprint show the same question.
     public var fingerprint: String { (text + ["\u{0}"] + options).joined(separator: "\n") }
 
-    static let maxOptions = 9
-    static let maxLines = 24
+    /// Digits reach nine. With ten or more, a 1 could be the start of 10.
+    public var canBeAnsweredHere: Bool { (1...9).contains(options.count) }
+
+    static let maxOptions = 30
+    static let maxLines = 200
 
     public static func detect(screen: String) -> Question? {
         let lines = screen.split(separator: "\n", omittingEmptySubsequences: false)

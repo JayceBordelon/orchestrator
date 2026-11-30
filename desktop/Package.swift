@@ -5,8 +5,9 @@ let package = Package(
     name: "build-desktop",
     platforms: [.macOS(.v14)],
     dependencies: [
-        // Pinned. 1.19 and later need a newer Swift than Xcode 16.3 ships.
-        .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.18.0"),
+        // 1.18.0 with patches, see vendor/README.md. 1.19 and later need a
+        // newer Swift than Xcode 16.3 ships.
+        .package(path: "vendor/SwiftTerm"),
     ],
     targets: [
         .target(name: "BuildCore"),

@@ -1,0 +1,31 @@
+diff -ru ../.build/checkouts/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalTerminalRenderer.swift SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalTerminalRenderer.swift
+--- ../.build/checkouts/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalTerminalRenderer.swift	2026-11-30 10:55:11
++++ SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalTerminalRenderer.swift	2026-11-30 12:10:42
+@@ -1157,7 +1157,11 @@
+                             let y1 = lineOriginPx.y + cellHeightPx
+                             let (tx0, ty0, tx1, ty1) = transformRect(x0: x0, y0: y0, x1: x1, y1: y1)
+                             if let clipped = self.clipRect(tx0, ty0, tx1, ty1, clipRect) {
+-                                let color = colorToSIMD(backgroundColor)
++                                var color = colorToSIMD(backgroundColor)
++                                // A selection stays as it is, so it is always seen.
++                                if !runAttributes.keys.contains(.selectionBackgroundColor) {
++                                    color.w *= Float(terminalView.cellBackgroundOpacity)
++                                }
+                             backgroundCells.append(makeColorCell(x0: clipped.0,
+                                                                   y0: clipped.1,
+                                                                   x1: clipped.2,
+diff -ru ../.build/checkouts/SwiftTerm/Sources/SwiftTerm/Mac/MacTerminalView.swift SwiftTerm/Sources/SwiftTerm/Mac/MacTerminalView.swift
+--- ../.build/checkouts/SwiftTerm/Sources/SwiftTerm/Mac/MacTerminalView.swift	2026-11-30 10:55:11
++++ SwiftTerm/Sources/SwiftTerm/Mac/MacTerminalView.swift	2026-11-30 12:10:42
+@@ -693,6 +693,11 @@
+         layer?.backgroundColor = nativeBackgroundColor.cgColor
+     }
+ 
++    /// How opaque a cell's own background is drawn by the Metal renderer.
++    public var cellBackgroundOpacity: CGFloat = 1 {
++        didSet { if oldValue != cellBackgroundOpacity { needsDisplay = true } }
++    }
++
+     /// This controls whether the backspace should send ^? or ^H, the default is ^?
+     public var backspaceSendsControlH: Bool = false
+     
