@@ -211,6 +211,7 @@ final class PictureTests: XCTestCase {
     func testStates() throws {
         try picture("empty") { model(rows: []) }
         try picture("starting") { model(phase: .starting, rows: []) }
+        try picture("upgrading") { model(phase: .upgrading("Pouring zig 0.16.0"), rows: []) }
         try picture("offline") {
             model(phase: .offline("The shell did not answer in time."), rows: [])
         }

@@ -21,7 +21,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             environment: ProcessInfo.processInfo.environment,
             home: FileManager.default.homeDirectoryForCurrentUser.path)
         store = SessionStore(
-            location: location, launcher: ServerLauncher(binary: ServerLauncher.bundledBinary()))
+            location: location, launcher: ServerLauncher(binary: ServerLauncher.bundledBinary()),
+            homebrew: Homebrew.forThisRun(environment: ProcessInfo.processInfo.environment))
         pool = TerminalPool(location: location)
         model = AppModel(store: store, pool: pool)
         super.init()
@@ -96,6 +97,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
+        if case .upgrading = store.phase { store.skipUpgrade() }
         store.stop()
         pool.closeAll()
         Log.shared.info("quit")
@@ -310,7 +312,7 @@ extension AppDelegate: NSMenuDelegate {
             for state in RowState.allCases where store.count(state) > 0 {
                 line("\(store.count(state)) \(state.word)")
             }
-        case .starting: line("Starting")
+        case .starting, .upgrading: line("Starting")
         case .reconnecting: line("Reconnecting")
         case .offline: line("The server is not running")
         case .versionMismatch: line("Version mismatch")

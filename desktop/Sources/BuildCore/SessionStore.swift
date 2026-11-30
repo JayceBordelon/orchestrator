@@ -4,6 +4,8 @@ import Foundation
 /// Where the app stands with its server.
 public enum Phase: Equatable, Sendable {
     case starting
+    /// Homebrew runs before a new runtime. The text is what it does.
+    case upgrading(String)
     case live
     /// The connection is gone, the last picture stays on screen.
     case reconnecting(since: Date)
@@ -38,6 +40,9 @@ public final class SessionStore: ObservableObject {
     public var onNewQuestion: ((NewQuestion) -> Void)?
 
     private let launcher: ServerLauncher
+    private let homebrew: Homebrew
+    private var wasLive = false
+    private var upgradeDone = false
     private var snapshot: SessionSnapshot?
     private var screens: [String: String] = [:]
     private var screenRevisions: [String: UInt64] = [:]
@@ -54,7 +59,10 @@ public final class SessionStore: ObservableObject {
     private var serverIdentity: ServerIdentity?
     private var startAttempted = false
 
-    public init(location: RuntimeLocation, launcher: ServerLauncher) {
+    public init(
+        location: RuntimeLocation, launcher: ServerLauncher, homebrew: Homebrew = Homebrew(binary: nil)
+    ) {
+        self.homebrew = homebrew
         self.location = location
         self.launcher = launcher
         api = ApiClient(location: location)
@@ -129,6 +137,7 @@ public final class SessionStore: ObservableObject {
             events = nil
         }
         startAttempted = false
+        wasLive = true
         if let entries = try? await api.history(after: journal.last?.seq ?? 0) {
             hasHistory = true
             journal.append(contentsOf: entries)
@@ -152,17 +161,36 @@ public final class SessionStore: ObservableObject {
             phase = .reconnecting(since: Date())
             answers.hideAll()
         case .versionMismatch, .offline: return
-        case .starting, .reconnecting: break
+        case .starting, .reconnecting, .upgrading: break
         }
         if case let .reconnecting(since) = phase, Date().timeIntervalSince(since) < 3 { return }
         // A server that is busy or restarting is not a server that is gone.
         let gone = error as? WireError == .io(ENOENT) || error as? WireError == .io(ECONNREFUSED)
         guard gone, !startAttempted else { return }
         startAttempted = true
+        await upgradeFirst()
         if case let .failed(reason) = await launcher.start(location: location) {
             phase = .offline(reason.isEmpty ? "The server did not start." : reason)
         }
     }
+
+    /// Only for a runtime that is new. One that went away while the app was
+    /// looking at it comes back at once.
+    private func upgradeFirst() async {
+        guard !wasLive, !upgradeDone else { return }
+        upgradeDone = true
+        phase = .upgrading("Upgrading Homebrew packages")
+        let outcome = await homebrew.upgrade { [weak self] line in
+            Task { @MainActor in
+                guard let self, case .upgrading = self.phase else { return }
+                self.phase = .upgrading(line)
+            }
+        }
+        Log.shared.info("homebrew: \(outcome)")
+        phase = .starting
+    }
+
+    public func skipUpgrade() { homebrew.skip() }
 
     private func follow(_ panes: [String]) {
         guard events == nil || eventPanes != panes else { return }

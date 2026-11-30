@@ -196,6 +196,19 @@ struct PhaseView: View {
             EmptyView()
         case .starting:
             card("Starting", "Connecting to the server.", nil)
+        case let .upgrading(line):
+            VStack(spacing: 1.5 * Theme.unit) {
+                MarkView(height: 52)
+                Fit("Getting ready", .big)
+                HStack(spacing: Theme.unit) {
+                    ProgressView().controlSize(.small)
+                    Fit(line, color: Theme.muted, lines: 1)
+                }
+                .frame(maxWidth: 420)
+                Button("Skip") { store.skipUpgrade() }.padding(.top, Theme.unit)
+            }
+            .padding(3 * Theme.unit)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .reconnecting:
             // The last picture stays readable. Only a line says it is old.
             VStack {
