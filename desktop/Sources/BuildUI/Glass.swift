@@ -4,6 +4,9 @@ import SwiftUI
 
 /// A run against a runtime of its own, which must not pass for the app.
 enum TestRun {
+    /// A window capture has a flat tone in place of the blurred desktop. With
+    /// a wallpaper of its own inside the window, a test frame shows the glass.
+    static let wallpaper = isOn ? ProcessInfo.processInfo.environment["BUILD_RT_UI_WALLPAPER"] : nil
     static let isOn = ProcessInfo.processInfo.environment["BUILD_RT_DESKTOP_DIR"] != nil
 }
 
@@ -31,13 +34,37 @@ extension EnvironmentValues {
 struct Backdrop: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
-        view.material = .underWindowBackground
-        view.blendingMode = .behindWindow
+        view.identifier = NSUserInterfaceItemIdentifier("backdrop")
+        // The clearest of the materials that still blur what is behind.
+        view.material = .hudWindow
+        view.blendingMode = TestRun.wallpaper == nil ? .behindWindow : .withinWindow
         view.state = .active
         return view
     }
 
     func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+/// The test wallpaper, drawn in the window.
+struct TestWallpaper: View {
+    let name: String
+
+    var body: some View {
+        if name.hasPrefix("/"), let image = NSImage(contentsOfFile: name) {
+            GeometryReader { proxy in
+                Image(nsImage: image).resizable().scaledToFill()
+                    .frame(width: proxy.size.width, height: proxy.size.height).clipped()
+            }
+        } else {
+            let colors: [Color] = switch name {
+            case "white": [.white, .white]
+            case "black": [.black, .black]
+            case "warm": [Color(nsColor: NSColor(hex: 0xFF9A6B)), Color(nsColor: NSColor(hex: 0x6B3FA0))]
+            default: [Color(nsColor: NSColor(hex: 0x0B2A3F)), Color(nsColor: NSColor(hex: 0x2B6E8F))]
+            }
+            LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+    }
 }
 
 /// The material of a panel inside the window. Newer systems have a glass

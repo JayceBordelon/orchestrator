@@ -77,6 +77,7 @@ public struct MainView: View {
                 if surfaces.isSolid {
                     Theme.panel
                 } else {
+                    if let name = TestRun.wallpaper { TestWallpaper(name: name) }
                     Backdrop()
                     Glow(mood: Glow.mood(store.rows))
                 }
@@ -108,11 +109,14 @@ public struct MainView: View {
     private var chrome: some View {
         HStack(spacing: Theme.unit) {
             Spacer()
-            MarkView(height: 16)
-            Fit(
+            HStack(spacing: Theme.unit) {
+                MarkView(height: 16)
+                Fit(
                 TestRun.isOn ? "TEST, not the app" : Identity.productName, .title,
                 color: TestRun.isOn ? Theme.color(.needsYou) : Theme.text
-            ).fixedSize().modifier(Scrim())
+                ).fixedSize()
+            }
+            .modifier(Scrim())
             Spacer()
         }
         .frame(height: Self.chrome)

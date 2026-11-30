@@ -113,33 +113,45 @@ struct DetailView: View {
     }
 
     private var footer: some View {
-        Flow {
-            TextField("Reply to \(row.name)", text: $reply, axis: .vertical)
-                // Grows with what is typed, then scrolls.
-                .lineLimit(1...6)
-                .textFieldStyle(.plain).font(TextStyle.body.font(scale))
-                .padding(.horizontal, 1.25 * Theme.unit).padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Theme.panel.opacity(Theme.scrimOpacity)))
-                .frame(minWidth: 180, maxWidth: .infinity)
-                .onSubmit { send() }
-                .disabled(row.state == .needsYou)
-        } trailing: {
-            WrapLayout(spacing: Theme.unit) {
-                Button("Send") { send() }
-                    .disabled(reply.isEmpty || row.state == .needsYou)
-                Button("Stop") { Task { await store.interrupt(row) } }
-                    .help("Ends its current turn. The agent stays open.")
-                    .disabled(row.state != .working)
-                Button("Close") { model.confirmClose = row }
-                    .help("Ends the agent.")
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Theme.unit) {
+                field.frame(minWidth: 160, maxWidth: .infinity)
+                buttons.fixedSize()
             }
-            .controlSize(.small)
+            VStack(alignment: .leading, spacing: Theme.unit) {
+                field.frame(maxWidth: .infinity)
+                buttons
+            }
         }
         .padding(.horizontal, 1.5 * Theme.unit)
         .padding(.vertical, Theme.unit)
         .frame(minHeight: 6 * Theme.unit)
+    }
+
+    private var field: some View {
+        TextField("Reply to \(row.name)", text: $reply, axis: .vertical)
+            // Grows with what is typed, then scrolls.
+            .lineLimit(1...6)
+            .textFieldStyle(.plain).font(TextStyle.body.font(scale))
+            .padding(.horizontal, 1.25 * Theme.unit).padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Theme.panel.opacity(Theme.scrimOpacity)))
+            .onSubmit { send() }
+            .disabled(row.state == .needsYou)
+    }
+
+    private var buttons: some View {
+        WrapLayout(spacing: Theme.unit) {
+            Button("Send") { send() }
+                .disabled(reply.isEmpty || row.state == .needsYou)
+            Button("Stop") { Task { await store.interrupt(row) } }
+                .help("Ends its current turn. The agent stays open.")
+                .disabled(row.state != .working)
+            Button("Close") { model.confirmClose = row }
+                .help("Ends the agent.")
+        }
+        .controlSize(.small)
     }
 
     private func send() {
