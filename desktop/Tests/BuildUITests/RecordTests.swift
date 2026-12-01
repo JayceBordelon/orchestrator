@@ -106,6 +106,7 @@ final class RecordTests: XCTestCase {
                 self.send(["agent", "prompt", name, name == "tests" ? "work \(6 * slow) ask work \(5 * slow)" : "work \((9 + index * 2) * slow)"])
             }))
         }
+        script.append((16, { self.send(["agent", "prompt", "renderer", "tell audit"]) }))
         script.append((3, { self.send(["agent", "prompt", "w1:p1", "say"]) }))
         script.append((24, { model.select(store.rows.first { $0.name == "renderer" }?.id ?? "") }))
         script.append((28, { model.closeAll() }))
@@ -136,6 +137,9 @@ final class RecordTests: XCTestCase {
         print("record: \(Int(Date().timeIntervalSince(began))) s for 42 s, most agents \(most)")
         XCTAssertEqual(most, 10)
         for name in names { XCTAssertTrue(states[name]?.contains(.working) == true, "\(name) never worked: \(states[name] ?? [])") }
+        for row in store.rows where row.state == .done {
+            XCTAssertTrue(row.activity.contains("Finished"), "\(row.name) kept an old note: \(row.activity)")
+        }
         XCTAssertTrue(states["tests"]?.contains(.needsYou) == true)
         store.stop()
         model.pool.closeAll()

@@ -15,29 +15,6 @@ public enum Preferences {
         set { defaults.set(Double(min(max(newValue, 8), 32)), forKey: "terminalFontSize") }
     }
 
-    /// How clear the panes are. The middle one is the clearest that keeps the
-    /// contrast on its own, without counting on the wallpaper.
-    enum Clarity: Double, CaseIterable, Identifiable {
-        case clear = 0.32, frosted = 0.5, opaque = 1
-        var id: Double { rawValue }
-        var name: String {
-            switch self {
-            case .clear: "Clear"
-            case .frosted: "Frosted"
-            case .opaque: "Opaque"
-            }
-        }
-    }
-
-    /// The density of a terminal's own pane, 0.32 to 1.
-    static var terminalDensity: Double {
-        get {
-            let value = defaults.double(forKey: "terminalDensity")
-            return value == 0 ? Clarity.clear.rawValue : min(max(value, Clarity.clear.rawValue), 1)
-        }
-        set { defaults.set(min(max(newValue, Clarity.clear.rawValue), 1), forKey: "terminalDensity") }
-    }
-
     /// Light on strands when master and its agents talk.
     static var strands: Bool {
         get { defaults.object(forKey: "strands") as? Bool ?? true }
@@ -93,13 +70,14 @@ final class ScreenView: TerminalView {
         let board = NSPasteboard.general
         if let text = board.string(forType: .string) {
             onPasteText?(text)
-        } else if let image = board.data(forType: .png) {
-            onPasteImage?(image)
-        } else if let tiff = board.data(forType: .tiff),
-            let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
-        {
-            onPasteImage?(png)
+        } else if let picture = Self.picture(on: board) {
+            onPasteImage?(picture)
         }
+    }
+
+    static func picture(on board: NSPasteboard) -> Data? {
+        if let png = board.data(forType: .png) { return png }
+        return board.data(forType: .tiff).flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }
     }
 
     var cellHeight: CGFloat { bounds.height > 0 ? cellSize.height : 0 }
@@ -141,6 +119,8 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     var imageToMessage: ((Data) -> Void)?
     /// Whether keys reach the program itself.
     var writable: () -> Bool = { false }
+    /// Whether the program's own input line has a use now.
+    var keepsInput: () -> Bool = { false }
     /// Whether scrolling would reach a question, where a wheel is a key.
     var scrolls: () -> Bool = { true }
     private let isMaster: Bool
@@ -239,6 +219,14 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         showSaid()
     }
 
+    /// Down to the last row with anything on it, or the cursor.
+    var usedHeight: CGFloat {
+        let terminal = screen.getTerminal()
+        let last = (0..<terminal.rows).last { !isBlank($0) } ?? 0
+        let rows = max(last, terminal.getCursorLocation().y) + 1
+        return bounds.height - screen.frame.maxY + CGFloat(rows) * screen.cellHeight + screen.frame.minY
+    }
+
     /// For tests.
     var saidTexts: [String] { said.map(\.text) }
 
@@ -252,7 +240,13 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
                 let cell = line[column]
                 return (cell.getCharacter(), cell.attribute.bg != .defaultColor)
             } : []
-        screen.hiddenRows = Set(found.flatMap { Array($0.rows) })
+        let idle = isMaster && !keepsInput() && screen.getSelection()?.isEmpty != false
+            ? IdleInput.find(rows: terminal.rows) { terminal.getLine(row: $0)?.translateToString(trimRight: true)
+                .trimmingCharacters(in: .whitespaces) ?? "" } : []
+        screen.hiddenRows = idle.union(found.flatMap { Array($0.rows) })
+        let ink = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? Theme.terminalTextNS
+        let caret = idle.contains(terminal.getCursorLocation().y) ? ink.withAlphaComponent(0) : ink
+        if screen.caretColor != caret { screen.caretColor = caret }
         let height = screen.frame.height > 0 ? screen.cellHeight : 0
         while said.count > found.count { said.removeLast().removeFromSuperview() }
         while said.count < found.count {
@@ -327,7 +321,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
             screen.nativeBackgroundColor = (Theme.terminalNS.usingColorSpace(.sRGB) ?? Theme.terminalNS)
                 .withAlphaComponent(SolidSurfaces().isSolid ? 1 : 0)
             screen.nativeForegroundColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? Theme.terminalTextNS
-            screen.cellBackgroundOpacity = Preferences.terminalDensity >= 1 || SolidSurfaces().isSolid ? 1 : 0.82
+            screen.cellBackgroundOpacity = SolidSurfaces().isSolid ? 1 : 0.82
             screen.caretColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? Theme.terminalTextNS
             screen.installColors(
                 Theme.ansi(dark: dark).map {

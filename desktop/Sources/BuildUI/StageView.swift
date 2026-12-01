@@ -362,8 +362,7 @@ final class StageView: NSView {
         model.strands.wake()
     }
 
-    /// The program in the pane gets its size once, when the row stands. Until
-    /// then its picture keeps its place at the bottom and is covered from above.
+    /// The program in the pane gets its size once, when the row stands.
     private func placePane(_ room: CGRect) {
         let isFirst = pane.frame.isEmpty
         let isNewWidth = abs(pane.frame.width - room.width) > 0.5
@@ -373,7 +372,12 @@ final class StageView: NSView {
                 .orchestrator(full: full)
             paneHost.setFrameSize(rest.size)
         }
-        paneHost.setFrameOrigin(NSPoint(x: 0, y: pane.bounds.height - paneHost.frame.height))
+        // It only goes up as far as its last line needs, so a screen with little
+        // on it stays in sight.
+        let over = paneHost.frame.height - pane.bounds.height
+        let used = model.hasSheet ? 0 : store.master.flatMap { model.pool.existing($0.paneID)?.usedHeight } ?? paneHost.frame.height
+        let up = over > 0 ? min(over, max(0, used - pane.bounds.height)) : over
+        paneHost.setFrameOrigin(NSPoint(x: 0, y: -up))
     }
 
     // MARK: Scrolling a row that is too wide

@@ -70,7 +70,7 @@ struct PhaseView: View {
     var body: some View {
         switch store.phase {
         case .live where store.master == nil:
-            card("Nothing is open", "The server runs, but it has no master terminal.", nil)
+            card("Nothing is open", "The server runs, but it has no orchestrator.", nil)
         case .live:
             EmptyView()
         case .starting:
@@ -93,7 +93,7 @@ struct PhaseView: View {
             VStack {
                 HStack(spacing: Theme.unit) {
                     ProgressView().controlSize(.small)
-                    Fit("Reconnecting. What you type to master is kept for a moment.")
+                    Fit("Reconnecting")
                 }
                 .padding(.horizontal, 1.5 * Theme.unit).padding(.vertical, Theme.unit)
                 .background(Capsule().fill(Theme.panel))
@@ -202,7 +202,7 @@ struct PaletteView: View {
     var body: some View {
         let items = Self.items(query, model: model, store: store)
         VStack(spacing: 0) {
-            TextField("Find an agent, a command, or ask master", text: $query)
+            TextField("Find an agent or a command", text: $query)
                 .textFieldStyle(.plain).font(TextStyle.field.font(1))
                 .padding(2 * Theme.unit)
                 .focused($focused)

@@ -1,14 +1,16 @@
 #!/usr/bin/perl
 # A stand in for an agent: it draws the screens the detector knows, so the app
 # can be tested without a model. A prompt runs a script of words:
-#   work N  ask  flood N  crash  done
+#   work N  ask  flood N  tell NAME  crash  done
 use strict; use warnings; use Time::HiRes qw(sleep time);
 $| = 1;
 binmode STDOUT, ':utf8';
 system 'stty raw -echo';
 END { system 'stty sane' }
 my ($rows, $cols) = split ' ', (`stty size` || '24 80');
-$SIG{WINCH} = sub { ($rows, $cols) = split ' ', (`stty size` || '24 80') };
+# Like the real one it draws again for a new size.
+my $resting = 0;
+$SIG{WINCH} = sub { ($rows, $cols) = split ' ', (`stty size` || '24 80'); idle() if $resting };
 my @log = ("\x{23FA} Ready");
 my $typed = '';
 sub rule { "\x{2500}" x ($cols > 4 ? $cols : 80) }
@@ -30,11 +32,13 @@ sub wrapped {
 }
 sub tail { my ($n) = @_; my @all = wrapped(@log); return @all > $n ? @all[-$n .. -1] : @all }
 sub idle {
+    $resting = 1;
     print "\e[2J\e[H\e[1mClaude Code\e[0m (fake)\r\n\r\n";
     print "$_\r\n" for tail($rows - 9);
     print "\r\n", rule(), "\r\n\x{276F} $typed\r\n", rule(), "\r\n  ? for shortcuts";
 }
 sub working {
+    $resting = 0;
     my ($what, $seconds) = @_;
     print "\e[2J\e[H\e[1mClaude Code\e[0m (fake)\r\n\r\n";
     print "$_\r\n" for tail($rows - 9);
@@ -42,6 +46,7 @@ sub working {
     print rule(), "\r\n\x{276F} \r\n", rule(), "\r\n  \x{23F5}\x{23F5} auto \x{00B7} esc to interrupt";
 }
 sub ask {
+    $resting = 0;
     print "\e[2J\e[H\e[1mClaude Code\e[0m (fake)\r\n\r\n";
     print "$_\r\n" for tail(8);
     print "\r\n", rule(), "\r\n Bash command\r\n\r\n   touch /tmp/from-the-agent\r\n\r\n";
@@ -88,6 +93,12 @@ sub run {
                 "  The renderer is the one that holds up the rest. Both red tests are about glyphs wider than one cell, so I sent it the three files that decide the width and asked it to stop guessing. I will not merge anything before the suite is green, and the suite waits on your answer.", "",
                 "  Next I will read the audit report, then decide whether docs can ship without the two keys that are still undecided.";
             idle(); return;
+        } elsif ($word eq 'tell') {
+            # Asks another agent something, from inside its own pane.
+            $did = 1;
+            my $other = shift @words // '';
+            system "$ENV{HOME}/bin/orchestrator agent prompt $other 'work 5' >/dev/null 2>&1" if $other =~ /^\w+$/;
+            push @log, "\x{23FA} Asked $other";
         } elsif ($word eq 'crash') { working('Failing', 0); sleep 2; system 'stty sane'; exit 1 }
     }
     unless ($did) { for (1 .. 8) { working('Thinking', $_ >> 2); sleep 0.25 } }

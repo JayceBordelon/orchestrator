@@ -41,6 +41,31 @@ enum SaidLines {
     }
 }
 
+/// The program's own line to type in, while nothing is in it. The message bar is
+/// the place to type, so this is left out. Only what is known exactly counts.
+enum IdleInput {
+    private static let hints: Set<String> = ["? for shortcuts"]
+
+    /// `line` is a row without what is blank at its ends.
+    static func find(rows: Int, line: (Int) -> String) -> Set<Int> {
+        func isRule(_ row: Int) -> Bool {
+            let text = line(row)
+            return text.count >= 20 && text.allSatisfy { $0 == "\u{2500}" }
+        }
+        // The last one on the screen. Above it there may be a picture of one.
+        guard rows > 2, let input = (1..<(rows - 1)).last(where: { line($0) == "\u{276F}" || line($0) == ">" }),
+            isRule(input - 1), isRule(input + 1)
+        else { return [] }
+        var found: Set<Int> = [input - 1, input, input + 1]
+        for row in (input + 2)..<max(rows, input + 2) {
+            if hints.contains(line(row)) { found.insert(row) }
+            // Anything with a menu or a question under it is not idle.
+            if isRule(row) { return [] }
+        }
+        return found
+    }
+}
+
 /// One thing the person said, as a soft pill.
 final class SaidView: NSView {
     static let side: CGFloat = 11

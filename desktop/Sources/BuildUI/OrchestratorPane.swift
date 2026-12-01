@@ -26,7 +26,7 @@ struct OrchestratorPane: View {
         }
     }
 
-    private var hasSheet: Bool { model.searching != nil || model.showsHistory || model.openRows.last != nil }
+    private var hasSheet: Bool { model.hasSheet }
 
     /// Over the orchestrator's pane only. The row and the bar stay.
     @ViewBuilder private var sheet: some View {

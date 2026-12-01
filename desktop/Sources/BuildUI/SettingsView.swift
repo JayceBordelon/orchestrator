@@ -3,7 +3,6 @@ import SwiftUI
 
 /// Few settings, each with an effect one can see while it is open.
 struct SettingsView: View {
-    @State private var density = Preferences.terminalDensity
     @State private var textScale = Double(Preferences.textScale)
     @State private var fontSize = Double(Preferences.fontSize)
     @State private var glow = Preferences.glow
@@ -13,17 +12,10 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2 * Theme.unit) {
-            group("Panes") {
-                Slider(value: $density, in: Preferences.Clarity.clear.rawValue...1)
-                    .accessibilityLabel("How dense the terminal panes are")
-                WrapLayout(spacing: Theme.unit) {
-                    ForEach(Preferences.Clarity.allCases) { stop in
-                        Button(stop.name) { density = stop.rawValue }
-                    }
-                }
+            group("Look") {
                 Toggle("Solid surfaces everywhere", isOn: $solid)
                 Toggle("Light circles what works", isOn: $glow)
-                Toggle("Show what master and agents send each other", isOn: $strands)
+                Toggle("Show what agents send each other", isOn: $strands)
             }
             group("Text") {
                 Fit("Interface, \(Int((textScale * 100).rounded())) percent")
@@ -32,14 +24,13 @@ struct SettingsView: View {
                 Fit("Terminals, \(Int(fontSize)) points")
                 Slider(value: $fontSize, in: 8...32, step: 1)
                     .accessibilityLabel("Size of the terminal text")
-                Fit("Longest line at master, \(Int(columns)) characters")
+                Fit("Longest line at the orchestrator, \(Int(columns)) characters")
                 Slider(value: $columns, in: 60...240, step: 10)
-                    .accessibilityLabel("Longest line at master")
+                    .accessibilityLabel("Longest line at the orchestrator")
             }
         }
         .padding(3 * Theme.unit)
         .frame(width: 420)
-        .onChange(of: density) { Preferences.terminalDensity = density; apply() }
         .onChange(of: textScale) { Preferences.textScale = textScale; apply() }
         .onChange(of: fontSize) { Preferences.fontSize = fontSize; apply() }
         .onChange(of: glow) { Preferences.glow = glow; apply() }

@@ -81,6 +81,9 @@ public final class AppModel: ObservableObject {
     /// Whether there is anything to send.
     @Published private(set) var canSend = false
 
+    /// Whether something lies over the orchestrator's terminal.
+    var hasSheet: Bool { searching != nil || showsHistory || openRows.last != nil }
+
     func draftChanged() {
         let can = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard can != canSend else { return }
@@ -129,13 +132,11 @@ public final class AppModel: ObservableObject {
     private func configure(_ host: TerminalHost) {
         let pane = host.paneID
         host.toMessage = { [weak self] in self?.putInMessage($0) }
-        host.imageToMessage = { [weak self] _ in
-            self?.notice = "Pictures can not be sent from here yet."
-            self?.focusMessage()
-        }
+        host.imageToMessage = { [weak self] in self?.putPicture($0) }
         if pane == store.master?.paneID {
             // Its own questions and menus take keys, nothing else does.
             host.writable = { [weak self] in self?.keysGoToTerminal ?? true }
+            host.keepsInput = { [weak self] in self?.wantsTerminal ?? false }
         } else {
             host.writable = { [weak self] in self?.emergency == pane && self?.masterIsOut == true }
             host.scrolls = { [weak self] in
@@ -192,7 +193,7 @@ public final class AppModel: ObservableObject {
         let parts = (entry.text ?? "").split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
         let option = parts.first.map(String.init) ?? "?"
         let question = parts.count > 1 ? Question.detect(screen: String(parts[1])) : nil
-        var sentence = "Master answered \(name) with \(option)"
+        var sentence = "The orchestrator answered \(name) with \(option)"
         if let question, let number = Int(option), question.options.indices.contains(number - 1) {
             sentence += ", \(question.options[number - 1])"
         }

@@ -34,6 +34,28 @@ extension AppModel {
         field.put(text)
     }
 
+    /// A pasted picture becomes a file the message names.
+    func putPicture(_ png: Data) {
+        do {
+            let path = try PictureStore(directory: store.location.directory).add(png: png)
+            putInMessage(TerminalHost.quoted(path) + " ")
+        } catch {
+            notice = "The picture could not be kept, so it is not in your message."
+            focusMessage()
+        }
+    }
+
+    /// Files, pictures and text from a pasteboard. False when there is none.
+    func put(from board: NSPasteboard) -> Bool {
+        if let urls = board.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
+            putInMessage(urls.map { TerminalHost.quoted($0.isFileURL ? $0.path : $0.absoluteString) }.joined(separator: " ") + " ")
+            return true
+        }
+        guard board.string(forType: .string) == nil, let png = ScreenView.picture(on: board) else { return false }
+        putPicture(png)
+        return true
+    }
+
     /// What needs the person leads to the message.
     public func askAbout(_ id: String) {
         guard let row = store.rows.first(where: { $0.id == id }) else { return focusMessage() }
@@ -99,6 +121,7 @@ extension AppModel {
 
     public func toggleTerminalKeys() {
         wantsTerminal.toggle()
+        if let id = store.master?.paneID { pool.existing(id)?.showSaid() }
         focusMessage()
     }
 

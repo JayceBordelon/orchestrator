@@ -214,7 +214,7 @@ final class LayoutTests: XCTestCase {
             steps += 1
             sizes.insert("\(Int(stage.frames.program.width.rounded())) by \(Int(stage.frames.program.height.rounded()))")
             let found = stage.frames
-            XCTAssertEqual(found.program.maxY, found.pane.maxY, accuracy: 0.01, "its last line keeps its place")
+            XCTAssertEqual(found.program.minY, found.pane.minY, accuracy: 0.01, "what is at its top stays in sight")
             // What the strands end at is where the cards are.
             for (id, card) in found.cards {
                 XCTAssertEqual(model.strands.ends[id]!.midX, card.midX, accuracy: 0.001)

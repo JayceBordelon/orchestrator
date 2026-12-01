@@ -273,8 +273,8 @@ final class PictureTests: XCTestCase {
     func testQuitSaysWhatKeepsRunning() {
         XCTAssertEqual(
             AppDelegate.quitText(working: 2, waiting: 1, all: 4),
-            "Master and 4 agents keep running (2 working, 1 waiting on you). Open build again to come back to them.")
-        XCTAssertTrue(AppDelegate.quitText(working: 0, waiting: 0, all: 0).contains("Master keeps running"))
+            "The orchestrator and 4 agents keep running (2 working, 1 waiting on you). Open build again to come back to them.")
+        XCTAssertTrue(AppDelegate.quitText(working: 0, waiting: 0, all: 0).contains("The orchestrator keeps running"))
     }
 
     func testPasteCanNotEndItsBracket() {

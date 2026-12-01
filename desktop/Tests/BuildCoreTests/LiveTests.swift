@@ -5,6 +5,11 @@ import XCTest
 
 /// Against a real server of its own, started by `scripts/dev-runtime` in a
 /// home of its own. Skipped when there is no debug binary to start.
+final class Box<Value>: @unchecked Sendable {
+    var value: Value
+    init(_ value: Value) { self.value = value }
+}
+
 final class LiveTests: XCTestCase {
     static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -242,6 +247,44 @@ final class LiveTests: XCTestCase {
         ) { XCTAssertEqual(($0 as? ApiFailure)?.code, "not_master") }
         usleep(300_000)
         XCTAssertFalse(try text(pane).contains("You chose"))
+    }
+
+    /// One agent asks another from inside its own pane, and says so to nobody.
+    /// The journal names both, by the process the kernel saw.
+    func testAnAgentThatAsksAnotherIsSeen() throws {
+        let made = try call("workspace.create", ["cwd": "/tmp"])
+        let first = (made["root_pane"] as? JSONValue)?["pane_id"] as? String ?? ""
+        usleep(700_000)
+        func start(_ name: String) throws -> String {
+            let split = try call("pane.split", ["target_pane_id": first, "direction": "right", "focus": false])
+            let pane = (split["pane"] as? JSONValue)?["pane_id"] as? String ?? ""
+            usleep(800_000)
+            _ = try api.callBlocking("agent.start", ["name": name, "kind": "claude", "pane_id": pane], timeout: 40)
+            return pane
+        }
+        let one = try start("speaker"), two = try start("listener")
+        until("the other is ready") {
+            let agent = (try? call("agent.get", ["target": "listener"]))?["agent"] as? JSONValue
+            return agent?["interactive_ready"] as? Bool == true && agent?["agent_status"] as? String == "idle"
+        }
+        until("the agent takes a prompt") {
+            (try? call("agent.prompt", ["target": "speaker", "text": "tell listener"])) != nil
+        }
+        var found: JournalEntry?
+        until("the message", 20) {
+            let api = self.api
+            let box = Box<[JournalEntry]>([])
+            let done = expectation(description: "history")
+            Task {
+                box.value = (try? await api.history(after: 0)) ?? []
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 5)
+            found = box.value.first { $0.kind == .prompted && $0.paneID == two }
+            return found != nil
+        }
+        XCTAssertEqual(found?.fromPaneID, one)
+        XCTAssertEqual(found.flatMap { Traffic.pulse($0, master: "none") }?.kind, .message)
     }
 
     /// Reading back while a program writes: the view stays where it is.

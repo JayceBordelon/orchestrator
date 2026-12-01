@@ -242,6 +242,73 @@ final class InputTests: XCTestCase {
         XCTAssertEqual(host.screen.hiddenRows, [], "a selection shows the rows as they came")
     }
 
+    /// A picture becomes a private file the message names, text stays text, and
+    /// nothing is sent by it.
+    func testAPastedPictureIsNamedInTheMessage() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pictures-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = SessionStore(location: RuntimeLocation(directory: folder), launcher: ServerLauncher(binary: nil))
+        let model = AppModel(
+            store: store, pool: TerminalPool(location: store.location, metal: false),
+            defaults: UserDefaults(suiteName: "picture-\(UUID().uuidString)")!, messages: PictureTests.messages())
+        let board = NSPasteboard(name: NSPasteboard.Name("test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let image = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        board.clearContents()
+        board.setData(image.tiffRepresentation!, forType: .tiff)
+        XCTAssertTrue(model.put(from: board))
+        let path = model.draft.trimmingCharacters(in: .whitespaces)
+        XCTAssertTrue(path.hasPrefix(folder.path) && path.hasSuffix(".png"), path)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int, 0o600)
+        XCTAssertNotNil(NSImage(contentsOfFile: path))
+        XCTAssertEqual(model.outbox, [])
+        board.clearContents()
+        board.setString("only text", forType: .string)
+        XCTAssertFalse(model.put(from: board), "text is the field's own")
+        board.clearContents()
+        board.writeObjects([URL(fileURLWithPath: "/tmp/a b/it's.txt") as NSURL])
+        model.draft = ""
+        XCTAssertTrue(model.put(from: board))
+        XCTAssertEqual(model.draft, "'/tmp/a b/it'\\''s.txt' ")
+    }
+
+    func testOldPicturesGoAndEmptyOrHugeOnesAreRefused() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pictures-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pictures = PictureStore(directory: folder)
+        let old = try pictures.add(png: Data([1]), now: Date())
+        _ = try pictures.add(png: Data([2]), now: Date().addingTimeInterval(PictureStore.keeps + 60))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old))
+        XCTAssertThrowsError(try pictures.add(png: Data()))
+        XCTAssertThrowsError(try pictures.add(png: Data(count: PictureStore.largest + 1)))
+    }
+
+    /// The empty input of Claude Code 2 goes, a menu, a question and typed text stay.
+    func testTheProgramsEmptyInputIsLeftOut() {
+        let rule = String(repeating: "\u{2500}", count: 80)
+        func hidden(_ lines: [String]) -> Set<Int> {
+            let host = said(isMaster: true)
+            host.show(Data(lines.joined(separator: "\r\n").utf8))
+            return host.screen.hiddenRows
+        }
+        XCTAssertEqual(hidden(["\u{23FA} Done", "", rule, "\u{276F}\u{A0}", rule, "  ? for shortcuts"]), [2, 3, 4, 5])
+        XCTAssertEqual(
+            hidden(["", rule, "\u{276F} \u{1b}[7m \u{1b}[0m", rule, "  \u{23F5}\u{23F5} bypass permissions on (shift+tab to cycle)"]), [1, 2, 3],
+            "the mode stays to be read")
+        XCTAssertEqual(hidden([rule, "\u{276F} typed", rule]), [])
+        XCTAssertEqual(hidden([rule, "\u{276F} /mod", rule, "  /model  choose"]), [])
+        XCTAssertEqual(hidden([rule, "\u{276F}", "  second line", rule]), [])
+        XCTAssertEqual(hidden(["Do you want to proceed?", "\u{276F} 1. Yes", "  2. No"]), [])
+        XCTAssertEqual(hidden(["\u{276F}", "no rules"]), [])
+        XCTAssertEqual(hidden([rule, "\u{276F}", rule, "Select model", rule, "  1. Opus"]), [], "a picker under it")
+        let host = said(isMaster: true)
+        host.keepsInput = { true }
+        host.show(Data([rule, "\u{276F}", rule].joined(separator: "\r\n").utf8))
+        XCTAssertEqual(host.screen.hiddenRows, [], "with the keys in the terminal it shows")
+    }
+
     /// What an agent's own program prints is never shown as the person's.
     func testAnAgentHasNoLinesOfThePerson() {
         let host = said(isMaster: false)

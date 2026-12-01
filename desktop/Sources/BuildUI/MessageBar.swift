@@ -179,6 +179,17 @@ final class MessageText: NSTextView {
         onHeight(manager.usedRect(for: container).height.rounded(.up))
     }
 
+    /// Files and pictures too, text without its looks.
+    override func paste(_ sender: Any?) {
+        if model?.put(from: .general) == true { return }
+        pasteAsPlainText(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if model?.put(from: sender.draggingPasteboard) == true { return true }
+        return super.performDragOperation(sender)
+    }
+
     /// With nothing selected here, what is selected in a pane.
     override func copy(_ sender: Any?) {
         if selectedRange().length > 0 { return super.copy(sender) }

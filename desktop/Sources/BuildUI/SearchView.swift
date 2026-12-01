@@ -18,7 +18,7 @@ struct SearchView: View {
                 TextField("Search \(model.searchName)", text: $query)
                     .textFieldStyle(.plain).font(TextStyle.field.font(scale))
                     .focused($focused)
-                Button("Done") { model.closeSearch() }.buttonStyle(GlassButton())
+                CloseButton("Close search") { model.closeSearch() }
             }
             .padding(2 * Theme.unit)
             .fixedSize(horizontal: false, vertical: true)
@@ -31,7 +31,7 @@ struct SearchView: View {
                         Button { copy(match) } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Fit(
-                                    copied == match.line ? "Copied" : "Line \(match.line + 1)", .small,
+                                    copied == match.line ? "Copied" : "\(match.line + 1)", .small,
                                     color: Theme.muted)
                                 Fit(BuildCore.Text.clean(match.text), .mono)
                             }

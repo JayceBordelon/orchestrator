@@ -18,16 +18,8 @@ struct DetailView: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
+            // The card above says who it is and what it does.
             HStack(alignment: .top, spacing: Theme.unit) {
-                RowHead(row: row, now: now)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 4)
-                icon("xmark", "Hide. The agent keeps running.") { model.dismiss(row.id) }
-            }
-            .padding(.leading, TerminalHost.inset).padding(.trailing, Theme.unit)
-            .padding(.vertical, Theme.unit)
-            .frame(minHeight: 6 * Theme.unit)
-            .fixedSize(horizontal: false, vertical: true)
             WrapLayout(spacing: 4) {
                 ForEach(Tab.allCases, id: \.self) { item in
                     Button { tab = item } label: {
@@ -43,8 +35,11 @@ struct DetailView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            CloseButton("Hide. The agent keeps running.") { model.dismiss(row.id) }
+            }
             .padding(.leading, TerminalHost.inset - 10).padding(.trailing, Theme.unit)
-            .padding(.bottom, Theme.unit)
+            .padding(.vertical, 1.25 * Theme.unit)
+            .fixedSize(horizontal: false, vertical: true)
             }
             .modifier(Tall(limit: 200))
             // The terminal stays in place under the other tabs, so leaving it
@@ -67,14 +62,6 @@ struct DetailView: View {
         .accessibilityLabel("\(row.name), \(row.state.word)")
     }
 
-    private func icon(_ name: String, _ help: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: name).font(TextStyle.glyph.font(1)).foregroundStyle(Theme.muted)
-                .frame(width: 24, height: 24).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).help(help).accessibilityLabel(help)
-    }
-
     @ViewBuilder private var content: some View {
         switch tab {
         case .terminal: EmptyView()
@@ -82,7 +69,7 @@ struct DetailView: View {
             Text(row.prompt.map { prompt in
                 prompt.split(separator: "\n", omittingEmptySubsequences: false)
                     .map { Text_clean(String($0)) }.joined(separator: "\n")
-            } ?? "This server did not record the prompt.")
+            } ?? "The prompt was not recorded.")
                 .font(TextStyle.body.font(scale)).foregroundStyle(row.prompt == nil ? Theme.muted : Theme.text)
                 .textSelection(.enabled)
         case .changes:
@@ -103,7 +90,7 @@ struct DetailView: View {
             }
         case .timeline:
             if steps.isEmpty {
-                Text("Nothing recorded for this agent.").font(TextStyle.body.font(scale)).foregroundStyle(Theme.muted)
+                Text("Nothing yet").font(TextStyle.body.font(scale)).foregroundStyle(Theme.muted)
             } else {
                 VStack(alignment: .leading, spacing: Theme.unit) {
                     ForEach(steps) { entry in

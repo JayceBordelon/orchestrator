@@ -101,9 +101,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     static func quitText(working: Int, waiting: Int, all: Int) -> String {
-        guard all > 0 else { return "Master keeps running. Open build again to come back to it." }
+        guard all > 0 else { return "The orchestrator keeps running. Open build again to come back to it." }
         let agents = all == 1 ? "1 agent keeps" : "\(all) agents keep"
-        var text = "Master and \(agents) running"
+        var text = "The orchestrator and \(agents) running"
         if working > 0 || waiting > 0 {
             let parts = [working > 0 ? "\(working) working" : nil, waiting > 0 ? "\(waiting) waiting on you" : nil]
             text += " (" + parts.compactMap { $0 }.joined(separator: ", ") + ")"
@@ -210,7 +210,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
         guard NSWorkspace.shared.isVoiceOverEnabled else { return }
         func name(_ end: Pulse.End) -> String {
-            guard case let .agent(id) = end else { return "master" }
+            guard case let .agent(id) = end else { return "the orchestrator" }
             return store.rows.first { $0.id == id }?.name ?? "an agent"
         }
         let (from, to) = (name(pulse.from), name(pulse.to))
@@ -386,7 +386,7 @@ extension AppDelegate: NSMenuDelegate {
         }
         for row in store.waiting.prefix(8) {
             let item = NSMenuItem(
-                title: "Answer \(row.name) at master", action: #selector(openAgent(_:)), keyEquivalent: "")
+                title: "Answer \(row.name)", action: #selector(openAgent(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = row.id
             menu.addItem(item)
@@ -397,7 +397,7 @@ extension AppDelegate: NSMenuDelegate {
         menu.addItem(open)
         let quit = NSMenuItem(
             title: store.rows.isEmpty
-                ? "Quit, master keeps running" : "Quit, \(store.rows.count) agents keep running",
+                ? "Quit, the orchestrator keeps running" : "Quit, \(store.rows.count) agents keep running",
             action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         menu.addItem(quit)
     }

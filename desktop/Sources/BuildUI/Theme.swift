@@ -320,6 +320,25 @@ struct Leading: ViewModifier {
     }
 }
 
+/// Closes what lies over the orchestrator.
+struct CloseButton: View {
+    let says: String
+    let act: () -> Void
+
+    init(_ says: String, _ act: @escaping () -> Void) {
+        self.says = says
+        self.act = act
+    }
+
+    var body: some View {
+        Button(action: act) {
+            Image(systemName: "xmark").font(TextStyle.glyph.font(1)).foregroundStyle(Theme.muted)
+                .frame(width: 28, height: 28).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(says).accessibilityLabel(says)
+    }
+}
+
 struct Hairline: View {
     var vertical = false
     var body: some View {

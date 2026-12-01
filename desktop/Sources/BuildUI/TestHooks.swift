@@ -75,11 +75,6 @@ enum TestHooks {
             await snap("03-font-larger")
             Preferences.fontSize = font; apply()
             await snap("03-font-back")
-            let density = Preferences.terminalDensity
-            Preferences.terminalDensity = 1; apply()
-            await snap("04-opaque")
-            Preferences.terminalDensity = density; apply()
-            await snap("04-opaque-back")
             Preferences.defaults.set(true, forKey: "opaque"); apply()
             await snap("05-solid")
             Preferences.defaults.set(false, forKey: "opaque"); apply()

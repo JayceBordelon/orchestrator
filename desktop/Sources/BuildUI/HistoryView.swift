@@ -4,7 +4,7 @@ import SwiftUI
 extension JournalEntry.Kind {
     var sentence: String {
         switch self {
-        case .spawned: "was started by master"
+        case .spawned: "was started"
         case .prompted: "got a new task"
         case .asked: "asked you"
         case .answered: "was answered"
@@ -101,16 +101,14 @@ struct HistoryView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Fit("History", .title)
                 Spacer()
-                Button("Done") { model.showsHistory = false }.buttonStyle(GlassButton())
+                CloseButton("Close history") { model.showsHistory = false }
             }
-            .padding(.horizontal, 2 * Theme.unit)
-            .frame(minHeight: 6 * Theme.unit)
+            .padding(.horizontal, Theme.unit)
+            .frame(minHeight: 5 * Theme.unit)
             .fixedSize(horizontal: false, vertical: true)
-            
             if !store.hasHistory {
-                message("This server keeps no history. It starts with the next version of the server.")
+                message("This runtime keeps no history yet. It starts with the next version.")
             } else if shown.isEmpty {
                 message("Nothing has happened yet.")
             } else {

@@ -49,6 +49,10 @@ public final class SessionStore: ObservableObject {
     private var snapshot: SessionSnapshot?
     private var screens: [String: String] = [:]
     private var screenRevisions: [String: UInt64] = [:]
+    /// A state is told before the last of its output is on the screen, so a
+    /// screen is read a few more times after each change.
+    private var settling: [String: (status: AgentState, reads: Int)] = [:]
+    private static let settleReads = 4
     private var places: [String: Place] = [:]
     private var placesRead = Date.distantPast
     private var firstSeen: [String: Date] = [:]
@@ -226,10 +230,13 @@ public final class SessionStore: ObservableObject {
     }
 
     private func readScreens(_ snapshot: SessionSnapshot) async {
+        for agent in snapshot.agents where settling[agent.paneID]?.status != agent.agentStatus {
+            settling[agent.paneID] = (agent.agentStatus, Self.settleReads)
+        }
         let wanted = snapshot.agents.filter {
             $0.paneID != snapshot.masterPane?.paneID
                 && ($0.agentStatus == .blocked || screenRevisions[$0.paneID] != $0.revision
-                    || $0.agentStatus == .working)
+                    || $0.agentStatus == .working || settling[$0.paneID]?.reads ?? 0 > 0)
         }
         let api = self.api
         await withTaskGroup(of: (String, UInt64, String?).self) { group in
@@ -242,10 +249,12 @@ public final class SessionStore: ObservableObject {
                 guard let text else { continue }
                 screens[pane] = text
                 screenRevisions[pane] = revision
+                settling[pane]?.reads -= 1
             }
         }
         let alive = Set(snapshot.panes.map(\.paneID))
         screens = screens.filter { alive.contains($0.key) }
+        settling = settling.filter { alive.contains($0.key) }
     }
 
     private func readPlaces(_ snapshot: SessionSnapshot) async {

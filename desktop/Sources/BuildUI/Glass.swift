@@ -123,7 +123,6 @@ struct SolidSurfaces: Equatable {
     var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     var moreContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     var chosen = Preferences.defaults.bool(forKey: "opaque")
-    var terminal = Preferences.terminalDensity
     var isSolid: Bool { reduceTransparency || moreContrast || chosen || TestRun.solid }
     static let changed = Notification.Name("dev.build.desktop.surfaces")
 }
