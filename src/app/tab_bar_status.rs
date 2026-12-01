@@ -546,7 +546,7 @@ mod tests {
             .expect("system clock after epoch")
             .as_nanos();
         std::path::PathBuf::from("/var/tmp").join(format!(
-            "build-tab-status-{name}-{}-{stamp}",
+            "orchestrator-tab-status-{name}-{}-{stamp}",
             std::process::id()
         ))
     }

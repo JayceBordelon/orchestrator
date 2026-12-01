@@ -261,7 +261,7 @@ mod tests {
         #[cfg(unix)]
         use interprocess::local_socket::traits::Listener as _;
         let path =
-            std::env::temp_dir().join(format!("build-status-timeout-{}.sock", std::process::id()));
+            std::env::temp_dir().join(format!("orch-status-timeout-{}.sock", std::process::id()));
         let listener = crate::ipc::bind_private_local_listener(&path).unwrap();
         let server = std::thread::spawn(move || {
             let stream = listener.accept().unwrap();

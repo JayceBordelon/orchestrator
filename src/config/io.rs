@@ -882,8 +882,10 @@ mod tests {
     #[test]
     fn config_loaders_report_unreadable_path() {
         let _guard = crate::config::test_config_env_lock().lock().unwrap();
-        let path =
-            std::env::temp_dir().join(format!("build-config-unreadable-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "orchestrator-config-unreadable-{}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&path).unwrap();
         std::env::set_var(CONFIG_PATH_ENV_VAR, &path);
 
@@ -1063,7 +1065,7 @@ mouse_captur = true
     fn startup_config_accepts_legacy_agent_panel_scope_without_warning() {
         let _guard = crate::config::test_config_env_lock().lock().unwrap();
         let path = std::env::temp_dir().join(format!(
-            "build-config-legacy-agent-panel-scope-{}.toml",
+            "orchestrator-config-legacy-agent-panel-scope-{}.toml",
             std::process::id()
         ));
         std::fs::write(&path, "[ui]\nagent_panel_scope = \"all\"\n").unwrap();
@@ -1081,7 +1083,7 @@ mouse_captur = true
     fn startup_config_load_warns_about_unknown_top_level_sections() {
         let _guard = crate::config::test_config_env_lock().lock().unwrap();
         let path = std::env::temp_dir().join(format!(
-            "build-config-unknown-section-{}.toml",
+            "orchestrator-config-unknown-section-{}.toml",
             std::process::id()
         ));
         std::fs::write(
@@ -1199,7 +1201,7 @@ mouse_capture = false
     fn config_load_recovers_from_a_mid_file_bom() {
         let _guard = crate::config::test_config_env_lock().lock().unwrap();
         let path = std::env::temp_dir().join(format!(
-            "build-config-mid-file-bom-{}.toml",
+            "orchestrator-config-mid-file-bom-{}.toml",
             std::process::id()
         ));
         std::fs::write(

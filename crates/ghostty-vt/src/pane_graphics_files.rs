@@ -374,7 +374,10 @@ pub fn validate_native_source(path: &Path, expected_len: usize) -> io::Result<()
 fn native_base() -> PathBuf {
     #[cfg(unix)]
     {
-        PathBuf::from(format!("/var/tmp/build-native-sources-{}", effective_uid()))
+        PathBuf::from(format!(
+            "/var/tmp/orchestrator-native-sources-{}",
+            effective_uid()
+        ))
     }
     #[cfg(not(unix))]
     {
@@ -428,7 +431,7 @@ fn runtime_base() -> PathBuf {
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
             .unwrap_or_else(|| PathBuf::from("/var/tmp"));
-        root.join(format!("build-pane-graphics-{}", effective_uid()))
+        root.join(format!("orchestrator-pane-graphics-{}", effective_uid()))
     }
     #[cfg(not(unix))]
     {
@@ -611,7 +614,7 @@ mod tests {
 
     fn store() -> (FileStore, PathBuf) {
         let base = PathBuf::from(format!(
-            "/var/tmp/build-graphics-test-{}-{}",
+            "/var/tmp/orchestrator-graphics-test-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
@@ -773,7 +776,7 @@ mod tests {
     fn tmpfs_source_clone_failure_leaves_no_artifact() {
         use std::os::fd::AsRawFd;
         let path = PathBuf::from(format!(
-            "/dev/shm/build-snapshot-{}-{}",
+            "/dev/shm/orchestrator-snapshot-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));

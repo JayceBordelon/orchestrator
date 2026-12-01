@@ -56,7 +56,7 @@ fn check_authentication_output(framed_shell: bool) {
         .expect("system clock after Unix epoch")
         .as_nanos();
     let temp_dir = std::env::temp_dir().join(format!(
-        "build-remote-auth-test-{}-{nonce}",
+        "orchestrator-remote-auth-test-{}-{nonce}",
         std::process::id()
     ));
     let mut cleanup = TestCleanup {

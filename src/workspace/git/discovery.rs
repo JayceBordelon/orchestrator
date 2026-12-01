@@ -374,7 +374,7 @@ mod tests {
 
     fn temp_test_dir(name: &str) -> PathBuf {
         let unique = format!(
-            "build-workspace-tests-{}-{}-{}",
+            "orchestrator-workspace-tests-{}-{}-{}",
             name,
             std::process::id(),
             SystemTime::now()

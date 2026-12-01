@@ -686,7 +686,7 @@ fn download_update(release: &ReleaseInfo) -> Result<DownloadedUpdate, String> {
     let _ = fs::remove_file(&test_path);
 
     // Unique temp file (avoids races with concurrent instances)
-    let tmp_path = parent.join(format!(".build-update-{}.tmp", std::process::id()));
+    let tmp_path = parent.join(format!(".orchestrator-update-{}.tmp", std::process::id()));
 
     // Download the exact asset URL (pinned to the release we checked)
     let status = crate::noninteractive_process::curl_command()
@@ -767,7 +767,7 @@ fn download_windows_update(release: &ReleaseInfo) -> Result<DownloadedWindowsUpd
         .sha256
         .as_deref()
         .ok_or("Windows update asset is missing a SHA-256 checksum")?;
-    let stem = format!("build-update-{}", std::process::id());
+    let stem = format!("orchestrator-update-{}", std::process::id());
     let update = DownloadedWindowsUpdate {
         package_path: env::temp_dir().join(format!("{stem}.{}", release.package_format)),
         installer_path: env::temp_dir().join(format!("{stem}.ps1")),
@@ -2755,7 +2755,7 @@ mod channel_tests {
     #[test]
     fn stable_fallback_persists_an_implicit_preview_preference() {
         let dir = std::env::temp_dir().join(format!(
-            "build-preview-channel-install-{}",
+            "orchestrator-preview-channel-install-{}",
             std::process::id()
         ));
         let path = dir.join("config.toml");
@@ -3131,7 +3131,7 @@ mod tests {
         #[cfg(unix)]
         {
             let root = std::env::temp_dir().join(format!(
-                "build-homebrew-symlink-test-{}",
+                "orchestrator-homebrew-symlink-test-{}",
                 std::process::id()
             ));
             let cellar_bin = root.join("Cellar/build/0.6.2/bin");
@@ -3153,8 +3153,10 @@ mod tests {
     fn package_manager_path_detection_follows_mise_symlink() {
         #[cfg(unix)]
         {
-            let root = std::env::temp_dir()
-                .join(format!("build-mise-symlink-test-{}", std::process::id()));
+            let root = std::env::temp_dir().join(format!(
+                "orchestrator-mise-symlink-test-{}",
+                std::process::id()
+            ));
             let version_bin = root.join("installs/build/0.6.2/bin");
             let latest_bin = root.join("installs/build/latest/bin");
             fs::create_dir_all(&version_bin).unwrap();

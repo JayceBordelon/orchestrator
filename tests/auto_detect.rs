@@ -26,7 +26,7 @@ fn unique_test_dir() -> PathBuf {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     PathBuf::from(format!(
-        "/tmp/build-autodetect-test-{}-{nanos}",
+        "/tmp/orchestrator-autodetect-test-{}-{nanos}",
         std::process::id()
     ))
 }

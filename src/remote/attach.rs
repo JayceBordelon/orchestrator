@@ -2881,7 +2881,7 @@ fn private_download_dir(asset_key: &str) -> io::Result<PathBuf> {
     fs::create_dir_all(&base)?;
     for attempt in 0..100 {
         let dir = base.join(format!(
-            "build-remote-{}-{}-{attempt}",
+            "orchestrator-remote-{}-{}-{attempt}",
             std::process::id(),
             asset_key
         ));
@@ -3706,10 +3706,10 @@ fn local_forward_socket_path(target: &str, session_name: &str) -> PathBuf {
     let pid = std::process::id();
     let target_clean = sanitize_path_component(target);
     let session_clean = sanitize_path_component(session_name);
-    let readable_name = format!("build-remote-{pid}-{target_clean}-{session_clean}.sock");
+    let readable_name = format!("orch-remote-{pid}-{target_clean}-{session_clean}.sock");
     let target_prefix: String = target_clean.chars().take(8).collect();
     let hash = short_socket_hash(target, session_name);
-    let short_name = format!("build-r-{pid}-{target_prefix}-{hash}.sock");
+    let short_name = format!("orch-r-{pid}-{target_prefix}-{hash}.sock");
     crate::platform::remote_bridge_endpoint_path(&readable_name, &short_name)
 }
 
@@ -3872,8 +3872,10 @@ mod tests {
 
     #[test]
     fn remote_client_preferences_cross_process_handoff() {
-        let root =
-            std::env::temp_dir().join(format!("build-preference-handoff-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "orchestrator-preference-handoff-{}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&root);
         for bridge in ["bridge-100.sock", "bridge-200.sock"] {
             let mut command = Command::new(std::env::current_exe().unwrap());
@@ -4075,7 +4077,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let socket = std::env::temp_dir().join(format!(
-            "build-bridge-permissions-test-{}.sock",
+            "orch-bridge-permissions-test-{}.sock",
             std::process::id()
         ));
         let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
@@ -4142,7 +4144,7 @@ mod tests {
             .expect("system clock after epoch")
             .as_nanos();
         let socket = std::env::temp_dir().join(format!(
-            "build-bridge-large-frame-{}-{nonce}.sock",
+            "orch-bridge-large-frame-{}-{nonce}.sock",
             std::process::id()
         ));
         let listener = crate::ipc::bind_private_local_listener(&socket).expect("bind listener");
@@ -5153,7 +5155,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
 
         let directory =
-            std::env::temp_dir().join(format!("build-posix-bridge-{}", std::process::id()));
+            std::env::temp_dir().join(format!("orchestrator-posix-bridge-{}", std::process::id()));
         let _ = fs::remove_dir_all(&directory);
         fs::create_dir_all(&directory).unwrap();
         let executable = directory.join("build");
@@ -6234,7 +6236,7 @@ function Get-Process {
         assert!(path.starts_with(crate::platform::remote_private_temp_base()));
         assert!(path
             .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with("build-r-")));
+            .is_some_and(|name| name.to_string_lossy().starts_with("orch-r-")));
     }
 
     #[cfg(unix)]
@@ -6262,7 +6264,7 @@ function Get-Process {
             .unwrap_or("")
             .to_string();
         assert!(
-            filename.starts_with("build-remote-"),
+            filename.starts_with("orch-remote-"),
             "expected readable name, got {filename}"
         );
         assert!(filename.contains("-dev-default."), "got {filename}");
@@ -6321,7 +6323,7 @@ function Get-Process {
         assert!(fits, "fallback path still overflows: {}", path.display());
         assert_eq!(parent.as_deref(), Some(Path::new("/tmp")));
         assert!(
-            filename.starts_with("build-r-"),
+            filename.starts_with("orch-r-"),
             "expected hashed fallback, got {filename}"
         );
     }
@@ -6329,7 +6331,7 @@ function Get-Process {
     #[test]
     fn install_source_cleanup_removes_temporary_directory() {
         let dir = std::env::temp_dir().join(format!(
-            "build-install-source-cleanup-test-{}",
+            "orchestrator-install-source-cleanup-test-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);

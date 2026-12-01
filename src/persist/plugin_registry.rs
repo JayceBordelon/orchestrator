@@ -169,7 +169,7 @@ mod tests {
             .unwrap_or(0);
         std::env::temp_dir()
             .join(format!(
-                "build-registry-{name}-{}-{nanos}",
+                "orchestrator-registry-{name}-{}-{nanos}",
                 std::process::id()
             ))
             .join("plugins.json")

@@ -3901,7 +3901,7 @@ mod tests {
     fn kitty_file_image_survives_source_mutation_and_unlink() {
         use base64::Engine as _;
         let path = std::path::PathBuf::from(format!(
-            "/var/tmp/build-kitty-source-{}-{}",
+            "/var/tmp/orchestrator-kitty-source-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -4185,7 +4185,7 @@ mod tests {
         use base64::Engine;
 
         let dir = std::env::temp_dir().join(format!(
-            "build-kitty-file-medium-test-{}",
+            "orchestrator-kitty-file-medium-test-{}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).unwrap();
@@ -4222,7 +4222,7 @@ mod tests {
         use base64::Engine as _;
 
         let dir = std::env::temp_dir().join(format!(
-            "build-kitty-file-upload-test-{}",
+            "orchestrator-kitty-file-upload-test-{}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).unwrap();

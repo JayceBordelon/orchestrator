@@ -189,7 +189,7 @@ pub(super) fn unique_base() -> PathBuf {
 
 fn unique_base_without_clearing_env() -> PathBuf {
     std::env::temp_dir().join(format!(
-        "build-integration-install-test-{}-{}",
+        "orch-integration-install-test-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

@@ -965,7 +965,10 @@ action = "open"
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        std::env::temp_dir().join(format!("build-{name}-{}-{nanos}", std::process::id()))
+        std::env::temp_dir().join(format!(
+            "orchestrator-{name}-{}-{nanos}",
+            std::process::id()
+        ))
     }
 
     fn canonical_path_string(path: &std::path::Path) -> String {

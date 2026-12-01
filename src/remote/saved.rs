@@ -96,12 +96,8 @@ impl SavedSshApiBridge {
         };
         let command = super::attach::cached_remote_api_command(&metadata, session);
         let path = crate::platform::remote_bridge_endpoint_path(
-            &format!("build-api-ssh-{}-{profile_id}.sock", std::process::id()),
-            &format!(
-                "build-api-{}-{}.sock",
-                std::process::id(),
-                &profile_id[..16]
-            ),
+            &format!("orch-api-ssh-{}-{profile_id}.sock", std::process::id()),
+            &format!("orch-api-{}-{}.sock", std::process::id(), &profile_id[..16]),
         );
         let bridge = SshStdioBridge::start_command(
             target.to_owned(),
@@ -181,8 +177,8 @@ pub(crate) fn saved_ssh_failure_needs_attention(error: &io::Error) -> bool {
 
 fn saved_bridge_path(profile_id: &str) -> PathBuf {
     let pid = std::process::id();
-    let readable = format!("build-ssh-{pid}-{profile_id}.sock");
-    let short = format!("build-s-{pid}-{}.sock", &profile_id[..16]);
+    let readable = format!("orch-ssh-{pid}-{profile_id}.sock");
+    let short = format!("orch-s-{pid}-{}.sock", &profile_id[..16]);
     crate::platform::remote_bridge_endpoint_path(&readable, &short)
 }
 

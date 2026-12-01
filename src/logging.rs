@@ -565,7 +565,7 @@ mod tests {
 
     fn temp_log_path(name: &str) -> PathBuf {
         let unique = format!(
-            "build-logging-tests-{}-{}-{}",
+            "orchestrator-logging-tests-{}-{}-{}",
             name,
             std::process::id(),
             std::time::SystemTime::now()

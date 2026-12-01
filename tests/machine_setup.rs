@@ -125,7 +125,7 @@ fn setup_options(
     options: SetupOptions<'_>,
 ) -> SetupResult {
     let root = std::path::PathBuf::from(format!(
-        "/var/tmp/build-machine-setup-{}-{}-{}-{}-{}-{}",
+        "/var/tmp/orchestrator-machine-setup-{}-{}-{}-{}-{}-{}",
         std::process::id(),
         installed,
         answer.trim().is_empty(),
@@ -306,7 +306,7 @@ fn machine_add_accepts_help_argument_order() {
         .unwrap()
         .as_nanos();
     let root = std::env::temp_dir().join(format!(
-        "build-machine-add-order-{}-{nonce}",
+        "orchestrator-machine-add-order-{}-{nonce}",
         std::process::id()
     ));
     fs::create_dir(&root).unwrap();

@@ -167,7 +167,7 @@ mod tests {
     impl Root {
         fn new(name: &str) -> Self {
             let path = std::env::temp_dir().join(format!(
-                "build-legacy-migration-{name}-{}",
+                "orchestrator-legacy-migration-{name}-{}",
                 std::process::id()
             ));
             let _ = fs::remove_dir_all(&path);

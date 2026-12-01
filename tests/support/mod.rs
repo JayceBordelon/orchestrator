@@ -874,7 +874,7 @@ mod tests {
             .unwrap_or_default()
             .as_nanos();
         std::env::temp_dir().join(format!(
-            "build-watchdog-scoping-{label}-{}-{unique}",
+            "orchestrator-watchdog-scoping-{label}-{}-{unique}",
             std::process::id()
         ))
     }

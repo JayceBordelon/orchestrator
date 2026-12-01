@@ -1619,7 +1619,7 @@ mod tests {
             .expect("clock should be after unix epoch")
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "build-workspace-label-cache-{}-{stamp}",
+            "orchestrator-workspace-label-cache-{}-{stamp}",
             std::process::id()
         ));
         let cwd = root.join("deep/nested");

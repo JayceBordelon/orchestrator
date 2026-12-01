@@ -72,25 +72,27 @@ impl App {
             let jobs = Arc::clone(&jobs);
             let next = Arc::clone(&next);
             let event_tx = self.event_tx.clone();
-            let spawned = crate::thread_spawn::spawn_named("build-worktree-check", move || {
-                while let Some((workspace_id, expected)) =
-                    jobs.get(next.fetch_add(1, Ordering::Relaxed))
-                {
-                    let valid =
-                        crate::persist::restored_worktree_space_membership(Some(expected.clone()))
-                            .is_some();
-                    if event_tx
-                        .blocking_send(AppEvent::RestoredWorktreeSpaceChecked {
-                            workspace_id: workspace_id.clone(),
-                            expected: expected.clone(),
-                            valid,
-                        })
-                        .is_err()
+            let spawned =
+                crate::thread_spawn::spawn_named("orchestrator-worktree-check", move || {
+                    while let Some((workspace_id, expected)) =
+                        jobs.get(next.fetch_add(1, Ordering::Relaxed))
                     {
-                        break;
+                        let valid = crate::persist::restored_worktree_space_membership(Some(
+                            expected.clone(),
+                        ))
+                        .is_some();
+                        if event_tx
+                            .blocking_send(AppEvent::RestoredWorktreeSpaceChecked {
+                                workspace_id: workspace_id.clone(),
+                                expected: expected.clone(),
+                                valid,
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
                     }
-                }
-            });
+                });
             match spawned {
                 Ok(_) => started += 1,
                 Err(err) => {
@@ -133,7 +135,7 @@ impl App {
         if self.git_identity_refresh_requested {
             demand.branch = true;
         }
-        let spawned = crate::thread_spawn::spawn_named("build-git-refresh", move || {
+        let spawned = crate::thread_spawn::spawn_named("orchestrator-git-refresh", move || {
             let output =
                 refresh_workspace_git_statuses_with_cache_and_demand(workspaces, &cache, demand);
             let _ = event_tx.blocking_send(AppEvent::GitStatusRefreshed {
@@ -290,8 +292,10 @@ mod tests {
 
     #[test]
     fn git_refresh_deduplicates_workspaces_with_same_cache_key() {
-        let repo =
-            std::env::temp_dir().join(format!("build-git-refresh-dedupe-{}", std::process::id()));
+        let repo = std::env::temp_dir().join(format!(
+            "orchestrator-git-refresh-dedupe-{}",
+            std::process::id()
+        ));
         let nested = repo.join("nested");
         let other = repo.join("other");
         std::fs::create_dir_all(&nested).expect("create nested dir");
@@ -379,7 +383,8 @@ mod tests {
     #[test]
     fn git_refresh_item_collection_does_not_discover_uncached_cwd() {
         let mut app = test_app(&crate::config::Config::default());
-        let cwd = std::env::temp_dir().join(format!("build-uncached-cwd-{}", std::process::id()));
+        let cwd =
+            std::env::temp_dir().join(format!("orchestrator-uncached-cwd-{}", std::process::id()));
         let mut ws = Workspace::test_new("test");
         ws.identity_cwd = cwd.clone();
         ws.tabs.clear();
@@ -529,8 +534,10 @@ mod tests {
 
     #[tokio::test]
     async fn restored_workspace_metadata_refresh_runs_once_without_sidebar_git_tokens() {
-        let repo =
-            std::env::temp_dir().join(format!("build-restored-git-refresh-{}", std::process::id()));
+        let repo = std::env::temp_dir().join(format!(
+            "orchestrator-restored-git-refresh-{}",
+            std::process::id()
+        ));
         let nested = repo.join("nested");
         std::fs::create_dir_all(&nested).unwrap();
         std::fs::create_dir_all(repo.join(".git/objects")).unwrap();
@@ -746,7 +753,8 @@ mod tests {
     #[test]
     fn explicit_git_refresh_invalidates_cached_non_git_results() {
         let mut app = test_app(&crate::config::Config::default());
-        let cwd = std::env::temp_dir().join(format!("build-git-miss-{}", std::process::id()));
+        let cwd =
+            std::env::temp_dir().join(format!("orchestrator-git-miss-{}", std::process::id()));
         std::fs::create_dir_all(&cwd).unwrap();
         let (_, entry) = crate::workspace::git_status_snapshot_for_cwd_with_demand(
             &cwd,

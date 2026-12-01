@@ -959,7 +959,7 @@ fn active_agent_view_controls_sidebar_order_and_focus_indices() {
 #[test]
 fn agent_sort_toggle_is_client_local_and_persists_per_endpoint() {
     let path = std::env::temp_dir().join(format!(
-        "build-shell-agent-sort-{}-{}.json",
+        "orchestrator-shell-agent-sort-{}-{}.json",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

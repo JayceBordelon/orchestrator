@@ -605,17 +605,21 @@ impl App {
         );
         if version_check_enabled {
             let update_tx = event_tx.clone();
-            if let Err(err) = crate::thread_spawn::spawn_named("build-update-check", move || {
-                crate::update::auto_update(update_tx)
-            }) {
+            if let Err(err) =
+                crate::thread_spawn::spawn_named("orchestrator-update-check", move || {
+                    crate::update::auto_update(update_tx)
+                })
+            {
                 tracing::warn!(err = %err, "failed to spawn update check thread");
             }
         }
         if manifest_check_enabled {
             let manifest_update_tx = event_tx.clone();
-            if let Err(err) = crate::thread_spawn::spawn_named("build-manifest-check", move || {
-                crate::detect::manifest_update::auto_update(manifest_update_tx)
-            }) {
+            if let Err(err) =
+                crate::thread_spawn::spawn_named("orchestrator-manifest-check", move || {
+                    crate::detect::manifest_update::auto_update(manifest_update_tx)
+                })
+            {
                 tracing::warn!(err = %err, "failed to spawn agent manifest check thread");
             }
         }
@@ -1112,7 +1116,10 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("build-{name}-{}-{stamp}", std::process::id()))
+        std::env::temp_dir().join(format!(
+            "orchestrator-{name}-{}-{stamp}",
+            std::process::id()
+        ))
     }
 
     fn config_env_lock() -> &'static Mutex<()> {
@@ -1121,7 +1128,7 @@ mod tests {
 
     fn temp_config_path(name: &str) -> std::path::PathBuf {
         let unique = format!(
-            "build-{name}-{}-{}",
+            "orchestrator-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

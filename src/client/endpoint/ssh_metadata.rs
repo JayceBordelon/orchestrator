@@ -157,7 +157,8 @@ mod tests {
 
     #[test]
     fn metadata_is_disposable_fingerprinted_and_independent_per_profile() {
-        let root = std::env::temp_dir().join(format!("build-ssh-metadata-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("orchestrator-ssh-metadata-{}", std::process::id()));
         let first = SshMetadataCache {
             path: root.join("first.json"),
             target: "mac".into(),
@@ -209,8 +210,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn metadata_does_not_follow_symlinks() {
-        let root =
-            std::env::temp_dir().join(format!("build-ssh-metadata-link-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "orchestrator-ssh-metadata-link-{}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&root).unwrap();
         let cache = SshMetadataCache {
             path: root.join("cache.json"),

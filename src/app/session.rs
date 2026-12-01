@@ -81,7 +81,7 @@ impl App {
         self.session_save_deadline = None;
         let writer = self.session_writer.clone();
         match std::thread::Builder::new()
-            .name("build-session-save".into())
+            .name("orchestrator-session-save".into())
             .spawn(move || run_session_save_job(job, &writer))
         {
             Ok(thread) => self.session_save_thread = Some(thread),
