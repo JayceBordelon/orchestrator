@@ -314,6 +314,35 @@ public final class SessionStore: ObservableObject {
         return false
     }
 
+    public enum Told: Equatable, Sendable {
+        case sent
+        case refused(String)
+        /// The connection ended while the server had it.
+        case unknown
+    }
+
+    /// Says something to the orchestrator. The server refuses while it asks
+    /// something itself, before anything is typed.
+    public func tellOrchestrator(_ text: String) async -> Told {
+        guard let master else { return .refused("The orchestrator is not there, so nothing was sent.") }
+        do {
+            _ = try await api.call("agent.prompt", ["target": master.paneID, "text": text])
+            await refresh()
+            return .sent
+        } catch let failure as ApiFailure {
+            if failure.code == "agent_blocked" {
+                return .refused("The orchestrator asks something itself. Answer that first, your text stays here.")
+            }
+            if failure.code == "timeout" { return .unknown }
+            return .refused("Not sent: \(Text.clean(failure.message))")
+        } catch let error as WireError {
+            return error == .io(ENOENT) || error == .io(ECONNREFUSED)
+                ? .refused("The server is not there, so nothing was sent.") : .unknown
+        } catch {
+            return .unknown
+        }
+    }
+
     /// Escape, the agent's own way to stop a turn. The program stays. An agent
     /// that asks something would take it as an answer, so it is checked first.
     public func interrupt(_ row: AgentRow) async {

@@ -55,7 +55,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             .sink { [weak self] _, _ in self?.refreshCounts() }
             .store(in: &bag)
         store.$master.compactMap { $0?.paneID }.removeDuplicates()
-            .sink { [weak self] _ in self?.model.focusMaster() }
+            .sink { [weak self] _ in self?.model.focusMessage() }
             .store(in: &bag)
         store.start()
         if bundledTestDirectory != nil {
@@ -298,7 +298,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc func showPalette(_ sender: Any?) {
         openWindow()
         model.paletteShown.toggle()
-        if !model.paletteShown { model.focusMaster() }
+        if !model.paletteShown { model.focusMessage() }
     }
     @objc func showHistory(_ sender: Any?) { model.showsHistory.toggle() }
     @objc func nextWaiting(_ sender: Any?) {
@@ -312,9 +312,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         } else if let last = model.open.last {
             model.dismiss(last)
         }
-    }
-    @objc func togglePin(_ sender: Any?) {
-        if let last = model.open.last { model.togglePin(last) }
     }
     @objc func emergencyStop(_ sender: Any?) {
         guard model.masterIsOut, let row = model.openRows.last else { return }
@@ -347,7 +344,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         switch item.action {
         case #selector(nextWaiting(_:)): !store.waiting.isEmpty
         case #selector(hideDetail(_:)): !model.open.isEmpty || model.showsHistory
-        case #selector(togglePin(_:)): !model.open.isEmpty
         // Only while master can not be talked to.
         case #selector(emergencyStop(_:)): model.masterIsOut && model.openRows.last?.state == .working
         case #selector(emergencyType(_:)): model.masterIsOut && !model.open.isEmpty
@@ -450,9 +446,8 @@ enum MenuBuilder {
         var agents = [
             item("Next That Needs You", #selector(AppDelegate.nextWaiting(_:)), "j"),
             item("Hide Agent", #selector(AppDelegate.hideDetail(_:)), "w", [.command, .shift]),
-            item("Pin Agent", #selector(AppDelegate.togglePin(_:)), "p", [.command, .shift]),
             .separator(),
-            item("Master", #selector(AppDelegate.selectNumber(_:)), "1", tag: 1),
+            item("Orchestrator", #selector(AppDelegate.selectNumber(_:)), "1", tag: 1),
         ]
         agents += (2...9).map {
             item("Agent \($0 - 1)", #selector(AppDelegate.selectNumber(_:)), "\($0)", tag: $0)

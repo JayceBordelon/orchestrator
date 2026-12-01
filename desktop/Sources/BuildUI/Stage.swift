@@ -51,9 +51,10 @@ struct Stage: Equatable {
 
     /// The width of a card when `count` share the row. Ten fit at every window
     /// the app allows. Past the narrowest the row scrolls.
-    static func cardWidth(count: Int, inner: CGFloat) -> CGFloat {
+    static func cardWidth(count: Int, inner: CGFloat, scale: CGFloat = 1) -> CGFloat {
         guard count > 0 else { return widest }
         let shared = (inner - cardGap * CGFloat(count - 1)) / CGFloat(count)
-        return min(widest, max(narrowest, shared.rounded(.down)))
+        // Larger text needs a wider card, so its words stay whole.
+        return min(widest, max(narrowest * max(scale, 1), shared.rounded(.down)))
     }
 }

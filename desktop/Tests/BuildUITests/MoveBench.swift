@@ -32,7 +32,7 @@ final class MoveBench: XCTestCase {
         var body: some View {
             HStack(spacing: 8) {
                 ForEach(MoveBench.rows()) { row in
-                    AgentCard(model: model, row: row, now: PictureTests.now).frame(width: places.width)
+                    AgentCard(model: model, row: row, now: PictureTests.now, showsTask: false).frame(width: places.width)
                 }
             }
             .offset(x: places.offset)
@@ -46,7 +46,7 @@ final class MoveBench: XCTestCase {
         var body: some View {
             HStack(spacing: 8) {
                 ForEach(MoveBench.rows()) { row in
-                    AgentCard(model: model, row: row, now: PictureTests.now).frame(width: 126)
+                    AgentCard(model: model, row: row, now: PictureTests.now, showsTask: false).frame(width: 126)
                         .offset(x: places.offset)
                 }
             }
@@ -120,7 +120,7 @@ final class MoveBench: XCTestCase {
         let stage = NSView()
         stage.wantsLayer = true
         let hosts = Self.rows().enumerated().map { index, row -> NSView in
-            let host = NSHostingView(rootView: AgentCard(model: model, row: row, now: PictureTests.now).frame(width: 126))
+            let host = NSHostingView(rootView: AgentCard(model: model, row: row, now: PictureTests.now, showsTask: false).frame(width: 126))
             host.frame = NSRect(x: CGFloat(index) * 134, y: 100, width: 126, height: 180)
             stage.addSubview(host)
             return host

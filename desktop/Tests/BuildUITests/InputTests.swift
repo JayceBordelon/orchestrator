@@ -140,7 +140,7 @@ final class InputTests: XCTestCase {
         server.stop()
     }
 
-    func testAnAgentTakesNothingAndMasterGetsTheText() {
+    func testAnAgentTakesNothingAndTheMessageGetsTheText() {
         let server = FakeServer()
         let host = TerminalHost(
             paneID: "w1:p2", location: RuntimeLocation(directory: URL(fileURLWithPath: server.directory)),
@@ -154,7 +154,7 @@ final class InputTests: XCTestCase {
         host.connect()
         until("control") { server.tags.contains(8) }
         var text: [String] = []
-        host.toMaster = { text.append($0) }
+        host.toMessage = { text.append($0) }
         host.screen.keyDown(with: key("1", 18, [], window))
         host.screen.keyDown(with: key("\r", 36, [], window))
         host.screen.keyDown(with: key("\u{1b}", 53, [], window))
@@ -193,17 +193,45 @@ final class InputTests: XCTestCase {
         XCTAssertTrue(AppModel.passedAnswer(bare, name: "tests").sentence.contains("answered tests"))
     }
 
-    func testTextNeverGoesToAMasterThatAsks() {
+    /// Nothing is sent to an orchestrator that asks something, and what was
+    /// written stays until the server took it.
+    func testAMessageIsNeverLost() async {
         for state in [AgentState.blocked, .working, .idle] {
             let model = PictureTests().model()
             model.store.show(
-                phase: .live, rows: PictureTests.rows(), journal: [], master: PictureTests.master,
-                masterState: state)
+                phase: .live, rows: PictureTests.rows(), journal: [], master: PictureTests.master, masterState: state)
             XCTAssertEqual(model.masterIsOut, state == .blocked)
             model.setEmergency("w1:p2")
             XCTAssertEqual(model.emergency, state == .blocked ? "w1:p2" : nil)
-            model.putToMaster("x")
-            if state == .blocked { XCTAssertTrue(model.notice!.contains("not") || model.notice!.contains("itself")) }
+            model.draft = "Look at the race."
+            model.sendMessage()
+            // There is no server here, so an idle one can not take it.
+            try? await Task.sleep(for: .milliseconds(400))
+            switch state {
+            case .working:
+                XCTAssertEqual(model.outbox, ["Look at the race."])
+                XCTAssertEqual(model.draft, "")
+                model.editQueued(0)
+                XCTAssertEqual(model.draft, "Look at the race.")
+                XCTAssertTrue(model.outbox.isEmpty)
+            default:
+                XCTAssertEqual(model.draft, "Look at the race.", "\(state)")
+                XCTAssertTrue(model.outbox.isEmpty)
+                XCTAssertNotNil(model.notice, "\(state)")
+            }
+            XCTAssertTrue(model.sent.isEmpty)
+        }
+    }
+
+    func testKeysGoToTheTerminalOnlyWhenTheyHaveAUseThere() {
+        let model = PictureTests().model()
+        for (state, wants, expected) in [
+            (AgentState.idle, false, false), (.working, false, false), (.blocked, false, true), (.idle, true, true),
+        ] {
+            model.store.show(
+                phase: .live, rows: [], journal: [], master: PictureTests.master, masterState: state)
+            model.wantsTerminal = wants
+            XCTAssertEqual(model.keysGoToTerminal, expected)
         }
     }
 }
@@ -274,12 +302,11 @@ final class FuzzTests: XCTestCase {
             let width = LayoutTests.widths.randomElement(using: &random)!
             let scale = LayoutTests.scales.randomElement(using: &random)!
             let model = layout.model(sample)
-            model.doneExpanded = Bool.random(using: &random)
             if Bool.random(using: &random) { model.show(open: ["w1:p6"]) }
             model.showsHistory = Int.random(in: 0..<4, using: &random) == 0
-            layout.check(
-                layout.frames(model, width: width, height: 600, scale: scale), width: width, height: 600,
-                "fuzz \(index), \(width), \(scale)")
+            layout.laidOut(model, width: width, height: 600, scale: scale) {
+                layout.check($0, CGSize(width: width, height: 600), agents: model.store.rows.count, scale: scale, "fuzz \(index), \(width), \(scale)")
+            }
         }
     }
 
@@ -296,8 +323,9 @@ final class FuzzTests: XCTestCase {
             model.store.show(
                 phase: .live, rows: rows, journal: [], master: PictureTests.master, masterState: .working)
             let width = 900 + CGFloat(step) * 40
-            layout.check(
-                layout.frames(model, width: width, height: 700, scale: 1), width: width, height: 700, "resize \(step)")
+            layout.laidOut(model, width: width, height: 700, scale: 1) {
+                layout.check($0, CGSize(width: width, height: 700), agents: model.store.rows.count, "resize \(step)")
+            }
         }
     }
 }

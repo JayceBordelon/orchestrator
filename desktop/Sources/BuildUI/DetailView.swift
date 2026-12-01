@@ -22,10 +22,6 @@ struct DetailView: View {
                 RowHead(row: row, now: now)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 4)
-                icon(model.pinned.contains(row.id) ? "pin.fill" : "pin",
-                    model.pinned.contains(row.id) ? "Unpin" : "Keep beside master") {
-                    model.togglePin(row.id)
-                }
                 icon("xmark", "Hide. The agent keeps running.") { model.dismiss(row.id) }
             }
             .padding(.leading, 1.25 * Theme.unit).padding(.trailing, Theme.unit)

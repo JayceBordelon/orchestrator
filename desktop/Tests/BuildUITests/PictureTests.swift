@@ -191,14 +191,6 @@ final class PictureTests: XCTestCase {
         }
     }
 
-    func testTwoPinned() throws {
-        try picture("pinned") {
-            let model = model()
-            model.show(open: ["w1:p4", "w1:p2"], pinned: ["w1:p4"])
-            return model
-        }
-    }
-
     func testHistory() throws {
         try picture("history") {
             let model = model()
@@ -258,18 +250,6 @@ final class PictureTests: XCTestCase {
             text: (0..<24).map { "line \($0) " + String(repeating: "x", count: 300) },
             options: [String(repeating: "option ", count: 60), "مرحبا", "日本語の長い選択肢"])
         try picture("hostile") { model(rows: [row]) }
-    }
-
-    func testMasterKeepsItsShare() {
-        for width in stride(from: 900.0, through: 3840, by: 20) {
-            for open in 0...3 {
-                let columns = Columns.split(width, open: open, showsPanel: false)
-                XCTAssertEqual(columns.master + columns.detail + columns.agents, width, accuracy: 0.5)
-                XCTAssertGreaterThanOrEqual(columns.master, columns.detail)
-                XCTAssertGreaterThanOrEqual(columns.agents, 279)
-            }
-            XCTAssertGreaterThan(Columns.split(width, open: 0, showsPanel: false).master / width, 0.55)
-        }
     }
 
     func testTheStoryTellsOneDecisionOnce() {

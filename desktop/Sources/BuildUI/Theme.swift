@@ -175,16 +175,22 @@ struct StateLabel: View {
     @Environment(\.mayEase) private var mayEase
 
     var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: symbol).font(TextStyle.glyph.font(scale)).accessibilityHidden(true)
-            Text(state.word).font(TextStyle.word.font(scale))
+        // The shape goes before a letter of the word does.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol).font(TextStyle.glyph.font(scale)).accessibilityHidden(true)
+                word
+            }
+            word
         }
         .foregroundStyle(Theme.color(state))
         .contentTransition(.opacity)
         .animation(mayEase ? .easeInOut(duration: Theme.Motion.settle) : nil, value: state)
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
         .probe("state")
     }
+
+    private var word: some View { Text(state.word).font(TextStyle.word.font(scale)).fixedSize() }
 }
 
 /// A button of glass, in place of the system's grey one.

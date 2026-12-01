@@ -7,6 +7,8 @@ public struct Pulse: Equatable, Sendable, Identifiable {
     public enum End: Hashable, Sendable {
         case master
         case agent(String)
+        /// The message bar, up either side of the orchestrator.
+        case personLeft, personRight
     }
 
     public let id: UInt64

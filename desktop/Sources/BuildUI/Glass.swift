@@ -414,6 +414,8 @@ struct ProbeKey: PreferenceKey {
 enum Probes {
     nonisolated(unsafe) static var on = false
     nonisolated(unsafe) static var last: [ProbeFrame] = []
+    /// By the host they are in, in its own coordinates.
+    nonisolated(unsafe) static var hosts: [String: [ProbeFrame]] = [:]
 }
 
 extension View {

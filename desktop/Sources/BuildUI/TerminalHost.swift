@@ -131,11 +131,10 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     /// Time from a key to the first frame after it, for the latency test.
     var onEcho: ((TimeInterval) -> Void)?
     private var keySent: CFAbsoluteTime?
-    /// Only master takes input. The pane of an agent is for seeing, and what
-    /// is typed there goes to master's input.
-    var toMaster: ((String) -> Void)?
-    var imageToMaster: ((Data) -> Void)?
-    /// The emergency switch, and nothing else, opens an agent for typing.
+    /// Panes are for seeing. What is typed into one goes to the message bar.
+    var toMessage: ((String) -> Void)?
+    var imageToMessage: ((Data) -> Void)?
+    /// Whether keys reach the program itself.
     var writable: () -> Bool = { false }
     /// Whether scrolling would reach a question, where a wheel is a key.
     var scrolls: () -> Bool = { true }
@@ -143,6 +142,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
 
     public init(paneID: String, location: RuntimeLocation, isMaster: Bool = false, metal: Bool = true) {
         self.isMaster = isMaster
+        writable = { isMaster }
         self.paneID = paneID
         self.location = location
         screen = ScreenView(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
@@ -232,7 +232,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     }
 
     /// The one gate of all input of this terminal.
-    private func mayInput() -> Bool { isMaster || writable() }
+    private func mayInput() -> Bool { writable() }
 
     /// What a person typed, without keys that would do something.
     static func plain(_ data: Data) -> String {
@@ -243,7 +243,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     }
 
     private func type(_ data: Data) {
-        guard mayInput() else { return toMaster?(Self.plain(data)) ?? () }
+        guard mayInput() else { return toMessage?(Self.plain(data)) ?? () }
         keySent = CFAbsoluteTimeGetCurrent()
         screen.selectNone()
         stream?.input(data)
@@ -252,13 +252,16 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     /// As one bracketed paste. The server turns it into whatever the program
     /// asked for, and text can not end the bracket early.
     func paste(_ text: String) {
-        guard mayInput() else { return toMaster?(text) ?? () }
+        guard mayInput() else { return toMessage?(text) ?? () }
         stream?.input(Self.bracketed(text))
     }
 
+    /// A single key from the message bar, such as Escape.
+    func send(key: String) { stream?.input(Data(key.utf8)) }
+
     /// Puts an image where the focus is, if that is master.
     func paste(image: Data) {
-        guard mayInput() else { return imageToMaster?(image) ?? () }
+        guard mayInput() else { return imageToMessage?(image) ?? () }
         stream?.send(.clipboardImage(ext: "png", image))
     }
 
@@ -307,7 +310,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         let room = bounds.width - 2 * Self.inset
         let most = isMaster ? CGFloat(Preferences.maxColumns) * cellWidth + 2 : room
         let frame = NSRect(
-            x: Self.inset, y: Self.inset, width: min(room, most), height: bounds.height - Self.inset - 10)
+            x: Self.inset + ((room - min(room, most)) / 2).rounded(), y: Self.inset, width: min(room, most), height: bounds.height - Self.inset - 10)
         guard frame.width > 20, frame.height > 20, screen.frame != frame else { return }
         screen.frame = frame
     }

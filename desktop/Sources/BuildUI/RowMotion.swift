@@ -64,7 +64,9 @@ struct RowMotion {
     }
 
     /// The agents in their own order, which does not change with their states.
-    mutating func follow(_ ids: [String], inner: CGFloat, height full: CGFloat, animated: Bool) {
+    mutating func follow(
+        _ ids: [String], inner: CGFloat, height full: CGFloat, scale: CGFloat = 1, animated: Bool
+    ) {
         for index in items.indices where !ids.contains(items[index].id) {
             items[index].isLeaving = true
             items[index].presence.target = 0
@@ -82,7 +84,7 @@ struct RowMotion {
                 items.insert(item, at: place)
             }
         }
-        width.target = Double(Stage.cardWidth(count: ids.count, inner: inner))
+        width.target = Double(Stage.cardWidth(count: ids.count, inner: inner, scale: scale))
         height.target = ids.isEmpty ? 0 : Double(full)
         if !animated || !didShow { settle() }
         // The first card does not grow from the width of none.

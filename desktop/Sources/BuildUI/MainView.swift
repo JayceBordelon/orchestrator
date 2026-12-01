@@ -1,237 +1,69 @@
 import BuildCore
 import SwiftUI
 
-/// Widths of the three parts. Master never goes below its share and never
-/// goes away, whatever else is open.
-struct Columns: Equatable {
-    var master: CGFloat
-    var detail: CGFloat
-    var agents: CGFloat
-
-    static func split(_ width: CGFloat, open: Int, showsPanel: Bool) -> Columns {
-        let agents = min(max(width * 0.26, 280), 400)
-        guard open > 0 || showsPanel else {
-            let master = min(width * 0.64, width - agents)
-            return Columns(master: master, detail: 0, agents: width - master)
-        }
-        let rest = width - agents
-        let master = (rest * 0.54).rounded()
-        return Columns(master: master, detail: rest - master, agents: agents)
-    }
-}
-
+/// The window: what is behind everything, the stage, and the palette over it.
 public struct MainView: View {
     @ObservedObject var model: AppModel
-    @ObservedObject var store: SessionStore
-    var now: Date?
-    var scale: CGFloat?
-    @State var surfaces = SolidSurfaces()
+    let store: SessionStore
+    @StateObject private var settings: StageSettings
 
     public init(model: AppModel, now: Date? = nil, scale: CGFloat? = nil) {
-        self.scale = scale
         self.model = model
         store = model.store
-        self.now = now
+        _settings = StateObject(wrappedValue: StageSettings(scale: scale ?? Preferences.textScale, now: now))
     }
 
-    /// Space around and between panels.
-    static let gap = Theme.gap
-    /// The height of the window's own controls, which float on the glass.
-    static let chrome: CGFloat = 38
-
     public var body: some View {
-        GeometryReader { proxy in
-            let strandGap = Theme.strandGap(proxy.size.width)
-            let gutter = Theme.gutter(proxy.size.width)
-            let width = proxy.size.width - 2 * Self.gap - strandGap - gutter
-            let panel = !model.openRows.isEmpty || model.showsHistory || model.searching != nil
-            let columns = Columns.split(
-                width, open: model.openRows.count, showsPanel: model.showsHistory || model.searching != nil)
-            VStack(spacing: 0) {
-                chrome
-                HStack(spacing: Self.gap) {
-                    Panel { master }
-                        .frame(width: columns.master - Self.gap)
-                        .port("@master")
-                        .probe("panel", group: 1)
-                    if panel {
-                        detail.frame(width: columns.detail - Self.gap).port("@detail")
-                    }
-                    AgentsColumn(model: model, store: store, now: now)
-                        .frame(maxWidth: .infinity)
-                        .padding(.trailing, gutter)
-                        .port("@right")
-                        .padding(.leading, strandGap)
-                        .probe("panel", group: 3)
-                }
-                .padding(.horizontal, Self.gap)
-                .padding(.bottom, Self.gap)
-            }
-            .overlay {
-                Strands(field: model.strands).allowsHitTesting(false).accessibilityHidden(true)
-            }
+        StageHolder(model: model, settings: settings)
+            .overlay(alignment: .top) { title }
             .overlay(alignment: .top) {
                 if model.paletteShown {
                     PaletteView(model: model, store: store)
-                        .frame(width: min(600, proxy.size.width - 4 * Self.gap))
+                        .frame(maxWidth: 600).padding(.horizontal, 2 * Stage.edge)
                         .padding(.top, 10 * Theme.unit)
                 }
             }
-        }
-        .background {
-            ZStack {
-                if surfaces.isSolid {
-                    Theme.panel
-                } else {
-                    Backdrop()
-                    EvenDim()
-                    Glow(mood: Glow.mood(store.rows))
-                }
-                OutsideCounts(field: model.strands)
-            }
+            .background { WindowGlass(store: store).ignoresSafeArea() }
             .ignoresSafeArea()
-        }
-        .ignoresSafeArea()
-        .onPreferenceChange(PortKey.self) { found in
-            MainActor.assumeIsolated { model.strands.place(found) }
-        }
-        .onPreferenceChange(ProbeKey.self) { frames in Probes.last = frames }
-        .environment(\.isSeen, model.isSeen)
-        .environment(\.surfaces, surfaces)
-        .environment(\.textScale, scale ?? Preferences.textScale)
-        .onReceive(
-            NSWorkspace.shared.notificationCenter.publisher(
-                for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
-        ) { _ in surfaces = SolidSurfaces() }
-        .onReceive(NotificationCenter.default.publisher(for: SolidSurfaces.changed)) { _ in
-            surfaces = SolidSurfaces()
-            model.pool.restyle()
-            model.strands.wake()
-        }
+            .environment(\.surfaces, settings.surfaces)
+            .environment(\.textScale, settings.scale)
+            .environment(\.isSeen, model.isSeen)
+            .onChange(of: model.isSeen) { settings.isSeen = model.isSeen }
+            .onReceive(
+                NSWorkspace.shared.notificationCenter.publisher(
+                    for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
+            ) { _ in settings.surfaces = SolidSurfaces() }
+            .onReceive(NotificationCenter.default.publisher(for: SolidSurfaces.changed)) { _ in
+                settings.surfaces = SolidSurfaces()
+                settings.scale = Preferences.textScale
+                model.pool.restyle()
+                model.strands.wake()
+            }
     }
 
-    private var chrome: some View {
+    private var title: some View {
         HStack(spacing: Theme.unit) {
-            Spacer()
-            HStack(spacing: Theme.unit) {
-                MarkView(height: 16)
-                Fit(
-                TestRun.isOn ? "TEST, not the app" : Identity.productName, .title,
-                color: TestRun.isOn ? Theme.color(.needsYou) : Theme.text
-                ).fixedSize()
-            }
-            .padding(.horizontal, 8)
-            Spacer()
+            MarkView(height: 24)
+            if TestRun.isOn { Fit("TEST, not the app", .title, color: Theme.color(.needsYou)).fixedSize() }
         }
-        .frame(height: Self.chrome)
+        .frame(height: Stage.chrome)
         .accessibilityHidden(true)
     }
+}
 
-    private var master: some View {
-        VStack(spacing: 0) {
-            Flow {
-                HStack(spacing: Theme.unit) {
-                    Fit("Master", .title, whole: true)
-                    Fit(masterWord, .small, color: Theme.muted, whole: true)
-                }
-            } trailing: {
-                Button { model.showsHistory.toggle() } label: {
-                    Fit("History", .small, color: model.showsHistory ? Theme.text : Theme.muted)
-                        .fixedSize()
-                        .padding(.horizontal, Theme.unit).padding(.vertical, 4)
-                        .background(Capsule().fill(model.showsHistory ? Theme.button : .clear))
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(model.showsHistory ? .isSelected : [])
-            }
-            .padding(.horizontal, 2 * Theme.unit).padding(.top, Theme.unit)
-            .frame(minHeight: 5 * Theme.unit)
-            .fixedSize(horizontal: false, vertical: true)
-            
-            if let problem = store.answerProblem ?? model.notice {
-                ViewThatFits(in: .vertical) {
-                    banner(problem)
-                    ScrollView { banner(problem) }
-                }
-                .frame(maxHeight: 220)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            needs
-            passedAnswers
-            ZStack {
-                TerminalGlass()
-                if let pane = store.master {
-                    TerminalSurface(pool: model.pool, paneID: pane.paneID)
-                        .accessibilityLabel("Master terminal")
-                }
-                PhaseView(store: store)
-            }
-        }
-    }
+/// What is behind everything.
+private struct WindowGlass: View {
+    @ObservedObject var store: SessionStore
+    @Environment(\.surfaces) private var surfaces
 
-    /// What waits for the person, at the place where they answer it.
-    @ViewBuilder private var needs: some View {
-        if !store.waiting.isEmpty {
-            Button { model.askAbout(store.waiting[0].id) } label: {
-                Fit(
-                    store.waiting.count == 1
-                        ? "\(store.waiting[0].name) is waiting for you. Tell master what to answer."
-                        : store.waiting.map(\.name).joined(separator: ", ")
-                            + " are waiting for you. Tell master what to answer.",
-                    color: Theme.color(.needsYou))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 1.5 * Theme.unit).padding(.vertical, Theme.unit)
-                .modifier(Card(kind: .needsYou))
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, Theme.unit).padding(.bottom, Theme.unit)
-            .fixedSize(horizontal: false, vertical: true)
-            .modifier(Tall(limit: 110))
-        }
-    }
-
-    /// What master answered for the person, at once and until dismissed.
-    @ViewBuilder private var passedAnswers: some View {
-        if !model.passed.isEmpty {
-            VStack(spacing: 0) {
-                ForEach(model.passed) { answer in
-                    Banner(text: answer.sentence) { model.dismissPassed(answer.id) }
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .modifier(Tall(limit: 130))
-        }
-    }
-
-    private func banner(_ text: String) -> some View {
-        Banner(text: text) {
-            store.dismissAnswerProblem()
-            model.notice = nil
-        }
-    }
-
-    private var masterWord: String {
-        switch store.masterState {
-        case .working: "working"
-        case .blocked: "needs you"
-        case .idle, .done: "ready"
-        case .unknown: ""
-        }
-    }
-
-    @ViewBuilder private var detail: some View {
-        if model.searching != nil {
-            Panel { SearchView(model: model) }.probe("panel", group: 2)
-        } else if model.showsHistory {
-            Panel { HistoryView(model: model, store: store, now: now) }.probe("panel", group: 2)
-        } else {
-            VStack(spacing: Self.gap) {
-                ForEach(Array(model.openRows.enumerated()), id: \.element.id) { index, row in
-                    Panel {
-                        DetailView(model: model, store: store, row: row, now: now)
-                    }
-                    .probe("panel", group: 10 + index)
-                }
+    var body: some View {
+        ZStack {
+            if surfaces.isSolid {
+                Theme.panel
+            } else {
+                Backdrop()
+                EvenDim()
+                Glow(mood: Glow.mood(store.rows))
             }
         }
     }
@@ -373,20 +205,20 @@ struct PaletteView: View {
             for row in store.rows {
                 for (verb, fits) in [("Stop", row.state == .working), ("Close", true)]
                 where fits && matches("\(verb) \(row.name)") {
-                    items.append(Item(id: verb + row.id, title: "\(verb) \(row.name)", detail: "Tells master") {
-                        model.putToMaster("\(verb) \(row.name).")
+                    items.append(Item(id: verb + row.id, title: "\(verb) \(row.name)", detail: "As a message") {
+                        model.putInMessage("\(verb) \(row.name).")
                     })
                 }
             }
         }
         if store.count(.done) > 0, matches("Close all that are done") {
             let names = store.rows.filter { $0.state == .done }.map(\.name).joined(separator: ", ")
-            items.append(Item(id: "closeDone", title: "Close all that are done", detail: "Tells master") {
-                model.putToMaster("Close the agents that are done: \(names).")
+            items.append(Item(id: "closeDone", title: "Close all that are done", detail: "As a message") {
+                model.putInMessage("Close the agents that are done: \(names).")
             })
         }
         let commands: [(String, String, @MainActor () -> Void)] = [
-            ("Go to master", "⌘1", { model.focusMaster() }),
+            ("Go to the orchestrator", "⌘1", { model.closeAll() }),
             ("Show history", "⌘Y", { model.showsHistory = true }),
             ("Next agent that needs you", "⌘J", { model.selectNextWaiting() }),
             ("Larger text", "⌘+", { model.changeFont(by: 1) }),
@@ -396,7 +228,7 @@ struct PaletteView: View {
             items.append(Item(id: title, title: title, detail: keys, run: run))
         }
         if !needle.isEmpty {
-            items.append(Item(id: "ask", title: "Tell master", detail: query) { model.putToMaster(query) })
+            items.append(Item(id: "ask", title: "Write a message", detail: query) { model.putInMessage(query) })
         }
         return items
     }
@@ -413,7 +245,7 @@ struct PaletteView: View {
                 .onKeyPress(.upArrow) { move(-1, items.count) }
                 .onKeyPress(.escape) {
                     model.paletteShown = false
-                    model.focusMaster()
+                    model.focusMessage()
                     return .handled
                 }
                 .onChange(of: query) { index = 0 }

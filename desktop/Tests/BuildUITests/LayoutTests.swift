@@ -64,70 +64,77 @@ final class LayoutTests: XCTestCase {
         }
     }
 
-    final class Box { var frames: [ProbeFrame] = [] }
-
-    func frames(_ model: AppModel, width: CGFloat, height: CGFloat, scale: CGFloat) -> [ProbeFrame] {
-        // Without a pool of its own every layout stays until the test ends.
-        autoreleasepool { layOut(model, width: width, height: height, scale: scale) }
+    /// The window laid out, with the probes of every host in it.
+    func laidOut(
+        _ model: AppModel, width: CGFloat, height: CGFloat, scale: CGFloat, _ look: (StageView) -> Void
+    ) {
+        autoreleasepool {
+            Probes.hosts = [:]
+            let view = NSHostingView(rootView: MainView(model: model, now: PictureTests.now, scale: scale))
+            view.frame = NSRect(x: 0, y: 0, width: width, height: height)
+            for _ in 0..<3 {
+                view.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.004))
+            }
+            guard let stage = Self.find(in: view) else { return XCTFail("no stage") }
+            stage.layoutSubtreeIfNeeded()
+            look(stage)
+        }
     }
 
-    private func layOut(_ model: AppModel, width: CGFloat, height: CGFloat, scale: CGFloat) -> [ProbeFrame] {
-        let box = Box()
-        let view = NSHostingView(
-            rootView: MainView(model: model, now: PictureTests.now, scale: scale)
-                .onPreferenceChange(ProbeKey.self) { frames in
-                    MainActor.assumeIsolated { box.frames = frames }
-                })
-        view.frame = NSRect(x: 0, y: 0, width: width, height: height)
-        view.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-        view.layoutSubtreeIfNeeded()
-        return box.frames
+    static func find(in view: NSView) -> StageView? {
+        if let stage = view as? StageView { return stage }
+        return view.subviews.lazy.compactMap(find).first
     }
 
     func check(
-        _ frames: [ProbeFrame], width: CGFloat, height: CGFloat, _ context: String, line: UInt = #line
+        _ stage: StageView, _ size: CGSize, agents: Int, scale: CGFloat = 1, _ context: String, line: UInt = #line
     ) {
-        XCTAssertFalse(frames.isEmpty, "no probes in \(context)", line: line)
-        let panels = frames.filter { $0.name == "panel" }
-        for panel in panels {
-            XCTAssertGreaterThanOrEqual(panel.frame.minX, 0, context, line: line)
-            XCTAssertLessThanOrEqual(panel.frame.maxX, width + 0.5, context, line: line)
-            XCTAssertLessThanOrEqual(panel.frame.maxY, height + 0.5, context, line: line)
-            XCTAssertGreaterThan(panel.frame.width, 200, "\(context) panel \(panel.group)", line: line)
-            XCTAssertGreaterThan(panel.frame.height, 100, "\(context) panel \(panel.group)", line: line)
+        let found = stage.frames
+        let window = CGRect(origin: .zero, size: size)
+        for (name, frame) in [("row", found.row), ("pane", found.pane), ("bar", found.bar)] {
+            XCTAssertTrue(window.insetBy(dx: -0.5, dy: -0.5).contains(frame), "\(name) \(frame) in \(context)", line: line)
         }
-        for (index, one) in panels.enumerated() {
-            for other in panels.dropFirst(index + 1) {
-                XCTAssertFalse(
-                    one.frame.insetBy(dx: 1, dy: 1).intersects(other.frame.insetBy(dx: 1, dy: 1)),
-                    "panels \(one.group) and \(other.group) overlap in \(context)", line: line)
+        XCTAssertLessThanOrEqual(found.row.maxY, found.pane.minY + 0.5, context, line: line)
+        XCTAssertLessThanOrEqual(found.pane.maxY, found.bar.minY + 0.5, context, line: line)
+        XCTAssertGreaterThan(found.pane.height, 40, context, line: line)
+        // The program stands in its pane, whole.
+        XCTAssertEqual(found.program, found.pane, context, line: line)
+        XCTAssertEqual(found.cards.count, agents, context, line: line)
+        let cards = found.cards.values.sorted { $0.minX < $1.minX }
+        for (one, next) in zip(cards, cards.dropFirst()) {
+            XCTAssertLessThanOrEqual(one.maxX, next.minX + 0.01, "cards overlap in \(context)", line: line)
+        }
+        // Ten fit at 1180 and more. Below, and with larger text, the row scrolls.
+        if agents <= 10, size.width >= 1180, scale <= 1 {
+            for card in cards {
+                XCTAssertTrue(
+                    card.minX >= found.row.minX - 0.5 && card.maxX <= found.row.maxX + 0.5,
+                    "\(card) leaves the row in \(context)", line: line)
             }
         }
-        for item in frames where item.name != "panel" {
-            // Sideways nothing may leave its panel. Down it may, in a scroll view.
-            let inside = panels.contains {
-                item.frame.minX >= $0.frame.minX - 0.5 && item.frame.maxX <= $0.frame.maxX + 0.5
+        checkTexts(found, context, line: line)
+    }
+
+    /// Nothing leaves its host sideways, and no word of state is under a text.
+    private func checkTexts(
+        _ found: (row: CGRect, pane: CGRect, program: CGRect, bar: CGRect, cards: [String: CGRect]), _ context: String,
+        line: UInt
+    ) {
+        for (host, probes) in Probes.hosts {
+            let width = found.cards[host]?.width ?? found.pane.width
+            for probe in probes where probe.name != "panel" {
+                XCTAssertTrue(
+                    probe.frame.minX >= -0.5 && probe.frame.maxX <= width + 0.5,
+                    "\(probe.name) \(probe.frame) leaves \(host), \(width) wide, in \(context)", line: line)
             }
-            let inChrome = item.frame.maxY <= MainView.chrome + 1
-            XCTAssertTrue(
-                inside || inChrome, "\(item.name) at \(item.frame) is off its panel in \(context)",
-                line: line)
-            XCTAssertGreaterThan(item.frame.width, 0, "\(item.name) has no room in \(context)", line: line)
-        }
-        // Rows of one column never overlap.
-        let rows = frames.filter { $0.name == "row" }.sorted { $0.frame.minY < $1.frame.minY }
-        for (upper, lower) in zip(rows, rows.dropFirst()) {
-            XCTAssertLessThanOrEqual(
-                upper.frame.maxY, lower.frame.minY + 0.5, "rows overlap in \(context)", line: line)
-        }
-        // A state word or a time is never covered by text beside it.
-        let texts = frames.filter { $0.name == "text" }
-        for fixed in frames where fixed.name == "state" || fixed.name == "time" {
-            for text in texts {
-                XCTAssertFalse(
-                    fixed.frame.insetBy(dx: 1, dy: 1).intersects(text.frame.insetBy(dx: 1, dy: 1)),
-                    "\(fixed.name) at \(fixed.frame) under a text at \(text.frame) in \(context)", line: line)
+            let texts = probes.filter { $0.name == "text" }
+            for fixed in probes where fixed.name == "state" || fixed.name == "time" {
+                for text in texts {
+                    XCTAssertFalse(
+                        fixed.frame.insetBy(dx: 1, dy: 1).intersects(text.frame.insetBy(dx: 1, dy: 1)),
+                        "\(fixed.name) \(fixed.frame) under \(text.frame) of \(host) in \(context)", line: line)
+                }
             }
         }
     }
@@ -139,43 +146,96 @@ final class LayoutTests: XCTestCase {
         for (index, sample) in Self.samples.enumerated() {
             for width in Self.widths {
                 for scale in Self.scales {
-                    // Height only moves what scrolls, so one per width is enough
-                    // for most, and all of them for the plain sample.
                     for height in index == 1 ? Self.heights : [Self.heights[0]] {
                         let model = model(sample)
-                        model.doneExpanded = true
+                        let size = CGSize(width: width, height: height)
                         let context = "sample \(index), \(Int(width)) by \(Int(height)), text \(scale)"
-                        check(
-                            frames(model, width: width, height: height, scale: scale), width: width,
-                            height: height, "overview, " + context)
+                        laidOut(model, width: width, height: height, scale: scale) {
+                            check($0, size, agents: 10, scale: scale, "overview, " + context)
+                        }
                         model.show(open: ["w1:p6"])
-                        check(
-                            frames(model, width: width, height: height, scale: scale), width: width,
-                            height: height, "detail, " + context)
+                        laidOut(model, width: width, height: height, scale: scale) {
+                            check($0, size, agents: 10, scale: scale, "detail, " + context)
+                        }
                         model.showsHistory = true
-                        check(
-                            frames(model, width: width, height: height, scale: scale), width: width,
-                            height: height, "history, " + context)
+                        laidOut(model, width: width, height: height, scale: scale) {
+                            check($0, size, agents: 10, scale: scale, "history, " + context)
+                        }
                     }
                 }
             }
         }
     }
 
-    func testPalettePhasesAndBanner() {
-        for width in Self.widths {
-            for scale in Self.scales {
-                for phase: Phase in [
-                    .starting, .offline(String(repeating: "why ", count: 60)), .versionMismatch(server: 23),
-                    .reconnecting(since: PictureTests.now),
-                ] {
+    func testEveryNumberOfAgentsFits() {
+        for count in [0, 1, 2, 3, 5, 8, 10, 11, 24, 40] {
+            for width in Self.widths {
+                let rows = (0..<count).map { index in
+                    AgentRow(
+                        id: "w1:p\(index + 2)", number: index + 1, name: "agent-\(index)", task: "Look at it.", prompt: "",
+                        state: RowState.allCases[index % 5], activity: "Reading", since: PictureTests.now, repo: "r",
+                        branch: "b")
+                }
+                let model = model(Self.samples[1])
+                model.store.show(
+                    phase: .live, rows: rows, journal: [], master: PictureTests.master, masterState: .working)
+                laidOut(model, width: width, height: 900, scale: 1) { stage in
+                    check(stage, CGSize(width: width, height: 900), agents: count, "\(count) agents, \(width)")
+                    if count == 0 { XCTAssertEqual(stage.frames.pane.minY, Stage.chrome, "the room is the orchestrator's") }
+                }
+            }
+        }
+    }
+
+    /// The program in the pane is resized once, when the row stands.
+    func testTheProgramIsResizedOnceWhenTheRowOpens() {
+        let model = model(Self.samples[1])
+        model.store.show(phase: .live, rows: [], journal: [], master: PictureTests.master, masterState: .idle)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900), styleMask: [.borderless], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        let stage = StageView(model: model, settings: StageSettings(scale: 1, now: PictureTests.now))
+        stage.isShown = { true }
+        stage.frame = window.contentLayoutRect
+        window.contentView = stage
+        stage.layoutSubtreeIfNeeded()
+        let before = stage.frames.program.size
+        model.store.show(
+            phase: .live, rows: Self.rows(Self.samples[2]), journal: [], master: PictureTests.master, masterState: .idle)
+        var sizes: Set<String> = []
+        var steps = 0
+        while stage.step(1.0 / 120), steps < 1200 {
+            steps += 1
+            sizes.insert("\(Int(stage.frames.program.width.rounded())) by \(Int(stage.frames.program.height.rounded()))")
+            let found = stage.frames
+            XCTAssertEqual(found.program.maxY, found.pane.maxY, accuracy: 0.01, "its last line keeps its place")
+            // What the strands end at is where the cards are.
+            for (id, card) in found.cards {
+                XCTAssertEqual(model.strands.ends[id]!.midX, card.midX, accuracy: 0.001)
+                XCTAssertEqual(model.strands.ends[id]!.maxY, card.maxY, accuracy: 0.001)
+            }
+        }
+        XCTAssertGreaterThan(steps, 30, "it moves")
+        XCTAssertLessThan(stage.frames.program.height, before.height)
+        XCTAssertLessThanOrEqual(sizes.count, 2, "\(sizes)")
+        window.contentView = nil
+    }
+
+    func testPhasesAndProblemsFit() {
+        for phase in [
+            Phase.starting, .offline(String(repeating: "reason ", count: 60)), .versionMismatch(server: 99),
+            .upgrading(String(repeating: "Pouring something long ", count: 8)), .reconnecting(since: PictureTests.now),
+        ] {
+            for width in Self.widths {
+                for scale in Self.scales {
                     let model = model(Self.samples[3])
                     model.store.show(
-                        phase: phase, rows: [], journal: [], master: PictureTests.master,
-                        masterState: .unknown, problem: String(repeating: "problem ", count: 40))
-                    check(
-                        frames(model, width: width, height: 600, scale: scale), width: width, height: 600,
-                        "\(phase) \(width) \(scale)")
+                        phase: phase, rows: [], journal: [], master: PictureTests.master, masterState: .unknown,
+                        problem: String(repeating: "problem ", count: 40))
+                    laidOut(model, width: width, height: 600, scale: scale) {
+                        check($0, CGSize(width: width, height: 600), agents: 0, scale: scale, "\(phase) \(width) \(scale)")
+                    }
                 }
             }
         }
@@ -213,7 +273,6 @@ final class LayoutTests: XCTestCase {
         for file in try FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil)
         where file.pathExtension == "swift" {
             for line in try String(contentsOf: file, encoding: .utf8).split(separator: "\n") {
-                guard !line.contains(".lineLimit(1...6)") else { continue }
                 for cut in [".lineLimit(", ".truncationMode(", ".minimumScaleFactor(", "lineBreakMode"] {
                     XCTAssertFalse(line.contains(cut), "\(file.lastPathComponent): \(line)")
                 }
