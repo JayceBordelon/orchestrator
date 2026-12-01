@@ -913,8 +913,11 @@ impl HeadlessServer {
         mut msg: api::ApiRequestMessage,
     ) -> bool {
         // What the person at this client does, unless an agent started it.
-        let peer = self.clients.get(&client_id).map(|client| client.peer);
-        let sender = match peer {
+        let peer = self
+            .clients
+            .get(&client_id)
+            .map(|client| client.peer.clone());
+        let sender = match &peer {
             Some(peer) if !peer.in_a_pane => api::schema::Sender::Attached,
             Some(peer) => peer
                 .pid
@@ -927,6 +930,27 @@ impl HeadlessServer {
             api::schema::Method::PaneSendKeys(params) => params.sender = sender,
             api::schema::Method::AgentSendKeys(params) => params.sender = sender,
             _ => {}
+        }
+        let typed = match &msg.request.method {
+            api::schema::Method::PaneSendText(params) => {
+                Some((&params.pane_id, params.text.clone()))
+            }
+            api::schema::Method::PaneSendInput(params) => Some((
+                &params.pane_id,
+                format!("{} {}", params.text, params.keys.join(" ")),
+            )),
+            api::schema::Method::PaneSendKeys(params) => {
+                Some((&params.pane_id, params.keys.join(" ")))
+            }
+            api::schema::Method::AgentSendKeys(params) => {
+                Some((&params.target, params.keys.join(" ")))
+            }
+            _ => None,
+        };
+        if let Some((pane, typed)) = typed.filter(|_| sender == api::schema::Sender::Attached) {
+            if let Some((ws_idx, pane)) = self.app.parse_pane_id(pane) {
+                self.note_typed(client_id, ws_idx, pane, &typed);
+            }
         }
         let focus_before = self.shell_focus_target(client_id);
         let focused_tabs_before = self.focused_shell_tabs();

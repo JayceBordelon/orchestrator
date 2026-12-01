@@ -1548,6 +1548,7 @@ fn nobody_else_types_into_a_question() {
     assert_eq!(answered.len(), 1, "{history}");
     assert_eq!(answered[0]["from_pane_id"], panes[0].as_str());
     assert!(answered[0]["text"].as_str().unwrap().starts_with("2\n"));
+    assert_eq!(answered[0]["source"], "orchestrator");
 
     // Nothing is asked any more, so everything is as before.
     report(&home, one, "idle");
@@ -1557,6 +1558,86 @@ fn nobody_else_types_into_a_question() {
         json!({ "pane_id": one, "text": "x" }),
     );
     wait_until("the text", || heard() == "2x");
+}
+
+/// A client that an agent started and cut off from itself, so that no pane is
+/// among its parents. `$1` is the terminal, what it types is `1`.
+const CUT_OFF: &str = r#"
+import os, pty, select, sys, time, fcntl, termios, struct
+home = os.environ['HOME']
+if sys.argv[3] == 'fork':
+    if os.fork(): os._exit(0)
+    os.setsid()
+    if os.fork(): os._exit(0)
+    time.sleep(0.5)
+pid, fd = pty.fork()
+if pid == 0:
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
+    os.execv(sys.argv[1], [sys.argv[1], 'terminal', 'attach', sys.argv[2], '--takeover'])
+end = time.time() + 8
+sent = False
+while time.time() < end:
+    if select.select([fd], [], [], 0.1)[0]:
+        try: os.read(fd, 65536)
+        except OSError: break
+    if not sent and time.time() > end - 4:
+        try: os.write(fd, b'1')
+        except OSError: break
+        sent = True
+try: os.kill(pid, 9)
+except OSError: pass
+open(home + '/cut-off.done', 'w').write(str(sent))
+"#;
+
+/// Whatever goes into a question is in the journal, with where it came from.
+#[test]
+fn an_answer_of_anyone_is_in_the_journal() {
+    let mut home = Home::new();
+    home.start_server(None);
+    let panes = panes(&home, 2);
+    fs::write(
+        home.file("claude.pl"),
+        FAKE_CLAUDE
+            .replace("/master\"", "/pid-$ENV{WHO}\"")
+            .replace("/heard\"", "/heard-$ENV{WHO}\""),
+    )
+    .unwrap();
+    fake_claude_command(&home);
+    for (pane, who) in panes.iter().zip(["master", "one"]) {
+        start_agent(&home, pane, who);
+    }
+    let one = panes[1].as_str();
+    let info = home.api(None, "agent.get", json!({ "target": one }));
+    let terminal = info["agent"]["terminal_id"].as_str().unwrap().to_owned();
+    fs::write(home.file("cut-off.py"), CUT_OFF).unwrap();
+    report(&home, one, "blocked");
+    home.type_line(
+        None,
+        &panes[2],
+        &format!("/usr/bin/python3 $HOME/cut-off.py {BIN} {terminal} fork"),
+    );
+    wait_until("the client", || home.file("cut-off.done").exists());
+    let heard = fs::read_to_string(home.file("heard-one")).unwrap_or_default();
+    let history = home.api(None, "orchestration.history", json!({}));
+    let answered = history["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["kind"] == "answered" && entry["source"] == "unknown")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        heard.matches('1').count(),
+        answered.len(),
+        "{heard:?} {history}"
+    );
+    for entry in &answered {
+        assert!(entry["text"].as_str().unwrap().starts_with("1\n"));
+        assert!(
+            entry["by"].as_str().unwrap().contains("orchestrator"),
+            "{entry}"
+        );
+    }
+    assert!(!answered.is_empty(), "it passed and was seen");
 }
 
 #[test]

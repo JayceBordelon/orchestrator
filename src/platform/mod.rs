@@ -562,7 +562,7 @@ pub(crate) mod unix_image_files;
 #[cfg(unix)]
 pub(crate) use unix_common::{
     begin_cli_output, end_cli_output, forward_remote_bridge_stdio, ignore_server_hangup,
-    local_stream_peer_description, local_stream_peer_pid, process_ancestry,
+    local_stream_peer_description, local_stream_peer_pid, process_ancestry, process_line,
     spawn_server_signal_monitor, ChildPipe, RemoteBridgeWake,
 };
 

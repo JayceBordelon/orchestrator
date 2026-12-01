@@ -973,6 +973,67 @@ pub(super) fn process_name_and_parent(pid: u32) -> Option<(String, u32)> {
     Some((comm_from_bsdinfo(&info)?, info.pbi_ppid))
 }
 
+/// Whether a person started this process, by the kernel's word. The program at the
+/// top of its parents must be one that launchd itself started, which has session 1,
+/// and an app or the login over ssh. What an agent leaves behind with a double fork
+/// keeps its session or makes its own, and a job it gives to launchd is no app.
+pub(crate) fn started_by_a_person(pid: u32) -> bool {
+    let mut top = pid;
+    for _ in 0..64 {
+        match parent_of_any(top) {
+            Some(1) => {
+                return super::unix_common::process_session(top) == Some(1)
+                    && process_path(top).is_some_and(|path| is_a_persons_program(&path));
+            }
+            Some(parent) if parent > 1 && parent != top => top = parent,
+            _ => return false,
+        }
+    }
+    false
+}
+
+fn is_a_persons_program(path: &str) -> bool {
+    let app = path.contains(".app/Contents/MacOS/")
+        && (path.starts_with("/Applications/") || path.starts_with("/System/Applications/"));
+    app || path == "/usr/sbin/sshd" || path.starts_with("/usr/libexec/sshd-")
+}
+
+/// Also of a process of another user, as `login` is, which tells little else.
+fn parent_of_any(pid: u32) -> Option<u32> {
+    #[repr(C)]
+    struct ShortInfo {
+        pid: u32,
+        parent: u32,
+        rest: [u32; 14],
+    }
+    const PROC_PIDT_SHORTBSDINFO: libc::c_int = 13;
+    let mut info: ShortInfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<ShortInfo>() as libc::c_int;
+    let read = unsafe {
+        libc::proc_pidinfo(
+            libc::c_int::try_from(pid).ok()?,
+            PROC_PIDT_SHORTBSDINFO,
+            0,
+            (&mut info as *mut ShortInfo).cast(),
+            size,
+        )
+    };
+    (read == size && info.pid == pid).then_some(info.parent)
+}
+
+fn process_path(pid: u32) -> Option<String> {
+    let mut path = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let length = unsafe {
+        libc::proc_pidpath(
+            libc::c_int::try_from(pid).ok()?,
+            path.as_mut_ptr().cast(),
+            path.len() as u32,
+        )
+    };
+    path.truncate(usize::try_from(length).ok().filter(|length| *length > 0)?);
+    String::from_utf8(path).ok()
+}
+
 fn process_bsdinfo(pid: u32) -> Option<libc::proc_bsdinfo> {
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
@@ -1206,6 +1267,48 @@ pub fn process_exists(pid: u32) -> bool {
         true
     } else {
         std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+}
+
+#[cfg(test)]
+mod person_tests {
+    use super::*;
+
+    #[test]
+    fn a_persons_program_is_an_app_or_the_login_over_ssh() {
+        for path in [
+            "/Applications/Ghostty.app/Contents/MacOS/ghostty",
+            "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+            "/Applications/Orchestrator.app/Contents/MacOS/Orchestrator",
+            "/usr/sbin/sshd",
+            "/usr/libexec/sshd-session",
+        ] {
+            assert!(is_a_persons_program(path), "{path}");
+        }
+        for path in [
+            "/opt/homebrew/Frameworks/Python.framework/Resources/Python.app/Contents/MacOS/Python",
+            "/Users/x/Applications/A.app/Contents/MacOS/A",
+            "/tmp/Applications/A.app/Contents/MacOS/A",
+            "/Applications/tool",
+            "/bin/sh",
+            "/usr/bin/perl",
+            "/usr/sbin/cron",
+        ] {
+            assert!(!is_a_persons_program(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn parents_of_other_users_are_known_and_a_process_that_is_gone_is_nobody() {
+        // launchd belongs to root.
+        assert_eq!(parent_of_any(1), Some(0));
+        assert_eq!(process_path(1).as_deref(), Some("/sbin/launchd"));
+        assert_eq!(
+            parent_of_any(std::process::id()),
+            Some(std::os::unix::process::parent_id())
+        );
+        assert_eq!(parent_of_any(99_999_999), None);
+        assert!(!started_by_a_person(99_999_999) && !started_by_a_person(0));
     }
 }
 

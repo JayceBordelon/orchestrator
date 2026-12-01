@@ -24,6 +24,11 @@ pub(super) fn process_name_and_parent(_pid: u32) -> Option<(String, u32)> {
 }
 
 #[cfg(unix)]
+pub(crate) fn started_by_a_person(_pid: u32) -> bool {
+    false
+}
+
+#[cfg(unix)]
 pub(super) const REMOTE_BRIDGE_CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC;
 
 pub(crate) fn forward_remote_bridge_stdio(

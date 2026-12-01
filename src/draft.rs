@@ -34,6 +34,8 @@ enum Key {
     Other,
     /// Not a key: the mouse, the focus, or the terminal's reply.
     Report,
+    /// The mouse, pressed.
+    Click,
 }
 
 #[derive(Debug, Default)]
@@ -55,7 +57,7 @@ impl Draft {
     /// A person typed `bytes` while the screen was at `content`.
     pub(crate) fn typed(&mut self, bytes: &[u8], now: Instant, content: u64) {
         for key in Keys::new(bytes, &mut self.in_paste, &mut self.escaped) {
-            if key != Key::Report {
+            if !matches!(key, Key::Report | Key::Click) {
                 self.last_typed = Some(now);
                 self.typed_at = content;
             }
@@ -65,7 +67,7 @@ impl Draft {
                 Key::Text | Key::Digit => self.held = true,
                 Key::Submit | Key::Cancel if self.asks => self.in_question = false,
                 Key::Submit | Key::Cancel => self.held = false,
-                Key::Other | Key::Report => {}
+                Key::Other | Key::Report | Key::Click => {}
             }
         }
     }
@@ -135,6 +137,11 @@ impl Draft {
     }
 }
 
+/// Whether a chunk holds a key or a click, and not only what a terminal reports.
+pub(crate) fn says_something(bytes: &[u8]) -> bool {
+    Keys::new(bytes, &mut false, &mut false).any(|key| key != Key::Report)
+}
+
 /// The keys in a chunk of input.
 struct Keys<'a> {
     bytes: &'a [u8],
@@ -187,12 +194,16 @@ impl<'a> Keys<'a> {
         };
         let sequence = self.take(end + 1);
         let (params, last) = (&sequence[..end], sequence[end]);
-        if params.first() == Some(&b'<') || matches!((params, last), (b"", b'I' | b'O')) {
+        if let Some(mouse) = params.strip_prefix(b"<") {
+            let button = Params::parse(mouse).number(0);
+            return click(last == b'M', button);
+        }
+        if matches!((params, last), (b"", b'I' | b'O')) {
             return Key::Report;
         }
         if params.is_empty() && last == b'M' {
-            self.take(3);
-            return Key::Report;
+            let button = self.take(3).first().copied().unwrap_or(35);
+            return click(true, u32::from(button).wrapping_sub(32));
         }
         // Replies of a terminal have their own mark, or an end no key has.
         if matches!(params.first(), Some(b'?' | b'>' | b'='))
@@ -284,6 +295,16 @@ impl Iterator for Keys<'_> {
         } else {
             key
         })
+    }
+}
+
+/// Not a move, not the wheel and not a button let go.
+fn click(pressed: bool, button: u32) -> Key {
+    let held = button & 0b0110_0000 == 0 && button & 3 != 3;
+    if pressed && held {
+        Key::Click
+    } else {
+        Key::Report
     }
 }
 

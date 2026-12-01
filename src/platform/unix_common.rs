@@ -421,6 +421,25 @@ pub(crate) fn process_ancestry(pid: u32) -> Vec<u32> {
     found
 }
 
+/// The session of a process, which it keeps when it loses its parent.
+pub(crate) fn process_session(pid: u32) -> Option<u32> {
+    let session = unsafe { libc::getsid(libc::pid_t::try_from(pid).ok()?) };
+    u32::try_from(session).ok().filter(|session| *session > 0)
+}
+
+/// A process and what it descends from, for a person to read.
+pub(crate) fn process_line(pid: u32) -> String {
+    let line: Vec<String> = process_ancestry(pid)
+        .into_iter()
+        .take(8)
+        .map(|pid| match super::process_name_and_parent(pid) {
+            Some((name, _)) => format!("{name} {pid}"),
+            None => format!("pid {pid}"),
+        })
+        .collect();
+    line.join(" < ")
+}
+
 /// Describes the process on the other end of a local socket, for logs.
 pub(crate) fn local_stream_peer_description(stream: &crate::ipc::LocalStream) -> Option<String> {
     use std::os::fd::{AsFd as _, AsRawFd as _};

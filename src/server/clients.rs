@@ -130,11 +130,15 @@ impl ClientShellLocation {
 }
 
 /// The process of a client, as the kernel names it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ClientPeer {
     pub(crate) pid: Option<u32>,
     /// Started inside one of this runtime's panes, so it is no person.
     pub(crate) in_a_pane: bool,
+    /// The kernel says that a person started it.
+    pub(crate) person: bool,
+    /// It and what it descends from, when it connected.
+    pub(crate) line: Option<String>,
 }
 
 /// A connected client tracked by the server.

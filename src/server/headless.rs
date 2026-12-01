@@ -229,6 +229,8 @@ pub struct HeadlessServer {
     /// Server config warning with keybinding diagnostics removed for local-keybinding clients.
     server_config_diagnostic_without_keybindings: Option<String>,
     /// Writable direct attach owner per terminal id string.
+    /// How much of each client into each question is in the journal.
+    answers_noted: HashMap<(u64, crate::layout::PaneId), u32>,
     terminal_attach_owners: HashMap<String, u64>,
     /// Deferred application-history reads currently driving alternate-screen viewports.
     pending_alt_screen_reads: Vec<crate::server::alt_screen_read::PendingAltScreenRead>,
@@ -310,6 +312,42 @@ fn spawn_windows_client_accept_thread(
     })
 }
 
+/// Of one client into one question, then one line says there was more.
+const MAX_NOTED: u32 = 40;
+
+/// Bytes as a person reads them in the journal.
+fn shown(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).escape_debug().to_string()
+}
+
+fn shown_events(events: &[protocol::ClientPaneInputEvent]) -> String {
+    let mut shown = Vec::new();
+    for event in events {
+        if let protocol::ClientPaneInputEvent::Mouse { kind, .. } = event {
+            if matches!(kind, protocol::ClientMouseKind::Down(_)) {
+                shown.push("a click".to_owned());
+            }
+            continue;
+        }
+        match event.to_raw_input_event() {
+            crate::raw_input::RawInputEvent::Key(key) => {
+                let key = key.as_key_event();
+                if key.kind != crossterm::event::KeyEventKind::Release {
+                    shown.push(match (key.code, key.modifiers.is_empty()) {
+                        (crossterm::event::KeyCode::Char(ch), true) => ch.to_string(),
+                        (code, true) => format!("{code:?}"),
+                        (code, false) => format!("{:?} {code:?}", key.modifiers),
+                    });
+                }
+            }
+            crate::raw_input::RawInputEvent::Text(text) => shown.push(text.as_str().to_owned()),
+            crate::raw_input::RawInputEvent::Paste(text) => shown.push(text),
+            _ => {}
+        }
+    }
+    shown.join(" ")
+}
+
 impl HeadlessServer {
     /// Creates and starts the headless server.
     ///
@@ -382,6 +420,7 @@ impl HeadlessServer {
             server_config_diagnostic,
             server_config_diagnostic_without_keybindings,
             terminal_attach_owners: HashMap::new(),
+            answers_noted: HashMap::new(),
             pending_alt_screen_reads: Vec::new(),
             deferred_alt_screen_reads: Vec::new(),
             next_activity_stamp: 1,
@@ -1186,9 +1225,11 @@ impl HeadlessServer {
                 else {
                     return false;
                 };
+                let terminal_id = &terminal_id.clone();
                 if self.may_not_answer(client_id, terminal_id) {
                     return false;
                 }
+                self.note_typed_at(client_id, terminal_id, "a picture");
                 if let Some(runtime) = self.runtime_for_terminal_id_string(terminal_id) {
                     let payload = paste_payload_for_runtime(runtime, &path);
                     if let Err(err) = runtime.try_send_bytes(Bytes::from(payload)) {
@@ -1220,6 +1261,7 @@ impl HeadlessServer {
                 {
                     return false;
                 }
+                self.note_typed(client_id, workspace_index, runtime_pane_id, "a picture");
                 let foreground_changed = self.promote_client_to_foreground(client_id);
                 let geometry_changed = self.claim_shell_tab_geometry(client_id, false);
                 let Some(runtime) = self.app.state.runtime_for_pane_in_workspace(
@@ -1364,8 +1406,12 @@ impl HeadlessServer {
         else {
             return false;
         };
+        let terminal_id = &terminal_id.clone();
         if self.may_not_answer(client_id, terminal_id) {
             return false;
+        }
+        if let AttachScrollSource::PageKey { input } = &source {
+            self.note_typed_at(client_id, terminal_id, &shown(input));
         }
         let Some(runtime) = self.runtime_for_terminal_id_string(terminal_id) else {
             return false;
@@ -1380,9 +1426,19 @@ impl HeadlessServer {
     }
 
     fn client_peer(&self, pid: Option<u32>) -> super::clients::ClientPeer {
+        let in_a_pane = self.app.pane_of_process(pid).is_some();
+        #[cfg(unix)]
+        let (person, line) = (
+            !in_a_pane && pid.is_some_and(crate::platform::started_by_a_person),
+            pid.map(crate::platform::process_line),
+        );
+        #[cfg(not(unix))]
+        let (person, line) = (true, None);
         super::clients::ClientPeer {
             pid,
-            in_a_pane: self.app.pane_of_process(pid).is_some(),
+            in_a_pane,
+            person,
+            line,
         }
     }
 
@@ -1394,6 +1450,64 @@ impl HeadlessServer {
             && self.app.state.terminals.iter().any(|(id, terminal)| {
                 id.as_str() == terminal_id && terminal.state == crate::detect::AgentState::Blocked
             })
+    }
+
+    /// Whatever goes into a question is in the journal, whoever it came from. Called
+    /// before it is sent.
+    fn note_typed(
+        &mut self,
+        client_id: u64,
+        ws_idx: usize,
+        pane: crate::layout::PaneId,
+        what: &str,
+    ) {
+        if !self.app.asks(ws_idx, pane) {
+            self.answers_noted.retain(|(_, noted), _| *noted != pane);
+            return;
+        }
+        // A long text is one key at a time, and must not push the rest out.
+        let count = self.answers_noted.entry((client_id, pane)).or_insert(0);
+        *count += 1;
+        let what = match *count {
+            0..=MAX_NOTED => what,
+            count if count == MAX_NOTED + 1 => "and more",
+            _ => return,
+        };
+        let Some(peer) = self.clients.get(&client_id).map(|client| &client.peer) else {
+            return;
+        };
+        let source = match peer.person {
+            true => api::schema::AnswerSource::Terminal,
+            false => api::schema::AnswerSource::Unknown,
+        };
+        let by = Some(match (&peer.line, peer.pid) {
+            (Some(line), _) => line.clone(),
+            (None, Some(pid)) => format!("pid {pid}"),
+            (None, None) => "a client of which nothing is known".to_owned(),
+        });
+        let what = what.chars().take(200).collect::<String>();
+        self.app
+            .record_typed_at_client(ws_idx, pane, source, by, &what);
+    }
+
+    fn note_typed_at(&mut self, client_id: u64, terminal_id: &str, what: &str) {
+        let found = self
+            .app
+            .state
+            .workspaces
+            .iter()
+            .enumerate()
+            .find_map(|(ws_idx, workspace)| {
+                workspace.tabs.iter().find_map(|tab| {
+                    tab.panes
+                        .iter()
+                        .find(|(_, pane)| pane.attached_terminal_id.as_str() == terminal_id)
+                        .map(|(pane, _)| (ws_idx, *pane))
+                })
+            });
+        if let Some((ws_idx, pane)) = found {
+            self.note_typed(client_id, ws_idx, pane, what);
+        }
     }
 
     fn may_not_answer_pane(
@@ -1452,6 +1566,9 @@ impl HeadlessServer {
         let cell_size = client.cell_size;
         let pixel_mouse = client.pixel_mouse;
         let host_sgr_pixels_active = client.host_sgr_pixels_active == Some(true);
+        if matches!(kind, protocol::ClientMouseKind::Down(_)) {
+            self.note_typed_at(client_id, &terminal_id, "a click");
+        }
         let Some(runtime) = self.runtime_for_terminal_id_string(&terminal_id) else {
             return false;
         };
@@ -2171,6 +2288,9 @@ impl HeadlessServer {
                     warn!(client_id, terminal_id = %terminal_id, "input of a client in a pane into a question dropped");
                     return false;
                 }
+                if crate::draft::says_something(&data) {
+                    self.note_typed_at(client_id, &terminal_id, &shown(&data));
+                }
                 if let Some(runtime) = self.runtime_for_terminal_id_string(&terminal_id) {
                     if let Err(err) = apply_terminal_attach_input(runtime, data) {
                         warn!(client_id, terminal_id = %terminal_id, err = %err);
@@ -2507,6 +2627,10 @@ impl HeadlessServer {
                         pane_id, "input of a client in a pane into a question dropped"
                     );
                     return false;
+                }
+                let typed = shown_events(&events);
+                if !typed.is_empty() {
+                    self.note_typed(client_id, workspace_index, runtime_pane_id, &typed);
                 }
                 let interaction = client_pane_input_has_interaction(&events);
                 if let Some(client) = self.clients.get_mut(&client_id) {
