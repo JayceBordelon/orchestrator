@@ -403,4 +403,96 @@ final class BreakerBugTests: XCTestCase {
             XCTAssertLessThan(changed, 4, "\(size), text \(scale): the palette reaches the window's foot")
         }
     }
+
+    /// B33. One that starts to ask goes to the front, and none that is in sight jumps.
+    func testB33GoingToTheFrontIsNoJump() throws {
+        for (count, size) in [(40, CGSize(width: 1440, height: 900)), (10, CGSize(width: 900, height: 600)), (12, CGSize(width: 1180, height: 800))] {
+            let rig = try BreakerRig(size: size, scale: 1, dark: true, moves: true)
+            defer { rig.close() }
+            var world = BreakerWorld()
+            for index in 0..<count { world.apply(.join("agent-\(index)", "Work")) }
+            func show() {
+                rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .idle)
+                rig.turn(2)
+            }
+            show()
+            for _ in 0..<80 { _ = rig.frame(0.05) }
+            var worst: (CGFloat, String) = (0, "")
+            for event in [BreakerWorld.Event.ask(count - 1, ["Run it?"], ["Yes", "No"]), .ask(3, ["And this?"], ["Yes", "No"]), .work(count - 1, "Working"), .work(3, "Working")] {
+                var last = Dictionary(rig.cards.map { ($0.id, $0.frame) }) { a, _ in a }
+                world.apply(event)
+                show()
+                for _ in 0..<150 {
+                    for card in rig.cards {
+                        guard let around = card.host.superview, !around.isHidden, around.alphaValue > 0.3, let before = last[card.id] else { continue }
+                        let row = rig.stage.frames.row
+                        // In sight before and after.
+                        guard card.frame.minX < row.maxX, card.frame.maxX > row.minX, before.minX < row.maxX, before.maxX > row.minX else { continue }
+                        let jump = max(abs(before.minX - card.frame.minX), abs(before.width - card.frame.width))
+                        if jump > worst.0 { worst = (jump, "\(card.card.row.name) \(Int(before.minX)) to \(Int(card.frame.minX)), strength \(around.alphaValue), after \(String(describing: event).prefix(14))") }
+                    }
+                    last = Dictionary(rig.cards.map { ($0.id, $0.frame) }) { a, _ in a }
+                    _ = rig.frame()
+                }
+            }
+            XCTAssertLessThanOrEqual(worst.0, 7, "\(count) agents, \(size): \(worst.1)")
+        }
+    }
+
+    /// B34. A name in a script without spaces breaks between its characters and keeps its middle.
+    func testB34AJapaneseNameIsWhole() throws {
+        let name = String(repeating: "日本語の名前は", count: 4)
+        for (size, count) in [(CGSize(width: 2560, height: 1440), 10), (CGSize(width: 3840, height: 2160), 20), (CGSize(width: 3840, height: 2160), 11), (CGSize(width: 1440, height: 900), 10)] {
+          for name in [name] + [20, 26, 29, 33].map({ String(repeating: "日", count: $0) }) {
+            let (rig, _) = try rig([.join(name, "")] + (1..<count).map { .join("agent-\($0)", "Look") }, size: size)
+            defer { rig.close() }
+            XCTAssertEqual(Oracles.shortened(rig).first { $0.kind.contains("name") }, nil, "\(size), \(count), \(name.count) characters")
+          }
+        }
+    }
+
+    /// B20 again. Notes too, on wide cards in the brightest part of the world.
+    func testB20NotesOnWideCards() throws {
+        for dark in [true, false] { for size in [CGSize(width: 3840, height: 2160), CGSize(width: 5120, height: 2880), CGSize(width: 2560, height: 1440)] {
+            for count in [2, 4, 6, 8] {
+                let rig = try BreakerRig(size: size, scale: 1, dark: dark, moves: true)
+                defer { rig.close() }
+                var world = BreakerWorld()
+                for index in 0..<count { world.apply(.join("agent-\(index)", "Run the full suite against the new renderer. Then report.")) }
+                rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .working)
+                rig.turn(3)
+                // The lights of the world drift, so the brightest part comes by.
+                for step in 0..<900 {
+                    _ = rig.frame(0.1)
+                    guard step % 150 == 149 else { continue }
+                    XCTAssertEqual(Oracles.contrast(rig), [], "\(count) cards, \(size), \(dark ? "dark" : "light"), drift \(rig.stage.drift)")
+                }
+            }
+        } }
+    }
+
+    /// B35. The bar and the layout agree and come to rest, whatever is queued.
+    func testB35AQueueLetsTheWindowRest() throws {
+        for (size, agents, queue) in [
+            (CGSize(width: 960, height: 640), 40, 2), (CGSize(width: 960, height: 640), 10, 2), (CGSize(width: 900, height: 600), 10, 3), (CGSize(width: 1440, height: 900), 10, 6),
+            (CGSize(width: 440, height: 400), 3, 1), (CGSize(width: 700, height: 560), 7, 2),
+        ] {
+            for scale in [1, 1.6] as [CGFloat] {
+                let rig = try BreakerRig(size: size, scale: scale, dark: true, moves: true)
+                defer { rig.close() }
+                var world = BreakerWorld()
+                for index in 0..<agents { world.apply(.join("agent-\(index)", "Work")) }
+                rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .working)
+                rig.turn(3)
+                for _ in 0..<80 { _ = rig.frame(0.05) }
+                for index in 0..<queue { rig.model.outbox.append("Then run step \(index) and tell me what came of it.") }
+                rig.turn(5)
+                var rows: Set<String> = [], left = 200
+                while left > 0, rig.frame(0.05) { left -= 1; rig.turn(1); rows.insert("\(rig.stage.settings.layout!.row) \(Int(rig.stage.frames.bar.height))") }
+                XCTAssertGreaterThan(left, 0, "\(size), \(agents) agents, \(queue) queued, text \(scale) never rests, last \(rows.count) states")
+                rig.turn(3)
+                XCTAssertEqual(Oracles.pane(rig, hasContent: true), [], "\(size), \(agents) agents, \(queue) queued, text \(scale)")
+            }
+        }
+    }
 }

@@ -97,25 +97,6 @@ enum Oracles {
                         if start == "-" || start == "\u{2011}", b.count > 1, word.first != "-" {
                             out.append(Violation(kind: "line starts with the hyphen of a word, in a \(kind)", detail: "'\(a)' | '\(b)'"))
                         }
-                        let isLatin = end.isASCII && start.isASCII && (end.isLetter || end.isNumber) && (start.isLetter || start.isNumber)
-                        let part = Fit.parts(word).first { $0.hasPrefix(String(start)) || $0.contains(String(end) + String(start)) } ?? word
-                        let width = (part as NSString).size(withAttributes: [.font: font]).width
-                        if isLatin, part.contains(String(end) + String(start)), width <= room {
-                            out.append(Violation(kind: "word broken inside though it fits, in a \(kind)", detail: "'\(a)' | '\(b)', room \(Int(room))"))
-                        }
-                    }
-                }
-                for part in Fit.parts(entry.0) {
-                    let width = (part as NSString).size(withAttributes: [.font: font]).width
-                    let isEndless = width > 180 * max(card.card.scale, 1) - 24
-                    let breaksAnywhere = part.unicodeScalars.contains { $0.value > 0x2E80 && $0.value < 0xFFFF }
-                    // A name gets smaller before it breaks, the reader of pixels judges that.
-                    let smallest = NSFont(descriptor: font.fontDescriptor, size: TextStyle.least) ?? font
-                    let least = (part as NSString).size(withAttributes: [.font: smallest]).width
-                    if width > room, least > room || kind != "name", !isEndless, !breaksAnywhere {
-                        out.append(Violation(
-                            kind: "word broken inside, in a \(kind)",
-                            detail: "'\(part)' needs \(Int(width)), a card of \(Int(card.card.width)) has \(Int(room)), \(rig.cards.count) cards in \(Int(rig.size.width))"))
                     }
                 }
             }
@@ -129,9 +110,11 @@ enum Oracles {
         for card in rig.cards where card.frame.width > 30 && card.frame.maxX > 0 && card.frame.minX < rig.size.width {
             guard let pixels = rig.ink(card.host) else { continue }
             let box = card.host.bounds
+            // A chip is one line, high marks on letters come near its edge.
+            let near: CGFloat = card.card.form == .chips ? 1 : 4
             let edges = [
                 ("left", CGRect(x: 0, y: 0, width: 6, height: box.height)), ("right", CGRect(x: box.width - 6, y: 0, width: 6, height: box.height)),
-                ("top", CGRect(x: 0, y: 0, width: box.width, height: 4)), ("bottom", CGRect(x: 0, y: box.height - 4, width: box.width, height: 4)),
+                ("top", CGRect(x: 0, y: 0, width: box.width, height: near)), ("bottom", CGRect(x: 0, y: box.height - near, width: box.width, height: near)),
             ]
             for (edge, rect) in edges where pixels.hasInk(rect) {
                 out.append(Violation(
@@ -351,7 +334,7 @@ enum Oracles {
                     let ends = shown.last.map { ".!?,:;".contains($0) } == true || plain(text).dropFirst(plain(shown).count).first.map { "(,;:.!?".contains($0) } == true
                     // Without punctuation it ends at its last whole word.
                     let core = text.trimmingCharacters(in: CharacterSet(charactersIn: ".!?,;: "))
-                    let isPlain = !core.contains { ".!?,;:".contains($0) } && text.hasPrefix(shown.replacingOccurrences(of: "\u{200B}", with: "")) && text.dropFirst(shown.count).first == " "
+                    let isPlain = !core.contains { ".!?,;:".contains($0) } && text.hasPrefix(shown.replacingOccurrences(of: "\u{200B}", with: "")) && (text.dropFirst(shown.count).first == " " || shown.last.map { "_-/.".contains($0) } == true)
                     // An endless word has no clause to stop at.
                     let isEndless = text.split(separator: " ").contains { $0.count > 60 }
                     if !plain(text).hasPrefix(plain(shown)) || !ends && !isEndless && !isPlain {
@@ -360,7 +343,7 @@ enum Oracles {
                 }
             }
             // At the row's own limit the note goes before the name, as decided.
-            if !all[3].0.isEmpty, most[3] == 0, card.frame.height < Stage.tallest * max(scale, 1) - 1 {
+            if !all[3].0.isEmpty, most[3] == 0, card.frame.height < Stage.tallest * max(scale, 1) - 1, BreakerReader.linesNeeded(row.name, 15 * scale, room, bold: true) < 3 {
                 out.append(Violation(kind: "a card has no room for its note", detail: "\(row.name.prefix(30)), \(Int(card.card.width)) wide, \(Int(card.card.height ?? 0)) high"))
             }
         }

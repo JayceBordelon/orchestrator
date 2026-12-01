@@ -85,4 +85,18 @@ final class BreakerRigTests: XCTestCase {
             print("rig: \(dark ? "dark" : "light") ink \(counts.sorted { $0.value > $1.value }.prefix(4).map { "\($0.key) x\($0.value)" }) nominal \(Int(nominal.redComponent * 255)),\(Int(nominal.greenComponent * 255)),\(Int(nominal.blueComponent * 255)) ground \(Int(g.redComponent * 255)),\(Int(g.greenComponent * 255)),\(Int(g.blueComponent * 255)) space \(pixels.bitmap.colorSpaceName.rawValue)")
         }
     }
+
+    /// Prints what a seed does, to look at it. `BREAKER_PRINT=445`.
+    func testPrintASeed() throws {
+        guard let seed = ProcessInfo.processInfo.environment["BREAKER_PRINT"].flatMap({ UInt64($0) }) else { throw XCTSkip("not asked to") }
+        let item = BreakerCase(seed: seed)
+        print("seed: \(item.width)x\(item.height) text \(item.scale) dark \(item.dark) moves \(item.moves) solid \(item.solid)")
+        for event in item.events { print("seed: \(String(describing: event).replacingOccurrences(of: "BuildUITests.BreakerWorld.Event.", with: "").prefix(150))") }
+        var rest: [(String, Double)] = []
+        let found = try BreakerFuzzTests.run(item) { rig, fault in
+            rest.append(("\(fault.kind), open \(rig.model.open), history \(rig.model.showsHistory), palette \(rig.model.paletteShown), phase \(rig.model.store.phase), layout \(String(describing: rig.stage.settings.layout?.row)), calm \(rig.model.strands.isCalm), born \(rig.model.strands.born.count), leaving \(rig.model.strands.leaving.count), bar \(rig.stage.frames.bar), pane \(rig.stage.frames.pane), alive \(rig.model.strands.queue.alive.count)", 0))
+        }
+        for item in rest { print("seed: at \(item.0)") }
+        print("seed: \(found)")
+    }
 }

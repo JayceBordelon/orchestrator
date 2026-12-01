@@ -103,7 +103,11 @@ enum BreakerReader {
         var out: [Violation] = []
         for card in rig.cards where card.frame.minX >= rig.stage.frames.row.minX - 1 && card.frame.maxX <= rig.stage.frames.row.maxX + 1 {
             let row = card.card.row
-            guard row.name.unicodeScalars.allSatisfy({ $0.isASCII }), (card.host.superview?.alphaValue ?? 0) > 0.9, rig.stage.counts == (0, 0) else { continue }
+            guard row.name.unicodeScalars.allSatisfy({ $0.isASCII }), (card.host.superview?.alphaValue ?? 0) > 0.9, card.host.superview?.isHidden == false else { continue }
+            // Not where the row fades out beside a count.
+            let row0 = rig.stage.frames.row, counts = rig.stage.counts
+            if counts.left > 0, card.frame.minX < row0.minX + 120 { continue }
+            if counts.right > 0, card.frame.maxX > row0.maxX - 120 { continue }
             let note = row.state == .needsYou ? row.question?.gist ?? "" : row.activity
             out += judge(
                 name: row.name, state: row.state.word, note: note, isChip: card.card.form == .chips, hasNote: card.card.form == .cards,
