@@ -726,6 +726,7 @@ async fn client_shell_attach_seeds_workspace() {
 
     assert!(
         server.handle_server_event(ServerEvent::ClientShellConnected {
+            peer_pid: None,
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
@@ -759,6 +760,7 @@ async fn completion_guard_endpoint_pairs_runtime_completions_with_snapshots() {
     server.app.state.active = Some(0);
     let (writer, control_rx, _render_rx) = test_client_writer();
     server.handle_server_event(ServerEvent::ClientShellConnected {
+        peer_pid: None,
         client_id: 78,
         surface_cols: 80,
         surface_rows: 24,
@@ -818,6 +820,7 @@ async fn client_shell_endpoint_request_uses_the_selected_connection() {
     let client_id = 41;
     assert!(
         server.handle_server_event(ServerEvent::ClientShellConnected {
+            peer_pid: None,
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
@@ -906,6 +909,7 @@ fn terminal_client_endpoint_request_error_removes_client() {
     let (writer, _control_rx, _render_rx) = test_client_writer();
     let client_id = 42;
     assert!(!server.handle_server_event(ServerEvent::ClientConnected {
+        peer_pid: None,
         client_id,
         cols: 80,
         rows: 24,
@@ -937,6 +941,7 @@ async fn client_shell_pairs_agent_view_set_replacement_and_clear_with_snapshots(
     let (writer, control_rx, _render_rx) = test_client_writer();
     assert!(
         server.handle_server_event(ServerEvent::ClientShellConnected {
+            peer_pid: None,
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
@@ -1040,6 +1045,7 @@ async fn client_shell_receives_metadata_then_shell_free_pane_surface() {
     let (writer, control_rx, render_rx) = test_client_writer();
     assert!(
         server.handle_server_event(ServerEvent::ClientShellConnected {
+            peer_pid: None,
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
@@ -1208,6 +1214,7 @@ fn connect_test_shell(
     let (writer, control, render) = test_client_writer();
     assert!(
         server.handle_server_event(ServerEvent::ClientShellConnected {
+            peer_pid: None,
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
@@ -1813,6 +1820,7 @@ async fn client_shell_config_diagnostics_follow_keybinding_ownership() {
     let (local_writer, local_control, _local_render) = test_client_writer();
     assert!(
         server.handle_server_event(ServerEvent::ClientShellConnected {
+            peer_pid: None,
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
@@ -1838,6 +1846,7 @@ async fn client_shell_config_diagnostics_follow_keybinding_ownership() {
     let (endpoint_writer, endpoint_control, _endpoint_render) = test_client_writer();
     assert!(
         server.handle_server_event(ServerEvent::ClientShellConnected {
+            peer_pid: None,
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
@@ -2758,6 +2767,7 @@ async fn public_api_focus_replaces_every_client_shell_projection() {
     let (writer, control_rx, render_rx) = test_client_writer();
     assert!(
         server.handle_server_event(ServerEvent::ClientShellConnected {
+            peer_pid: None,
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
@@ -3005,6 +3015,7 @@ async fn client_shell_streams_and_targets_popup_terminal_content() {
     let (writer, control_rx, render_rx) = test_client_writer();
     assert!(
         server.handle_server_event(ServerEvent::ClientShellConnected {
+            peer_pid: None,
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
@@ -4120,6 +4131,7 @@ fn terminal_clients_store_known_cell_geometry_independently_of_pixel_mouse() {
 
     let (writer, _control_rx, _render_rx) = test_client_writer();
     assert!(!server.handle_server_event(ServerEvent::ClientConnected {
+        peer_pid: None,
         client_id: 7,
         cols: 80,
         rows: 24,
@@ -4136,6 +4148,7 @@ fn terminal_clients_store_known_cell_geometry_independently_of_pixel_mouse() {
 
     let (writer, _control_rx, _render_rx) = test_client_writer();
     assert!(!server.handle_server_event(ServerEvent::ClientConnected {
+        peer_pid: None,
         client_id: 8,
         cols: 80,
         rows: 24,
@@ -4160,6 +4173,7 @@ fn terminal_attach_rejects_missing_terminal_and_removes_client() {
     let (writer, control_rx, _render_rx) = test_client_writer();
 
     assert!(!server.handle_server_event(ServerEvent::ClientConnected {
+        peer_pid: None,
         client_id: 7,
         cols: 80,
         rows: 24,
@@ -4222,6 +4236,7 @@ fn terminal_observers_wait_for_synchronized_output_with_or_without_baseline() {
         let connect = |server: &mut HeadlessServer, client_id| {
             let (writer, _control, render) = test_client_writer();
             assert!(!server.handle_server_event(ServerEvent::ClientConnected {
+                peer_pid: None,
                 client_id,
                 cols: 80,
                 rows: 24,
@@ -4280,6 +4295,7 @@ fn connect_pending_terminal_client_with_control_rx(
 ) -> std::sync::mpsc::Receiver<Vec<u8>> {
     let (writer, control_rx, _render_rx) = test_client_writer();
     assert!(!server.handle_server_event(ServerEvent::ClientConnected {
+        peer_pid: None,
         client_id,
         cols: 100,
         rows: 30,
@@ -4452,6 +4468,7 @@ fn backpressured_observer_skips_runtime_access_and_recovers_without_new_output()
     with_terminal_session_test_server(|server, terminal_id, target, _| {
         let (writer, control, frames) = test_client_writer();
         server.handle_server_event(ServerEvent::ClientConnected {
+            peer_pid: None,
             client_id: 7,
             cols: 80,
             rows: 24,
@@ -5345,6 +5362,7 @@ fn terminal_attach_client_exits_when_worktree_runtime_restore_fails() {
     let (writer, control_rx, _render_rx) = test_client_writer();
 
     assert!(!server.handle_server_event(ServerEvent::ClientConnected {
+        peer_pid: None,
         client_id: 7,
         cols: 80,
         rows: 24,
@@ -5420,6 +5438,7 @@ fn terminal_attach_client_exits_when_worktree_remove_succeeds() {
     let (writer, control_rx, _render_rx) = test_client_writer();
 
     assert!(!server.handle_server_event(ServerEvent::ClientConnected {
+        peer_pid: None,
         client_id: 7,
         cols: 80,
         rows: 24,
@@ -6553,6 +6572,7 @@ async fn client_shell_requests_host_pixels_for_an_unfocused_pixel_pane() {
     let (writer, control_rx, _render_rx) = test_client_writer();
     assert!(
         server.handle_server_event(ServerEvent::ClientShellConnected {
+            peer_pid: None,
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
@@ -8428,4 +8448,136 @@ fn no_handle_internal_event_bypass_in_module() {
              handle_internal_event_with_forwarding (bypass risk):\n  {}",
         bypass_lines.join("\n  ")
     );
+}
+
+/// While an agent asks, the person at an attached client types and nobody else,
+/// and over the socket the same person only stops it. Who it is comes from the
+/// kernel's pid, so each case names one.
+#[tokio::test]
+async fn only_an_attached_person_types_into_a_question() {
+    use api::schema::{Method, OrchestrationKind, PaneSendKeysParams, PaneSendTextParams, Sender};
+    let mut server = test_headless_server();
+    let workspace = crate::workspace::Workspace::test_new("asks");
+    let pane_id = workspace.tabs[0].root_pane;
+    server.app.state.workspaces = vec![workspace];
+    server.app.state.ensure_test_terminals();
+    let terminal_id = server.app.state.workspaces[0]
+        .terminal_id(pane_id)
+        .cloned()
+        .unwrap();
+    let set = |server: &mut HeadlessServer, state| {
+        server
+            .app
+            .state
+            .terminals
+            .get_mut(&terminal_id)
+            .unwrap()
+            .set_detected_state(Some(crate::detect::Agent::Claude), state);
+    };
+    let (runtime, mut typed) =
+        crate::terminal::TerminalRuntime::test_with_channel_capacity(80, 24, 64);
+    server
+        .app
+        .terminal_runtimes
+        .insert(terminal_id.clone(), runtime);
+    let pane = server.app.public_pane_id(0, pane_id).unwrap();
+    let (writer, _control, _render) = test_client_writer();
+    server.handle_server_event(ServerEvent::ClientConnected {
+        peer_pid: Some(4_000_001),
+        client_id: 7,
+        cols: 80,
+        rows: 24,
+        cell_width_px: 0,
+        cell_height_px: 0,
+        pixel_mouse: false,
+        writer,
+    });
+    let keys = |server: &mut HeadlessServer, sender, keys: &[&str]| {
+        let (respond_to, response) = std::sync::mpsc::channel();
+        server.handle_api_request_with_shutdown_check(api::ApiRequestMessage {
+            request: api::schema::Request {
+                id: "keys".into(),
+                method: Method::PaneSendKeys(PaneSendKeysParams {
+                    pane_id: pane.clone(),
+                    keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+                    sender,
+                }),
+            },
+            respond_to,
+            response_write_complete: None,
+        });
+        let said: serde_json::Value = serde_json::from_str(&response.recv().unwrap()).unwrap();
+        said["error"]["code"].as_str().map(str::to_owned)
+    };
+    let asks = Some("agent_asks".to_owned());
+    let person = Sender::Process(4_000_001);
+
+    // Nothing is asked, so nothing changes for anyone.
+    assert_eq!(keys(&mut server, Sender::Nobody, &["a"]), None);
+    assert!(typed.try_recv().is_ok());
+    set(&mut server, crate::detect::AgentState::Blocked);
+    // Connected is not attached.
+    assert_eq!(keys(&mut server, person, &["esc"]), asks);
+    server.handle_server_event(ServerEvent::ClientAttachTerminal {
+        client_id: 7,
+        terminal_id: terminal_id.to_string(),
+        takeover: false,
+    });
+    for (sender, what) in [
+        (Sender::Nobody, &["esc"][..]),
+        (Sender::Process(4_000_002), &["esc"]),
+        (person, &["1"]),
+        (person, &["esc", "1"]),
+        (person, &["enter"]),
+        (person, &[]),
+    ] {
+        assert_eq!(keys(&mut server, sender, what), asks, "{sender:?} {what:?}");
+    }
+    let (respond_to, response) = std::sync::mpsc::channel();
+    server.handle_api_request_with_shutdown_check(api::ApiRequestMessage {
+        request: api::schema::Request {
+            id: "text".into(),
+            method: Method::PaneSendText(PaneSendTextParams {
+                pane_id: pane.clone(),
+                text: "1".into(),
+                sender: person,
+            }),
+        },
+        respond_to,
+        response_write_complete: None,
+    });
+    assert!(response.recv().unwrap().contains("agent_asks"));
+    assert!(typed.try_recv().is_err(), "nothing reached the agent");
+
+    // The app's Stop, and it is in the journal.
+    assert_eq!(keys(&mut server, person, &["esc"]), None);
+    assert!(typed.try_recv().is_ok());
+    let steps = server.app.orchestration.after(0, 100);
+    let stopped: Vec<_> = steps
+        .iter()
+        .filter(|step| step.kind == OrchestrationKind::Stopped)
+        .collect();
+    assert_eq!(stopped.len(), 1);
+    assert!(stopped[0]
+        .text
+        .as_deref()
+        .unwrap()
+        .starts_with("stopped by the person\n"));
+
+    // What the person types at that terminal goes in as ever.
+    let mut input = |server: &mut HeadlessServer| {
+        server.handle_server_event(ServerEvent::ClientInput {
+            client_id: 7,
+            data: b"1".to_vec(),
+        });
+        typed.try_recv().is_ok()
+    };
+    assert!(input(&mut server));
+    // A client that an agent started types nothing and stops nothing.
+    server.clients.get_mut(&7).unwrap().peer.in_a_pane = true;
+    assert!(!input(&mut server));
+    assert_eq!(keys(&mut server, person, &["esc"]), asks);
+    set(&mut server, crate::detect::AgentState::Idle);
+    assert!(input(&mut server));
+    shutdown_test_runtimes(&mut server);
 }

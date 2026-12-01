@@ -910,8 +910,24 @@ impl HeadlessServer {
     pub(super) fn handle_client_shell_api_request(
         &mut self,
         client_id: u64,
-        msg: api::ApiRequestMessage,
+        mut msg: api::ApiRequestMessage,
     ) -> bool {
+        // What the person at this client does, unless an agent started it.
+        let peer = self.clients.get(&client_id).map(|client| client.peer);
+        let sender = match peer {
+            Some(peer) if !peer.in_a_pane => api::schema::Sender::Attached,
+            Some(peer) => peer
+                .pid
+                .map_or(api::schema::Sender::Nobody, api::schema::Sender::Process),
+            None => api::schema::Sender::Nobody,
+        };
+        match &mut msg.request.method {
+            api::schema::Method::PaneSendText(params) => params.sender = sender,
+            api::schema::Method::PaneSendInput(params) => params.sender = sender,
+            api::schema::Method::PaneSendKeys(params) => params.sender = sender,
+            api::schema::Method::AgentSendKeys(params) => params.sender = sender,
+            _ => {}
+        }
         let focus_before = self.shell_focus_target(client_id);
         let focused_tabs_before = self.focused_shell_tabs();
         let method_claims_geometry = Self::shell_endpoint_claims_geometry(&msg.request.method);

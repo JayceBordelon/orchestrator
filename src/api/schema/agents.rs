@@ -29,6 +29,9 @@ cli_params! {
     pub struct AgentSendKeysParams => AgentSendKeysProjection {
         pub target: String => Field::new(String::new()).input(bindings::target()),
         pub keys: Vec<String> => Field::new(Vec::new()).input(bindings::keys()),
+        /// Who types. Never from the wire.
+        #[serde(skip)]
+        pub sender: super::common::Sender => Field::new(super::common::Sender::default()),
     }
 }
 

@@ -129,10 +129,20 @@ impl ClientShellLocation {
     }
 }
 
+/// The process of a client, as the kernel names it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ClientPeer {
+    pub(crate) pid: Option<u32>,
+    /// Started inside one of this runtime's panes, so it is no person.
+    pub(crate) in_a_pane: bool,
+}
+
 /// A connected client tracked by the server.
 pub(crate) struct ClientConnection {
     /// Whether this connection owns the Orchestrator shell or one direct terminal stream.
     pub(crate) mode: ClientConnectionMode,
+    /// Who is at the other end.
+    pub(crate) peer: ClientPeer,
     /// The client's terminal size after clamping.
     pub(crate) terminal_size: (u16, u16),
     /// Pixel size of one client terminal cell.
@@ -225,6 +235,7 @@ impl ClientConnection {
     ) -> Self {
         Self {
             mode,
+            peer: ClientPeer::default(),
             terminal_size,
             cell_size,
             last_activity,

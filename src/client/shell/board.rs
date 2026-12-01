@@ -565,6 +565,7 @@ impl ClientShellState {
                     self.push_endpoint_method_with_kind(
                         crate::api::schema::Method::PaneSendText(
                             crate::api::schema::PaneSendTextParams {
+                                sender: Default::default(),
                                 pane_id,
                                 text: digit.to_string(),
                             },

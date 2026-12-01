@@ -492,6 +492,10 @@ fn handle_connection_with_stop(
                 Method::AgentRead(params) => params.caller_pid = peer_pid(&stream),
                 Method::AgentProgress(params) => params.caller_pid = peer_pid(&stream),
                 Method::AgentRole(params) => params.caller_pid = peer_pid(&stream),
+                Method::PaneSendText(params) => params.sender = sender(&stream),
+                Method::PaneSendInput(params) => params.sender = sender(&stream),
+                Method::PaneSendKeys(params) => params.sender = sender(&stream),
+                Method::AgentSendKeys(params) => params.sender = sender(&stream),
                 Method::TaskOpen(params) => params.caller_pid = peer_pid(&stream),
                 Method::TaskUpdate(params) => params.caller_pid = peer_pid(&stream),
                 Method::TaskClose(params) => params.caller_pid = peer_pid(&stream),
@@ -531,6 +535,13 @@ fn handle_connection_with_stop(
 }
 
 /// The process on the other end, from the kernel.
+fn sender(stream: &LocalStream) -> crate::api::schema::Sender {
+    peer_pid(stream).map_or(
+        crate::api::schema::Sender::Nobody,
+        crate::api::schema::Sender::Process,
+    )
+}
+
 fn peer_pid(stream: &LocalStream) -> Option<u32> {
     #[cfg(unix)]
     return crate::platform::local_stream_peer_pid(stream);

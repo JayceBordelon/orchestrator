@@ -345,13 +345,7 @@ impl App {
         if pane == master {
             return encode_error(id, "not_an_agent", "master can not answer itself");
         }
-        let blocked = self
-            .state
-            .workspaces
-            .get(resolved.ws_idx)
-            .and_then(|workspace| workspace.terminal_id(resolved.pane_id))
-            .and_then(|terminal_id| self.state.terminals.get(terminal_id))
-            .is_some_and(|terminal| terminal.state == crate::detect::AgentState::Blocked);
+        let blocked = self.asks(resolved.ws_idx, resolved.pane_id);
         let Some(runtime) = self.lookup_runtime_sender(resolved.ws_idx, resolved.pane_id) else {
             return agent_not_found(id, &params.target);
         };
@@ -381,6 +375,86 @@ impl App {
             }
             Err(err) => encode_error(id, "answer_failed", err.to_string()),
         }
+    }
+
+    /// While an agent asks, only the person at an attached client and the
+    /// orchestrator type into it, and over the socket the person only stops it.
+    /// Returns what the journal must say once it was sent.
+    pub(super) fn typing_into_question(
+        &self,
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+        sender: crate::api::schema::Sender,
+        keys: Option<&[String]>,
+    ) -> Result<Option<TypedIntoQuestion>, &'static str> {
+        use crate::api::schema::{OrchestrationKind, Sender};
+        const REFUSED: &str =
+            "the agent asks something, and only the person at its terminal or the \
+                               orchestrator answers it. Nothing was sent";
+        if !self.asks(ws_idx, pane_id) {
+            return Ok(None);
+        }
+        let pid = match sender {
+            Sender::Attached => return Ok(None),
+            Sender::Nobody => return Err(REFUSED),
+            Sender::Process(pid) => pid,
+        };
+        let pane = self.public_pane_id(ws_idx, pane_id).ok_or(REFUSED)?;
+        let from = self.pane_of_process(Some(pid));
+        let escapes = keys.is_some_and(|keys| {
+            !keys.is_empty()
+                && keys
+                    .iter()
+                    .all(|key| matches!(key.as_str(), "esc" | "escape"))
+        });
+        let kind = match &from {
+            Some(from) if Some(from) == self.master_public_pane().as_ref() && *from != pane => {
+                OrchestrationKind::Answered
+            }
+            None if escapes && self.attached_pids.contains(&pid) => OrchestrationKind::Stopped,
+            _ => return Err(REFUSED),
+        };
+        let screen = self
+            .lookup_runtime_sender(ws_idx, pane_id)
+            .map(|runtime| runtime.detection_text())
+            .unwrap_or_default();
+        Ok(Some(TypedIntoQuestion {
+            kind,
+            pane,
+            from,
+            screen,
+        }))
+    }
+
+    pub(super) fn record_typed_into_question(
+        &mut self,
+        question: Option<TypedIntoQuestion>,
+        sent: &str,
+    ) {
+        let Some(question) = question else { return };
+        let what = match question.kind {
+            crate::api::schema::OrchestrationKind::Stopped => "stopped by the person",
+            _ => sent,
+        };
+        // The record holds what was asked beside what was sent.
+        let said = format!("{what}\n{}", question.screen.trim());
+        self.orchestration.record_from(
+            question.kind,
+            &question.pane,
+            None,
+            None,
+            Some(&said),
+            question.from,
+        );
+    }
+
+    pub(crate) fn asks(&self, ws_idx: usize, pane_id: crate::layout::PaneId) -> bool {
+        self.state
+            .workspaces
+            .get(ws_idx)
+            .and_then(|workspace| workspace.terminal_id(pane_id))
+            .and_then(|terminal_id| self.state.terminals.get(terminal_id))
+            .is_some_and(|terminal| terminal.state == crate::detect::AgentState::Blocked)
     }
 
     /// Notes that an agent began or ceased to wait for the user.
@@ -451,7 +525,7 @@ impl App {
     /// The pane whose program the process `pid` descends from. The pid is from
     /// the kernel and the panes' programs are the server's own children, so
     /// this is nothing a caller can claim.
-    pub(super) fn pane_of_process(&self, pid: Option<u32>) -> Option<String> {
+    pub(crate) fn pane_of_process(&self, pid: Option<u32>) -> Option<String> {
         #[cfg(unix)]
         let ancestry = crate::platform::process_ancestry(pid?);
         #[cfg(not(unix))]
@@ -621,6 +695,15 @@ impl App {
         if !super::super::agents::runtime_hosts_agent(runtime, expected_agent) {
             return agent_not_ready(id, &params.target);
         }
+        let question = match self.typing_into_question(
+            resolved.ws_idx,
+            resolved.pane_id,
+            params.sender,
+            Some(&params.keys),
+        ) {
+            Ok(question) => question,
+            Err(message) => return encode_error(id, "agent_asks", message),
+        };
         let encoded = match super::super::api_helpers::encode_api_keys(runtime, &params.keys) {
             Ok(encoded) => encoded,
             Err(key) => {
@@ -631,9 +714,18 @@ impl App {
         if let Err(err) = runtime.try_send_bytes(Bytes::from(bytes)) {
             return encode_error(id, "agent_send_keys_failed", err.to_string());
         }
+        self.record_typed_into_question(question, &params.keys.join(" "));
 
         encode_success(id, ResponseResult::Ok {})
     }
+}
+
+/// What was typed into the question of an agent, for the journal.
+pub(super) struct TypedIntoQuestion {
+    kind: crate::api::schema::OrchestrationKind,
+    pane: String,
+    from: Option<String>,
+    screen: String,
 }
 
 struct ValidatedAgentPrompt {
@@ -1049,6 +1141,7 @@ mod tests {
         let rejected = app.handle_agent_send_keys(
             "req-invalid".into(),
             AgentSendKeysParams {
+                sender: Default::default(),
                 target: "reviewer".into(),
                 keys: vec!["enter".into(), "not-a-key".into()],
             },
@@ -1060,6 +1153,7 @@ mod tests {
         let sent = app.handle_agent_send_keys(
             "req-valid".into(),
             AgentSendKeysParams {
+                sender: Default::default(),
                 target: "reviewer".into(),
                 keys: vec!["up".into(), "enter".into()],
             },
