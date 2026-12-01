@@ -36,6 +36,15 @@ private enum Before {
         found += named.matches(in: text, range: whole).compactMap { match in
             let range = match.range(at: 1)
             guard let place = Range(range, in: text), isValue(String(text[place])) else { return nil }
+            // Shown since 94: counts after tokens, times, paths, code and what is to be put in.
+            // As the scan reads it.
+            let value = String(String.UnicodeScalarView(text[place].unicodeScalars.map { $0.value == 0x17F ? "s" : $0.value >= 0x660 && $0.properties.numericType == .decimal ? "0" : $0 }))
+            let name = Range(match.range, in: text).map { text[$0.lowerBound..<place.lowerBound].lowercased() } ?? ""
+            func fits(_ pattern: String) -> Bool { value.range(of: pattern, options: .regularExpression) != nil }
+            if name.hasPrefix("tokens"), fits("^[0-9.,_%]+$") || fits("^[A-Za-z_.]+[.:)\\]}?!]?$") { return nil }
+            if fits("^[:=]+[A-Za-z_.]+[.:)\\]}?!]?$") || fits("^[A-Za-z_][A-Za-z0-9_.]*![\\[{]") { return nil }
+            if fits("^[0-9][0-9:.+TZ/-]{3,31}$") || fits("^[&*]*[A-Za-z_][A-Za-z0-9_.]*::") || fits("^&[&*]*[A-Za-z_]") || fits("^(/(?!/)|~/|[.][.]?/)[A-Za-z0-9_./~:-]*$")
+                || fits("^[A-Za-z0-9_./~:-]*/[A-Za-z0-9_.~:-]*[.][A-Za-z]{1,5}[.:]?$") || fits("^[A-Za-z0-9_.~:-]+[.](json|ya?ml|toml|env|txt|pem|md|rs|swift|py|js|ts|go|conf|cfg|ini|plist|csv|log)[.:]?$") || fits("(?i)^(your[_-]|example$)") || fits("^([xX*.#-])\\1*$") { return nil }
             return range
         }
         return found.compactMap { Range($0, in: text).map { String(text[$0]) } }

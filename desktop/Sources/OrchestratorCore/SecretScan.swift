@@ -27,18 +27,19 @@ struct SecretScan {
             switch byte {
             case 0x2D where at >= keys:
                 if let range = key(at) { found.append(range); keys = range.upperBound }
-                login(at)
+                flag(at)
             case 0x3A: address(at)  // :
             case 0x3F, 0x26, 0x23: query(at)  // ? & #
             default: break
             }
             let lower = byte | 0x20
-            guard (lower >= 0x61 && lower <= 0x7A) || byte >= 0x80 || byte == 0x31 else { continue }
             let starts = at == 0 || !Self.isWord(bytes[at - 1])
+            guard (lower >= 0x61 && lower <= 0x7A) || byte >= 0x80 || Self.isDigit(byte) && starts else { continue }
             if at >= tokens, let end = token(at, starts) { found.append(at..<end); tokens = end }
             if at >= webs, byte == 0x65, let end = web(at) { found.append(at..<end); webs = end }
             switch lower {
             case 0x61: header(at)
+                if let start = word("api/webhooks/", at), let end = run(start, least: 20, { Self.isWord($0) || $0 == 0x2D || $0 == 0x2F }) { found.append(start..<end) }
             case 0x62: if starts { bearer(at) }
             case 0x68: if let range = hook(at) { found.append(range) }
             case 0x70: putty(at)
@@ -112,7 +113,7 @@ struct SecretScan {
 
     private mutating func valueEnd(_ from: Int) -> Int {
         let bytes = bytes
-        return next(0, from) { Self.isQuote(bytes[$0]) || bytes[$0] == 0x2C || bytes[$0] == 0x3B || Self.isSpace(bytes[$0]) }
+        return next(0, from) { Self.isQuote(bytes[$0]) && bytes[$0] != 0x2A || bytes[$0] == 0x2C || bytes[$0] == 0x3B || Self.isSpace(bytes[$0]) }
     }
     private mutating func signAt(_ from: Int) -> Int { let bytes = bytes; return next(1, from) { Self.isSign(bytes[$0]) } }
     private mutating func lineEnd(_ from: Int) -> Int { let bytes = bytes; return next(2, from) { bytes[$0] == 0x0A || bytes[$0] == 0x0D } }
@@ -128,15 +129,32 @@ struct SecretScan {
         return next(quote == 0x22 ? 8 : 9, from) { (bytes[$0] == quote || quote != 0x22 && bytes[$0] == 0x0A) && ($0 == 0 || bytes[$0 - 1] != 0x5C) }
     }
 
-    /// The name and password of curl -u.
-    private mutating func login(_ at: Int) {
-        guard has("-u ", at) || has("--user ", at), at > 0, Self.isSpace(bytes[at - 1]) else { return }
-        var back = at
-        while back > 0, at - back < 200, bytes[back - 1] != 0x0A { back -= 1 }
-        guard (back..<at).contains(where: { has("curl ", $0) }) else { return }
-        let start = at + (has("-u ", at) ? 3 : 7), end = valueEnd(start)
-        guard let colon = bytes[start..<min(end, start + 200)].firstIndex(of: 0x3A), end - colon > 4 else { return }
-        found.append((colon + 1)..<end)
+    /// Commands that take a password or a token behind a short flag, as in `curl -u me:x`.
+    private static let commands: [(name: StaticString, flags: [StaticString], isPair: Bool)] = [
+        ("curl", ["-u ", "--user ", "-U ", "--proxy-user "], true), ("wget", ["--user "], true), ("ftp", ["-u "], true), ("smbclient", ["-U "], true), ("mysql", ["-p"], false), ("mysqldump", ["-p"], false),
+        ("mongo", ["-p "], false), ("sshpass", ["-p ", "-p"], false), ("login", ["-p ", "-P "], false), ("redis-cli", ["-a "], false), ("zip", ["-P "], false), ("7z", ["-p"], false), ("rar", ["-hp", "-p"], false),
+        ("openssl", ["-k ", "-passin pass:", "-passout pass:", "-pass pass:"], false), ("ldapsearch", ["-w "], false), ("add-generic-password", ["-w "], false), ("htpasswd", ["-b "], false), ("sqlcmd", ["-P "], false),
+        ("rcon", ["-p "], false), ("xfreerdp", ["/p:"], false), ("ipmitool", ["-P "], false),
+    ]
+
+    private mutating func flag(_ at: Int) {
+        guard at > 0, Self.isSpace(bytes[at - 1]), Self.isLetter(self.at(at + 1)) || self.at(at + 1) == 0x2D else { return }
+        for command in Self.commands {
+            guard let flag = command.flags.first(where: { has($0, at) }) else { continue }
+            var back = at
+            while back > 0, at - back < 160, bytes[back - 1] != 0x0A { back -= 1 }
+            guard (back..<at).contains(where: { word(command.name, $0) != nil && ($0 == 0 || !Self.isWord(bytes[$0 - 1])) }) else { continue }
+            var start = at + flag.utf8CodeUnitCount
+            while Self.isQuote(self.at(start)) { start += 1 }
+            let end = valueEnd(start)
+            if command.isPair {
+                guard let colon = bytes[start..<min(end, start + 200)].firstIndex(where: { $0 == 0x3A || $0 == 0x25 }), end - colon > 4 else { continue }
+                found.append((colon + 1)..<end)
+            } else if end - start >= 4, !isReference(start, end), signAt(start) < end || end - start >= 8 && flag.utf8CodeUnitCount > 2 {
+                found.append(start..<end)
+            }
+            return
+        }
     }
 
     // MARK: Keys
@@ -250,7 +268,56 @@ struct SecretScan {
         case 0x31: if starts, has("1//0", at) { return mixed(at + 4, 20, most: 400, dashed) }  // 1
         default: break
         }
+        return starts ? shaped(at) : nil
+    }
+
+    private static let ids: [StaticString] = ["toolu_", "msg_", "req_", "call_", "chatcmpl-", "term_", "wf_", "run_", "ssh-", "sha256-", "sha512-", "sha1-", "session_", "file-", "file_"]
+
+    /// What a maker's tokens look like: a short word, a mark, perhaps more of those, and
+    /// then letters of both sizes and digits that go in and out of each other.
+    private func shaped(_ at: Int) -> Int? {
+        for id in Self.ids where has(id, at) { return nil }
+        var next = at, parts = 0
+        while parts < 3 {
+            let start = next
+            while next < count, next - start < 12, Self.isAlnum(bytes[next]) { next += 1 }
+            guard next > start + 1, next < count, bytes[next] == 0x5F || bytes[next] == 0x2D || bytes[next] == 0x2E && parts > 0 else { break }
+            next += 1
+            parts += 1
+            if let end = run(next, least: 20, most: 400, Self.isAlnum), isWild(next, end) {
+                // Parts of the same kind behind it.
+                var last = end
+                while last < count, bytes[last] == 0x5F || bytes[last] == 0x2D || bytes[last] == 0x2E, let more = run(last + 1, least: 6, most: 400, Self.isAlnum), isWild(last + 1, more) { last = more }
+                return last
+            }
+        }
+        // Digits, then as many letters and more, as a bot of Telegram has.
+        if Self.isDigit(bytes[at]), let colon = run(at, least: 8, most: 10, Self.isDigit), self.at(colon) == 0x3A,
+            let end = run(colon + 1, least: 30, most: 60, { Self.isWord($0) || $0 == 0x2D }), isWild(colon + 1, end) { return end }
+        // Two or three parts with dots, the first and the last of them wild.
+        if let dot = run(at, least: 20, most: 120, { Self.isWord($0) || $0 == 0x2D }), self.at(dot) == 0x2E, isWild(at, dot),
+            let second = run(dot + 1, least: 5, most: 400, { Self.isWord($0) || $0 == 0x2D }) {
+            if self.at(second) == 0x2E, let third = run(second + 1, least: 16, most: 400, { Self.isWord($0) || $0 == 0x2D }) { return third }
+            if second - dot > 20, isWild(dot + 1, second) { return second }
+        }
+        for text in ["dapi", "key-", "SK", "AC"] as [StaticString] where has(text, at) {
+            if let end = run(at + text.utf8CodeUnitCount, least: 32, most: 40, { Self.isDigit($0) || $0 >= 0x61 && $0 <= 0x66 }), end >= count || !Self.isWord(bytes[end]) { return end }
+        }
         return nil
+    }
+
+    /// Letters and digits that change from one to the other more than words do, with both
+    /// sizes of letters or no word in them.
+    private func isWild(_ from: Int, _ end: Int) -> Bool {
+        var changes = 0, upper = 0, lower = 0, digits = 0, last = 0
+        for index in from..<min(end, from + 64) {
+            let byte = bytes[index]
+            let kind = Self.isDigit(byte) ? 1 : byte >= 0x41 && byte <= 0x5A ? 2 : byte >= 0x61 && byte <= 0x7A ? 3 : 0
+            if kind == 1 { digits += 1 } else if kind == 2 { upper += 1 } else if kind == 3 { lower += 1 }
+            if last != 0, kind != 0, kind != last, kind == 1 || last == 1 || kind == 2 { changes += 1 }
+            last = kind
+        }
+        return digits > 0 && upper > 1 && lower > 1 && changes >= 4 || digits > 3 && changes >= 6 && (upper > 0 || lower > 0)
     }
 
     /// Behind a run that has a digit in it, so it is no word.
@@ -315,7 +382,7 @@ struct SecretScan {
     }
 
     private func hook(_ at: Int) -> Range<Int>? {
-        guard let start = word("hooks.slack.com/services/", at), let end = run(start, least: 10, { Self.isAlnum($0) || $0 == 0x2F }) else { return nil }
+        guard let start = word("hooks.slack.com/services/", at) ?? word("hooks.zapier.com/hooks/catch/", at), let end = run(start, least: 10, { Self.isAlnum($0) || $0 == 0x2F }) else { return nil }
         return start..<end
     }
 
@@ -368,18 +435,15 @@ struct SecretScan {
         case weak
     }
 
-    private static let p: [(StaticString, Kind)] = [("password", .password), ("passwd", .password), ("passphrase", .password), ("passcode", .password), ("passwort", .password)]
-    private static let pShort: [(StaticString, Kind)] = [("pass", .weak), ("pwd", .weak), ("pw", .weak)]
-    private static let s: [(StaticString, Kind)] = [("secret", .secret), ("senha", .password)]
+    private static let p: [(StaticString, Kind)] = [("password", .password), ("passwd", .password), ("passphrase", .password), ("passcode", .password), ("passkey", .secret)]
+    private static let pShort: [(StaticString, Kind)] = [("pass", .weak), ("pwd", .weak), ("pw", .weak), ("psk", .weak), ("pincode", .weak)]
+    private static let s: [(StaticString, Kind)] = [("secret", .secret)]
     private static let sShort: [(StaticString, Kind)] = [("session", .weak)]
     private static let aShort: [(StaticString, Kind)] = [("auth", .weak)]
-    private static let m: [(StaticString, Kind)] = [("mot de passe", .password)]
+    private static let m: [(StaticString, Kind)] = [("mnemonic", .password)]
     private static let t: [(StaticString, Kind)] = [("token", .secret)]
-    private static let c: [(StaticString, Kind)] = [("credential", .secret), ("contraseña", .password)]
+    private static let c: [(StaticString, Kind)] = [("credential", .secret)]
     private static let cShort: [(StaticString, Kind)] = [("creds", .secret), ("cookie", .weak)]
-    private static let k: [(StaticString, Kind)] = [("kennwort", .password)]
-    private static let w: [(StaticString, Kind)] = [("wachtwoord", .password)]
-    private static let h: [(StaticString, Kind)] = [("hasło", .password)]
 
     /// Behind a name that says secret. Anywhere in a longer one, as in DB_PASSWORD.
     private func name(_ at: Int, _ starts: Bool) -> (end: Int, kind: Kind)? {
@@ -398,26 +462,79 @@ struct SecretScan {
             for text in keys { if let end = pair(text) { return (end, .secret) } }
             for (text, kind) in strongs { if let end = word(text, at) { return (end, kind) } }
             for (text, kind) in shorts { if let found = short(text, kind) { return found } }
-            return nil
+            return other(at, isPart) ?? environment(at, starts)
         }
         switch bytes[at] | 0x20 {
-        case 0x70: return first(Self.p, ["private"], Self.pShort)
-        case 0x73: return first(Self.s, ["secret", "signing"], Self.sShort)
-        case 0x61: return first([], ["api", "access", "auth", "account"], Self.aShort)
-        case 0x65: return first([], ["encryption"])
+        case _ where bytes[at] >= 0x80: return other(at, isPart)
+        case 0x64: return first([], ["deploy", "decryption"])
+        case 0x72: return first([], ["root", "recovery"], [("recovery code", .weak), ("recovery codes", .weak)])
+        case 0x76: return first([], ["vault"])
+        case 0x67, 0x69, 0x6E, 0x62, 0x66, 0x71, 0x75, 0x78, 0x79, 0x7A: return first([])
+        case 0x70: return first(Self.p, ["private", "pre-shared"], Self.pShort)
+        case 0x73: return first(Self.s, ["secret", "signing", "session", "shared", "storage", "service"], Self.sShort)
+        case 0x61: return first([], ["api", "access", "auth", "account", "admin"], Self.aShort)
+        case 0x65: return first([], ["encryption"], [])
         case 0x6D: return first(Self.m, ["master"])
         case 0x6C: return first([], ["license"])
         case 0x74: return first(Self.t)
         case 0x63: return first(Self.c, [], Self.cShort)
-        case 0x6A: return short("jwt", .secret)
-        case 0x6F: return short("otp", .weak)
-        case 0x6B: return first(Self.k)
-        case 0x77: return first(Self.w)
-        case 0x68: return first(Self.h)
-        default: break
+        case 0x6A: return first([], [], [("jwt", .secret)])
+        case 0x6F: return first([], [], [("otp", .weak)])
+        case 0x6B, 0x77: return first([])
+        case 0x68: return first([], ["hmac"])
+        default: return nil
         }
-        guard bytes[at] >= 0x80 else { return nil }
-        for text in ["п\u{61}p\u{6F}ль", "П\u{61}p\u{6F}ль", "密码", "密碼", "パスワード", "비밀번호", "كلمة السر"] as [StaticString] { if let end = word(text, at) { return (end, .password) } }
+    }
+
+    /// A variable of the environment that is a key by its name: STRIPE_KEY, GITLAB_PAT.
+    private func environment(_ at: Int, _ starts: Bool) -> (Int, Kind)? {
+        guard starts, bytes[at] >= 0x41, bytes[at] <= 0x5A else { return nil }
+        var end = at
+        while end < count, end - at < 64, Self.isUpperOrDigit(bytes[end]) || bytes[end] == 0x5F { end += 1 }
+        guard end < count, bytes[end] == 0x3D || bytes[end] == 0x3A || bytes[end] == 0x22 || bytes[end] == 0x20, end - at >= 6 else { return nil }
+        for text in ["_KEY", "_PAT", "_AUTH", "_CRED", "_DSN", "_APIKEY"] as [StaticString] where has(text, end - text.utf8CodeUnitCount) { return (end, .weak) }
+        return nil
+    }
+
+    /// Names in other languages, as `SecretText` reads them.
+    private static let others: [[(name: [UInt8], kind: Kind, isWhole: Bool)]] = {
+        let passwords = [
+            "contraseña", "contrasenya", "mot de passe", "passwort", "kennwort", "wachtwoord", "senha", "palavra-passe", "parola", "hasło", "heslo", "jelszó", "salasana", "lösenord", "adgangskode", "passord",
+            "şifre", "geslo", "lozinka", "slaptažodis", "parool", "pasahitza", "kata sandi", "mật khẩu", "κωδικός", "пароль", "Пароль", "парола", "лозинка", "סיסמה", "كلمة السر", "كلمة المرور", "पासवर्ड", "รหัสผ่าน",
+            "密码", "密碼", "口令", "パスワード", "暗証番号", "비밀번호", "암호",
+        ]
+        let secrets = ["geheimnis", "geheimschlüssel", "api-schlüssel", "clé secrète", "clé api", "clave secreta", "clave api", "jeton", "токен", "секрет", "令牌", "密钥", "トークン", "토큰", "chiave segreta", "chave secreta", "chave api"]
+        var found: [UInt8: [([UInt8], Kind, Bool)]] = [:]
+        func add(_ text: String, _ kind: Kind) {
+            var text = text
+            text.makeContiguousUTF8()
+            let bytes = text.utf8.withContiguousStorageIfAvailable { SecretText($0).bytes } ?? []
+            guard let first = bytes.first else { return }
+            // A short word of plain letters stands by itself.
+            found[first, default: []].append((bytes, kind, bytes.count < 8 && bytes.allSatisfy { $0 < 0x80 }))
+        }
+        passwords.forEach { add($0, .password) }
+        secrets.forEach { add($0, .secret) }
+        return (0...255).map { (found[UInt8($0)] ?? []).map { (name: $0.0, kind: $0.1, isWhole: $0.2) } }
+    }()
+
+    private func other(_ at: Int, _ isPart: Bool) -> (Int, Kind)? {
+        let byte = bytes[at], first = byte >= 0x41 && byte <= 0x5A ? byte | 0x20 : byte
+        let list = Self.others[Int(first)]
+        if list.isEmpty { return nil }
+        for item in list where at + item.name.count <= count {
+            guard !item.isWhole || isPart else { continue }
+            var index = 0
+            while index < item.name.count {
+                let wanted = item.name[index], found = bytes[at + index]
+                guard found == wanted || wanted >= 0x61 && wanted <= 0x7A && found < 0x80 && found | 0x20 == wanted else { break }
+                index += 1
+            }
+            guard index == item.name.count else { continue }
+            let end = at + index
+            if item.isWhole, end < count, Self.isAlnum(bytes[end]) { continue }
+            return (end, item.kind)
+        }
         return nil
     }
 
@@ -450,12 +567,12 @@ struct SecretScan {
         func skip(_ most: Int, _ fits: (UInt8) -> Bool) { let stop = next + most; while next < count, next < stop, fits(bytes[next]) { next += 1 } }
         func blank() { skip(.max - next - 1) { $0 == 0x20 || $0 == 0x09 } }
         skip(4) { Self.isQuote($0) || $0 == 0x5C }
-        if at(next) == 0x5D, at(next + 1) == 0x28 { return take(next + 2, kind, .sign) }
+        if at(next) == 0x5D, at(next + 1) == 0x28 { return take(next + 2, kind, .sign, from) }
         if at(next) == 0x5D { next += 1 }
         // A tag: <password>x</password>, <key>password</key><string>x</string>.
         if at(next) == 0x3E || at(next) == 0x3C {
             guard let behind = tags(next), at(start - 1) == 0x3C || at(start - 1) == 0x3E else { return }
-            return take(behind, kind, .tag)
+            return take(behind, kind, .tag, from)
         }
         // The pair {"name": "password", "value": "x"}.
         if next > from || at(next) == 0x0A || at(next) == 0x2C {
@@ -464,7 +581,7 @@ struct SecretScan {
             while other < count, other < stop, Self.isSpace(bytes[other]) || Self.isQuote(bytes[other]) || bytes[other] == 0x2C || bytes[other] == 0x5C { other += 1 }
             if other > next, var behind = word("value", other) {
                 while behind < count, behind < other + 10, Self.isQuote(bytes[behind]) || bytes[behind] == 0x5C || bytes[behind] == 0x20 { behind += 1 }
-                if at(behind) == 0x3A || at(behind) == 0x3D { return take(behind + 1, kind, .sign) }
+                if at(behind) == 0x3A || at(behind) == 0x3D { return take(behind + 1, kind, .sign, from) }
             }
         }
         let gap = next
@@ -484,9 +601,9 @@ struct SecretScan {
             if kind == .weak, isArrow || bytes[next - 1] == 0x3A && bytes[next - 2] == 0x3A { return }
             let isBar = text.utf8CodeUnitCount == 1 && bytes[next - 1] == 0x7C
             let after = next
-            if isBar { blank(); return take(next, kind, .word) }
+            if isBar { blank(); return take(next, kind, .word, from) }
             if let behind = word("is", spaced(next)), Self.isSpace(at(behind)) { next = behind }
-            return take(next, kind, signed == gap && next == after && !Self.isSpace(at(next)) ? .tight : .sign)
+            return take(next, kind, signed == gap && next == after && !Self.isSpace(at(next)) ? .tight : .sign, from)
         }
         guard next > gap else { return }
         for text in ["is", "was"] as [StaticString] {
@@ -495,10 +612,10 @@ struct SecretScan {
             if at(next) == 0x3A { next += 1 }
             let now = spaced(next)
             if let behind = word("now", now), Self.isSpace(at(behind)) { next = behind }
-            return take(next, kind, .word)
+            return take(next, kind, .word, from)
         }
-        if at(next) == 0x2D, at(next + 1) == 0x20 { return take(next + 2, kind, .word) }
-        if bytes[gap] == 0x09 || isCommand(start, next) { take(next, kind, .space) }
+        if at(next) == 0x2D, at(next + 1) == 0x20 { return take(next + 2, kind, .word, from) }
+        if bytes[gap] == 0x09 || isCommand(start, next) { take(next, kind, .space, from) }
     }
 
     private func spaced(_ from: Int) -> Int {
@@ -532,7 +649,7 @@ struct SecretScan {
         while from > 0, start - from < 48, Self.isWord(bytes[from - 1]) || bytes[from - 1] == 0x2D || bytes[from - 1] == 0x2E { from -= 1 }
         if has("--", from), from == 0 || Self.isSpace(bytes[from - 1]) { return true }
         func before(_ text: StaticString) -> Bool { word(text, from - text.utf8CodeUnitCount) != nil }
-        if has("ENV ", from - 4) || has("ARG ", from - 4) || before("setx ") || before("set -x ") || before("set -gx ") || before("set -ux ") { return true }
+        if has("ENV ", from - 4) || has("ARG ", from - 4) || before("config set ") || before("configure set ") || before("secret set ") || before("secrets set ") || before("setenv ") || before("requirepass ") || before("setx ") || before("set -x ") || before("set -gx ") || before("set -ux ") { return true }
         // WITH PASSWORD 'x', and a line of netrc.
         if before("with "), Self.isQuote(at(behind)) { return true }
         var back = from
@@ -561,7 +678,7 @@ struct SecretScan {
         skip(4, Self.isSpace)
         skip(3, Self.isQuote)
         let end = valueEnd(next)
-        guard length(next, end, 6), bytes[next] != 0x24, bytes[next] != 0x3C, !has("⟦", next), signAt(next) < end, openAt(next) >= end else { return }
+        guard length(next, end, 6), bytes[next] != 0x24, bytes[next] != 0x3C, !has("⟦", next), signAt(next) < end, openAt(next) >= end, !isOrdinary(next, end, from) else { return }
         found.append(next..<end)
     }
 
@@ -576,7 +693,7 @@ struct SecretScan {
     }
 
     /// The value from here, behind what may stand in front of it.
-    private mutating func take(_ from: Int, _ kind: Kind, _ link: Link) {
+    private mutating func take(_ from: Int, _ kind: Kind, _ link: Link, _ name: Int) {
         var next = from, lines = 0
         // Blanks, a line break or two, a tag, and the marks of YAML and Markdown.
         var steps = 0
@@ -650,7 +767,7 @@ struct SecretScan {
             }
             // One that closes what is before it opens nothing.
             if begin < count, "),];:} ".utf8.contains(bytes[begin]) { return }
-            if end > begin, accepts(begin, end, kind, quote == 0x22 || quote == 0x27 ? .tight : link, isQuoted: quote == 0x22 || quote == 0x27) { found.append(begin..<end) }
+            if end > begin, accepts(begin, end, kind, quote == 0x22 || quote == 0x27 ? .tight : link, isQuoted: quote == 0x22 || quote == 0x27, name) { found.append(begin..<end) }
             return
         }
         var end = valueEnd(next)
@@ -663,7 +780,7 @@ struct SecretScan {
             // goes with it.
             end = spaceAt(end)
         }
-        if accepts(next, end, kind, link, isQuoted: false) { found.append(next..<end) }
+        if accepts(next, end, kind, link, isQuoted: false, name) { found.append(next..<end) }
     }
 
     private func blanks(_ from: Int) -> Int {
@@ -672,8 +789,8 @@ struct SecretScan {
         return next
     }
 
-    private mutating func accepts(_ from: Int, _ end: Int, _ kind: Kind, _ link: Link, isQuoted: Bool) -> Bool {
-        guard end > from, !isReference(from, end) else { return false }
+    private mutating func accepts(_ from: Int, _ end: Int, _ kind: Kind, _ link: Link, isQuoted: Bool, _ behind: Int) -> Bool {
+        guard end > from, !isReference(from, end), !isOrdinary(from, end, behind) else { return false }
         let hasSign = signAt(from) < end
         if !isQuoted, isCode(from, end) { return false }
         switch kind {
@@ -686,6 +803,92 @@ struct SecretScan {
             return hasSign && length(from, end, 6) || isQuoted && length(from, end, 16) && !bytes[from..<min(end, from + 64)].contains(0x20)
         case .weak: return hasSign && digitAt(from) < end && length(from, end, 6) && !isNumber(from, end)
         }
+    }
+
+    /// A count, a time, a path, a piece of code, or what stands for a secret to come.
+    /// `name` is behind the name of it.
+    private mutating func isOrdinary(_ from: Int, _ end: Int, _ name: Int) -> Bool {
+        // More than one of them are counted.
+        let isMany = word("tokens", name - 6) != nil
+        if isMany, isNumber(from, end) { return true }
+        if isMany, isName(from, end) { return true }
+        // The rest of a path of code, `::NAME`, and what something is compared with.
+        if bytes[from] == 0x3A, isName(from + 1, end) { return true }
+        if bytes[from] == 0x3D || at(from - 2) == 0x3D && at(from - 1) == 0x20 && at(from - 3) == 0x3D, isName(bytes[from] == 0x3D ? from + 1 : from, end) { return true }
+        return isTime(from, end) || isPath(from, end) || isType(from, end) || isBlank(from, end)
+    }
+
+    /// Letters and _ alone, as a name in code.
+    private func isName(_ from: Int, _ end: Int) -> Bool {
+        var next = from
+        while next < end, next - from < 64, Self.isLetter(bytes[next]) && bytes[next] < 0x80 || bytes[next] == 0x5F || bytes[next] == 0x2E { next += 1 }
+        return next >= end - 1 && (next == end || ".:)]}?!".utf8.contains(bytes[next]))
+    }
+
+    private func isTime(_ from: Int, _ end: Int) -> Bool {
+        guard end - from >= 4, end - from <= 32, Self.isDigit(bytes[from]) else { return false }
+        var next = from, marks = 0, run = 0
+        while next < end {
+            switch bytes[next] {
+            case 0x30...0x39: run += 1
+            case 0x3A, 0x2D, 0x2E, 0x2B, 0x54, 0x5A, 0x2F:
+                if bytes[next] == 0x3A || bytes[next] == 0x2D { marks += 1 }
+                if run > 4 { return false }
+                run = 0
+            default: return false
+            }
+            next += 1
+        }
+        return marks > 0 && run <= 6
+    }
+
+    private func isPath(_ from: Int, _ end: Int) -> Bool {
+        guard end - from <= 400, !has("//", from) else { return false }
+        let isRooted = bytes[from] == 0x2F && at(from + 1) != 0x2F || has("~/", from) || has("./", from) || has("../", from)
+        var dot: Int?, slashes = 0, next = from
+        while next < end {
+            let byte = bytes[next]
+            if byte == 0x2F { slashes += 1; dot = nil } else if byte == 0x2E { dot = next }
+            // Nothing else is in the names of files people make.
+            guard Self.isWord(byte) || "/.-~:".utf8.contains(byte) else { return false }
+            next += 1
+        }
+        var last = end
+        while last > from, bytes[last - 1] == 0x2E || bytes[last - 1] == 0x3A { last -= 1 }
+        let isFile = dot.map { $0 > from && last - $0 >= 2 && last - $0 <= 6 && bytes[($0 + 1)..<max(last, $0 + 1)].allSatisfy { Self.isLetter($0) && $0 < 0x80 } } ?? false
+        return isRooted && slashes > 0 && (isFile || slashes > 1 || last - from < 24) || isFile && slashes > 0
+            || isFile && (["json", "yaml", "yml", "toml", "env", "txt", "pem", "md", "rs", "swift", "py", "js", "ts", "go", "conf", "cfg", "ini", "plist", "csv", "log"] as [StaticString]).contains { word($0, dot! + 1) == last }
+    }
+
+    /// `&name`, `a::b`, `Vec<u8>`, `a::b(`.
+    private mutating func isType(_ from: Int, _ end: Int) -> Bool {
+        var next = from
+        while next < end, "&*'".utf8.contains(bytes[next]) { next += 1 }
+        let isTaken = next > from && bytes[from] == 0x26
+        guard next < end, Self.isLetter(bytes[next]) || bytes[next] == 0x5F else { return false }
+        let start = next
+        var paths = 0
+        while next < end, next - start < 160 {
+            if Self.isWord(bytes[next]) || bytes[next] == 0x2E { next += 1 } else if has("::", next) { next += 2; paths += 1 } else { break }
+        }
+        guard next < end else { return (isTaken || paths > 0) }
+        // A macro.
+        if bytes[next] == 0x21, [0x28, 0x5B, 0x7B].contains(at(next + 1)) { return true }
+        switch bytes[next] {
+        case 0x28: return (isTaken || paths > 0 || bytes[start..<next].contains(0x2E)) && closeAt(next) < lineEnd(next) || paths > 0
+        case 0x3C: return (paths > 0 || isTaken || bytes[start] >= 0x41 && bytes[start] <= 0x5A) && bytes[next..<min(end, next + 80)].contains(0x3E) || paths > 0
+        case 0x5B: return isTaken || paths > 0
+        case 0x29, 0x7D, 0x5D, 0x3F, 0x3A, 0x7C: return isTaken || paths > 0
+        default: return paths > 0 && bytes[next] == 0x2E
+        }
+    }
+
+    /// What says that a secret is to be put there.
+    private func isBlank(_ from: Int, _ end: Int) -> Bool {
+        if word("your_", from) != nil || word("your-", from) != nil || word("example", from) == end { return true }
+        // One letter again and again.
+        guard end - from <= 200 else { return false }
+        return bytes[from..<end].allSatisfy { $0 == bytes[from] || $0 == 0x2D } && (bytes[from] | 0x20 == 0x78 || bytes[from] == 0x2A || bytes[from] == 0x2E || bytes[from] == 0x23)
     }
 
     /// `$NAME`, `${NAME}`, `$(command)` and `<what to put there>` name a secret and are none.
@@ -709,7 +912,7 @@ struct SecretScan {
         var next = from
         while next < end, next - from < 80, Self.isWord(bytes[next]) || bytes[next] == 0x2E || bytes[next] == 0x3A { next += 1 }
         guard next > from, next < end else { return false }
-        if bytes[next] == 0x28 { return closeAt(next) < end || next == end - 1 }
+        if bytes[next] == 0x28 { return closeAt(next) < lineEnd(next) || next == end - 1 }
         // A place in a list.
         if bytes[next] == 0x5B, bytes[end - 1] == 0x5D { return true }
         if bytes[next] == 0x3C {
