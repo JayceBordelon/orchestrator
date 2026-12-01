@@ -21,6 +21,8 @@ final class BreakerFuzzTests: XCTestCase {
             solid: item.solid, moreContrast: item.moreContrast, screen: "⏺ I will split this in ten.\n")
         defer { rig.close() }
         var world = BreakerWorld(), printed = true
+        // A resize explains what moves until the window has come to rest.
+        var stillMoves = false
         func report(_ found: [Violation]) -> Bool {
             for fault in found where !out.contains(where: { $0.kind == fault.kind }) {
                 out.append(fault)
@@ -37,7 +39,7 @@ final class BreakerFuzzTests: XCTestCase {
         for event in item.events {
             world.apply(event)
             let store = rig.model.store
-            var explained = false
+            var explained = stillMoves
             let began = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
             switch event {
             case let .resize(width, height):
@@ -104,8 +106,9 @@ final class BreakerFuzzTests: XCTestCase {
                 last = Dictionary(frames.map { ($0.id, $0.frame) }) { a, _ in a }
                 lastPane = rig.stage.frames.pane
                 if step % 3 == 0, report(Oracles.places(rig)) { return out }
-                if !moves, step > 2 { break }
+                if !moves, step > 2 { explained = false; break }
             }
+            stillMoves = explained
         }
         rig.turn(3)
         // Ten seconds are more than any motion takes.

@@ -474,10 +474,10 @@ final class BreakerBugTests: XCTestCase {
     /// B35. The bar and the layout agree and come to rest, whatever is queued.
     func testB35AQueueLetsTheWindowRest() throws {
         for (size, agents, queue) in [
-            (CGSize(width: 960, height: 640), 40, 2), (CGSize(width: 960, height: 640), 10, 2), (CGSize(width: 900, height: 600), 10, 3), (CGSize(width: 1440, height: 900), 10, 6),
+            (CGSize(width: 900, height: 480), 25, 1), (CGSize(width: 960, height: 640), 40, 2), (CGSize(width: 960, height: 640), 10, 2), (CGSize(width: 900, height: 600), 10, 3), (CGSize(width: 1440, height: 900), 10, 6),
             (CGSize(width: 440, height: 400), 3, 1), (CGSize(width: 700, height: 560), 7, 2),
         ] {
-            for scale in [1, 1.6] as [CGFloat] {
+            for scale in [1, 1.3, 1.6] as [CGFloat] {
                 let rig = try BreakerRig(size: size, scale: scale, dark: true, moves: true)
                 defer { rig.close() }
                 var world = BreakerWorld()
@@ -485,7 +485,7 @@ final class BreakerBugTests: XCTestCase {
                 rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .working)
                 rig.turn(3)
                 for _ in 0..<80 { _ = rig.frame(0.05) }
-                for index in 0..<queue { rig.model.outbox.append("Then run step \(index) and tell me what came of it.") }
+                for index in 0..<queue { rig.model.outbox.append(queue == 1 ? String(repeating: "x", count: 400) : "Then run step \(index) and tell me what came of it.") }
                 rig.turn(5)
                 var rows: Set<String> = [], left = 200
                 while left > 0, rig.frame(0.05) { left -= 1; rig.turn(1); rows.insert("\(rig.stage.settings.layout!.row) \(Int(rig.stage.frames.bar.height))") }
