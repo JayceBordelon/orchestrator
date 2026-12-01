@@ -1807,6 +1807,134 @@ fn a_killed_runtime_holds_nothing_and_the_next_one_goes_on() {
     wait_until("the release", || !keeps_awake(next));
 }
 
+/// The processes that the server itself started as guards of the lid.
+#[cfg(target_os = "macos")]
+fn lid_guards(server: u32) -> Vec<u32> {
+    let output = Command::new("/bin/ps")
+        .args(["-axo", "pid=,ppid=,command="])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| line.contains("__lid-guard"))
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let pid = words.next()?.parse().ok()?;
+            (words.next()?.parse() == Ok(server)).then_some(pid)
+        })
+        .collect()
+}
+
+/// A file stands for the Mac's setting. Nothing here touches that setting.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_lid_is_let_go_of_whoever_is_killed() {
+    if !on_mains() {
+        eprintln!("not on mains, not tested");
+        return;
+    }
+    let mut home = Home::new();
+    let file = home.file("lid");
+    let path: &'static str = Box::leak(file.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_LID", path));
+    let lid = || fs::read_to_string(&file).unwrap_or_default();
+    let kill = |pid: u32, signal| unsafe { libc::kill(pid as libc::pid_t, signal) };
+
+    let server = home.start_server(None);
+    assert_eq!(lid(), "", "nothing is touched without a mark");
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the lid", || lid() == "1");
+    home.api(None, "awake.set", json!({ "lid": false }));
+    wait_until("the release", || lid() == "0");
+    wait_until("no guard", || lid_guards(server).is_empty());
+
+    // The runtime is killed.
+    home.api(None, "awake.set", json!({ "lid": true }));
+    wait_until("the lid", || lid() == "1");
+    kill(server, libc::SIGKILL);
+    let killed = Instant::now();
+    wait_until("the release", || lid() == "0");
+    assert!(
+        killed.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        killed.elapsed()
+    );
+
+    // The guard is killed. The runtime clears and starts another.
+    let server = home.start_server(None);
+    wait_until("the lid", || lid() == "1");
+    let guard = lid_guards(server)[0];
+    kill(guard, libc::SIGKILL);
+    wait_until("another guard", || {
+        lid_guards(server)
+            .first()
+            .is_some_and(|next| *next != guard)
+    });
+    wait_until("the lid", || lid() == "1");
+
+    // A signal that ends the guard politely clears too, and the runtime goes on.
+    let guard = lid_guards(server)[0];
+    kill(guard, libc::SIGTERM);
+    wait_until("another guard", || {
+        lid_guards(server)
+            .first()
+            .is_some_and(|next| *next != guard)
+    });
+
+    // Both at once. The next runtime clears what they left.
+    home.api(None, "awake.get", json!({}));
+    wait_until("the lid", || lid() == "1");
+    let guard = lid_guards(server)[0];
+    kill(guard, libc::SIGSTOP);
+    kill(server, libc::SIGKILL);
+    kill(guard, libc::SIGKILL);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(lid(), "1", "left on, as nobody is there");
+    let settings = home.dir.clone();
+    remove_awake_settings(&settings);
+    home.start_server(None);
+    wait_until("the release", || lid() == "0");
+}
+
+/// The runtime hangs. Its guard hears nothing and lets go.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_hung_runtime_does_not_keep_the_lid() {
+    if !on_mains() {
+        eprintln!("not on mains, not tested");
+        return;
+    }
+    let mut home = Home::new();
+    let file = home.file("lid");
+    let path: &'static str = Box::leak(file.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_LID", path));
+    let lid = || fs::read_to_string(&file).unwrap_or_default();
+    let server = home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the lid", || lid() == "1");
+    // SAFETY: our own server.
+    unsafe { libc::kill(server as libc::pid_t, libc::SIGSTOP) };
+    wait_until("the release", || lid() == "0");
+    unsafe { libc::kill(server as libc::pid_t, libc::SIGCONT) };
+    wait_until("the lid again", || lid() == "1");
+}
+
+/// So that the next runtime starts with nothing to hold.
+#[cfg(target_os = "macos")]
+fn remove_awake_settings(dir: &Path) {
+    let mut folders = vec![dir.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() && !path.is_symlink() {
+                folders.push(path);
+            } else if path.file_name().is_some_and(|name| name == "awake.json") {
+                fs::remove_file(path).unwrap();
+            }
+        }
+    }
+}
+
 /// The runtime is stopped for longer than it ever rests, as a sleep does.
 #[test]
 fn an_agent_that_a_sleep_cut_off_goes_on_and_the_orchestrator_hears_of_it() {

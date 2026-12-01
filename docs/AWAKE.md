@@ -6,6 +6,11 @@
   answered, so it stays forbidden. The code for it is built only with a cargo feature that is off.
 - Our app replaces Amphetamine: no integration, no detection, no AppleScript, no words about it in
   the app. Jayce removes it themselves. The comparison below is kept as the record of the choice.
+- Built: the guard process with a heartbeat (10 s of silence counts as dead), tested with a file in
+  place of the Mac's setting. The set call itself is not in the code at all.
+- Different from the design below: no launchd job. When runtime and guard are killed at once, the
+  next start of a runtime clears, by a mark that is written before anything is set. Until then it
+  stays on.
 - Another app that uses the same kernel bit loses its closed lid mode when ours ends.
 - What it does: while agents work, always, for a time or until a time, display on or asleep,
   closed lid, battery floor, state in the menu bar.

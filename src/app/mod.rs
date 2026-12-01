@@ -721,7 +721,7 @@ impl App {
             last_task_look: None,
             awake: if policy.persist_session {
                 crate::awake::Keeper::open(
-                    crate::platform::power_service(),
+                    crate::platform::power_service(&crate::session::data_dir()),
                     Some(&crate::session::data_dir()),
                 )
             } else {

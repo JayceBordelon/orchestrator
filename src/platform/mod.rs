@@ -17,12 +17,12 @@ pub(crate) enum HostPowerEvent {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn power_service() -> Box<dyn crate::awake::PowerService> {
-    Box::new(MacPower::default())
+pub(crate) fn power_service(dir: &std::path::Path) -> Box<dyn crate::awake::PowerService> {
+    Box::new(MacPower::new(dir))
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn power_service() -> Box<dyn crate::awake::PowerService> {
+pub(crate) fn power_service(_dir: &std::path::Path) -> Box<dyn crate::awake::PowerService> {
     Box::new(crate::awake::NoPower)
 }
 

@@ -3,7 +3,9 @@
 
 use std::ffi::{c_char, c_void, CStr};
 use std::io;
+use std::path::Path;
 
+use crate::awake::guard::Guard;
 use crate::awake::{Hold, PowerService, Source};
 
 type CfRef = *const c_void;
@@ -85,10 +87,20 @@ impl Drop for Assertion {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct MacPower {
     system: Option<Assertion>,
     display: Option<Assertion>,
+    lid: Guard,
+}
+
+impl MacPower {
+    pub(crate) fn new(dir: &Path) -> Self {
+        Self {
+            system: None,
+            display: None,
+            lid: Guard::open(dir),
+        }
+    }
 }
 
 impl PowerService for MacPower {
@@ -106,8 +118,7 @@ impl PowerService for MacPower {
                 c"PreventUserIdleDisplaySleep",
                 c"Orchestrator: display on",
             ),
-            // Not before it was seen to work on a closed lid.
-            lid: false,
+            lid: self.lid.hold(hold.lid),
         }
     }
 
@@ -213,7 +224,7 @@ mod tests {
 
     #[test]
     fn the_mac_lists_what_is_held_and_no_longer_what_was_released() {
-        let mut power = MacPower::default();
+        let mut power = MacPower::new(Path::new("/nonexistent"));
         power.hold(Hold {
             system: true,
             ..Hold::default()
@@ -226,7 +237,7 @@ mod tests {
 
     #[test]
     fn dropping_the_service_releases() {
-        let mut power = MacPower::default();
+        let mut power = MacPower::new(Path::new("/nonexistent"));
         power.hold(Hold {
             system: true,
             ..Hold::default()
@@ -237,7 +248,7 @@ mod tests {
 
     #[test]
     fn the_lid_is_refused_and_the_rest_is_held() {
-        let mut power = MacPower::default();
+        let mut power = MacPower::new(Path::new("/nonexistent"));
         let held = power.hold(Hold {
             system: true,
             display: false,
@@ -249,7 +260,7 @@ mod tests {
 
     #[test]
     fn the_battery_and_heat_can_be_read() {
-        let mut power = MacPower::default();
+        let mut power = MacPower::new(Path::new("/nonexistent"));
         if let Source::Battery(Some(percent)) = power.source() {
             assert!(percent <= 100);
         }

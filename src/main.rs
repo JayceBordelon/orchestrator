@@ -538,6 +538,13 @@ fn finish_cli(outcome: io::Result<cli::CommandOutcome>) -> io::Result<()> {
 }
 
 fn main() -> io::Result<()> {
+    // Settles and migrates nothing.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|word| word == awake::guard::COMMAND)
+    {
+        std::process::exit(awake::guard::run());
+    }
     old_name::adopt_env();
     fork_identity::detach_from_legacy_runtime_env();
     let mut words = std::env::args().skip(1);

@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub(crate) mod guard;
+
 const FILE_NAME: &str = "awake.json";
 /// On battery nothing is held below this.
 pub(crate) const FLOOR_PERCENT: u8 = 20;
@@ -212,7 +214,8 @@ impl<P: PowerService> Keeper<P> {
             display: system && self.settings.display,
             lid: lid_wanted && !hot,
         };
-        if hold != self.held {
+        // The lid's guard must hear it again and again.
+        if hold != self.held || hold.lid {
             let held = self.power.hold(hold);
             if held != self.held {
                 self.held = held;
