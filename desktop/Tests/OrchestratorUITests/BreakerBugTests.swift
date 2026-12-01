@@ -288,7 +288,7 @@ final class BreakerBugTests: XCTestCase {
     /// B23. No ellipsis of the app's own: whole sentences, or whole clauses.
     func testB23NothingEndsInTheAppsOwnEllipsis() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/OrchestratorUI")
+            .appendingPathComponent("Sources/BuildUI")
         // Only what shortens names may name one, the oracle sees to when it may.
         var marks = 0
         for file in try FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil) where file.pathExtension == "swift" {
@@ -521,6 +521,38 @@ final class BreakerBugTests: XCTestCase {
         }
     }
 
+    /// B42. The orchestrator's pane keeps its room in every frame, also while a
+    /// window that became smaller is on its way to its new layout.
+    func testB42ThePaneNeverVanishesOnTheWay() throws {
+        for (from, to) in [
+            (CGSize(width: 2560, height: 1440), CGSize(width: 900, height: 480)), (CGSize(width: 1440, height: 900), CGSize(width: 900, height: 600)),
+            (CGSize(width: 1440, height: 900), CGSize(width: 520, height: 500)), (CGSize(width: 1728, height: 1079), CGSize(width: 864, height: 540)),
+        ] {
+            for scale in [1, 1.6] as [CGFloat] { for queue in [0, 3] { for asks in [false, true] {
+                let rig = try BreakerRig(size: from, scale: scale, dark: true, moves: true)
+                defer { rig.close() }
+                var world = BreakerWorld()
+                for (name, prompt) in BreakerSceneTests.day { world.apply(.join(name, prompt)) }
+                for event in BreakerSceneTests.said { world.apply(event) }
+                if asks { world.apply(.ask(3, BreakerSceneTests.twelve, BreakerSceneTests.options)) }
+                for index in 0..<queue { rig.model.outbox.append("Then run step \(index) and tell me what came of it.") }
+                rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .working)
+                rig.turn(4)
+                for _ in 0..<80 { _ = rig.frame(0.05) }
+                rig.resize(to)
+                var least = CGFloat.infinity, at = 0, under = 0
+                for step in 0..<360 {
+                    let height = rig.stage.frames.pane.height
+                    if height < 100 { under += 1 }
+                    if height < least { (least, at) = (height, step) }
+                    _ = rig.frame()
+                    if step % 8 == 0 { rig.turn(1) }
+                }
+                XCTAssertGreaterThanOrEqual(least, 100, "\(from) to \(to), text \(scale), \(queue) queued\(asks ? ", one asks" : ""): \(Int(least)) pt at frame \(at), under 100 for \(under) frames of 120 a second")
+            } } }
+        }
+    }
+
     /// The seeds that found something, whole, so that a test can not miss what they did.
     func testTheSeedsThatFoundSomething() throws {
         for seed in [1, 5, 31, 105, 106, 117, 160, 182, 189, 194, 249, 309, 335, 404, 412, 445, 469, 472] as [UInt64] {
@@ -547,14 +579,19 @@ final class BreakerBugTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(window.frame.width, least.width - 0.5, "a kept frame, text \(scale): \(window.frame)")
             XCTAssertGreaterThanOrEqual(window.frame.height, least.height - 0.5, "a kept frame, text \(scale): \(window.frame)")
         }
-        // A display that is gone: the window was all on it. What is put back has to
-        // be a window, on the screen that is there.
-        let gone = NSRect(x: 4000, y: 200, width: 1200, height: 800), screen = NSRect(x: 0, y: 0, width: 1728, height: 1079)
-        let back = gone.intersection(screen)
-        let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/OrchestratorUI/AppDelegate.swift"), encoding: .utf8)
-        if source.contains("window.setFrame(window.frame.intersection(screen.visibleFrame)") {
-            XCTAssertFalse(back.isNull || back.width < 440, "windowDidChangeScreen puts the window at \(back)")
+        // A display that is gone, and any frame there can be: what comes back is a
+        // whole window, on the screen that is there.
+        var random = Seeded(38)
+        for _ in 0..<20_000 {
+            let screen = random.pick([NSRect(x: 0, y: 0, width: 1728, height: 1079), NSRect(x: -1440, y: 300, width: 1440, height: 875), NSRect(x: 0, y: 0, width: 1024, height: 743), NSRect(x: 0, y: 80, width: 1080, height: 1800)])
+            let frame = NSRect(
+                x: CGFloat(random.below(16_000)) - 8000, y: CGFloat(random.below(12_000)) - 6000, width: CGFloat(1 + random.below(6000)), height: CGFloat(1 + random.below(4000)))
+            let least = WindowLayout.least(random.pick([0.8, 1, 1.6, 2]))
+            let back = MainWindow.frame(frame, on: screen, least: least)
+            XCTAssertTrue([back.minX, back.minY, back.width, back.height].allSatisfy(\.isFinite), "\(frame) on \(screen): \(back)")
+            XCTAssertGreaterThanOrEqual(back.width, least.width - 0.5, "\(frame) on \(screen): \(back)")
+            XCTAssertGreaterThanOrEqual(back.height, least.height - 0.5, "\(frame) on \(screen): \(back)")
+            XCTAssertTrue(screen.insetBy(dx: -0.5, dy: -0.5).contains(back), "\(frame) on \(screen): \(back)")
         }
     }
 }

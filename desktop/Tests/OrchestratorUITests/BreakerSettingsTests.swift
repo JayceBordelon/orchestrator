@@ -51,35 +51,35 @@ enum BreakerEye {
         }.sorted { ($0.box.minY, $0.box.minX) < ($1.box.minY, $1.box.minX) }
     }
 
-    /// The contrast of each line that was read, its own strongest ink against
-    /// what is drawn behind it. Text that fades or is off is as faint as it is.
-    static func faint(_ pixels: Pixels, _ lines: [Line], over world: NSBitmapImageRep, least: Double = 4.5) -> [Violation] {
+    /// The contrast of each line that was read, from the finished picture: its
+    /// most extreme pixels against the line's own ground, which is what most of
+    /// its box is. It knows nothing of layers, so a panel is no text.
+    /// The measure is good to 8 percent, so a fault is what is under 4.5 for sure.
+    static func faint(_ picture: NSBitmapImageRep, _ scale: CGFloat, _ lines: [Line], least: Double = 4.14) -> [Violation] {
         var out: [Violation] = []
         for line in lines where line.text.filter({ $0.isLetter }).count > 2 {
-            let x0 = max(0, Int(line.box.minX * pixels.scale)), x1 = min(pixels.width, Int(line.box.maxX * pixels.scale))
-            let y0 = max(0, Int(line.box.minY * pixels.scale)), y1 = min(pixels.height, Int(line.box.maxY * pixels.scale))
-            guard x0 < x1, y0 < y1 else { continue }
-            var most = 0.0
-            for y in y0..<y1 { for x in x0..<x1 { most = max(most, pixels.at(x, y).a) } }
-            guard most > 0.1 else { continue }
-            var ratios: [Double] = []
-            for y in y0..<y1 { for x in x0..<x1 {
-                let c = pixels.at(x, y)
-                guard c.a >= most * 0.97,
-                    let g = world.colorAt(
-                        x: min(world.pixelsWide - 1, Int(CGFloat(x) / pixels.scale)), y: min(world.pixelsHigh - 1, Int(CGFloat(y) / pixels.scale)))?
-                        .usingColorSpace(.sRGB)
-                else { continue }
-                let ground = (r: Double(g.redComponent), g: Double(g.greenComponent), b: Double(g.blueComponent), a: 1.0)
-                let over = (r: c.r + ground.r * (1 - c.a), g: c.g + ground.g * (1 - c.a), b: c.b + ground.b * (1 - c.a), a: 1.0)
-                let (a, b) = (Pixels.luminance(over), Pixels.luminance(ground))
-                ratios.append((max(a, b) + 0.05) / (min(a, b) + 0.05))
-            } }
-            guard ratios.count > 20 else { continue }
-            let middle = ratios.sorted()[ratios.count / 2]
-            if middle < least { out.append(Violation(kind: "contrast under \(least)", detail: String(format: "%.2f '%@'", middle, line.text))) }
+            guard let ratio = ratio(picture, scale, line.box) else { continue }
+            if ratio < least { out.append(Violation(kind: "contrast under \(least)", detail: String(format: "%.2f '%@'", ratio, line.text))) }
         }
         return out
+    }
+
+    static func ratio(_ picture: NSBitmapImageRep, _ scale: CGFloat, _ box: CGRect) -> Double? {
+        let x0 = max(0, Int(box.minX * scale)), x1 = min(picture.pixelsWide, Int(box.maxX * scale))
+        let y0 = max(0, Int(box.minY * scale)), y1 = min(picture.pixelsHigh, Int(box.maxY * scale))
+        guard x1 - x0 > 8, y1 - y0 > 6 else { return nil }
+        var tones: [Double] = []
+        for y in y0..<y1 { for x in x0..<x1 {
+            guard let c = picture.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+            tones.append(Pixels.luminance((Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent), 1)))
+        } }
+        guard tones.count > 200 else { return nil }
+        tones.sort()
+        // Text covers the lesser part, so the middle is the ground.
+        let ground = tones[tones.count / 2]
+        let low = tones[tones.count / 200], high = tones[tones.count - 1 - tones.count / 200]
+        let ink = abs(high - ground) > abs(ground - low) ? high : low
+        return (max(ink, ground) + 0.05) / (min(ink, ground) + 0.05)
     }
 }
 
@@ -97,12 +97,6 @@ final class BreakerSettingsTests: XCTestCase {
         try rig.rest()
         try fill(rig)
         return rig
-    }
-
-    private func world(_ rig: SettingsRig, dark: Bool) throws -> NSBitmapImageRep {
-        let size = rig.view!.bounds.size
-        let part = PanePart(frame: rig.layout.panel, look: Theme.Glass.pane(dark: dark, solid: false))
-        return NSBitmapImageRep(cgImage: try XCTUnwrap(BreakerRig.renderer?.image([part], .init(size: size, scale: 1, dark: dark, flat: false, drift: 0))))
     }
 
     /// What must be so on every page, from what is drawn.
@@ -131,7 +125,7 @@ final class BreakerSettingsTests: XCTestCase {
                 }
             }
         }
-        return out + BreakerEye.faint(pixels, lines, over: try world(rig, dark: dark))
+        return out + BreakerEye.faint(try rig.picture(), 2, lines)
     }
 
     private func each(_ rig: SettingsRig, _ what: String, pages: [SettingsPage] = SettingsPage.allCases, sizes: [(CGSize, CGFloat)] = sizes) throws -> String {
@@ -142,6 +136,7 @@ final class BreakerSettingsTests: XCTestCase {
                 rig.model.show(page)
                 rig.open(size, scale: scale, dark: dark)
                 for fault in try faults(rig, dark: dark, title: page.title) {
+                    if fault.kind.hasPrefix("contrast") { print("faint: \(what) \(page) \(dark ? "dark" : "light") \(scale) \(fault.detail)") }
                     counts[fault.kind, default: 0] += 1
                     if report[fault.kind] == nil { report[fault.kind] = "\(what) \(page) \(Int(size.width))x\(Int(size.height)) text \(scale) \(dark ? "dark" : "light"): \(fault.detail)" }
                 }
@@ -183,6 +178,38 @@ final class BreakerSettingsTests: XCTestCase {
         XCTAssertEqual(try each(rig, "hostile", sizes: [(CGSize(width: 900, height: 640), 1), (CGSize(width: 440, height: 330), 1), (CGSize(width: 760, height: 520), 1.6)]), "")
     }
 
+    /// B41. A page that has more than it shows fades out at the panel's foot, it
+    /// slices no line. And it does have more, or nothing is tested.
+    func testB41PagesFadeOutAtTheFoot() throws {
+        let rig = try rig { rig in
+            for index in 0..<30 { try rig.put("\(rig.project)/memory/m\(index).md", SettingsRig.memory("memory-\(index)", "About something that takes a line or two of text to say \(index)", "feedback", "b")) }
+        }
+        defer { rig.close() }
+        var scrolled = 0
+        for page in [SettingsPage.orchestrator, .memories, .skills, .sessions] {
+            for height in stride(from: CGFloat(330), through: 520, by: 19) {
+                for dark in [true, false] {
+                    try autoreleasepool {
+                        rig.model.show(page)
+                        rig.open(CGSize(width: 760, height: height), scale: 1, dark: dark)
+                        let pixels = try XCTUnwrap(BreakerEye.ink(rig.view!, dark: dark)), panel = rig.layout.panel
+                        func most(_ rect: CGRect) -> Double {
+                            var most = 0.0
+                            for y in max(0, Int(rect.minY * 2))..<min(pixels.height, Int(rect.maxY * 2)) {
+                                for x in max(0, Int(rect.minX * 2))..<min(pixels.width, Int(rect.maxX * 2)) { most = max(most, pixels.at(x, y).a) }
+                            }
+                            return most
+                        }
+                        if most(CGRect(x: panel.minX + 20, y: panel.maxY - 40, width: panel.width - 40, height: 40)) > 0.5 { scrolled += 1 }
+                        let foot = most(CGRect(x: panel.minX + 20, y: panel.maxY - 2, width: panel.width - 40, height: 1.5))
+                        XCTAssertLessThan(foot, 0.3, "\(page) \(Int(height)) high, \(dark ? "dark" : "light"): ink \(foot) at the panel's foot")
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(scrolled, 10, "no page reaches its foot")
+    }
+
     /// The placeholders and the lists of the palette and the search.
     func testPaletteAndSearchCanBeRead() throws {
         for dark in [true, false] { for (size, scale) in [(CGSize(width: 1440, height: 900), 1), (CGSize(width: 900, height: 520), 2), (CGSize(width: 520, height: 800), 1.3)] as [(CGSize, CGFloat)] {
@@ -197,22 +224,35 @@ final class BreakerSettingsTests: XCTestCase {
                 rig.turn(8)
                 guard let pixels = BreakerEye.ink(rig.root, dark: dark) else { return XCTFail("nothing is drawn") }
                 let lines = BreakerEye.lines(pixels, dark: dark)
-                // The palette is solid and covers what is under it, so only its own lines are looked at.
-                let own = palette ? lines.filter { $0.text.lowercased().contains("find an agent") } : lines.filter { $0.text.lowercased().contains("search the") }
+                let own = lines.filter { $0.text.lowercased().contains(palette ? "find an agent" : "search the") }
                 XCTAssertFalse(own.isEmpty, "the placeholder can not be read, \(palette ? "palette" : "search") \(size) \(scale) \(dark): \(lines.prefix(8).map(\.text))")
-                let ground = palette ? solid(dark, size) : NSBitmapImageRep(cgImage: try XCTUnwrap(rig.worldImage(1)))
-                XCTAssertEqual(BreakerEye.faint(pixels, own, over: ground), [], "\(palette ? "palette" : "search") \(size) \(scale) \(dark ? "dark" : "light")")
+                XCTAssertEqual(BreakerEye.faint(try rig.picture(2), 2, own), [], "\(palette ? "palette" : "search") \(size) \(scale) \(dark ? "dark" : "light")")
             }
         } }
     }
 
-    private func solid(_ dark: Bool, _ size: CGSize) -> NSBitmapImageRep {
-        let context = CGContext(
-            data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance { context.setFillColor(Theme.windowNS.cgColor) }
-        context.fill(CGRect(origin: .zero, size: size))
-        return NSBitmapImageRep(cgImage: context.makeImage()!)
+    /// The measure itself, on lines whose contrast is known.
+    func testTheEyeMeasuresWhatIsKnown() throws {
+        for (dark, inks) in [(true, [0.30, 0.38, 0.45, 0.60, 1.0]), (false, [0.62, 0.5, 0.45, 0.3, 0.0])] as [(Bool, [CGFloat])] {
+            for ink in inks { for size in [13, 15, 24] as [CGFloat] {
+                let ground: CGFloat = dark ? 0.1 : 0.95
+                let picture = NSBitmapImageRep(
+                    bitmapDataPlanes: nil, pixelsWide: 600, pixelsHigh: 100, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: picture)
+                NSColor(srgbRed: ground, green: ground, blue: ground, alpha: 1).setFill()
+                NSRect(x: 0, y: 0, width: 600, height: 100).fill()
+                let text = NSAttributedString(string: "Find a memory", attributes: [.font: NSFont.systemFont(ofSize: size * 2), .foregroundColor: NSColor(srgbRed: ink, green: ink, blue: ink, alpha: 1)])
+                text.draw(at: NSPoint(x: 10, y: 20))
+                NSGraphicsContext.restoreGraphicsState()
+                func l(_ v: CGFloat) -> Double { Pixels.luminance((Double(v), Double(v), Double(v), 1)) }
+                let known = (max(l(ink), l(ground)) + 0.05) / (min(l(ink), l(ground)) + 0.05)
+                let box = CGRect(x: 5, y: (100 - 20 - text.size().height) / 2, width: text.size().width / 2, height: text.size().height / 2)
+                let seen = try XCTUnwrap(BreakerEye.ratio(picture, 2, box))
+                XCTAssertEqual(seen, known, accuracy: known * 0.08, "ink \(ink) on \(ground) at \(size)")
+            } }
+        }
     }
 
     /// Every size a Settings window can have, at every text size.
