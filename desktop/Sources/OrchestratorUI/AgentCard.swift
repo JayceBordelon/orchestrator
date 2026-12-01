@@ -229,6 +229,6 @@ struct AgentCard: View {
     var spoken: String {
         if row.state == .needsYou { return "\(row.name) needs you. Goes to your message." }
         let time = Clock.short((now ?? Date()).timeIntervalSince(row.since))
-        return "\(row.name), \(row.state.word) for \(time). \(row.task) \(row.activity) \(row.place)"
+        return "\(row.name), \(row.word) for \(time). \(row.task) \(row.activity) \(row.place)"
     }
 }

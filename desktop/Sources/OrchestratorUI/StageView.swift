@@ -154,6 +154,13 @@ final class StageView: NSView {
         rowView.setAccessibilityRole(.group)
         rowView.setAccessibilityLabel("Agents")
         setAccessibilityChildrenInNavigationOrder([rowView, stripHost, pane, barHost])
+        // The time in a card's hint and in what VoiceOver says goes on by itself.
+        let minute = Timer(timeInterval: 60, repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+            MainActor.assumeIsolated { self.minutePassed() }
+        }
+        minute.tolerance = 10
+        RunLoop.main.add(minute, forMode: .common)
         model.strands.moveStage = { [weak self] in self?.move($0) ?? false }
         model.onBarHeight = { [weak self] in self?.setBarHeight($0, field: $1) }
         model.onSendChange = { [weak self] in self?.place() }
@@ -201,6 +208,12 @@ final class StageView: NSView {
         let wanted = isMoving ? min(cardWidth, room, textWidth) : cardWidth
         guard wanted != textWidth else { return }
         textWidth = wanted
+        rows.forEach(show)
+    }
+
+    /// Nothing is made anew where no one sees it.
+    func minutePassed() {
+        guard isShown() else { return }
         rows.forEach(show)
     }
 

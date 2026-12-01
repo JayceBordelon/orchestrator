@@ -293,4 +293,19 @@ final class ReviewTests: XCTestCase {
         XCTAssertLessThanOrEqual(rig.stage.shows - before, 1)
         XCTAssertTrue(rig.cards.contains { $0.card.row.activity.contains("Something else") || $0.card.row.state == .working })
     }
+
+    /// 49. The time of a quiet card goes on in its hint and for VoiceOver.
+    func testTheTimeOfAQuietCardGoesOn() throws {
+        let rig = try BreakerRig(size: CGSize(width: 1440, height: 900), scale: 1, dark: true, moves: true)
+        defer { rig.close() }
+        let row = AgentRow(id: "w1:p2", number: 1, name: "tests", task: "Run.", prompt: "Run.", state: .idle, activity: "", since: Date().addingTimeInterval(-60 * 5))
+        rig.model.store.show(phase: .live, rows: [row], journal: [], master: PictureTests.master, masterState: .idle)
+        rig.turn(3)
+        let shows = rig.stage.shows
+        rig.stage.minutePassed()
+        XCTAssertEqual(rig.stage.shows, shows + 1)
+        rig.stage.isShown = { false }
+        rig.stage.minutePassed()
+        XCTAssertEqual(rig.stage.shows, shows + 1, "not where no one sees it")
+    }
 }
