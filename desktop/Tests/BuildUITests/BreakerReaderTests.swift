@@ -10,7 +10,7 @@ import XCTest
 final class BreakerReaderTests: XCTestCase {
     static let note = "Both red tests are about glyphs wider than one cell, so I sent it the three files. Then I stopped guessing."
 
-    private func read(_ lines: [String], dark: Bool, scale: CGFloat) throws -> String {
+    private func read(_ lines: [String], dark: Bool, scale: CGFloat) throws -> [String] {
         let rig = try BreakerRig(size: CGSize(width: 900, height: 600), scale: scale, dark: dark, moves: false)
         defer { rig.close() }
         let view = NSHostingView(rootView: VStack(alignment: .leading, spacing: 0) {
@@ -25,7 +25,7 @@ final class BreakerReaderTests: XCTestCase {
         window.contentView = view
         view.layoutSubtreeIfNeeded()
         defer { window.contentView = nil }
-        return BreakerReader.lines(view, rig).joined(separator: " ")
+        return BreakerReader.lines(view, rig)
     }
 
     func testItTellsGoodCardsFromBadOnes() throws {
@@ -40,12 +40,16 @@ final class BreakerReaderTests: XCTestCase {
             ("a name without its start", ["ness-race", "working", "Both red tests are about", "glyphs wider than one cell"], false),
             ("a shortened name", ["fit…ace", "working", "Both red tests are about", "glyphs wider than one cell"], false),
             ("no state", ["fitness-race", "Both red tests are about", "glyphs wider than one cell"], false),
+            ("plain, to a whole word", ["fitness-race", "working", "Reading the configuration", "of the whole"], true),
+            ("plain, whole", ["fitness-race", "working", "Reading the configuration", "of the whole workspace now"], true),
+            ("a word broken inside", ["fitness-race", "working", "Both red tests are about gly", "phs wider than one cell"], false),
+            ("a name broken inside", ["fitne", "ss-race", "working", "Both red tests are about", "glyphs wider than one cell"], false),
             ("another state", ["fitness-race", "failed", "Both red tests are about", "glyphs wider than one cell"], false),
         ]
         for (dark, scale) in [(true, 1), (false, 1), (true, 0.8), (true, 1.6)] as [(Bool, CGFloat)] {
             for (what, lines, isGood) in cases {
                 let seen = try read(lines, dark: dark, scale: scale)
-                let found = BreakerReader.judge(name: "fitness-race", state: "working", note: Self.note, isChip: false, hasNote: true, read: seen)
+                let found = BreakerReader.judge(name: "fitness-race", state: "working", note: what.hasPrefix("plain") ? "Reading the configuration of the whole workspace now" : Self.note, isChip: false, hasNote: true, read: seen, room: 200 * scale, scale: scale)
                 XCTAssertEqual(found.isEmpty, isGood, "\(what), \(dark ? "dark" : "light"), text \(scale): read '\(seen)', said \(found.map(\.kind))")
             }
         }

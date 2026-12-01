@@ -155,6 +155,36 @@ final class BreakerMatrixTests: XCTestCase {
         XCTAssertTrue(faults.isEmpty, faults.prefix(6).joined(separator: "\n"))
     }
 
+    /// Whatever stood there before, the row is at least as rich as a window that
+    /// is 25 pt smaller both ways gets at once, with the same font. So nothing is stuck in a poor form.
+    func testNothingIsStuckInAPoorerForm() {
+        var faults: [String] = [], count = 0, compared = 0
+        for (cell, name) in BreakerMatrix.cells(least: LayoutProposal.least) {
+            for agents in [1, 3, 7, 10, 25] { for scale in BreakerMatrix.scales { for bar in [BreakerMatrix.Bar.empty, .asks] {
+                let least = LayoutProposal.least(scale)
+                let size = CGSize(width: max(CGFloat(cell.width), least.width), height: max(CGFloat(cell.height), least.height))
+                let smaller = CGSize(width: max(size.width - 25, least.width), height: max(size.height - 25, least.height))
+                // The same class of window, so only the row is compared.
+                // A larger window may have a larger font, which takes room too, so it
+                // has to be poorer than both.
+                let fresh = layout(smaller, agents, scale, bar), here = layout(size, agents, scale, bar)
+                for before in [layout(size, 0, scale, bar), layout(least, agents, scale, bar), layout(CGSize(width: 2560, height: 1440), agents, scale, bar), layout(CGSize(width: 1400, height: 420), agents, scale, bar)] {
+                    // It settles in one step, and stays.
+                    let now = layout(size, agents, scale, bar, after: layout(size, agents, scale, bar, after: before))
+                    count += 1
+                    if now.fontSize == fresh.fontSize, now.kind == fresh.kind { compared += 1 }
+                    if now.row > fresh.row, now.row > here.row, now.kind == fresh.kind, now.fontSize == fresh.fontSize {
+                        faults.append("\(name) \(size), \(agents) agents, text \(scale), \(bar): \(now.row) after \(before.row), a smaller window has \(fresh.row)")
+                    }
+                    if agents > 0, now.row == .none { faults.append("no row: \(size), \(agents) agents, text \(scale)") }
+                }
+            } } }
+        }
+        XCTAssertGreaterThan(compared, count / 2, "too few are compared")
+        print("stuck: \(compared) compared, \(count) ways into a size, \(faults.count) faults")
+        XCTAssertTrue(faults.isEmpty, faults.prefix(8).joined(separator: "\n"))
+    }
+
     /// Where a switch happens, every edge moves there on the row's springs, at
     /// most 7 pt in a frame of 120 a second. What the window's own edge moves is
     /// not counted.

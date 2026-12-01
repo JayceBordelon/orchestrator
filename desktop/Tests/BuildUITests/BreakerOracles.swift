@@ -350,7 +350,12 @@ enum Oracles {
                     out.append(Violation(kind: "the app's own ellipsis in a \(what)", detail: "'\(shown.suffix(50))' of '\(text.prefix(80))', \(row.name.prefix(20))"))
                 } else if plain(shown) != plain(text) {
                     let ends = shown.last.map { ".!?,:;".contains($0) } == true || plain(text).dropFirst(plain(shown).count).first.map { "(,;:.!?".contains($0) } == true
-                    if !plain(text).hasPrefix(plain(shown)) || !ends {
+                    // Without punctuation it ends at its last whole word.
+                    let core = text.trimmingCharacters(in: CharacterSet(charactersIn: ".!?,;: "))
+                    let isPlain = !core.contains { ".!?,;:".contains($0) } && text.hasPrefix(shown.replacingOccurrences(of: "\u{200B}", with: "")) && text.dropFirst(shown.count).first == " "
+                    // An endless word has no clause to stop at.
+                    let isEndless = text.split(separator: " ").contains { $0.count > 60 }
+                    if !plain(text).hasPrefix(plain(shown)) || !ends && !isEndless && !isPlain {
                         out.append(Violation(kind: "a \(what) stops inside a clause", detail: "'\(shown.suffix(50))' of '\(text.prefix(80))'"))
                     }
                 }
