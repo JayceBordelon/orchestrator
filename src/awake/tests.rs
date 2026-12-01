@@ -10,6 +10,8 @@ struct State {
     calls: u32,
     refuse: bool,
     no_lid: bool,
+    lid: guard::State,
+    can_lid: bool,
     source: Source,
     hot: bool,
 }
@@ -24,6 +26,8 @@ impl Fake {
             calls: 0,
             refuse: false,
             no_lid: false,
+            lid: guard::State::Off,
+            can_lid: false,
             source: Source::Mains,
             hot: false,
         })))
@@ -65,6 +69,14 @@ impl PowerService for Fake {
 
     fn is_hot(&mut self) -> bool {
         self.0.borrow().hot
+    }
+
+    fn lid_state(&self) -> guard::State {
+        self.0.borrow().lid
+    }
+
+    fn has_lid(&self) -> bool {
+        self.0.borrow().can_lid
     }
 }
 
@@ -438,4 +450,35 @@ fn what_is_chosen_and_not_held_says_why() {
     keeper.set(mode(Mode::Off), NOW).unwrap();
     keeper.look(true, NOW);
     assert_eq!(keeper.system_why(), None);
+}
+
+/// Findings 71 and 76. Told at once, also with nothing to hold, and again.
+#[test]
+fn a_lid_that_is_not_released_is_told_again_and_again() {
+    for (can_lid, word) in [(true, Event::NotReleased), (false, Event::NeedsRestart)] {
+        let (mut keeper, fake) = keeper(mode(Mode::Off));
+        assert!(!keeper.is_unsettled());
+        fake.0.borrow_mut().can_lid = can_lid;
+        fake.0.borrow_mut().lid = guard::State::NotReleased;
+        assert!(keeper.is_unsettled(), "looked at though nothing is held");
+        assert_eq!(keeper.look(false, NOW), [word]);
+        assert!(!keeper.is_unsettled());
+        assert_eq!(keeper.look(false, NOW + SAY_AGAIN_MS - 1), []);
+        assert_eq!(keeper.look(false, NOW + SAY_AGAIN_MS), [word]);
+        fake.0.borrow_mut().lid = guard::State::Off;
+        assert_eq!(keeper.look(false, NOW + SAY_AGAIN_MS + 1), []);
+        fake.0.borrow_mut().lid = guard::State::NotReleased;
+        assert_eq!(keeper.look(false, NOW + SAY_AGAIN_MS + 2), [word]);
+    }
+}
+
+/// Finding 76. A build that can not clear, where another left the mark.
+#[test]
+fn a_mark_that_nobody_here_can_clear_is_seen() {
+    let folder = Folder::new("mark");
+    assert_eq!(guard::Guard::open(&folder.0).state(), guard::State::Off);
+    std::fs::write(folder.0.join("lid-held"), "").unwrap();
+    let guard = guard::Guard::open(&folder.0);
+    assert_eq!(guard.state(), guard::State::NotReleased);
+    assert!(folder.0.join("lid-held").exists(), "kept for who can");
 }

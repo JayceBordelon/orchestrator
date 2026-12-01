@@ -2040,6 +2040,32 @@ fn a_hung_loop_does_not_keep_the_lid() {
     wait_until("the lid again", || is(&lid, "1"));
 }
 
+/// Finding 77. They share one setting. Who releases clears it, and the other sets it again.
+#[cfg(target_os = "macos")]
+#[test]
+fn two_runtimes_on_one_lid_set_it_again() {
+    let (mut one, mut two) = (Home::new(), Home::new());
+    let lid = with_lid(&mut one);
+    let path: &'static str = Box::leak(lid.display().to_string().into_boxed_str());
+    two.server_env.push(("ORCHESTRATOR_RT_TEST_LID", path));
+    for home in [&mut one, &mut two] {
+        home.start_server(None);
+        home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+        wait_until("the lid", || {
+            home.api(None, "awake.get", json!({}))["awake"]["lid_now"] == true
+        });
+    }
+    one.api(None, "awake.set", json!({ "lid": false }));
+    wait_until("its release", || {
+        one.api(None, "awake.get", json!({}))["awake"]["lid_now"] == false
+    });
+    wait_until("the other's hold", || is(&lid, "1"));
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(is(&lid, "1"));
+    two.api(None, "awake.set", json!({ "lid": false }));
+    wait_until("the last release", || is(&lid, "0"));
+}
+
 /// Finding 72. A program that is no runtime starts the guard and feeds it.
 #[cfg(target_os = "macos")]
 #[test]
