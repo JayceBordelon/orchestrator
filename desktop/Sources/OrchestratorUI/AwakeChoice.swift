@@ -55,8 +55,59 @@ struct AwakeChoice: Equatable {
         return modes(awake) + times + rest
     }
 
+    /// What is held right now and why, and not what is chosen.
+    static func status(_ awake: Awake) -> [String] {
+        var lines = [String]()
+        if awake.lidNotReleased { lines.append("Closed lid NOT released") }
+        if !awake.awakeNow {
+            lines.append("May sleep" + reason(awake.awakeWhy))
+        } else if awake.mode == .always || awake.end.map({ $0 > Date() }) == true {
+            lines.append("Awake, as chosen")
+        } else {
+            lines.append("Awake" + names(awake.holders))
+        }
+        if awake.lid, !awake.lidNotReleased {
+            lines.append(awake.lidNow ? "Closed lid is held" : "Closed lid is not held" + reason(awake.lidWhy))
+        }
+        return lines
+    }
+
+    private static func reason(_ why: String?) -> String {
+        switch why {
+        case "low_battery": ": battery is low"
+        case "on_battery": ": on battery"
+        case "hot": ": the Mac is hot"
+        case "no_work": ": nobody works"
+        case "not_yet": ": not yet"
+        default: ""
+        }
+    }
+
+    /// Names that agents gave themselves.
+    private static func names(_ all: [String]) -> String {
+        guard !all.isEmpty else { return "" }
+        let plain = all.prefix(3).map { name in
+            String(name.unicodeScalars.filter { $0.properties.generalCategory != .control && $0.properties.generalCategory != .format }.map(Character.init).prefix(32))
+        }
+        return ": " + plain.joined(separator: ", ") + (all.count > 3 ? " and \(all.count - 3) more" : "")
+    }
+
     @MainActor static func menuItem(_ awake: Awake, target: AnyObject?, action: Selector) -> NSMenuItem {
-        let sub = NSMenu()
+        let item = NSMenuItem()
+        fill(item, awake, target: target, action: action)
+        return item
+    }
+
+    /// Also while its menu is open.
+    @MainActor static func fill(_ item: NSMenuItem, _ awake: Awake, target: AnyObject?, action: Selector) {
+        let sub = item.submenu ?? NSMenu()
+        sub.removeAllItems()
+        for line in status(awake) {
+            let said = NSMenuItem(title: line, action: nil, keyEquivalent: "")
+            said.isEnabled = false
+            sub.addItem(said)
+        }
+        sub.addItem(.separator())
         for choice in all(awake) {
             let item = NSMenuItem(title: choice.title, action: action, keyEquivalent: "")
             item.target = target
@@ -65,9 +116,8 @@ struct AwakeChoice: Equatable {
             if choice.startsGroup { sub.addItem(.separator()) }
             sub.addItem(item)
         }
-        let item = NSMenuItem(title: awake.awakeNow ? "Awake" : "May sleep", action: nil, keyEquivalent: "")
+        item.title = awake.lidNotReleased ? "Closed lid NOT released" : awake.awakeNow ? "Awake" : "May sleep"
         item.submenu = sub
-        return item
     }
 
     static func time(_ date: Date) -> String {

@@ -14,6 +14,8 @@ final class AwakeTests: XCTestCase {
         awake.lid = true
         awake.lidAvailable = true
         awake.awakeNow = true
+        awake.lidWhy = "on_battery"
+        awake.holders = ["builder", "tester (waits)"]
         return awake
     }
 
@@ -73,11 +75,105 @@ final class AwakeTests: XCTestCase {
         let titles = item.submenu!.items.map { $0.isSeparatorItem ? "-" : $0.title }
         XCTAssertEqual(
             titles.filter { !$0.hasPrefix("Until ") },
-            ["While agents work", "Always", "Off", "-", "For 1 hour", "For 2 hours", "For 8 hours", "-",
+            ["Awake, as chosen", "Closed lid is not held: on battery", "-", "While agents work", "Always", "Off", "-", "For 1 hour", "For 2 hours", "For 8 hours", "-",
              "Display too", "Lid closed too", "Lid closed on battery too"])
         XCTAssertEqual(titles.filter { $0.hasPrefix("Until ") }.count, 1)
         var asleep = Self.full
         asleep.awakeNow = false
         XCTAssertEqual(AwakeChoice.menuItem(asleep, target: nil, action: #selector(NSObject.description)).title, "May sleep")
+    }
+
+    /// Finding 73. What is held, and why not what is chosen.
+    func testWhatIsHeldIsSaid() throws {
+        var awake = Awake(mode: .whileWorking)
+        awake.awakeWhy = "no_work"
+        XCTAssertEqual(AwakeChoice.status(awake), ["May sleep: nobody works"])
+        awake.awakeWhy = "low_battery"
+        XCTAssertEqual(AwakeChoice.status(awake), ["May sleep: battery is low"])
+        awake = Awake(mode: .whileWorking)
+        awake.awakeNow = true
+        awake.holders = ["a", "b (waits)", "c", "d"]
+        XCTAssertEqual(AwakeChoice.status(awake), ["Awake: a, b (waits), c and 1 more"])
+        awake.holders = ["x\u{202e}\u{7}y" + String(repeating: "z", count: 500)]
+        XCTAssertEqual(AwakeChoice.status(awake), ["Awake: xy" + String(repeating: "z", count: 30)])
+        awake = Self.full
+        for (why, words) in [("hot", ": the Mac is hot"), ("not_yet", ": not yet"), ("\u{202e}", "")] {
+            awake.lidWhy = why
+            XCTAssertEqual(AwakeChoice.status(awake).last, "Closed lid is not held" + words)
+        }
+        awake.lidNow = true
+        XCTAssertEqual(AwakeChoice.status(awake).last, "Closed lid is held")
+        awake.lidNotReleased = true
+        XCTAssertEqual(AwakeChoice.status(awake).first, "Closed lid NOT released")
+        XCTAssertEqual(AwakeChoice.menuItem(awake, target: nil, action: #selector(NSObject.description)).title, "Closed lid NOT released")
+        let read = try decode("\"mode\":\"always\",\(rest),\"lid_now\":true,\"lid_not_released\":true,\"lid_why\":\"hot\",\"awake_why\":\"x\",\"holders\":[\"a\"]")
+        XCTAssertTrue(read.lidNow && read.lidNotReleased && read.lidWhy == "hot" && read.holders == ["a"])
+    }
+
+    /// Finding 81. Answers come in another order than they were asked for.
+    func testAnOlderAnswerDoesNotReplaceANewerOne() throws {
+        let app = try SettingsRig().app
+        let first = app.nextAwakeAsk(), second = app.nextAwakeAsk()
+        app.takeAwake(Awake(mode: .always), asked: second)
+        app.takeAwake(Awake(mode: .off), asked: first)
+        XCTAssertEqual(app.awake?.mode, .always)
+        app.takeAwake(nil, asked: first)
+        XCTAssertNotNil(app.awake)
+        app.takeAwake(Awake(mode: .off), asked: app.nextAwakeAsk())
+        XCTAssertEqual(app.awake?.mode, .off)
+    }
+
+    /// Not AppKit's own menu, which is drawn on a screen only. The real items, drawn here.
+    func testMenuPicture() throws {
+        var notReleased = Self.full
+        notReleased.lidNotReleased = true
+        for (name, awake) in [("chosen", Self.full), ("not-released", notReleased)] {
+            for dark in [true, false] {
+                let item = AwakeChoice.menuItem(awake, target: nil, action: #selector(NSObject.description))
+                let view = MenuDrawing(item, dark: dark)
+                let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: image)
+                if let directory = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] {
+                    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+                    try MockupGateTests.write(image, "\(directory)/awake-menu-\(name)-\(dark ? "dark" : "light").png")
+                }
+            }
+        }
+    }
+}
+
+private final class MenuDrawing: NSView {
+    private let lines: [NSMenuItem]
+    private let dark: Bool
+    private let row: CGFloat = 24
+
+    init(_ item: NSMenuItem, dark: Bool) {
+        lines = [NSMenuItem(title: item.title, action: #selector(NSObject.description), keyEquivalent: ""), .separator()] + (item.submenu?.items ?? [])
+        self.dark = dark
+        let font = NSFont.menuFont(ofSize: 0)
+        let width = lines.map { ($0.title as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        super.init(frame: CGRect(x: 0, y: 0, width: ceil(width) + 56, height: CGFloat(lines.count) * row + 12))
+        appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    }
+
+    required init?(coder: NSCoder) { nil }
+    override var isFlipped: Bool { true }
+
+    override func draw(_ rect: NSRect) {
+        NSColor.windowBackgroundColor.setFill()
+        bounds.fill()
+        var y: CGFloat = 6
+        for line in lines {
+            if line.isSeparatorItem {
+                NSColor.separatorColor.setFill()
+                CGRect(x: 12, y: y + row / 2, width: bounds.width - 24, height: 1).fill()
+            } else {
+                let color: NSColor = line.action == nil ? .disabledControlTextColor : .labelColor
+                let words: [NSAttributedString.Key: Any] = [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: color]
+                if line.state == .on { ("\u{2713}" as NSString).draw(at: CGPoint(x: 12, y: y + 3), withAttributes: words) }
+                (line.title as NSString).draw(at: CGPoint(x: 32, y: y + 3), withAttributes: words)
+            }
+            y += row
+        }
     }
 }

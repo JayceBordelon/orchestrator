@@ -14,12 +14,21 @@ public struct Awake: Equatable, Sendable, Decodable {
     public var lidOnBattery = false
     public var awakeNow = false
     public var lidAvailable = false
+    public var lidNow = false
+    /// It may still be held though it should not be.
+    public var lidNotReleased = false
+    /// Why what is chosen is not held, as the runtime says it.
+    public var awakeWhy: String?
+    public var lidWhy: String?
+    /// Who works or waits for its own job.
+    public var holders: [String] = []
 
     public init(mode: Mode?) { self.mode = mode }
 
     enum CodingKeys: String, CodingKey {
         case mode, untilMs = "until_ms", display, lid, lidOnBattery = "lid_on_battery"
         case awakeNow = "awake_now", lidAvailable = "lid_available"
+        case lidNow = "lid_now", lidNotReleased = "lid_not_released", awakeWhy = "awake_why", lidWhy = "lid_why", holders
     }
 
     public init(from decoder: Decoder) throws {
@@ -31,6 +40,11 @@ public struct Awake: Equatable, Sendable, Decodable {
         lidOnBattery = try values.decode(Bool.self, forKey: .lidOnBattery)
         awakeNow = try values.decode(Bool.self, forKey: .awakeNow)
         lidAvailable = try values.decodeIfPresent(Bool.self, forKey: .lidAvailable) ?? false
+        lidNow = try values.decodeIfPresent(Bool.self, forKey: .lidNow) ?? false
+        lidNotReleased = try values.decodeIfPresent(Bool.self, forKey: .lidNotReleased) ?? false
+        awakeWhy = try values.decodeIfPresent(String.self, forKey: .awakeWhy)
+        lidWhy = try values.decodeIfPresent(String.self, forKey: .lidWhy)
+        holders = try values.decodeIfPresent([String].self, forKey: .holders) ?? []
     }
 
     /// When it ends, if that is a time one can name.

@@ -266,11 +266,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         return image
     }
 
+    private var someWorked = false
+
     private func refreshCounts() {
-        // What agents do changes it.
-        if store.phase == .live { Task { await model.readAwake() } }
         let waiting = store.count(.needsYou)
         let working = store.count(.working)
+        // The first and the last that works change it.
+        if store.phase == .live, (working > 0) != someWorked {
+            someWorked = working > 0
+            Task { await model.readAwake() }
+        }
         NSApp.dockTile.badgeLabel = Preferences.badge && waiting > 0 ? "\(waiting)" : nil
         let counts = waiting > 0 ? " \(waiting)" : working > 0 ? " \(working)" : ""
         statusItem?.button?.title = (TestRun.isOn ? " TEST" : "") + counts
@@ -376,11 +381,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 }
 
 extension AppDelegate: NSMenuDelegate {
-    /// One choice, with a check at what is set. It is read again for the next time.
+    /// One choice, with a check at what is set. It is read again, and shown in the open
+    /// menu, because what is held changes by itself.
     private func addAwake(to menu: NSMenu) {
-        Task { await model.readAwake() }
-        guard let awake = model.awake else { return }
-        menu.addItem(AwakeChoice.menuItem(awake, target: self, action: #selector(setAwake(_:))))
+        guard let awake = model.awake else {
+            Task { await model.readAwake() }
+            return
+        }
+        let item = AwakeChoice.menuItem(awake, target: self, action: #selector(setAwake(_:)))
+        menu.addItem(item)
+        Task {
+            await model.readAwake()
+            guard let awake = model.awake else { return }
+            AwakeChoice.fill(item, awake, target: self, action: #selector(setAwake(_:)))
+        }
     }
 
     @objc private func setAwake(_ item: NSMenuItem) {

@@ -424,6 +424,9 @@ private struct AwakeRows: View {
         SettingsRow(model: model, id: "awake", act: { model.selected = "awake" }) {
             VStack(alignment: .leading, spacing: 6) {
                 Fit("Keep the Mac awake")
+                ForEach(AwakeChoice.status(awake), id: \.self) { line in
+                    Fit(line, .small, color: awake.lidNotReleased && line.contains("NOT") ? Theme.text : Theme.muted)
+                }
                 WrapLayout(spacing: 6) {
                     ForEach(AwakeChoice.modes(awake), id: \.title) { choice in
                         Button { app.setAwake(choice.change.params(now: Date())) } label: {
@@ -436,6 +439,12 @@ private struct AwakeRows: View {
                         .accessibilityAddTraits(choice.isOn ? .isSelected : [])
                     }
                 }
+            }
+        }
+        // What is held changes by itself.
+        .task {
+            while (try? await Task.sleep(for: .seconds(5))) != nil {
+                if app.store.phase == .live { await app.readAwake() }
             }
         }
         ForEach(AwakeChoice.switches(awake), id: \.title) { choice in
