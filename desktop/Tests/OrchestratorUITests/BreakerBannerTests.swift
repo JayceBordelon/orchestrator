@@ -36,7 +36,9 @@ final class BreakerBannerTests: XCTestCase {
     private func read(_ rig: BreakerRig) throws -> [String] {
         let pixels = try XCTUnwrap(BreakerEye.ink(rig.root, dark: rig.dark))
         // A sentence may be longer than a tile of what is read.
-        return BreakerEye.lines(pixels, dark: rig.dark, keepsCut: true).map(\.text)
+        let lines = BreakerEye.lines(pixels, dark: rig.dark, keepsCut: true).map(\.text)
+        // A button stands beside the first line of its sentence, so it is read last.
+        return lines.filter { !$0.hasPrefix("Dismiss") } + lines.filter { $0.hasPrefix("Dismiss") }
     }
 
     /// Each kind can be read, whole, in both looks.

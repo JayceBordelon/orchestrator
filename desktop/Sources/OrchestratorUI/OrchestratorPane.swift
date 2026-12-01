@@ -7,6 +7,8 @@ struct OrchestratorPane: View {
     @ObservedObject var store: SessionStore
     var now: Date?
     @Environment(\.isSeen) private var isSeen
+    @Environment(\.layout) private var layout
+    @Environment(\.textScale) private var scale
 
     var body: some View {
         ZStack {
@@ -48,10 +50,10 @@ struct OrchestratorPane: View {
     /// dismissed.
     /// What stays until it is closed is never among what scrolls.
     private var passed: some View {
-        let held = model.held, rest = model.passed.filter { !$0.stays }
+        let held = model.held, rest = model.passed.filter { !$0.stays }, tall = layout?.pane.height ?? 400
         return VStack(spacing: 0) {
             if let first = held.first {
-                Banner(text: first.sentence, dismiss: { model.dismissPassed(first.id) }, stays: true, more: held.count - 1).id(first.id)
+                Banner(text: first.sentence, dismiss: { model.dismissPassed(first.id) }, stays: true, most: tall * 0.32, more: held.count - 1).id(first.id)
             }
             if !rest.isEmpty {
                 VStack(spacing: 0) {
@@ -59,7 +61,8 @@ struct OrchestratorPane: View {
                         Banner(text: answer.sentence, dismiss: { model.dismissPassed(answer.id) })
                     }
                 }
-                .modifier(Tall(limit: held.isEmpty ? 130 : 70, fades: true))
+                // The button of the first is over the fade, in the lowest pane too.
+                .modifier(Tall(limit: held.isEmpty ? 130 * max(scale, 1) : min(70 * max(scale, 1), max(tall * 0.4, 80)), fades: true))
             }
         }
         .fixedSize(horizontal: false, vertical: true)
