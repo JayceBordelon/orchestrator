@@ -144,7 +144,7 @@ final class SettingsRig {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
         defer { NSGraphicsContext.restoreGraphicsState() }
-        let part = PanePart(frame: layout.panel, look: Theme.Glass.pane(dark: dark, solid: false))
+        let part = SettingsWorld.part(layout.panel, dark: dark, solid: false)
         if let world = BreakerRig.renderer?.image([part], .init(size: size, scale: pixels, dark: dark, flat: false, drift: 0)) {
             context.draw(world, in: place)
         }
