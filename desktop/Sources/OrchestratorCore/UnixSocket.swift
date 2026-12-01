@@ -20,6 +20,36 @@ public final class UnixSocket: @unchecked Sendable {
     /// Whether anything listens there. Nothing is sent.
     public static func accepts(_ path: String) -> Bool { (try? connect(path: path)) != nil }
 
+    /// The process that has that socket, whether it answers or not. A connection that
+    /// is refused proves nothing, a listener that is busy refuses too.
+    public static func holder(of path: String) -> Int32? {
+        var pids = [pid_t](repeating: 0, count: Int(proc_listallpids(nil, 0)) + 64)
+        let found = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+        for pid in pids.prefix(max(0, Int(found))) where pid > 0 && pid != getpid() && holds(pid, path) { return pid }
+        return nil
+    }
+
+    private static func holds(_ pid: pid_t, _ path: String) -> Bool {
+        let stride = MemoryLayout<proc_fdinfo>.stride
+        let size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+        guard size > 0 else { return false }
+        var open = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(size) / stride + 16)
+        let read = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &open, Int32(open.count * stride))
+        for one in open.prefix(max(0, Int(read)) / stride) where one.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
+            var info = socket_fdinfo()
+            let bytes = Int32(MemoryLayout<socket_fdinfo>.size)
+            guard proc_pidfdinfo(pid, one.proc_fd, PROC_PIDFDSOCKETINFO, &info, bytes) == bytes,
+                info.psi.soi_family == AF_UNIX
+            else { continue }
+            // The one that was bound there, not a client's end of it.
+            let bound = withUnsafeBytes(of: &info.psi.soi_proto.pri_un.unsi_addr.ua_sun.sun_path) { bytes in
+                String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+            }
+            if bound == path || bound == "/private" + path || "/private" + bound == path { return true }
+        }
+        return false
+    }
+
     public static func connect(path: String) throws -> UnixSocket {
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw WireError.io(errno) }

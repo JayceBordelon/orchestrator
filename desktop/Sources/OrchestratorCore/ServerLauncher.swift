@@ -5,6 +5,10 @@ import Foundation
 public final class ServerLauncher: @unchecked Sendable {
     public enum Outcome: Equatable, Sendable {
         case ready
+        /// One is there and does not answer yet. Nothing was started.
+        case waiting(String)
+        /// One is there that the app can not reach. Nothing was started.
+        case unreachable(String)
         case failed(String)
     }
 
@@ -66,7 +70,8 @@ public final class ServerLauncher: @unchecked Sendable {
     /// What a person can read of what a server said when it did not start: its last
     /// line that is a sentence, not a screen of a terminal. All of it is in the log.
     static func words(_ said: String) -> String {
-        let lines = said.split(whereSeparator: \.isNewline).map { Text.clean(String($0)).trimmingCharacters(in: .whitespaces) }
+        let plain = said.replacingOccurrences(of: "\u{1B}\\[[0-?]*[ -/]*[@-~]", with: "", options: .regularExpression)
+        let lines = plain.split(whereSeparator: \.isNewline).map { Text.clean(String($0)).trimmingCharacters(in: .whitespaces) }
         // What would end a runtime is never offered here: one that does not answer yet
         // may hold the person's sessions.
         func ends(_ line: String) -> Bool {
@@ -74,10 +79,24 @@ public final class ServerLauncher: @unchecked Sendable {
             return ["teardown", "tear down", "server stop", "kill", "--force"].contains { words.contains($0) }
         }
         let line = lines.last { !ends($0) && $0.filter(\.isLetter).count > 8 && $0.contains(" ") && !$0.contains("\u{2500}") && !$0.hasPrefix("at ") } ?? ""
-        guard !line.isEmpty else { return "The server did not start. Show Logs in the Help menu says why." }
-        let short = line.count > 240 ? String(line.prefix(240)) + " and more, see Show Logs in the Help menu." : line
-        return "The server did not start. It said: \(short)"
+        var sentence = line
+        for mark in ["error:", "fatal:", "warning:"] where sentence.lowercased().hasPrefix(mark) {
+            sentence = sentence.dropFirst(mark.count).trimmingCharacters(in: .whitespaces)
+        }
+        if isThere(said) {
+            // Its own words, with its name before them taken off.
+            if let colon = sentence.firstIndex(of: ":"), !sentence[..<colon].contains(" ") {
+                sentence = sentence[sentence.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            }
+            return sentence.prefix(1).uppercased() + sentence.dropFirst().prefix(600)
+        }
+        guard !sentence.isEmpty else { return "It did not start. The logs say why." }
+        if sentence.count > 240 { return "It did not start: \(sentence.prefix(240)) and more in the logs." }
+        return "It did not start: \(sentence)" + (sentence.last == "." ? "" : ".")
     }
+
+    /// The runtime says that one lives there.
+    static func isThere(_ said: String) -> Bool { said.contains("a runtime is there") }
 
     private static func startBlocking(_ binary: URL, location: RuntimeLocation) -> Outcome {
         var environment = loginEnvironment(base: ProcessInfo.processInfo.environment)
@@ -87,9 +106,9 @@ public final class ServerLauncher: @unchecked Sendable {
         process.arguments = ["runtime", "start"]
         process.environment = environment
         process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
-        let errors = Pipe()
+        let errors = Pipe(), answer = Pipe()
         process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
+        process.standardOutput = answer
         process.standardError = errors
         do {
             try process.run()
@@ -98,7 +117,17 @@ public final class ServerLauncher: @unchecked Sendable {
         }
         let text = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         process.waitUntilExit()
-        if process.terminationStatus == 0 { return .ready }
+        // One short line, so it fits the pipe. A server that was started keeps no end of it.
+        let said = String(decoding: answer.fileHandleForReading.availableData, as: UTF8.self)
+        if process.terminationStatus == 0 {
+            guard said.contains("not answering") else { return .ready }
+            Log.shared.info("server start: \(text)")
+            return .waiting(words(text))
+        }
+        if isThere(text) {
+            Log.shared.error("server start: \(text)")
+            return .unreachable(words(text))
+        }
         Log.shared.error("server start failed: \(text)")
         return .failed(words(text))
     }

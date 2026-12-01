@@ -439,21 +439,80 @@ final class ReviewTests: XCTestCase {
         XCTAssertGreaterThan(Date().timeIntervalSince(began), 7.5, "it is waited for")
         let dump = "printf '\\033[2J\\033[1;31m──────────────\\n\\033[0m  error: the socket is in use by another server\\n   at src/server.rs:10\\n──────\\n' >&2; exit 1"
         guard case let .failed(why) = try await outcome(dump) else { return XCTFail("started") }
-        XCTAssertTrue(why.hasPrefix("The server did not start. It said: "), why)
-        XCTAssertTrue(why.contains("the socket is in use"), why)
+        XCTAssertEqual(why, "It did not start: the socket is in use by another server.")
         XCTAssertFalse(why.unicodeScalars.contains { $0.value < 32 || $0.value == 0x2500 }, why)
         for said in [
             "the runtime is not answering yet. Run `orchestrator runtime teardown` to end it", "error: not answering\nhint: orchestrator server stop --force", "kill 5715 and start again, please",
         ] {
             let words = ServerLauncher.words(said)
             for word in ["teardown", "server stop", "--force", "kill"] { XCTAssertFalse(words.contains(word), words) }
-            XCTAssertTrue(words.hasPrefix("The server did not start."), words)
+            XCTAssertTrue(words.hasPrefix("It did not start"), words)
         }
         XCTAssertTrue(ServerLauncher.words("error: the runtime is not answering yet\nRun `orchestrator runtime teardown`").contains("not answering yet"))
+        // What the runtime says of one that is there (fixer 27535e28).
+        let waits = try await outcome("echo 'not answering yet'; echo 'orchestrator: waiting for the runtime that is there (process 7)' >&2; echo 'orchestrator: a runtime is there and does not answer yet. It is process 7, its log is /a/b.log. Nothing was ended and nothing was started.' >&2")
+        XCTAssertEqual(waits, .waiting("A runtime is there and does not answer yet. It is process 7, its log is /a/b.log. Nothing was ended and nothing was started."))
+        let gone = try await outcome("echo 'orchestrator: a runtime is there but its API socket /a/b.sock is gone. It is process 7, its log is /a/b.log. Nothing was ended. `orchestrator attach` still shows it.' >&2; exit 1")
+        XCTAssertEqual(gone, .unreachable("A runtime is there but its API socket /a/b.sock is gone. It is process 7, its log is /a/b.log. Nothing was ended. `orchestrator attach` still shows it."))
+        guard case let .unreachable(ends) = try await outcome("echo 'orchestrator: a runtime is there but its API is silent. Run orchestrator runtime teardown' >&2; exit 1") else { return XCTFail("started") }
+        XCTAssertFalse(ends.contains("teardown"), ends)
         guard case let .failed(nothing) = try await outcome("exit 1") else { return XCTFail("started") }
-        XCTAssertTrue(nothing.contains("Show Logs"), nothing)
+        XCTAssertTrue(nothing.contains("logs"), nothing)
         guard case let .failed(long) = try await outcome("printf 'word %.0s' $(seq 900) >&2; exit 1") else { return XCTFail("started") }
         XCTAssertLessThan(long.count, 340)
+    }
+
+    /// 117. A server that is there and does not answer is never called gone, and nothing
+    /// is started over it. One that is proven gone may be started, by the person.
+    @MainActor
+    func testAServerThatIsThereAndDoesNotAnswer() async throws {
+        let folder = URL(fileURLWithPath: "/tmp/na-\(getpid())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let location = RuntimeLocation(directory: folder)
+        let started = folder.appendingPathComponent("started")
+        let binary = folder.appendingPathComponent("server")
+        try Data("#!/bin/sh\ntouch \(started.path)\necho 'error: the disk is full' >&2\nexit 1\n".utf8).write(to: binary)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+        // A listener of another process, that takes nobody.
+        let other = Process()
+        other.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        other.arguments = [
+            "-c", "import socket,sys,time\ns=socket.socket(socket.AF_UNIX)\ns.bind(sys.argv[1])\nprint('up',flush=True)\ntime.sleep(300)",
+            location.apiSocket,
+        ]
+        let up = Pipe()
+        other.standardOutput = up
+        try other.run()
+        defer { if other.isRunning { other.terminate() } }
+        _ = up.fileHandleForReading.readData(ofLength: 2)
+        XCTAssertEqual(UnixSocket.holder(of: location.apiSocket), other.processIdentifier)
+        XCTAssertNil(UnixSocket.holder(of: location.apiSocket + "x"))
+        let store = SessionStore(location: location, launcher: ServerLauncher(binary: binary))
+        let shell = getenv("SHELL").map { String(cString: $0) }
+        setenv("SHELL", "/usr/bin/false", 1)
+        defer { if let shell { setenv("SHELL", shell, 1) } else { unsetenv("SHELL") } }
+        for _ in 0..<3 {
+            await store.refresh()
+            XCTAssertEqual(store.phase, .notAnswering(pid: other.processIdentifier))
+            store.tryAgain()
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: started.path), "nothing is started over it")
+        XCTAssertTrue(other.isRunning)
+        other.terminate()
+        other.waitUntilExit()
+        await store.refresh()
+        XCTAssertEqual(store.phase, .offline("It ended by itself."))
+        await store.refresh()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: started.path), "not by itself")
+        store.tryAgain()
+        for _ in 0..<100 where store.phase != .offline("It did not start: the disk is full.") {
+            await store.refresh()
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(store.phase, .offline("It did not start: the disk is full."))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: started.path))
     }
 
     /// S2. No light and no question where there is no runtime.
@@ -465,7 +524,7 @@ final class ReviewTests: XCTestCase {
         }
         show(.live, master: PictureTests.master)
         XCTAssertTrue(model.strands.masterWorks)
-        for phase in [Phase.offline("gone"), .versionMismatch(server: 9), .starting] {
+        for phase in [Phase.offline("gone"), .notAnswering(pid: 1), .there("x", waits: false), .versionMismatch(server: 9), .starting] {
             show(phase, master: PictureTests.master)
             XCTAssertFalse(model.strands.masterWorks, "\(phase)")
         }
@@ -494,8 +553,42 @@ final class ReviewTests: XCTestCase {
         }
         show(.live)
         XCTAssertEqual(try strength(), 1, accuracy: 0.01)
+        for gone in [Phase.notAnswering(pid: 1), .versionMismatch(server: 9)] {
+            show(gone)
+            XCTAssertEqual(try strength(), 0.3, accuracy: 0.05)
+        }
         show(.offline("gone"))
         XCTAssertEqual(try strength(), 0.3, accuracy: 0.05)
+        // From the real layers, which the other pictures do not draw.
+        do {
+            let layer = try XCTUnwrap(rig.stage.layer)
+            let size = rig.stage.bounds.size
+            let image = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8,
+                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: image)).cgContext
+            context.setFillColor(CGColor(red: 0.03, green: 0.16, blue: 0.17, alpha: 1))
+            context.fill(CGRect(origin: .zero, size: size))
+            if layer.contentsAreFlipped() {
+                context.translateBy(x: 0, y: size.height)
+                context.scaleBy(x: 1, y: -1)
+            }
+            let screen = try XCTUnwrap(rig.terminal).screen
+            screen.feed(text: (0..<60).map { "\($0) " + String(repeating: "a word of the last picture ", count: 5) }.joined(separator: "\r\n"))
+            spin(0.3)
+            screen.display()
+            rig.stage.displayIfNeeded()
+            layer.render(in: context)
+            // Between its rim and its words the card is of one color.
+            let near = stride(from: 290, to: 470, by: 1).flatMap { y in
+                stride(from: 376, to: 480, by: 3).compactMap { image.colorAt(x: $0, y: y)?.usingColorSpace(.deviceRGB)?.greenComponent }
+            }
+            XCTAssertLessThan((near.max() ?? 1) - (near.min() ?? 0), 0.02, "text shows through it")
+            if let directory = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] {
+                try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+                try MockupGateTests.write(image, "\(directory)/stands-back-layers.png")
+            }
+        }
         show(.live)
         XCTAssertEqual(try strength(), 1, accuracy: 0.01)
     }

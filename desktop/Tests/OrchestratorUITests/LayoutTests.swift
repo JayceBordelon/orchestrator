@@ -284,7 +284,7 @@ final class LayoutTests: XCTestCase {
 
     func testPhasesAndProblemsFit() {
         for phase in [
-            Phase.starting, .offline(String(repeating: "reason ", count: 60)), .versionMismatch(server: 99),
+            Phase.starting, .notAnswering(pid: 99_999), .there(String(repeating: "its words ", count: 60), waits: true), .offline(String(repeating: "reason ", count: 60)), .versionMismatch(server: 99),
             .upgrading(String(repeating: "Pouring something long ", count: 8)), .reconnecting(since: PictureTests.now),
         ] {
             for width in Self.widths {

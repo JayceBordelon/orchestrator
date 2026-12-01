@@ -84,7 +84,7 @@ struct LostView: View {
             }
             .padding(2 * Theme.unit)
             .frame(maxWidth: 420)
-            .modifier(Card())
+            .modifier(Card(overText: true))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }

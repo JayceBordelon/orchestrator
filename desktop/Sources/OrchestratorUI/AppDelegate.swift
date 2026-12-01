@@ -415,6 +415,8 @@ extension AppDelegate: NSMenuDelegate {
             if store.count(.working) > 0 { line("\(store.count(.working)) working") }
         case .starting, .upgrading: line("Starting")
         case .reconnecting: line("Reconnecting")
+        case .notAnswering, .there(_, waits: true): line("The server is not answering yet")
+        case .there: line("The server can not be reached")
         case .offline: line("The server is not running")
         case .versionMismatch: line("Version mismatch")
         }

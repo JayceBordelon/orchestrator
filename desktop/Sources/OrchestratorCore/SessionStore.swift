@@ -9,14 +9,25 @@ public enum Phase: Equatable, Sendable {
     case live
     /// The connection is gone, the last picture stays on screen.
     case reconnecting(since: Date)
+    /// A server has the socket and does not answer. Nothing is started over it.
+    case notAnswering(pid: Int32)
+    /// The same, in the runtime's own words. `false` when it can not be reached at all.
+    case there(String, waits: Bool)
     /// Nothing runs, and starting it did not work.
     case offline(String)
     case versionMismatch(server: UInt32)
 
     /// No runtime answers, or not one the app can talk to.
+    public var isThere: Bool {
+        switch self {
+        case .notAnswering, .there: true
+        default: false
+        }
+    }
+
     public var isGone: Bool {
         switch self {
-        case .offline, .versionMismatch: true
+        case .offline, .notAnswering, .there, .versionMismatch: true
         default: false
         }
     }
@@ -91,6 +102,11 @@ public final class SessionStore: ObservableObject {
     private var timer: Task<Void, Never>?
     private var serverIdentity: ServerIdentity?
     private var startAttempted = false
+    private var startingSince = Date()
+    /// Who has the socket. For tests.
+    var holder: @Sendable (String) -> Int32? = { UnixSocket.holder(of: $0) }
+    /// A start that takes longer than this without an answer says so.
+    var patience: TimeInterval = 12
 
     public init(
         location: RuntimeLocation, launcher: ServerLauncher, homebrew: Homebrew = Homebrew(binary: nil),
@@ -155,7 +171,13 @@ public final class SessionStore: ObservableObject {
     }
 
     public func tryAgain() {
+        // One that has the socket is asked again, and nothing is started over it.
+        if phase.isThere {
+            Task { await refresh() }
+            return
+        }
         startAttempted = false
+        startingSince = Date()
         phase = .starting
         Task { await refresh() }
     }
@@ -268,17 +290,48 @@ public final class SessionStore: ObservableObject {
         case .live:
             phase = .reconnecting(since: Date())
         case .versionMismatch, .offline: return
+        case .notAnswering, .there:
+            await noAnswer()
+            return
         case .starting, .reconnecting, .upgrading: break
         }
         if case let .reconnecting(since) = phase, Date().timeIntervalSince(since) < 3 { return }
         // A server that is busy or restarting is not a server that is gone.
         let gone = error as? WireError == .io(ENOENT) || error as? WireError == .io(ECONNREFUSED)
-        guard gone, !startAttempted else { return }
+        guard gone, !startAttempted else {
+            if Date().timeIntervalSince(startingSince) >= patience { await noAnswer() }
+            return
+        }
+        if await noAnswer() { return }
         startAttempted = true
         await upgradeFirst()
-        if case let .failed(reason) = await launcher.start(location: location) {
-            phase = .offline(reason.isEmpty ? "The server did not start." : reason)
+        // It may have come meanwhile.
+        if await noAnswer() { return }
+        let outcome = await launcher.start(location: location)
+        startingSince = Date()
+        switch outcome {
+        case .ready: break
+        case let .waiting(words): phase = .there(words, waits: true)
+        case let .unreachable(words): phase = .there(words, waits: false)
+        case let .failed(reason):
+            if await !noAnswer() { phase = .offline(reason.isEmpty ? "It did not start." : reason) }
         }
+    }
+
+    /// Whether a server has the socket, which is said then. One that had it and is gone
+    /// may be started, by the person.
+    @discardableResult
+    private func noAnswer() async -> Bool {
+        let path = location.apiSocket, holder = holder
+        let pid = await Task.detached { holder(path) }.value
+        if let pid {
+            if case .live = phase { return true }
+            if case .there = phase { return true }
+            if phase != .notAnswering(pid: pid) { phase = .notAnswering(pid: pid) }
+        } else if phase.isThere {
+            phase = .offline("It ended by itself.")
+        }
+        return pid != nil
     }
 
     /// Only for a runtime that is new. One that went away while the app was

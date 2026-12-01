@@ -141,7 +141,13 @@ struct PhaseView: View {
                 Spacer()
             }
         case let .offline(reason):
-            card("The server is not running", reason, "Start it again")
+            card("The server is not running", reason, "Start it again", logs: true)
+        case let .notAnswering(pid):
+            card(
+                "The server is not answering yet", "It is there, as process \(String(pid)). Nothing was ended. Waiting.",
+                "Try again", logs: true)
+        case let .there(words, waits):
+            card(waits ? "The server is not answering yet" : "The server can not be reached", words, "Try again", logs: true)
         case let .versionMismatch(server):
             card(
                 "This app and the server do not match",
@@ -151,27 +157,33 @@ struct PhaseView: View {
         }
     }
 
-    private func card(_ title: String, _ text: String, _ action: String?) -> some View {
+    private func card(_ title: String, _ text: String, _ action: String?, logs: Bool = false) -> some View {
         // Taller than the pane, it scrolls. It is never cut.
         ViewThatFits(in: .vertical) {
-            cardBody(title, text, action)
-            ScrollView { cardBody(title, text, action) }
+            cardBody(title, text, action, logs)
+            ScrollView { cardBody(title, text, action, logs) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func cardBody(_ title: String, _ text: String, _ action: String?) -> some View {
+    private func cardBody(_ title: String, _ text: String, _ action: String?, _ logs: Bool) -> some View {
         VStack(spacing: 1.5 * Theme.unit) {
             MarkView(height: 52)
             Fit(title, .big)
             Fit(text, color: Theme.muted, alignment: .center).frame(maxWidth: 400)
             if let action {
-                Button(action) { store.tryAgain() }.buttonStyle(GlassButton()).padding(.top, Theme.unit)
+                HStack(spacing: Theme.unit) {
+                    Button(action) { store.tryAgain() }.buttonStyle(GlassButton())
+                    if logs {
+                        Button("Show Logs") { NSWorkspace.shared.open(Log.shared.directory) }.buttonStyle(GlassButton())
+                    }
+                }
+                .padding(.top, Theme.unit)
             }
         }
         .multilineTextAlignment(.center)
         .padding(3 * Theme.unit)
-        .modifier(Card())
+        .modifier(Card(overText: true))
         .padding(2 * Theme.unit)
         .frame(maxWidth: .infinity)
     }

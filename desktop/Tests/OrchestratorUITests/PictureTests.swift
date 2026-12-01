@@ -234,7 +234,11 @@ final class PictureTests: XCTestCase {
         try picture("starting") { model(phase: .starting, rows: []) }
         try picture("upgrading") { model(phase: .upgrading("Pouring zig 0.16.0"), rows: []) }
         try picture("offline") {
-            model(phase: .offline(ServerLauncher.words("error: the socket is in use by another server that does not answer\n")), rows: [])
+            model(phase: .offline(ServerLauncher.words("error: the disk is full\n")), rows: [])
+        }
+        try picture("not-answering") { model(phase: .notAnswering(pid: 5321), rows: []) }
+        try picture("unreachable") {
+            model(phase: .there(ServerLauncher.words("orchestrator: a runtime is there but its API socket /Users/me/.config/orchestrator/orchestrator.sock is gone. It is process 5321, its log is /Users/me/.config/orchestrator/orchestrator-server.log. Nothing was ended."), waits: false), rows: [])
         }
         try picture("reconnecting") { model(phase: .reconnecting(since: Self.now)) }
         try picture("mismatch") { model(phase: .versionMismatch(server: 23)) }
