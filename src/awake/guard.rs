@@ -37,6 +37,10 @@ fn backend() -> Option<Box<dyn Lid>> {
     None
 }
 
+pub(crate) fn is_available() -> bool {
+    backend().is_some()
+}
+
 /// The runtime's side.
 pub(crate) struct Guard {
     dir: PathBuf,

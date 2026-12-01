@@ -126,6 +126,10 @@ impl PowerService for MacPower {
         unsafe { source() }
     }
 
+    fn has_lid(&self) -> bool {
+        crate::awake::guard::is_available()
+    }
+
     fn is_hot(&mut self) -> bool {
         // Not known is not cool.
         thermal_level().is_none_or(|level| level >= HEAVY)

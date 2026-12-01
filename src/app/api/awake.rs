@@ -37,6 +37,13 @@ impl App {
             Ok(settings) => settings,
             Err(text) => return encode_error(id, "invalid_request", text),
         };
+        if params.lid == Some(true) && !self.awake.has_lid() {
+            return encode_error(
+                id,
+                "not_available",
+                "this runtime can not stay awake with the lid closed",
+            );
+        }
         if let Err(err) = self.awake.set(settings, now_ms()) {
             let code = match err.kind() {
                 std::io::ErrorKind::InvalidInput => "invalid_request",
@@ -68,6 +75,7 @@ impl App {
             awake_now: held.system,
             display_now: held.display,
             lid_now: held.lid,
+            lid_available: self.awake.has_lid(),
         }
     }
 

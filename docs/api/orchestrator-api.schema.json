@@ -7402,6 +7402,10 @@
             "lid": {
               "type": "boolean"
             },
+            "lid_available": {
+              "description": "Whether this runtime can hold a closed lid at all.",
+              "type": "boolean"
+            },
             "lid_now": {
               "type": "boolean"
             },
@@ -7427,7 +7431,8 @@
             "lid_on_battery",
             "awake_now",
             "display_now",
-            "lid_now"
+            "lid_now",
+            "lid_available"
           ],
           "type": "object"
         },

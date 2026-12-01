@@ -58,6 +58,9 @@ pub(crate) trait PowerService {
     fn source(&mut self) -> Source;
     /// Serious or critical.
     fn is_hot(&mut self) -> bool;
+    fn has_lid(&self) -> bool {
+        false
+    }
 }
 
 /// Where nothing can be held, and in tests.
@@ -88,6 +91,10 @@ impl PowerService for Box<dyn PowerService> {
 
     fn is_hot(&mut self) -> bool {
         (**self).is_hot()
+    }
+
+    fn has_lid(&self) -> bool {
+        (**self).has_lid()
     }
 }
 
@@ -144,6 +151,10 @@ impl<P: PowerService> Keeper<P> {
 
     pub(crate) fn settings(&self) -> Settings {
         self.settings
+    }
+
+    pub(crate) fn has_lid(&self) -> bool {
+        self.power.has_lid()
     }
 
     pub(crate) fn held(&self) -> Hold {
