@@ -317,6 +317,8 @@ impl App {
         let mut told = false;
         for act in self.tasks.due(&seen, now_ms()) {
             let done = match &act {
+                // An agent that a sleep cut off is told to go on by that, not twice.
+                Act::Wake { pane_id, .. } if self.after_sleep.has_in_hand(pane_id) => false,
                 Act::Wake { pane_id, text, .. } => self.prompt_pane(pane_id.clone(), text.clone()),
                 Act::Tell { text, .. } => {
                     !told

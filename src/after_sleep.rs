@@ -159,6 +159,11 @@ impl AfterSleep {
         !self.cut.is_empty() || !self.continued.is_empty() || !self.working.is_empty()
     }
 
+    /// It gets its prompt from here, and no other one of the runtime's own meanwhile.
+    pub(crate) fn has_in_hand(&self, pane_id: &str) -> bool {
+        self.cut.contains_key(pane_id)
+    }
+
     pub(crate) fn reads_screens(&self) -> bool {
         !self.cut.is_empty()
     }

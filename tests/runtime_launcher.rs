@@ -2224,10 +2224,18 @@ fn a_connection_that_was_handed_over_has_the_rights_of_neither_alone() {
     let told = pass("", "", &awake);
     assert!(told[0]["error"].is_null(), "the person alone: {told:?}");
     assert_eq!(told[1]["error"]["code"], "not_the_guard", "{told:?}");
-    for (opener, sender) in [("", one), (one, ""), ("", &panes[0][..]), (&panes[0][..], "")] {
+    for (opener, sender) in [
+        ("", one),
+        (one, ""),
+        ("", &panes[0][..]),
+        (&panes[0][..], ""),
+    ] {
         let told = pass(opener, sender, &awake);
         for ((code, method, _), said) in awake.iter().zip(&told) {
-            assert_eq!(said["error"]["code"], *code, "{method} {opener:?} {sender:?}: {said}");
+            assert_eq!(
+                said["error"]["code"], *code,
+                "{method} {opener:?} {sender:?}: {said}"
+            );
         }
     }
     let mut refused = |opener: &str, sender: &str, mine: &[(&'static str, &'static str, Value)]| {
@@ -2982,6 +2990,51 @@ fn only_an_agent_that_a_sleep_cut_off_goes_on() {
         assert!(!heard(who).contains("Mac slept"), "{who}: {}", heard(who));
     }
     assert_eq!(heard("cut").matches("your work was cut off").count(), 1);
+}
+
+/// Its task is open and n is below m, so it would be woken for that too.
+#[test]
+fn an_agent_that_a_sleep_cut_off_is_not_woken_as_well() {
+    let mut home = Home::new();
+    let slept = home.file("slept");
+    fs::write(&slept, "0").unwrap();
+    let path: &'static str = Box::leak(slept.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_SLEPT", path));
+    home.start_server(None);
+    let panes = panes(&home, 1);
+    fs::write(
+        home.file("claude.pl"),
+        FAKE_CLAUDE
+            .replace("/master\"", "/pid-$ENV{WHO}\"")
+            .replace("/heard\"", "/heard-$ENV{WHO}\"")
+            .replace(
+                "$| = 1;",
+                "$| = 1; if (-e \"$ENV{HOME}/error-$ENV{WHO}\") { print \"  \\xe2\\x8e\\xbf  API Error: Your computer went to sleep mid-response.\\r\\n\"; }",
+            ),
+    )
+    .unwrap();
+    fake_claude_command(&home);
+    fs::write(home.file("error-cut"), "").unwrap();
+    for (pane, who) in panes.iter().zip(["master", "cut"]) {
+        start_agent(&home, pane, who);
+    }
+    home.api(None, "task.open", json!({ "agent": "cut", "goal": "g" }));
+    let progress = json!({ "id": "p", "method": "agent.progress",
+        "params": { "done": 1, "total": 3, "now": "half" } });
+    let said = relay::as_pane(&home.socket(None), &panes[1], &progress.to_string());
+    assert!(said["error"].is_null(), "{said}");
+    let heard = || fs::read_to_string(home.file("heard-cut")).unwrap_or_default();
+    report(&home, &panes[1], "working");
+    std::thread::sleep(Duration::from_secs(7));
+    fs::write(&slept, "3600000").unwrap();
+    std::thread::sleep(Duration::from_secs(7));
+    report(&home, &panes[1], "idle");
+    wait_until("the prompt", || heard().contains("your work was cut off"));
+    std::thread::sleep(Duration::from_secs(8));
+    assert!(!heard().contains("1/3"), "{}", heard());
+    // After its tries, at looks 5 s apart, the sleep lets go, about 50 s in.
+    std::thread::sleep(Duration::from_secs(20));
+    wait_until("the wake", || heard().contains("1/3"));
 }
 
 /// An agent, and the orchestrator too, only reads it.
