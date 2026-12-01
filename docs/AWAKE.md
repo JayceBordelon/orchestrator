@@ -1,0 +1,114 @@
+# What keeps this Mac and the agents running
+
+Mac14,10 (M2 Pro), macOS 26.5.2 (25F84), kernel xnu-12377.121.10. Read on 2026-12-01.
+Marks: [seen] measured here. [source] Apple's published code, tag xnu-12377.121.6 (the tag of
+the running kernel is not published) or main. [not tested] nobody closed the lid.
+
+## What ends the work in spite of a hold [seen, pmset -g log]
+- An empty battery. No hold of any kind goes on at 0 percent. Only power helps, or stopping early
+  with everything written down.
+- A closed lid on battery: the Mac slept for real ("Clamshell Sleep").
+
+## a) Idle sleep
+- IOPMAssertion PreventUserIdleSystemSleep, display may sleep. No root, no permission.
+- [seen] Made by a test process as uid 501, listed by pmset -g assertions, gone within a second
+  of SIGKILL of its process. Crash safe by itself.
+- It does not stop a closed lid, low battery sleep or the Apple menu.
+- Holder: the runtime. Agents live there, and it lives on when the app closes.
+
+## b) Lid closed, no external display
+| Way | Root | Signature | Crash | Reboot | On battery | Verdict |
+|---|---|---|---|---|---|---|
+| Idle or system assertion | no | no | released | released | lid still sleeps | not enough |
+| Assertion with AppliesOnLidClose | no | Apple's private entitlement, powerd refuses others [source] | released | released | unknown | impossible for us |
+| Root domain kPMSetClamshellSleepState (12) | no check, no entitlement [source], opening works as uid 501 [seen] | no | NOT undone [source] | cleared [source] | ignores the power source [source] | the native way |
+| pmset disablesleep | yes | no | stays | stays, saved setting (pmset) | yes | refused |
+| Privileged helper (SMAppService) | it is the root | a real Developer ID, this Mac has none [seen, 0 identities] | stays unless it cleans up | ours to clean | yes | not now |
+| Power Nap | no | no | - | - | dark wakes for mail only, agents do not run | not a way |
+| Amphetamine closed display mode | no | no | Amphetamine's own | cleared | fails when the charger is put in or out, unless Power Protect is installed [its notes] | see below |
+
+Why disablesleep is refused: the kernel checks it before low battery and heat
+(checkSystemSleepAllowed, userDisabledAllSleep first) [source], so with it the Mac does not even
+sleep at 1 percent or when too hot. The clamshell bit is safer: low battery and thermal
+emergency still put the Mac to sleep with it set [source].
+
+Facts about the clamshell bit that decide the design:
+1. One bit, no counting, shared by powerd, Amphetamine and us (kClamshellSleepDisablePowerd)
+   [source]. Whoever clears it clears it for all. If we clear it while Amphetamine's closed
+   display mode is on, we break that. If Amphetamine ends, ours is gone too.
+2. It cannot be read back. AppleClamshellCausesSleep is only refreshed on lid and display events
+   [source]. It reads No on this Mac now, which fits Amphetamine having set it but does not prove it.
+3. powerd writes it too, on changes of desktop mode and some assertions, not in dark wake
+   [source]. A clear while the lid is closed sleeps the Mac at once. That is the likely cause of
+   Amphetamine's failure at the charger, which its notes admit for Apple silicon. Not proven here.
+4. Closing the connection does not undo it, so the runtime's death leaves it on until someone
+   clears it or the Mac restarts. powerd's own restart does not clear it either.
+
+So the native lid part needs a guard: a tiny second process (same binary) that holds a pipe to the
+runtime, sets the bit, and clears it at end of file. Runtime killed: cleared within a second.
+Guard killed: the runtime clears. Both killed at once: a launchd job (dev.build.*) that clears at
+its start, and the next start of any runtime clears. Restart of the Mac: the kernel starts with it
+off. Panic or power loss: same. Left open: both killed by SIGKILL and launchd removed by hand.
+
+## Amphetamine against native
+| | Amphetamine | Native |
+|---|---|---|
+| Installed | yes, 5.3.2, a session is on now (no end) | always |
+| What Jayce must allow | Automation, "build wants to control Amphetamine", once per calling program, a dialog. Asked from the runtime it names the runtime's responsible program, perhaps the terminal. Not tested, it would put a dialog on the screen | nothing |
+| Lid API | enable closed display mode, shows a warning dialog the first time unless turned off before (sdef). Changes the global preference when no session is on | one call |
+| Starting a session | start new session ENDS any session that exists, Triggers included (sdef). So it would end Jayce's | touches no one |
+| Read | session is active, time remaining, closed display mode enabled | our own state |
+| Charger in or out with lid closed | fails on Apple silicon without Power Protect [its notes]. Power Protect is not installed here [seen: no script, no sudoers file] | same kernel bit, same risk, we can set it again on a power event, [not tested] |
+| Crash | Amphetamine's death leaves the session gone, the bit is its matter | guard above |
+| Battery floor, heat | its own setting, not ours to rely on | ours |
+
+Which processes hold the idle assertion can be read without any permission (pmset -g assertions,
+IOPMCopyAssertionsByProcess), so "Amphetamine is holding" can be shown without Automation.
+
+## Choice I recommend
+- Native for everything, Amphetamine is never started, ended or changed.
+- When Amphetamine holds an assertion we know it without permission. Then: we keep our own idle
+  assertion (they add up, no conflict). For the lid: while an Amphetamine session is on and our
+  lid switch is on, we set the bit but do NOT clear it ourselves at release, because clearing
+  would undo Jayce's closed display mode. The bit then stays as Amphetamine's session wants it,
+  and is cleared by its end or, if it was not in closed display mode, stays on until restart or
+  until the next release with no Amphetamine session. That one case is a real risk of a stuck bit
+  (a closed Mac that stays awake). The alternative is to clear always and accept that closed
+  display mode stops when our agents finish. I recommend clear always: stuck on is heat and
+  battery, stuck off is only Amphetamine's lid feature, and Amphetamine can be told to start again.
+- Decision needed: clear always (my recommendation), or skip the lid part while Amphetamine has a
+  session (no conflict at all, but then Jayce's normal setup never uses ours).
+- 'pmset disablesleep', a root helper and Power Protect are out.
+
+## Can not be tested without Jayce closing the lid
+1. Whether the call works on 26.5.2 at all. I did not make the set call: it changes a live
+   kernel flag that Amphetamine may be using, and it can not be read back to restore.
+2. Whether Wi-Fi and Claude go on with the lid closed, on power and on battery.
+3. Charger in and out with the lid closed.
+4. Heat in a closed Mac. The kernel still sleeps at thermal emergency [source].
+5. That the screen locks: not touched, we change no lock or display setting. The display turns
+   off at the closed lid by itself.
+
+## c) Sleep and the agents [seen]
+- Sessions with a background command or watcher went on by themselves at the wake.
+- A turn that the sleep cut off ends with an error, and its agent then stands until something is
+  sent to it. So an error in the first minute after a wake must be tried again by the runtime.
+
+- Plan: at a clock jump over 60 s (CLOCK_MONOTONIC_RAW against wall) or a wake message, wait for
+  network, look at every agent: idle or ended in an API error while its n/m is below m, or it had
+  been working at sleep: prompt it once, master gets one line of what was continued.
+  Faked sleep test: SIGSTOP of a test runtime and a moved clock.
+
+## Guards (from brief 3), decided here
+Battery below 20 percent on battery: let go, write every agent's state, tell Jayce. 40 percent
+warning. Thermal serious or critical: let go of the lid part. Lid on battery: own switch, off.
+Turning anything on: person only. Agents: read. Person check: docs/who-answers.md.
+With the floor the hold ends at 20 percent and not at 1.
+
+## Sources
+- Apple xnu: https://github.com/apple-oss-distributions/xnu (RootDomainUserClient.cpp,
+  IOPMrootDomain.cpp), PowerManagement: https://github.com/apple-oss-distributions/PowerManagement
+  (pmconfigd/PMAssertions.c), IOKitUser (IOPMLibPrivate.h), the SDK's IOPM.h and IOPMLibDefs.h
+- Amphetamine: sdef of the installed app, https://apps.apple.com/app/amphetamine/id937984704,
+  https://github.com/x74353/Amphetamine-Power-Protect (its script was not read)
+- This Mac: pmset -g, -g log, -g custom, -g assertions, ioreg, codesign
