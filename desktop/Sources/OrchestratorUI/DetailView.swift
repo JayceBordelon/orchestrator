@@ -80,7 +80,7 @@ struct DetailView: View {
         }
         .task(id: tab) { if tab == .changes { (changes, why) = await Self.changes(in: row.cwd); wasRead = true } }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(row.name), \(row.state.word)")
+        .accessibilityLabel("\(row.shownName), \(row.state.word)")
     }
 
     static func tone(_ step: AgentProgress.Step) -> Color {
@@ -126,7 +126,7 @@ struct DetailView: View {
     nonisolated static func changes(in cwd: String?) async -> ([String]?, String) {
         guard let cwd else { return (nil, "The agent's folder is not known.") }
         return await Task.detached {
-            let found = Changes.list(in: cwd)
+            let found = Changes.list(in: cwd)?.map(Masked.seen)
             return (found, found == nil ? Changes.why(cwd) : "")
         }.value
     }

@@ -270,4 +270,71 @@ final class OpenFindingsTests: XCTestCase {
         } } } }
         XCTAssertEqual(report, "")
     }
+
+    /// 91. What is shown larger, kept, or copied has no secret in it. A name is a key
+    /// and is only drawn without.
+    func testNoSecretIsShownOrKept() throws {
+        let secret = "hunter2x!9Qz", key = "ghp_abcdEFGH0123ijklMNOP4567qrst"
+        var world = BreakerWorld()
+        world.apply(.join("token=\(secret)", "Log in with password: \(secret) and key \(key) please"))
+        world.apply(.join("tests", "Run"))
+        world.apply(.join("docs", "Write"))
+        world.apply(.say(0, "I set the password: \(secret) and pushed."))
+        world.apply(.idle(0))
+        world.apply(.ask(1, ["May I run curl -H 'Authorization: Bearer \(key)' now?"], ["Yes, with token=\(secret)", "No"]))
+        world.apply(.progress(2, 1, 3, "Sets API_KEY=\(secret)", 1))
+        let rows = world.rows()
+        XCTAssertEqual(rows.count, 3)
+        var places: [(String, String)] = []
+        for row in rows {
+            let card = AgentCard(model: try BreakerRigless.model(), row: row, width: 330, scale: 1)
+            places += [("task", row.task), ("prompt", row.prompt ?? ""), ("note", row.activity), ("question", "\(row.question as Any)"), ("progress", "\(row.progress as Any)"), ("name", row.shownName), ("hint", card.hint), ("spoken", card.spoken)]
+        }
+        XCTAssertTrue(rows.contains { $0.name == "token=\(secret)" }, "the name itself is a key")
+        func entry(_ kind: String, _ text: String) throws -> JournalEntry {
+            try JSONDecoder().decode(JournalEntry.self, from: JSONSerialization.data(withJSONObject: ["seq": 1, "at_ms": 1, "kind": kind, "pane_id": "w1:p2", "text": text, "source": "unknown", "by": "zsh token=\(secret)"] as [String: Any]))
+        }
+        for (kind, text) in [("answered", "1\n Set the password: \(secret)?\n ❯ 1. Yes, token=\(secret)\n   2. No\n\n Esc to cancel"), ("stands", "It waits, api_key=\(secret)"), ("attached", "opened password=\(secret)")] {
+            places.append(("banner \(kind)", AppModel.told(try entry(kind, text), name: "secret=\(secret)").sentence))
+        }
+        places.append(("search", SearchView.built("line one\npassword: \(secret)\nkey \(key)").lines.joined(separator: "\n")))
+        for word in [secret, key, String(key.dropFirst(4))] { XCTAssertEqual(SearchView.built("password: \(secret)\nkey \(key)").find(word).count, 0, "found out by searching") }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mask-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let log = Log(directory: folder)
+        log.error("server start failed: token=\(secret)\nkey \(key)")
+        log.flush()
+        places.append(("log", try String(contentsOf: log.file, encoding: .utf8)))
+        // A title is cut from what was said first, so it is masked before.
+        let sessions = folder.appendingPathComponent("sessions")
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        let filler = String(repeating: "and so on, ", count: 8)
+        for (index, first) in ["Use ghp_abcdEFGH. 0123", "Please read \(filler) \(filler) then \(key) is the key", "password: \(secret). Log in!"].enumerated() {
+            let line: [String: Any] = ["type": "user", "cwd": "/x", "message": ["content": first]]
+            try JSONSerialization.data(withJSONObject: line).write(to: sessions.appendingPathComponent("s\(index).jsonl"))
+        }
+        let titles = Transcript.sessions(sessions).map(\.title)
+        XCTAssertEqual(titles.count, 3)
+        places += titles.map { ("title", $0) }
+        let rig = try BreakerRig(size: CGSize(width: 1440, height: 900), scale: 1, dark: true, moves: false, screen: "\u{1b}[48;5;237m> my password: \(secret) here\u{1b}[K\u{1b}[0m\r\n⏺ ok\r\n")
+        defer { rig.close() }
+        rig.turn(5)
+        places += rig.said.map { ("bubble", $0.text) }
+        for (what, text) in places {
+            for part in [secret, key, "hunter2x", "abcdEFGH0123ijkl"] { XCTAssertFalse(text.contains(part), "\(what): \(text)") }
+        }
+        XCTAssertTrue(places.contains { $0.1.contains("⟦secret") })
+        XCTAssertTrue(places.contains { $0.0 == "bubble" }, "no bubble was drawn")
+    }
+}
+
+/// A model with no runtime.
+@MainActor
+enum BreakerRigless {
+    static func model() throws -> AppModel {
+        let location = RuntimeLocation(directory: URL(fileURLWithPath: "/nonexistent"))
+        return AppModel(
+            store: SessionStore(location: location, launcher: ServerLauncher(binary: nil)), pool: TerminalPool(location: location, metal: false),
+            defaults: UserDefaults(suiteName: "breaker")!, messages: PictureTests.messages())
+    }
 }

@@ -50,7 +50,7 @@ struct SearchView: View {
         }
         .task(id: model.searchText) {
             guard let text = model.searchText else { return }
-            let built = await Task.detached { LineSearch(text) }.value
+            let built = await Task.detached { Self.built(text) }.value
             search = built
             find()
         }
@@ -74,6 +74,9 @@ struct SearchView: View {
         let shown = result.matches.count < result.count ? ", the newest \(result.matches.count) are shown" : ""
         return (result.count == 1 ? "1 line" : "\(result.count) lines") + shown
     }
+
+    /// What is found, shown and copied has no secrets in it, and none can be found out.
+    nonisolated static func built(_ text: String) -> LineSearch { LineSearch(Masked.text(text)) }
 
     private func find() { result = search?.find(query) ?? ([], 0) }
 

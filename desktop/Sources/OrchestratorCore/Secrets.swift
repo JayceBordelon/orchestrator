@@ -71,4 +71,23 @@ public struct Masked: Equatable, Sendable {
     }
 
     public static func text(_ text: String) -> String { Masked(text).shown }
+
+    /// The same for what is drawn again and again, like a screen or a name. Whatever an
+    /// agent writes is shown larger and longer than its terminal does, so it goes
+    /// through this. Hiding is a help and no guarantee.
+    public static func seen(_ text: String) -> String {
+        kept.lock.withLock {
+            if let known = kept.texts[text] { return known }
+            let shown = Masked(text).shown
+            if kept.texts.count > 400 { kept.texts.removeAll(keepingCapacity: true) }
+            kept.texts[text] = shown
+            return shown
+        }
+    }
+
+    private final class Kept: @unchecked Sendable {
+        let lock = NSLock()
+        var texts: [String: String] = [:]
+    }
+    private static let kept = Kept()
 }

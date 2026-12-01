@@ -151,7 +151,7 @@ public enum Transcript {
         }
         // A title of nothing that can be seen is none.
         func seen(_ text: String) -> Bool { Text.clean(text).unicodeScalars.contains { !$0.properties.isWhitespace && $0.properties.generalCategory != .format } }
-        let shown = seen(title) ? title : Text.opening(first)
+        let shown = seen(title) ? title : Text.opening(Masked.text(first))
         return seen(shown) ? (shown, cwd) : nil
     }
 

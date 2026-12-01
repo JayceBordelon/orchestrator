@@ -203,7 +203,7 @@ struct PaletteView: View {
         var items: [Item] = store.rows
             .filter { matches($0.name, $0.task, $0.activity, $0.place, $0.state.word) }
             .map { row in
-                Item(id: row.id, title: row.name, detail: "\(row.state.word). \(row.task)") {
+                Item(id: row.id, title: row.shownName, detail: "\(row.state.word). \(row.task)") {
                     model.select(row.id)
                 }
             }
@@ -212,7 +212,7 @@ struct PaletteView: View {
             for row in store.rows {
                 for (verb, fits) in [("Stop", row.state == .working), ("Close", true)]
                 where fits && matches("\(verb) \(row.name)") {
-                    items.append(Item(id: verb + row.id, title: "\(verb) \(row.name)", detail: "As a message") {
+                    items.append(Item(id: verb + row.id, title: "\(verb) \(row.shownName)", detail: "As a message") {
                         model.putInMessage("\(verb) \(row.name).")
                     })
                 }

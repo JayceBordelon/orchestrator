@@ -52,7 +52,7 @@ struct StepLine: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Fit([name, entry.kind.sentence].compactMap { $0 }.joined(separator: " "))
-                if let text = entry.text, [.prompted, .spawned, .progress, .stands].contains(entry.kind) {
+                if let text = entry.text.map(Masked.seen), [.prompted, .spawned, .progress, .stands].contains(entry.kind) {
                     if isWhole {
                         ForEach(Array(text.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) {
                             Fit(OrchestratorCore.Text.clean(String($0.element)), color: Theme.muted)
@@ -114,9 +114,9 @@ struct HistoryView: View {
     }
 
     private func name(_ entry: JournalEntry) -> String {
-        if let name = entry.name { return name }
-        if let row = store.rows.first(where: { $0.id == entry.paneID }) { return row.name }
-        return store.journal.last { $0.paneID == entry.paneID && $0.name != nil }?.name ?? entry.paneID
+        if let name = entry.name { return Masked.seen(name) }
+        if let row = store.rows.first(where: { $0.id == entry.paneID }) { return row.shownName }
+        return store.journal.last { $0.paneID == entry.paneID && $0.name != nil }?.name.map(Masked.seen) ?? entry.paneID
     }
 
     var body: some View {
