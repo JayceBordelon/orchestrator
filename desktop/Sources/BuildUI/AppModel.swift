@@ -18,6 +18,9 @@ public final class AppModel: ObservableObject {
     @Published public var paletteShown = false
     @Published public var finding = false
     @Published public var doneExpanded = false
+    /// Whether anyone can see the window.
+    @Published public var isSeen = true
+
     /// An agent opened for typing, because master can not be used.
     @Published public private(set) var emergency: String?
     private var hintShown = false

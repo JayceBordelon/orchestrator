@@ -15,7 +15,7 @@ struct AgentsColumn: View {
     private var done: [AgentRow] { shown.filter { $0.state == .done } }
     @StateObject private var calm = Calm()
     @State private var height: CGFloat = 800
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.mayEase) private var mayEase
 
     /// Keeps the rows while the pointer rests or moves here, and lets go a
     /// moment after it stopped, so a question can not stay hidden.
@@ -46,23 +46,21 @@ struct AgentsColumn: View {
                 empty
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: Theme.unit) {
-                        ForEach(active) { row in
-                            if row.state == .needsYou {
-                                NeedsYouCard(model: model, row: row, now: now)
-                                    // A question is there at once.
-                                    .transaction { $0.animation = nil }
-                                    .transition(.identity)
-                            } else {
-                                AgentRowView(model: model, row: row, now: now)
-                                    .transition(.eased)
+                    // One list, so a card keeps its glass while its state
+                    // changes. AppKit never gives back what adding one cost.
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(items) { item in
+                            switch item {
+                            case let .agent(row):
+                                AgentCard(model: model, row: row, now: now, isFolded: isFolded(row))
+                            case .doneHeader:
+                                DoneHeader(model: model, done: done)
                             }
                         }
-                        if !done.isEmpty { doneSection.transition(.eased) }
                     }
                     .animation(
-                        still || now != nil ? nil : .smooth(duration: Theme.Motion.card),
-                        value: shown.map(\.id) + done.map(\.id))
+                        mayEase && now == nil ? .smooth(duration: Theme.Motion.card) : nil,
+                        value: items.map(\.id))
                     .padding(.horizontal, 1.5 * Theme.unit)
                     .padding(.bottom, 1.5 * Theme.unit)
                 }
@@ -119,94 +117,141 @@ struct AgentsColumn: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// Closed it is one line. Open it has one line for each, with its result.
-    private var doneSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Button { model.doneExpanded.toggle() } label: {
-                HStack(spacing: Theme.unit) {
-                    Image(systemName: "chevron.right").font(TextStyle.hint.font(1))
-                        .rotationEffect(.degrees(model.doneExpanded ? 90 : 0))
-                        .foregroundStyle(Theme.muted)
-                    Fit(
-                        model.doneExpanded
-                            ? "\(done.count) done"
-                            : "\(done.count) done: " + done.map(\.name).joined(separator: ", "),
-                        color: Theme.muted)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 1.5 * Theme.unit).padding(.vertical, Theme.unit)
-                .frame(minHeight: 4.5 * Theme.unit)
-                .fixedSize(horizontal: false, vertical: true)
-                .modifier(Card(kind: .done))
-                .ports(model.doneExpanded ? [] : done.map(\.id))
-            }
-            .buttonStyle(.plain)
-            if model.doneExpanded {
-                ForEach(done) { row in DoneLine(model: model, row: row) }
+    /// What the column lists: what is going on, then the line over what is
+    /// done, then what is done.
+    private enum Item: Identifiable {
+        case agent(AgentRow)
+        case doneHeader
+
+        var id: String {
+            switch self {
+            case let .agent(row): row.id
+            case .doneHeader: "@done"
             }
         }
     }
+
+    private var items: [Item] { active.map(Item.agent) + [.doneHeader] + done.map(Item.agent) }
+
+    private func isFolded(_ row: AgentRow) -> Bool { row.state == .done && !model.doneExpanded }
 }
 
-/// A finished agent: its name and its result.
-private struct DoneLine: View {
+/// Takes no room and shows nothing, but stays in place.
+private struct Folded: ViewModifier {
+    let isFolded: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.bottom, isFolded ? 0 : Theme.unit)
+            .frame(height: isFolded ? 0 : nil, alignment: .top)
+            .clipped()
+            .opacity(isFolded ? 0 : 1)
+            .allowsHitTesting(!isFolded)
+            .accessibilityHidden(isFolded)
+    }
+}
+
+/// One line for all that is done. A click shows each of them.
+private struct DoneHeader: View {
     @ObservedObject var model: AppModel
-    let row: AgentRow
+    let done: [AgentRow]
 
     var body: some View {
-        Button { model.toggle(row.id) } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Flow { Fit(row.name, .title) } trailing: { StateLabel(state: .done) }
-                Fit(row.activity.isEmpty ? row.task : row.activity, color: Theme.muted)
+        Button { model.doneExpanded.toggle() } label: {
+            HStack(spacing: Theme.unit) {
+                Image(systemName: "chevron.right").font(TextStyle.hint.font(1))
+                    .rotationEffect(.degrees(model.doneExpanded ? 90 : 0))
+                    .foregroundStyle(Theme.muted)
+                Fit(
+                    model.doneExpanded
+                        ? "\(done.count) done"
+                        : "\(done.count) done: " + done.map(\.name).joined(separator: ", "),
+                    color: Theme.muted)
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 1.5 * Theme.unit)
-            .padding(.vertical, Theme.unit)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(Card(kind: .done, selected: model.open.contains(row.id)))
-            .port(row.id)
+            .padding(.horizontal, 1.5 * Theme.unit).padding(.vertical, Theme.unit)
+            .frame(minHeight: 4.5 * Theme.unit)
+            .fixedSize(horizontal: false, vertical: true)
+            .modifier(Card(kind: .done))
+            .ports(model.doneExpanded ? [] : done.map(\.id))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(row.name), done. \(row.activity)")
+        .modifier(Folded(isFolded: done.isEmpty))
     }
 }
 
-struct AgentRowView: View {
+/// An agent: one card in every state. What it says changes, the card stays.
+struct AgentCard: View {
     @ObservedObject var model: AppModel
     let row: AgentRow
     var now: Date?
+    var isFolded = false
 
     var body: some View {
-        Button { model.toggle(row.id) } label: {
+        Button(action: act) {
             VStack(alignment: .leading, spacing: 4) {
                 RowHead(row: row, now: now)
-                if !row.task.isEmpty { Crossing(text: row.task) }
-                if !row.activity.isEmpty {
-                    Crossing(text: row.activity, color: Theme.muted).modifier(HeldHeight())
-                }
-                // The key hint goes before a word of the place does.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: Theme.unit) {
-                        Fit(row.place, .small, color: Theme.muted, whole: true)
-                        Spacer(minLength: 0)
-                        if row.number < 9 { Fit("⌘\(row.number + 1)", .small, color: Theme.muted, whole: true) }
-                    }
-                    Fit(row.place, .small, color: Theme.muted)
+                switch row.state {
+                case .needsYou: asked
+                case .done: Fit(row.activity.isEmpty ? row.task : row.activity, color: Theme.muted)
+                case .failed, .working, .idle: goingOn
                 }
             }
             .padding(1.5 * Theme.unit)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(Card(kind: row.state == .working ? .working : .plain, selected: model.open.contains(row.id)))
-            .port(row.id)
-            .probe("row", group: row.number)
+            .modifier(Card(kind: kind, selected: model.open.contains(row.id)))
+            .ports(isFolded ? [] : [row.id])
+            .probe(isFolded ? "folded" : "row", group: row.number)
         }
         .buttonStyle(.plain)
         .onHover { model.hovered = $0 ? row.id : (model.hovered == row.id ? nil : model.hovered) }
+        .contextMenu { Button("Show terminal") { model.select(row.id) } }
+        .modifier(Folded(isFolded: isFolded))
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(
-            "\(row.name), \(row.state.word) for \(Clock.short((now ?? Date()).timeIntervalSince(row.since))). "
-                + "\(row.task) \(row.activity) \(row.place)")
-        .accessibilityAction { model.toggle(row.id) }
+        .accessibilityLabel(spoken)
+        .accessibilityAction(.default, act)
+    }
+
+    /// An agent is shown. One that asks is answered at master, never here.
+    private func act() {
+        if row.state == .needsYou { model.askAbout(row.id) } else { model.toggle(row.id) }
+    }
+
+    private var kind: Card.Kind {
+        switch row.state {
+        case .needsYou: .needsYou
+        case .working: .working
+        case .done: .done
+        case .failed, .idle: .plain
+        }
+    }
+
+    @ViewBuilder private var asked: some View {
+        if !row.task.isEmpty { Fit(row.task, color: Theme.muted) }
+        Fit(row.place, .small, color: Theme.muted)
+    }
+
+    @ViewBuilder private var goingOn: some View {
+        if !row.task.isEmpty { Crossing(text: row.task) }
+        if !row.activity.isEmpty {
+            Crossing(text: row.activity, color: Theme.muted).modifier(HeldHeight())
+        }
+        // The key hint goes before a word of the place does.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Theme.unit) {
+                Fit(row.place, .small, color: Theme.muted, whole: true)
+                Spacer(minLength: 0)
+                if row.number < 9 { Fit("⌘\(row.number + 1)", .small, color: Theme.muted, whole: true) }
+            }
+            Fit(row.place, .small, color: Theme.muted)
+        }
+    }
+
+    private var spoken: String {
+        if row.state == .needsYou { return "\(row.name) needs you. Goes to master's input." }
+        let time = Clock.short((now ?? Date()).timeIntervalSince(row.since))
+        return "\(row.name), \(row.state.word) for \(time). \(row.task) \(row.activity) \(row.place)"
     }
 }
 
@@ -228,33 +273,6 @@ struct Elapsed: View {
         Text(Clock.short(now.timeIntervalSince(since)))
             .font(TextStyle.small.font(scale).monospacedDigit()).foregroundStyle(Theme.muted)
             .fixedSize().probe("time")
-    }
-}
-
-/// An agent that asks something. It is answered at master, never here.
-struct NeedsYouCard: View {
-    @ObservedObject var model: AppModel
-    let row: AgentRow
-    var now: Date?
-
-    var body: some View {
-        Button { model.askAbout(row.id) } label: {
-            VStack(alignment: .leading, spacing: Theme.unit) {
-                RowHead(row: row, now: now)
-                if !row.task.isEmpty { Fit(row.task, color: Theme.muted) }
-                Fit(row.place, .small, color: Theme.muted)
-            }
-            .padding(1.5 * Theme.unit)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(Card(kind: .needsYou))
-            .port(row.id)
-            .probe("row", group: row.number)
-        }
-        .buttonStyle(.plain)
-        .onHover { model.hovered = $0 ? row.id : (model.hovered == row.id ? nil : model.hovered) }
-        .contextMenu { Button("Show terminal") { model.select(row.id) } }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(row.name) needs you. Goes to master's input.")
     }
 }
 
@@ -332,19 +350,5 @@ extension View {
                 Theme.clear
                     .onChange(of: bottom) { if bottom <= (proxy.bounds(of: .named("question"))?.height ?? -1) + 2 { action() } }
             })
-    }
-}
-
-/// How a card comes and goes: it clears up and takes its room.
-private struct Easing: ViewModifier {
-    let shown: Double
-    func body(content: Content) -> some View {
-        content.opacity(shown).blur(radius: (1 - shown) * Theme.unit)
-    }
-}
-
-extension AnyTransition {
-    static var eased: AnyTransition {
-        .modifier(active: Easing(shown: 0), identity: Easing(shown: 1))
     }
 }

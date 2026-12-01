@@ -96,6 +96,7 @@ public struct MainView: View {
             MainActor.assumeIsolated { model.strands.place(found) }
         }
         .onPreferenceChange(ProbeKey.self) { frames in Probes.last = frames }
+        .environment(\.isSeen, model.isSeen)
         .environment(\.surfaces, surfaces)
         .environment(\.textScale, scale ?? Preferences.textScale)
         .onReceive(

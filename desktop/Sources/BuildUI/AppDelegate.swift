@@ -153,6 +153,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if !TestRun.isOn { window.setFrameAutosaveName("main") }
         self.window = window
         if TestRun.isHidden {
+            model.isSeen = false
             window.park()
         } else if Self.quiet {
             // Nobody may answer a test agent by accident.
@@ -170,6 +171,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     public static let quiet = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_DESKTOP_QUIET"] == "1"
 
     public func windowDidBecomeKey(_ notification: Notification) {
+    }
+
+    public func windowDidChangeOcclusionState(_ notification: Notification) {
+        let seen = window?.occlusionState.contains(.visible) ?? false
+        if model.isSeen != seen { model.isSeen = seen }
     }
 
     public func windowDidResignKey(_ notification: Notification) {

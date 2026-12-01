@@ -63,19 +63,32 @@ struct Fit: View {
     }
 }
 
+/// Whether anyone can see the window. A fade in one that no one sees never
+/// ends, and what fades out would be kept for as long.
+private struct SeenKey: EnvironmentKey { static let defaultValue = true }
+
+extension EnvironmentValues {
+    var isSeen: Bool {
+        get { self[SeenKey.self] }
+        set { self[SeenKey.self] = newValue }
+    }
+
+    /// Whether a change may take its time.
+    var mayEase: Bool { isSeen && !accessibilityReduceMotion }
+}
+
 /// Text that becomes another one softly. The new one is there at once for
 /// VoiceOver and for layout, only its picture fades.
 struct Crossing: View {
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.mayEase) private var mayEase
     let text: String
     var style: TextStyle = .body
     var color: Color = Theme.text
 
     var body: some View {
         Fit(text, style, color: color)
-            .id(text)
-            .transition(.opacity)
-            .animation(still ? nil : .easeInOut(duration: Theme.Motion.settle), value: text)
+            .contentTransition(.opacity)
+            .animation(mayEase ? .easeInOut(duration: Theme.Motion.settle) : nil, value: text)
     }
 }
 
@@ -159,7 +172,7 @@ struct StateLabel: View {
     }
 
     @Environment(\.textScale) private var scale
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.mayEase) private var mayEase
 
     var body: some View {
         HStack(spacing: 4) {
@@ -168,7 +181,7 @@ struct StateLabel: View {
         }
         .foregroundStyle(Theme.color(state))
         .contentTransition(.opacity)
-        .animation(still ? nil : .easeInOut(duration: Theme.Motion.settle), value: state)
+        .animation(mayEase ? .easeInOut(duration: Theme.Motion.settle) : nil, value: state)
         .fixedSize()
         .probe("state")
     }
