@@ -1846,7 +1846,7 @@ end = time.time() + 8
 sent = False
 while time.time() < end:
     if select.select([fd], [], [], 0.1)[0]:
-        try: os.read(fd, 65536)
+        try: open(home + '/cut-off.shown', 'ab').write(os.read(fd, 65536))
         except OSError: break
     if not sent and time.time() > end - 4:
         try: os.write(fd, b'1')
@@ -1909,6 +1909,13 @@ fn a_client_that_is_cut_off_answers_nothing_and_every_client_is_recorded() {
     }
     assert_eq!(heard().matches('1').count(), 3, "nothing was answered");
     assert!(steps("answered").is_empty());
+    // Who typed it was told, and how it would count.
+    let shown = fs::read(home.file("cut-off.shown")).unwrap();
+    let shown = String::from_utf8_lossy(&shown);
+    assert!(
+        shown.contains("Not answered: this terminal is not known as yours"),
+        "{shown}"
+    );
     let came = steps("attached");
     assert_eq!(came.len(), 6, "{came:?}");
     for step in &came {

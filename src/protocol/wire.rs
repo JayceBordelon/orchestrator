@@ -1336,6 +1336,11 @@ pub struct TerminalFrame {
     pub bytes: Vec<u8>,
 }
 
+/// What a client is told whose answer to an agent was dropped, and why.
+pub const NOT_ANSWERED: &str = "Not answered";
+pub const NOT_ANSWERED_WHY: &str = "this terminal is not known as yours. \
+    Attach from an app in /Applications or /System/Applications, such as Terminal, and not from tmux";
+
 /// Notification kind forwarded from server to client.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NotifyKind {

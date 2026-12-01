@@ -8492,7 +8492,7 @@ async fn only_an_attached_person_types_into_a_question() {
         .terminal_runtimes
         .insert(terminal_id.clone(), runtime);
     let pane = server.app.public_pane_id(0, pane_id).unwrap();
-    let (writer, _control, _render) = test_client_writer();
+    let (writer, control, _render) = test_client_writer();
     server.handle_server_event(ServerEvent::ClientConnected {
         peer_pid: Some(4_000_001),
         client_id: 7,
@@ -8666,7 +8666,22 @@ async fn only_an_attached_person_types_into_a_question() {
     assert!(answers(&server).last().unwrap().2.starts_with("Enter"));
     // A client that no person started types nothing and stops nothing.
     server.clients.get_mut(&7).unwrap().peer.person = false;
+    while control.recv_timeout(Duration::from_millis(200)).is_ok() {}
     assert!(!input(&mut server, b"1"));
+    assert!(!input(&mut server, b"2"));
+    assert!(!input(&mut server, b"\x1b[I"));
+    // It is said to who typed it, once and not at each key.
+    // The writer of a client has a thread of its own.
+    let mut said = Vec::new();
+    while let Ok(message) = control.recv_timeout(Duration::from_millis(500)) {
+        said.push(message);
+    }
+    assert_eq!(said.len(), 1);
+    let said = String::from_utf8_lossy(&said[0]).into_owned();
+    assert!(
+        said.contains(protocol::NOT_ANSWERED) && said.contains(protocol::NOT_ANSWERED_WHY),
+        "{said}"
+    );
     assert_eq!(keys(&mut server, person, &["esc"]), asks);
     set(&mut server, crate::detect::AgentState::Idle);
     assert!(input(&mut server, b"1"));

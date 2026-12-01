@@ -1820,6 +1820,16 @@ async fn run_client_loop(
                         body,
                     } => {
                         if state.shell.is_none() {
+                            if message == crate::protocol::NOT_ANSWERED {
+                                let line = notice_line(
+                                    state.reported_size,
+                                    &message,
+                                    body.as_deref().unwrap_or_default(),
+                                );
+                                let mut stdout = io::stdout();
+                                let _ = stdout.write_all(line.as_bytes());
+                                let _ = stdout.flush();
+                            }
                             handle_notify(kind, &message, body.as_deref(), &state.sound_config);
                         }
                     }
@@ -2392,3 +2402,19 @@ async fn run_client_loop(
 
 #[cfg(test)]
 mod tests;
+
+/// A notice on the last row, until the program draws there, for terminals that show
+/// no notifications.
+fn notice_line((cols, rows): (u16, u16), message: &str, body: &str) -> String {
+    let text = crate::ui::sanitize_line(&format!(" {message}: {body} "));
+    let mut shown = String::new();
+    let mut width = 0;
+    for ch in text.chars() {
+        width += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if width > usize::from(cols) {
+            break;
+        }
+        shown.push(ch);
+    }
+    format!("\x1b7\x1b[{rows};1H\x1b[0;7m{shown}\x1b[0m\x1b8")
+}

@@ -993,9 +993,27 @@ pub(crate) fn started_by_a_person(pid: u32) -> bool {
 }
 
 fn is_a_persons_program(path: &str) -> bool {
+    let path = as_mounted(path);
     let app = path.contains(".app/Contents/MacOS/")
+        && !path.contains("/../")
         && (path.starts_with("/Applications/") || path.starts_with("/System/Applications/"));
     app || path == "/usr/sbin/sshd" || path.starts_with("/usr/libexec/sshd-")
+}
+
+/// The kernel may name a file by the volume it is on.
+fn as_mounted(path: &str) -> &str {
+    let mut path = path;
+    for volume in [
+        "/System/Volumes/Data",
+        "/System/Volumes/Preboot/Cryptexes/App",
+        "/System/Cryptexes/App",
+    ] {
+        path = path
+            .strip_prefix(volume)
+            .filter(|rest| rest.starts_with('/'))
+            .unwrap_or(path);
+    }
+    path
 }
 
 /// Our own app, which shows what it does itself.
@@ -1004,7 +1022,7 @@ pub(crate) fn is_our_app(pid: u32) -> bool {
         "/Applications/{}.app/Contents/MacOS/",
         crate::fork_identity::PRODUCT_NAME
     );
-    process_path(pid).is_some_and(|path| path.starts_with(&app))
+    process_path(pid).is_some_and(|path| as_mounted(&path).starts_with(&app))
 }
 
 /// Also of a process of another user, as `login` is, which tells little else.
@@ -1289,6 +1307,11 @@ mod person_tests {
             "/Applications/Ghostty.app/Contents/MacOS/ghostty",
             "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
             "/Applications/Orchestrator.app/Contents/MacOS/Orchestrator",
+            "/Applications/Utilities/Kit.app/Contents/MacOS/Kit",
+            "/System/Volumes/Data/Applications/Ghostty.app/Contents/MacOS/ghostty",
+            "/System/Volumes/Data/Applications/Utilities/Kit.app/Contents/MacOS/Kit",
+            "/System/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari",
+            "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari",
             "/usr/sbin/sshd",
             "/usr/libexec/sshd-session",
         ] {
@@ -1299,6 +1322,11 @@ mod person_tests {
             "/Users/x/Applications/A.app/Contents/MacOS/A",
             "/tmp/Applications/A.app/Contents/MacOS/A",
             "/Applications/tool",
+            "/System/Volumes/Data/Users/x/Applications/A.app/Contents/MacOS/A",
+            "/System/Volumes/Data/tmp/A.app/Contents/MacOS/A",
+            "/System/Volumes/DataX/Applications/A.app/Contents/MacOS/A",
+            "/Users/x/System/Volumes/Data/Applications/A.app/Contents/MacOS/A",
+            "/Applications/../Users/x/A.app/Contents/MacOS/A",
             "/bin/sh",
             "/usr/bin/perl",
             "/usr/sbin/cron",
