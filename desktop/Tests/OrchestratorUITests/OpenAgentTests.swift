@@ -62,40 +62,10 @@ final class OpenAgentTests: XCTestCase {
 
     func testARenameIsOneLineAndTextIsClean() {
         let data = Data("R  new name.txt\0old.txt\0 M a.swift\0?? b\u{1b}[31m.txt\0RM x\0y\0".utf8)
-        let lines = DetailView.listed(data)
+        let lines = Changes.listed(data)
         XCTAssertEqual(lines.count, 4)
         XCTAssertEqual(lines[0], "R  new name.txt, was old.txt")
         XCTAssertFalse(lines[2].unicodeScalars.contains { $0.value < 32 })
         XCTAssertEqual(lines[3], "RM x, was y")
-    }
-
-    /// A repository that names a command for its status does not get it run.
-    func testARepositoryCanNotRunACommand() async throws {
-        let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("repo-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        func git(_ arguments: [String]) throws {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-            process.arguments = ["-C", folder.path] + arguments
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            try process.run()
-            process.waitUntilExit()
-        }
-        let ran = folder.appendingPathComponent("ran")
-        let hook = folder.appendingPathComponent("hook.sh")
-        try Data("#!/bin/sh\necho x > '\(ran.path)'\n".utf8).write(to: hook)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
-        try git(["init", "-q"])
-        try git(["config", "core.fsmonitor", hook.path])
-        try Data("a".utf8).write(to: folder.appendingPathComponent("file"))
-        try git(["add", "file"])
-        try? FileManager.default.removeItem(at: ran)
-        let found = await DetailView.changes(in: folder.path)
-        XCTAssertEqual(found?.contains("A  file"), true, "\(found ?? [])")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: ran.path))
-        let none = await DetailView.changes(in: "/tmp")
-        XCTAssertNil(none)
     }
 }

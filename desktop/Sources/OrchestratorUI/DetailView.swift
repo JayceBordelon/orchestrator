@@ -120,46 +120,9 @@ struct DetailView: View {
             }
     }
 
-    /// Files that differ from the last commit. `git` may not write anything, and no
-    /// command a repository names for itself may run.
+    /// Files that differ from the last commit. Nothing of the repository runs.
     nonisolated static func changes(in cwd: String?) async -> [String]? {
         guard let cwd else { return [] }
-        return await Task.detached {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-            process.arguments = [
-                "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", cwd, "status", "--porcelain=v1", "-z",
-                "--untracked-files=normal", "--ignore-submodules=all",
-            ]
-            process.environment = [
-                "PATH": "/usr/bin:/bin", "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0",
-                "HOME": FileManager.default.homeDirectoryForCurrentUser.path,
-            ]
-            let output = Pipe()
-            process.standardOutput = output
-            process.standardError = FileHandle.nullDevice
-            process.standardInput = FileHandle.nullDevice
-            guard (try? process.run()) != nil else { return nil }
-            // A folder on a disk that does not answer is not waited for.
-            let end = DispatchWorkItem { if process.isRunning { process.terminate() } }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: end)
-            let data = output.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            end.cancel()
-            return process.terminationStatus == 0 ? listed(data) : nil
-        }.value
-    }
-
-    /// A rename is one line: where it is now, and where it was.
-    nonisolated static func listed(_ data: Data) -> [String] {
-        var parts = data.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }[...], lines: [String] = []
-        while let part = parts.popFirst(), lines.count < 500 {
-            if part.hasPrefix("R") || part.hasPrefix("C") || part.dropFirst().hasPrefix("R"), let from = parts.popFirst() {
-                lines.append(OrchestratorCore.Text.clean("\(part), was \(from)"))
-            } else {
-                lines.append(OrchestratorCore.Text.clean(part))
-            }
-        }
-        return lines
+        return await Task.detached { Changes.list(in: cwd) }.value
     }
 }
