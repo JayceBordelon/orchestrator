@@ -5,10 +5,10 @@ directory	src/old_name.rs	1	the compatibility layer, remove after the first mont
 directory	src/persist/snapshot.rs	3	a saved file of before, still read
 directory	tests/runtime_launcher.rs	2	proves that what stands from before is recognized and replaced
 env	src/integration/rename_tests.rs	1	proves that what stands from before is recognized and replaced
-env	src/old_name.rs	6	the compatibility layer, remove after the first month
+env	src/old_name.rs	7	the compatibility layer, remove after the first month
 env	tests/runtime_launcher.rs	2	proves that what stands from before is recognized and replaced
 hook	src/integration/rename_tests.rs	1	proves that what stands from before is recognized and replaced
-hook	src/old_name.rs	2	the compatibility layer, remove after the first month
+hook	src/old_name.rs	5	the compatibility layer, remove after the first month
 launchd	src/old_name.rs	1	the compatibility layer, remove after the first month
 launchd	src/platform/macos/launchd_spawn.rs	1	the name of before is still accepted here
 old product	.github/workflows/ci.yml	3	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
@@ -90,7 +90,7 @@ product name	src/integration/rename_tests.rs	6	proves that what stands from befo
 product name	src/integration/targets.rs	2	the name of before is still accepted here
 product name	src/integration/tests.rs	1	the name of before is still accepted here
 product name	src/layout.rs	2	making software: the verb, a tool's file or a variable
-product name	src/old_name.rs	18	the compatibility layer, remove after the first month
+product name	src/old_name.rs	20	the compatibility layer, remove after the first month
 product name	src/pane.rs	1	making software: the verb, a tool's file or a variable
 product name	src/pane/osc.rs	3	sample data of a test: a folder, host, label or user called build
 product name	src/pane/terminal.rs	2	sample data of a test: a folder, host, label or user called build
