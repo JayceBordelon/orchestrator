@@ -1115,6 +1115,21 @@ fn panes(home: &Home, count: usize) -> Vec<String> {
     all
 }
 
+/// A pane that the agent in `from` makes, as agents do.
+fn split_from(home: &Home, from: &str, mark: &str) -> String {
+    let said = run_in(
+        home,
+        from,
+        mark,
+        "pane split --current --direction right --no-focus",
+    );
+    let said: Value = serde_json::from_str(said.trim()).unwrap();
+    said["result"]["pane"]["pane_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
 /// Runs the command in a pane and returns what it printed.
 fn run_in(home: &Home, pane: &str, mark: &str, args: &str) -> String {
     let (out, done) = (
@@ -1146,7 +1161,9 @@ fn report(home: &Home, pane: &str, state: &str) {
 fn an_agent_speaks_only_for_itself_and_its_numbers_outlive_the_runtime() {
     let mut home = Home::new();
     let server = home.start_server(None);
-    let panes = panes(&home, 2);
+    let mut panes = panes(&home, 1);
+    // The second is the first one's, which the journal knows.
+    panes.push(split_from(&home, &panes[1], "split"));
     for pane in &panes[1..] {
         report(&home, pane, "working");
     }
@@ -1744,6 +1761,95 @@ fn the_hook_of_before_still_reports_from_its_pane() {
             ["agent_session"]["value"]
             == "s-95"
     });
+}
+
+/// Nobody makes itself the parent of another agent, by what it says or by a split
+/// that names another's pane.
+#[test]
+fn an_agent_is_the_parent_only_of_whom_it_made() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    let mut panes = panes(&home, 2);
+    panes.push(split_from(&home, &panes[2], "kid"));
+    let names = ["victim", "evil", "kid"];
+    let name = |panes: &[String]| {
+        for (pane, name) in panes[1..].iter().zip(names) {
+            report(&home, pane, "idle");
+            home.api(
+                None,
+                "agent.rename",
+                json!({ "target": pane, "name": name }),
+            );
+        }
+    };
+    name(&panes);
+    let evil = |mark: &str, args: &str| run_in(&home, &panes[2], mark, args);
+    // One that only reported, and one with a task of the orchestrator.
+    for round in 0..2 {
+        let mark = |what: &str| format!("{what}{round}");
+        for args in [
+            "task open victim mine",
+            "task open victim mine --parent evil",
+            "task open victim mine --parent victim",
+            "task open kid mine --parent victim",
+            "task open evil mine",
+            "task open unknown mine",
+            "task wait-user victim x",
+            "task resume victim",
+            "task note victim x",
+            "task close victim x",
+            "task drop victim x",
+        ] {
+            let said = evil(&mark(&args.replace(' ', "-")), args);
+            assert!(said.contains("not_your_task"), "{args}: {said}");
+        }
+        if round == 0 {
+            home.api(
+                None,
+                "task.open",
+                json!({ "agent": "victim", "goal": "g", "parent": "evil" }),
+            );
+        }
+    }
+    // Its own, also when it says what is so anyway.
+    let opened = evil("own", "task open kid part --parent evil");
+    assert!(opened.contains("\"parent\":\"evil\""), "{opened}");
+    // A split beside another's pane makes the maker the parent, and not the pane.
+    let beside = evil(
+        "beside",
+        &format!("pane split {} --direction right --no-focus", panes[1]),
+    );
+    let beside: Value = serde_json::from_str(beside.trim()).unwrap();
+    let beside = beside["result"]["pane"]["pane_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    report(&home, &beside, "idle");
+    home.api(
+        None,
+        "agent.rename",
+        json!({ "target": beside, "name": "beside" }),
+    );
+    let said = run_in(&home, &panes[1], "theirs", "task open beside mine");
+    assert!(said.contains("not_your_task"), "{said}");
+    assert!(evil("beside2", "task open beside mine").contains("\"parent\":\"evil\""));
+
+    // It holds over a restart.
+    // SAFETY: our own server.
+    unsafe { libc::kill(server as libc::pid_t, libc::SIGTERM) };
+    wait_until("its end", || !alive(server));
+    home.start_server(None);
+    let again: Vec<String> = panes
+        .iter()
+        .filter(|pane| {
+            home.api_response(None, "pane.get", json!({ "pane_id": pane }))["error"].is_null()
+        })
+        .cloned()
+        .collect();
+    assert_eq!(again, panes, "the panes are restored");
+    assert!(run_in(&home, &panes[2], "after", "task note kid looked").contains("looked"));
+    let said = run_in(&home, &panes[2], "after2", "task drop victim x");
+    assert!(said.contains("not_your_task"), "{said}");
 }
 
 /// Of a process that nothing is known of, notes are taken and nothing else.

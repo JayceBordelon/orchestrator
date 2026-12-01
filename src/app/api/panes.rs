@@ -113,12 +113,18 @@ impl App {
         let parent = self
             .pane_info(ws_idx, target_pane_id)
             .map(|parent| parent.pane_id);
-        self.orchestration.record(
+        // The target can be any pane. Who made it is the kernel's word.
+        let maker = match params.sender {
+            crate::api::schema::Sender::Process(pid) => self.pane_of_process(Some(pid)),
+            _ => None,
+        };
+        self.orchestration.record_from(
             crate::api::schema::OrchestrationKind::Spawned,
             &pane.pane_id,
             parent,
             None,
             None,
+            maker,
         );
 
         encode_success(id, ResponseResult::PaneInfo { pane })

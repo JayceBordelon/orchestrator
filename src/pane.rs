@@ -4010,6 +4010,14 @@ impl PaneRuntime {
     }
 
     #[cfg(unix)]
+    pub(crate) fn test_detection_text_reads(&self) -> usize {
+        self.terminal
+            .ghostty
+            .detection_text_reads
+            .load(Ordering::Relaxed)
+    }
+
+    #[cfg(unix)]
     pub(crate) async fn test_wait_for_detection_reads(&self, expected: usize) {
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             while self

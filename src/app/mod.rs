@@ -113,6 +113,11 @@ pub struct App {
     pub(crate) orchestration: crate::orchestration::Journal,
     pub(crate) tasks: crate::tasks::Book,
     pub(crate) last_task_look: Option<Instant>,
+    /// Where the scripts of before keep tasks, as long as they may.
+    pub(crate) old_tasks: Option<std::path::PathBuf>,
+    pub(crate) last_take_over: Option<Instant>,
+    /// When the orchestrator last could not be told of an agent that waits.
+    pub(crate) need_refused: Option<Instant>,
     /// Panes whose agent was given the rules.
     pub(crate) ruled_panes: std::collections::HashSet<String>,
     /// Processes of clients that show a terminal of this runtime to a person.
@@ -716,6 +721,12 @@ impl App {
                 Default::default()
             },
             last_task_look: None,
+            old_tasks: policy
+                .persist_session
+                .then(crate::old_name::tasks_to_import)
+                .flatten(),
+            last_take_over: None,
+            need_refused: None,
             ruled_panes: Default::default(),
             attached_pids: Default::default(),
             last_focus,
@@ -2824,6 +2835,7 @@ mod tests {
         let response = app.handle_api_request(crate::api::schema::Request {
             id: "req_pane_split_focus_background_tab".into(),
             method: crate::api::schema::Method::PaneSplit(crate::api::schema::PaneSplitParams {
+                sender: Default::default(),
                 workspace_id: None,
                 target_pane_id: Some(target_pane_id),
                 direction: crate::api::schema::SplitDirection::Right,
@@ -2880,6 +2892,7 @@ mod tests {
         let response = app.handle_api_request(crate::api::schema::Request {
             id: "req_pane_split_ratio".into(),
             method: crate::api::schema::Method::PaneSplit(crate::api::schema::PaneSplitParams {
+                sender: Default::default(),
                 workspace_id: None,
                 target_pane_id: Some(target_pane_id),
                 direction: crate::api::schema::SplitDirection::Right,
@@ -2970,6 +2983,7 @@ mod tests {
                 id: "req_hidden_split_size".into(),
                 method: crate::api::schema::Method::PaneSplit(
                     crate::api::schema::PaneSplitParams {
+                        sender: Default::default(),
                         workspace_id: None,
                         target_pane_id: Some(app.pane_info(ws_idx, root).unwrap().pane_id),
                         direction: crate::api::schema::SplitDirection::Down,
@@ -3012,6 +3026,7 @@ mod tests {
         let response = app.handle_api_request(crate::api::schema::Request {
             id: "req_pane_split_current".into(),
             method: crate::api::schema::Method::PaneSplit(crate::api::schema::PaneSplitParams {
+                sender: Default::default(),
                 workspace_id: None,
                 target_pane_id: None,
                 direction: crate::api::schema::SplitDirection::Right,

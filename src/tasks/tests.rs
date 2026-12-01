@@ -454,6 +454,91 @@ fn the_scripts_tasks_are_taken_over_once() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// Between the first start of the runtime and the rename the scripts go on writing.
+#[test]
+fn what_the_scripts_write_later_is_taken_over_and_nothing_over_newer_work() {
+    let root = dir("later");
+    let (tasks, home) = (root.join("work/tasks"), root.join("home"));
+    for folder in [
+        tasks.join("closed"),
+        root.join("work/progress"),
+        home.clone(),
+    ] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let write = |agent: &str, updated: f64, more: &str| {
+        std::fs::write(
+            tasks.join(format!("{agent}.json")),
+            format!(r#"{{"agent":"{agent}","goal":"g {updated}","opened":100.0,"updated":{updated}{more}}}"#),
+        )
+        .unwrap();
+    };
+    let said = |agent: &str, done: u32, at: f64| {
+        std::fs::write(
+            root.join(format!("work/progress/{agent}.json")),
+            format!(r#"{{"done":{done},"total":9,"now":"n","at":{at}}}"#),
+        )
+        .unwrap();
+    };
+    write("a", 110.0, r#","notes":["one"]"#);
+    write("ours", 110.0, "");
+    write("ended", 110.0, "");
+    write("shut", 110.0, "");
+    said("a", 1, 120.0);
+    let mut book = Book::open(&home, Some(&tasks));
+    assert_eq!(book.tasks().len(), 4);
+
+    // Changed here at 200, and closed here at 200.
+    let note = TaskChange::Note {
+        text: "here".into(),
+    };
+    book.change("ours", note, 200_000).unwrap();
+    book.close("shut", "ok", false, None, 200_000).unwrap();
+    // Then by the scripts: newer, older, new, closed, and one that is half written.
+    write(
+        "a",
+        210.0,
+        r#","notes":["one","two"],"question":"red or blue""#,
+    );
+    said("a", 4, 215.0);
+    write("ours", 190.0, r#","notes":["there"]"#);
+    write("shut", 190.0, "");
+    write("new", 205.0, "");
+    std::fs::write(tasks.join("half.json"), "{").unwrap();
+    std::fs::remove_file(tasks.join("ended.json")).unwrap();
+    std::fs::write(
+        tasks.join("closed/20261130-ended.json"),
+        r#"{"agent":"ended","goal":"g","opened":100.0,"result":"all green","closed":230.0}"#,
+    )
+    .unwrap();
+    for _ in 0..3 {
+        book.take_over(&tasks);
+        // A restart does the same, and neither does anything twice.
+        book = Book::open(&home, Some(&tasks));
+        let names: Vec<_> = book.tasks().iter().map(|task| &task.agent[..]).collect();
+        assert_eq!(names, ["a", "ours", "new"]);
+        let task = book.get("a").unwrap();
+        assert_eq!(task.question.as_deref(), Some("red or blue"));
+        assert_eq!(task.goal, "g 210");
+        assert_eq!(task.notes.len(), 2);
+        assert_eq!(task.progress.as_ref().unwrap().done, 4);
+        let ours = book.get("ours").unwrap();
+        assert_eq!(ours.goal, "g 110", "what was changed here stands");
+        assert_eq!(ours.notes.len(), 2, "and no note is lost");
+    }
+    let closed = std::fs::read_to_string(home.join(CLOSED_FILE_NAME)).unwrap();
+    assert_eq!(closed.matches("all green").count(), 1);
+    // The half one is whole now.
+    write("half", 240.0, "");
+    book.take_over(&tasks);
+    assert!(book.get("half").is_some());
+    // An answer in the runtime stands over the question the script still has.
+    book.change("a", TaskChange::Resume, 300_000).unwrap();
+    book.take_over(&tasks);
+    assert_eq!(book.get("a").unwrap().question, None);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// Numbers that are xorshift, so a failure comes again.
 struct Dice(u64);
 
