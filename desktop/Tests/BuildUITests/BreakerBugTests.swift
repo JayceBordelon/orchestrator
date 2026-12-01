@@ -521,6 +521,38 @@ final class BreakerBugTests: XCTestCase {
         }
     }
 
+    /// B42. The orchestrator's pane keeps its room in every frame, also while a
+    /// window that became smaller is on its way to its new layout.
+    func testB42ThePaneNeverVanishesOnTheWay() throws {
+        for (from, to) in [
+            (CGSize(width: 2560, height: 1440), CGSize(width: 900, height: 480)), (CGSize(width: 1440, height: 900), CGSize(width: 900, height: 600)),
+            (CGSize(width: 1440, height: 900), CGSize(width: 520, height: 500)), (CGSize(width: 1728, height: 1079), CGSize(width: 864, height: 540)),
+        ] {
+            for scale in [1, 1.6] as [CGFloat] { for queue in [0, 3] { for asks in [false, true] {
+                let rig = try BreakerRig(size: from, scale: scale, dark: true, moves: true)
+                defer { rig.close() }
+                var world = BreakerWorld()
+                for (name, prompt) in BreakerSceneTests.day { world.apply(.join(name, prompt)) }
+                for event in BreakerSceneTests.said { world.apply(event) }
+                if asks { world.apply(.ask(3, BreakerSceneTests.twelve, BreakerSceneTests.options)) }
+                for index in 0..<queue { rig.model.outbox.append("Then run step \(index) and tell me what came of it.") }
+                rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .working)
+                rig.turn(4)
+                for _ in 0..<80 { _ = rig.frame(0.05) }
+                rig.resize(to)
+                var least = CGFloat.infinity, at = 0, under = 0
+                for step in 0..<360 {
+                    let height = rig.stage.frames.pane.height
+                    if height < 100 { under += 1 }
+                    if height < least { (least, at) = (height, step) }
+                    _ = rig.frame()
+                    if step % 8 == 0 { rig.turn(1) }
+                }
+                XCTAssertGreaterThanOrEqual(least, 100, "\(from) to \(to), text \(scale), \(queue) queued\(asks ? ", one asks" : ""): \(Int(least)) pt at frame \(at), under 100 for \(under) frames of 120 a second")
+            } } }
+        }
+    }
+
     /// The seeds that found something, whole, so that a test can not miss what they did.
     func testTheSeedsThatFoundSomething() throws {
         for seed in [1, 5, 31, 105, 106, 117, 160, 182, 189, 194, 249, 309, 335, 404, 412, 445, 469, 472] as [UInt64] {

@@ -178,6 +178,38 @@ final class BreakerSettingsTests: XCTestCase {
         XCTAssertEqual(try each(rig, "hostile", sizes: [(CGSize(width: 900, height: 640), 1), (CGSize(width: 440, height: 330), 1), (CGSize(width: 760, height: 520), 1.6)]), "")
     }
 
+    /// B41. A page that has more than it shows fades out at the panel's foot, it
+    /// slices no line. And it does have more, or nothing is tested.
+    func testB41PagesFadeOutAtTheFoot() throws {
+        let rig = try rig { rig in
+            for index in 0..<30 { try rig.put("\(rig.project)/memory/m\(index).md", SettingsRig.memory("memory-\(index)", "About something that takes a line or two of text to say \(index)", "feedback", "b")) }
+        }
+        defer { rig.close() }
+        var scrolled = 0
+        for page in [SettingsPage.orchestrator, .memories, .skills, .sessions] {
+            for height in stride(from: CGFloat(330), through: 520, by: 19) {
+                for dark in [true, false] {
+                    try autoreleasepool {
+                        rig.model.show(page)
+                        rig.open(CGSize(width: 760, height: height), scale: 1, dark: dark)
+                        let pixels = try XCTUnwrap(BreakerEye.ink(rig.view!, dark: dark)), panel = rig.layout.panel
+                        func most(_ rect: CGRect) -> Double {
+                            var most = 0.0
+                            for y in max(0, Int(rect.minY * 2))..<min(pixels.height, Int(rect.maxY * 2)) {
+                                for x in max(0, Int(rect.minX * 2))..<min(pixels.width, Int(rect.maxX * 2)) { most = max(most, pixels.at(x, y).a) }
+                            }
+                            return most
+                        }
+                        if most(CGRect(x: panel.minX + 20, y: panel.maxY - 40, width: panel.width - 40, height: 40)) > 0.5 { scrolled += 1 }
+                        let foot = most(CGRect(x: panel.minX + 20, y: panel.maxY - 2, width: panel.width - 40, height: 1.5))
+                        XCTAssertLessThan(foot, 0.3, "\(page) \(Int(height)) high, \(dark ? "dark" : "light"): ink \(foot) at the panel's foot")
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(scrolled, 10, "no page reaches its foot")
+    }
+
     /// The placeholders and the lists of the palette and the search.
     func testPaletteAndSearchCanBeRead() throws {
         for dark in [true, false] { for (size, scale) in [(CGSize(width: 1440, height: 900), 1), (CGSize(width: 900, height: 520), 2), (CGSize(width: 520, height: 800), 1.3)] as [(CGSize, CGFloat)] {
