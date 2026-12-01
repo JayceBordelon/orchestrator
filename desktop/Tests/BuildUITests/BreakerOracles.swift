@@ -43,7 +43,12 @@ enum Oracles {
         case .done: row.activity.isEmpty ? (showsTask ? "" : row.task) : row.activity
         default: row.activity
         }
-        return [(row.name, .title), (row.state.word, .body), (showsTask ? row.task : "", .body), (note, .small)]
+        // The smaller forms leave the note, and then the state.
+        switch card.form {
+        case .cards: return [(row.name, .title), (row.state.word, .body), (showsTask ? row.task : "", .body), (note, .small)]
+        case .small: return [(row.name, .title), (row.state.word, .body)]
+        default: return [(row.name, .title)]
+        }
     }
 
     /// A card that stays must not cut its text while its width is on the way.
@@ -261,6 +266,38 @@ enum Oracles {
         for agent in world.agents where !agent.isGone && agent.state == .blocked {
             guard let row = rig.model.store.rows.first(where: { $0.id == "w1:p\(agent.pane)" }) else { continue }
             if row.question == nil { out.append(Violation(kind: "question not found", detail: "\(agent.question.prefix(2))")) }
+        }
+        return out
+    }
+
+    /// Who is in sight: a card that shows is whole, the counts are right, and
+    /// the one that asks can be read. For a row at rest.
+    static func inSight(_ rig: BreakerRig) -> [Violation] {
+        var out: [Violation] = []
+        let row = rig.stage.frames.row, counts = rig.stage.counts
+        // A card and its glass are as strong as each other where a count stands.
+        func strength(_ card: BreakerRig.Card) -> Double {
+            let pane = rig.stage.shownPanes.first { abs($0.frame.midX - card.frame.midX) < 0.5 && abs($0.frame.width - card.frame.width) < 0.5 }
+            return pane?.opacity ?? 0
+        }
+        var unseen = 0
+        for card in rig.cards {
+            let outside = max(row.minX - card.frame.minX, card.frame.maxX - row.maxX, 0)
+            let shown = strength(card)
+            let isIn = card.frame.midX > row.minX && card.frame.midX < row.maxX && shown > 0.5
+            if !isIn { unseen += 1 }
+            if isIn, outside > 0.5 {
+                out.append(Violation(kind: "a card in sight leaves the row", detail: "\(card.card.row.name) is \(Int(outside)) pt out, \(rig.cards.count) cards of \(Int(card.frame.width)) in \(Int(row.width))"))
+            }
+            if card.card.row.state == .needsYou, !isIn || shown < 0.95 {
+                out.append(Violation(kind: "the one that asks can not be read", detail: "\(card.card.row.name), strength \(shown), \(card.frame) in \(row)"))
+            }
+        }
+        if unseen != counts.left + counts.right {
+            out.append(Violation(kind: "the count at the edge is wrong", detail: "says \(counts.left) and \(counts.right), \(unseen) can not be read"))
+        }
+        if rig.cards.count <= 10, unseen > 0, rig.scale <= 1, rig.size.width >= 1180 {
+            out.append(Violation(kind: "ten do not fit in one row", detail: "\(rig.cards.count) cards, \(unseen) out of sight, \(Int(rig.size.width)) wide"))
         }
         return out
     }

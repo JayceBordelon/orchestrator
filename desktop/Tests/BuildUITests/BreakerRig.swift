@@ -109,7 +109,7 @@ final class BreakerRig {
     var cards: [Card] {
         let hosts = MockupGateTests.findAll(NSHostingView<Staged<AgentCard>>.self, in: view)
         return hosts.compactMap { host in
-            guard let around = host.superview else { return nil }
+            guard let around = host.superview, !host.isHiddenOrHasHiddenAncestor else { return nil }
             let frame = around.convert(around.bounds, to: stage)
             return Card(id: host.rootView.content.row.id, frame: frame, host: host, card: host.rootView.content)
         }.sorted { $0.frame.minX < $1.frame.minX }

@@ -248,7 +248,7 @@ final class BreakerMatrixTests: XCTestCase {
             let band = max(text.minX, size.width - text.maxX)
             if size.width < LayoutProposal.wide, band > size.width / 3 { out.append(Violation(kind: "an empty band over a third of the window", detail: "\(Int(band)) of \(Int(size.width))")) }
         } else { out.append(Violation(kind: "no terminal", detail: "")) }
-        if bar == .asks, let asks = rig.cards.first(where: { $0.card.row.state == .needsYou }) {
+        if bar == .asks, rig.stage.settings.layout?.row != .strip, let asks = rig.cards.first(where: { $0.card.row.state == .needsYou }) {
             if asks.frame.midX > frames.row.maxX - 64 * (rig.stage.counts == (0, 0) ? 0 : 1) || asks.frame.midX < frames.row.minX {
                 out.append(Violation(kind: "the one that asks is out of sight", detail: "\(asks.frame) in \(frames.row)"))
             }

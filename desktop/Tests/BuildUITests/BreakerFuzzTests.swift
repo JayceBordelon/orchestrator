@@ -113,6 +113,7 @@ final class BreakerFuzzTests: XCTestCase {
         rig.turn(2)
         if report(Oracles.places(rig)) { return out }
         if report(Oracles.words(rig)) { return out }
+        if report(Oracles.inSight(rig)) { return out }
         if report(Oracles.field(rig)) { return out }
         if report(Oracles.pane(rig, hasContent: printed)) { return out }
         if report(Oracles.said(rig)) { return out }

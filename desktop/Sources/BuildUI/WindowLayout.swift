@@ -55,10 +55,14 @@ struct WindowLayout: Equatable {
     /// Not all are in sight, so those that ask stand first.
     var asksAreFirst: Bool { scrolls || row == .strip }
     let mostColumns: Int
+    let pixels: CGFloat
 
-    static func cell(_ font: CGFloat) -> CGSize { CGSize(width: font * 0.60205, height: (font * 23 / 14).rounded()) }
+    /// A cell of the terminal, as wide as it is drawn: in whole pixels.
+    static func cell(_ font: CGFloat, pixels: CGFloat = 2) -> CGSize {
+        CGSize(width: (font * 0.60205 * pixels).rounded() / pixels, height: (font * 23 / 14).rounded())
+    }
     var grid: (columns: Int, lines: Int) {
-        let cell = Self.cell(fontSize)
+        let cell = Self.cell(fontSize, pixels: pixels)
         return (min(mostColumns, Int(text.width / cell.width + 0.001)), Int(text.height / cell.height + 0.001))
     }
 
@@ -67,9 +71,10 @@ struct WindowLayout: Equatable {
     init(
         size: CGSize, agents: Int, asks: Int, scale: CGFloat, font wanted: CGFloat = 14, bar wantedBar: CGFloat,
         after last: WindowLayout? = nil,
-        columns mostColumns: Int = 110, need: (Row, CGFloat) -> CGSize
+        columns mostColumns: Int = 110, pixels: CGFloat = 2, need: (Row, CGFloat) -> CGSize
     ) {
         self.mostColumns = mostColumns
+        self.pixels = pixels
         let wasNarrow = last.map { $0.kind == .narrow || $0.kind == .tiny } ?? false, wasShort = last?.isShort ?? false
         let isNarrow = size.width < 700 + (wasNarrow ? Self.spare : 0)
         isShort = size.height < 560 + (wasShort ? Self.spare : 0)
@@ -81,14 +86,19 @@ struct WindowLayout: Equatable {
         gap = isShort ? 8 : 14
         let inner = size.width - 2 * edge
 
-        // The program's font gives way only where 60 columns need it.
-        let fits = (inner - 2 * inset) / (CGFloat(Self.columns) * 0.60205)
+        // The program's font gives way only where 60 columns or ten lines need it.
+        let isTight = isNarrow || isShort
         let rowLeast = agents == 0 ? 0 : max(Self.targets, 18 * scale + 6) + 8
-        let tall = (size.height - chrome - rowLeast - gap - edge - Self.field(scale) - (isNarrow || isShort ? 20 : 44)) / CGFloat(Self.lines)
-        let byHeight = (tall * 14 / 23 - 0.35)
+        let across = inner - 2 * inset
+        let along = size.height - chrome - rowLeast - gap - edge - Self.field(scale) - (isTight ? 20 : 44)
         func font(_ spare: CGFloat) -> CGFloat {
-            let across = fits - spare / (CGFloat(Self.columns) * 0.60205), along = byHeight - spare / CGFloat(Self.lines) * 14 / 23
-            return max(11, min(wanted, (min(across, along) * 2).rounded(.down) / 2))
+            var size = wanted
+            while size > 11 {
+                let cell = Self.cell(size, pixels: pixels)
+                if cell.width * CGFloat(Self.columns) <= across - spare, cell.height * CGFloat(Self.lines) <= along - spare { break }
+                size = max(11, size - 0.5)
+            }
+            return size
         }
         let now = font(0)
         // Down at once, up when there is room to spare.
@@ -96,7 +106,7 @@ struct WindowLayout: Equatable {
 
         // What the orchestrator always has: ten lines.
         padding = isNarrow || isShort ? 20 : 44
-        let leastPane = CGFloat(Self.lines) * Self.cell(fontSize).height + padding
+        let leastPane = CGFloat(Self.lines) * Self.cell(fontSize, pixels: pixels).height + padding
 
         // The message never takes more than what is left, and scrolls in itself.
         // The least row comes before the rest of the message.
@@ -145,7 +155,7 @@ struct WindowLayout: Equatable {
         rowFrame = CGRect(x: edge, y: top, width: inner, height: found?.height ?? 0)
         let paneTop = found.map { top + $0.height + $0.under } ?? chrome
         pane = CGRect(x: edge, y: paneTop, width: inner, height: bar.minY - gap - paneTop)
-        let most = CGFloat(mostColumns) * Self.cell(fontSize).width
+        let most = CGFloat(mostColumns) * Self.cell(fontSize, pixels: pixels).width
         let textWidth = min(most, pane.width - 2 * inset)
         // At the left as in the mockup, in the middle of a wide window, and on the
         // way between them by the width, so there is nowhere it jumps.

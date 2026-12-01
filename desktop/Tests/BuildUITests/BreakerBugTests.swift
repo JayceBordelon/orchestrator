@@ -270,4 +270,18 @@ final class BreakerBugTests: XCTestCase {
             XCTAssertEqual(Oracles.contrast(rig), [], "\(size)")
         }
     }
+
+    /// B21. Ten stand in one row, whole, whatever their names are.
+    func testB21TenStandInOneRow() throws {
+        let (rig, _) = try rig([.join(BreakerSceneTests.longName, "Look")] + BreakerSceneTests.day.dropFirst().map { .join($0.0, $0.1) })
+        defer { rig.close() }
+        XCTAssertEqual(Oracles.inSight(rig), [])
+    }
+
+    /// B22. The one that asks is in sight, and the count says who is not.
+    func testB22TheOneThatAsksIsInSight() throws {
+        let (rig, _) = try rig(BreakerSceneTests.day.map { .join($0.0, $0.1) } + BreakerSceneTests.said + [BreakerSceneTests.asks(7)], size: CGSize(width: 900, height: 600))
+        defer { rig.close() }
+        XCTAssertEqual(Oracles.inSight(rig), [])
+    }
 }

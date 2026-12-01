@@ -123,16 +123,15 @@ struct AgentCard: View {
     var height: CGFloat?
     var form = WindowLayout.Row.cards
 
-    /// The width at which no state, no name and no word of a note breaks inside
-    /// a word. Names that are one endless word get smaller, or lose their middle.
+    /// The width at which no state and no word of a note breaks inside
+    /// a word. A name never sets it, it gets smaller or loses its middle.
     static func leastWidth(_ rows: [AgentRow], scale: CGFloat, notes: Bool) -> CGFloat {
         func wide(_ text: String, _ style: TextStyle) -> CGFloat {
             (text as NSString).size(withAttributes: [.font: style.nsFont(scale)]).width
         }
         func card(_ text: CGFloat) -> CGFloat { min((text + 24).rounded(.up) + 1, 180 * max(scale, 1)) }
         let states = RowState.allCases.flatMap { $0.word.split(separator: " ") }.map { wide(String($0), .body) }
-        let names = rows.flatMap { Fit.parts($0.name) }.map { wide($0 + "-", .title) }
-        let base = max(Stage.narrowest, card(max(states.max() ?? 0, names.max() ?? 0)))
+        let base = max(Stage.narrowest, card(states.max() ?? 0))
         guard notes else { return base }
         let words = rows.flatMap { row in
             Fit.parts(AgentCardText.note(row, showsTask: false)).map { wide($0 + "-", .small) }

@@ -327,8 +327,10 @@ struct Lines: View {
         }
         var shown = found.2 ? found.0 : found.0.map { cut($0, found.1, room) }
         if shown.count > max(most, 1) {
-            shown = Array(shown.prefix(max(most, 1)))
-            shown[shown.count - 1] = more(shown[shown.count - 1], found.1, room)
+            // As much as has room and can be read by itself. The rest is in full
+            // under the pointer and when it is opened.
+            let whole = broken(opening(text, font: found.1, room: room, most: most), font: found.1, room: room)
+            shown = Array(whole.prefix(max(most, 1))).map { cut($0, found.1, room) }
         }
         return (shown, size)
     }
@@ -346,16 +348,24 @@ struct Lines: View {
         return "…"
     }
 
-    /// A line that says there is more after it.
-    private static func more(_ line: String, _ font: NSFont, _ room: CGFloat) -> String {
-        var words = line.split(separator: " ").map(String.init)
-        while true {
-            let shown = words.joined(separator: " ") + "…"
-            if (shown as NSString).size(withAttributes: [.font: font]).width <= room || words.count < 2 {
-                return cut(shown, font, room)
+    /// The whole sentences that fit, else the whole clauses of the first.
+    private static func opening(_ text: String, font: NSFont, room: CGFloat, most: Int) -> String {
+        func fits(_ text: String) -> Bool { broken(text, font: font, room: room).count <= max(most, 1) }
+        func longest(_ parts: [String]) -> String? {
+            var found: String?
+            var now = ""
+            for part in parts {
+                now = now.isEmpty ? part : now + " " + part
+                guard fits(now) else { break }
+                found = now
             }
-            words.removeLast()
+            return found
         }
+        let sentences = BuildCore.Text.sentences(text)
+        if let found = longest(sentences) { return found }
+        let clauses = BuildCore.Text.clauses(sentences.first ?? text)
+        if let found = longest(clauses) { return found.trimmingCharacters(in: CharacterSet(charactersIn: ",;:")) }
+        return text
     }
 
     var body: some View {

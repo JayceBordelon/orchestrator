@@ -130,8 +130,14 @@ final class BreakerSceneTests: XCTestCase {
                     for _ in 0..<(scene.frames ?? 1) { _ = rig.frame() }
                     if scene.frames == nil { for _ in 0..<120 { _ = rig.frame(0.05) } }
                     rig.turn(4)
-                    let found = Oracles.places(rig) + Oracles.words(rig) + Oracles.field(rig) + Oracles.said(rig) + Oracles.notes(rig, world)
-                        + Oracles.cardInk(rig) + Oracles.contrast(rig)
+                    var found: [Violation] = Oracles.places(rig)
+                    found += Oracles.words(rig)
+                    if scene.frames == nil { found += Oracles.inSight(rig) }
+                    found += Oracles.field(rig)
+                    found += Oracles.said(rig)
+                    found += Oracles.notes(rig, world)
+                    found += Oracles.cardInk(rig)
+                    found += Oracles.contrast(rig)
                     for fault in found { report += "\(scene.name) \(dark ? "dark" : "light"): \(fault.kind): \(fault.detail)\n" }
                     let f = rig.stage.frames
                     frames.append("\(f.row) \(f.pane) \(f.bar) \(rig.cards.map(\.frame))")

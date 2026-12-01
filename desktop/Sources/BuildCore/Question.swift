@@ -186,7 +186,20 @@ public enum Activity {
 
 public enum Text {
     /// What ends with a full stop, a question or a shout, and the rest.
-    static func sentences(_ text: String) -> [String] {
+    /// The parts of a sentence between its commas.
+    public static func clauses(_ text: String) -> [String] {
+        var found: [String] = [], now = ""
+        for word in text.split(separator: " ") {
+            now += now.isEmpty ? String(word) : " " + word
+            if let end = word.last, ",;:".contains(end) {
+                found.append(now)
+                now = ""
+            }
+        }
+        return now.isEmpty ? found : found + [now]
+    }
+
+    public static func sentences(_ text: String) -> [String] {
         var found: [String] = [], now = ""
         var rest = text[...]
         while let character = rest.popFirst() {
