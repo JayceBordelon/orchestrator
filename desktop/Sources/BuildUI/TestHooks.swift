@@ -14,6 +14,10 @@ enum TestHooks {
         if TestRun.mayBeSeen, let name = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_WALLPAPER"] {
             wallpaper = makeWallpaper(name, under: window())
         }
+        if TestRun.isHidden, ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_PROVE"] == "1" {
+            CaptureSession.prove(window, into: directory)
+            return
+        }
         if TestRun.inSession {
             CaptureSession.start(window, into: directory)
             return
@@ -343,42 +347,164 @@ enum CaptureSession {
     }
 
     private static func run(_ window: MainWindow, _ directory: String) async {
-        window.setFrame(NSScreen.screens[0].visibleFrame.insetBy(dx: 60, dy: 40), display: true)
-        let backdrops = ["red", "green", "blue", "yellow", "white", "black", "/System/Library/CoreServices/DefaultDesktop.heic"]
+        let screen = NSScreen.screens[0]
+        let scale = Preferences.textScale
+        defer { Preferences.textScale = scale }
+        func say(_ line: String) { report.append(line) }
+        // In the order of what matters, in case it stops early.
+        window.setFrame(screen.visibleFrame.insetBy(dx: 60, dy: 40), display: true)
+        // A program of the background has no menus and no full screen.
+        NSApp.setActivationPolicy(.regular)
+        window.ignoresMouseEvents = false
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        await wait(1)
+        firstKey(window)
+        await wait(0.5)
         for look in ["dark", "light"] {
-            for backdrop in backdrops {
-                guard await show(backdrop, look, window) else { report.append("MISSING \(look) \(backdrop)"); continue }
-                picture("contrast-\(look)-\(backdrop.hasPrefix("/") ? "photo" : backdrop)", window, directory)
+            for backdrop in ["/System/Library/CoreServices/DefaultDesktop.heic", "white", "black", "red", "blue"] {
+                guard await show(backdrop, look, window) else { say("MISSING \(look) \(backdrop)"); continue }
+                picture("look-\(look)-\(backdrop.hasPrefix("/") ? "photo" : backdrop)", window, directory)
             }
         }
         // Light on strands, from real events the script makes meanwhile.
         _ = await show("warm", "dark", window)
-        await film(window, directory, seconds: 24)
-        // Nothing moves any more, so nothing may be drawn.
+        var begin = use()
+        await film(window, directory, seconds: 20)
+        say("at work: " + since(begin))
         await wait(6)
-        let before = StrandView.drawn
-        await wait(10)
-        report.append("strand frames in 10 idle seconds: \(StrandView.drawn - before)")
-        // Minimise and full screen, each has to come back as it was.
-        picture("state-before", window, directory)
-        window.level = .normal
-        window.miniaturize(nil)
-        await wait(2)
-        window.deminiaturize(nil)
-        window.level = .floating
-        window.orderFrontRegardless()
-        await wait(2)
-        picture("state-minimised-back", window, directory)
+        let before = StrandView.drawn, world = WorldView.drawn
+        begin = use()
+        await wait(8)
+        say("at rest: " + since(begin) + ", strand pictures \(StrandView.drawn - before), world pictures \(WorldView.drawn - world)")
+        await resize(window)
+        picture("resized", window, directory)
+        // Only the half's own size. Another app's window is not ours to move.
+        let whole = window.frame, seen = screen.visibleFrame
+        for (name, half) in [
+            ("left", NSRect(x: seen.minX, y: seen.minY, width: seen.width / 2, height: seen.height)),
+            ("right", NSRect(x: seen.midX, y: seen.minY, width: seen.width / 2, height: seen.height)),
+        ] {
+            window.setFrame(half, display: true)
+            await wait(1.5)
+            picture("half-\(name)", window, directory)
+        }
+        window.setFrame(whole, display: true)
+        say("notch: screen inset \(screen.safeAreaInsets.top), window top \(screen.frame.maxY - window.frame.maxY) under the edge")
         window.level = .normal
         window.toggleFullScreen(nil)
         await wait(3)
+        say("notch in full screen: content \(window.contentView?.safeAreaInsets.top ?? -1) from the top, screen inset \(screen.safeAreaInsets.top)")
         fullScreenPicture(window, "\(directory)/state-fullscreen.png")
         window.toggleFullScreen(nil)
         await wait(3)
-        window.level = .floating
-        window.orderFrontRegardless()
+        await menus(window)
+        for size in [0.8, 2] as [CGFloat] {
+            Preferences.textScale = size
+            NotificationCenter.default.post(name: SolidSurfaces.changed, object: nil)
+            await wait(1.5)
+            _ = await show("warm", "dark", window)
+            picture("text-\(Int(size * 100))", window, directory)
+        }
+        say("not done here, for the person: Cmd Tab, the Dock, the menu bar item, Split View beside another app, copy and paste (their clipboard)")
+    }
+
+    /// Goes to this app alone, never to the system.
+    private static func key(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = [], _ window: NSWindow) {
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            guard TestRun.isHidden || TestRun.isUntouched, let event = NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text,
+                isARepeat: false, keyCode: code)
+            else { return }
+            NSApp.sendEvent(event)
+        }
+    }
+
+    private static func firstKey(_ window: MainWindow) {
+        let field = window.firstResponder as? MessageText
+        report.append("\(field != nil ? "ok" : "FAULT") cursor at start in \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "nothing"), key window \(window.isKeyWindow), active \(NSApp.isActive)")
+        let old = field?.string ?? ""
+        key("h", 4, [], window)
+        report.append("\(field?.string == old + "h" ? "ok" : "FAULT") first key is in the message bar")
+        key("\u{7f}", 51, [], window)
+        report.append("\(field?.string == old ? "ok" : "FAULT") and goes with delete")
+    }
+
+    /// Every item with a shortcut, by its keys, and what it did. Not those that
+    /// leave the app, hide other apps or use the person's clipboard.
+    private static func menus(_ window: MainWindow) async {
+        window.makeKeyAndOrderFront(nil)
+        let away: Set<String> = ["q", "h", "c", "v", "m", "w"]
+        for holder in NSApp.mainMenu?.items ?? [] {
+            holder.submenu?.update()
+            for item in holder.submenu?.items ?? [] where !item.isSeparatorItem {
+                let name = "\(holder.submenu?.title ?? "") > \(item.title)"
+                guard !item.keyEquivalent.isEmpty, !away.contains(item.keyEquivalent.lowercased()),
+                    item.action != #selector(NSWindow.toggleFullScreen(_:)),
+                    // A settings window of a hidden run would be on the screen.
+                    !TestRun.isHidden || item.keyEquivalent != ","
+                else { report.append("listed \(name), \(item.isEnabled ? "on" : "off")"); continue }
+                guard TestRun.isHidden || TestRun.isUntouched && window.isVisible else { return }
+                key(item.keyEquivalent, 0, item.keyEquivalentModifierMask, window)
+                await wait(0.4)
+                let first = NSApp.keyWindow?.firstResponder.map { String(describing: type(of: $0)) } ?? "nothing"
+                report.append("sent \(name), \(item.isEnabled ? "on" : "off"), windows \(NSApp.windows.filter(\.isVisible).count), keys in \(first)")
+                for other in NSApp.windows where other !== window && other !== TestHooks.wallpaper && other.isVisible && other.styleMask.contains(.closable) {
+                    other.close()
+                }
+                window.makeKeyAndOrderFront(nil)
+                key("\u{1b}", 53, [], window)
+                await wait(0.2)
+            }
+        }
+    }
+
+    /// As a drag does it, a step each picture.
+    private static func resize(_ window: MainWindow) async {
+        let whole = window.frame
+        var gaps: [Double] = [], last = CACurrentMediaTime()
+        for step in 0..<120 {
+            guard TestRun.isHidden || TestRun.isUntouched else { break }
+            let part = 1 - 0.5 * sin(Double(step) / 119 * .pi)
+            window.setFrame(
+                NSRect(x: whole.minX, y: whole.minY, width: whole.width * part, height: whole.height * part), display: true)
+            await wait(0.008)
+            gaps.append(CACurrentMediaTime() - last)
+            last = CACurrentMediaTime()
+        }
+        window.setFrame(whole, display: true)
         await wait(1)
-        picture("state-fullscreen-back", window, directory)
+        let sorted = gaps.sorted()
+        if sorted.count > 20 {
+            report.append(String(format: "resize: step p50 %.1f ms, p99 %.1f ms, max %.1f ms", sorted[sorted.count / 2] * 1000, sorted[sorted.count * 99 / 100] * 1000, sorted[sorted.count - 1] * 1000))
+        }
+    }
+
+    private struct Use { var time: Double, cpu: Double }
+
+    private static func use() -> Use {
+        var now = rusage()
+        getrusage(RUSAGE_SELF, &now)
+        let cpu = Double(now.ru_utime.tv_sec + now.ru_stime.tv_sec) + Double(now.ru_utime.tv_usec + now.ru_stime.tv_usec) / 1e6
+        return Use(time: CACurrentMediaTime(), cpu: cpu)
+    }
+
+    /// The processor is this app's alone, the graphics number the whole Mac's.
+    private static func since(_ begin: Use) -> String {
+        let now = use(), pipe = Pipe(), process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/ioreg")
+        process.arguments = ["-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"]
+        process.standardOutput = pipe
+        var graphics = "unknown"
+        if (try? process.run()) != nil {
+            let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            if let found = text.range(of: "\"Device Utilization %\"=[0-9]+", options: .regularExpression) {
+                graphics = text[found].split(separator: "=").last.map(String.init) ?? graphics
+            }
+        }
+        return String(format: "processor %.1f%% of one core over %.0f s", (now.cpu - begin.cpu) / (now.time - begin.time) * 100, now.time - begin.time)
+            + ", graphics \(graphics)% (one reading, all apps)"
     }
 
     /// Only this window, by its number.
@@ -433,6 +559,24 @@ enum CaptureSession {
             report.append(String(
                 format: "strand frames %d, gap p50 %.1f ms, p99 %.1f ms, max %.1f ms", StrandView.drawn - drawn,
                 gaps[gaps.count / 2] * 1000, gaps[gaps.count * 99 / 100] * 1000, gaps[gaps.count - 1] * 1000))
+        }
+    }
+
+    /// The rows that need no screen, in a window no one sees.
+    static func prove(_ window: @escaping @MainActor () -> NSWindow?, into directory: String) {
+        Task { @MainActor in
+            await wait(6)
+            guard let window = window() as? MainWindow else { return leave(directory, "no window") }
+            firstKey(window)
+            let begin = use()
+            await resize(window)
+            report.append("at work: " + since(begin))
+            await menus(window)
+            let seen = NSApp.windows.filter { window in
+                window.isVisible && NSScreen.screens.contains { $0.frame.intersects(window.frame) }
+            }
+            report.append("\(seen.isEmpty ? "ok" : "FAULT") windows on a screen: \(seen.count)")
+            leave(directory, "proven")
         }
     }
 

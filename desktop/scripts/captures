@@ -1,19 +1,20 @@
 #!/bin/bash
-# Every picture that needs the screen, in one run of about three minutes.
+# Every picture that needs the screen, in one run of at most five minutes.
 #   captures <out dir> --jayce-agreed
-# Only when the person at the Mac says so. It refuses on a locked screen, counts
-# five seconds down, stops at any key or mouse move, and takes everything down.
+#   captures <out dir> --prove           what can be proven without a window
+# Only when the person at the Mac says so. It builds first, then waits up to ten
+# minutes for an unlocked screen nobody touched for 20 seconds, counts five
+# seconds down, stops at any key or mouse move, and takes everything down.
 set -u
 out=${1:?out dir}
-[ "${2:-}" = --jayce-agreed ] || { echo "refused: this shows windows, ask first" >&2; exit 2; }
+[ "${2:-}" = --jayce-agreed ] || [ "${2:-}" = --prove ] || { echo "refused: this shows windows, ask first" >&2; exit 2; }
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 locked() { swift -e 'import CoreGraphics; let s = CGSessionCopyCurrentDictionary() as? [String: Any]; print(s == nil || s?["CGSSessionScreenIsLocked"] as? Bool == true ? 1 : 0)'; }
-[ "$(locked)" = 0 ] || { echo "refused: the screen is locked" >&2; exit 2; }
 export DEV_HOME=/tmp/build-captures DEV_BINARY=${DEV_BINARY:-$root/target/gate/release/orchestrator}
 run="$root/desktop/scripts/dev-runtime"
 app="$out/app/build.app"
 mkdir -p "$out"; rm -rf "$out/shots"
-[ -d "$app" ] || "$root/desktop/scripts/bundle" "$out/app" --server "$DEV_BINARY" --id dev.build.desktop.dev >/dev/null || exit 1
+[ "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist" 2>/dev/null | sed "s/.*[.]//")" = "$(git -C "$root" rev-parse --short HEAD)" ] || "$root/desktop/scripts/bundle" "$out/app" --server "$DEV_BINARY" --id dev.build.desktop.dev >/dev/null || exit 1
 server=0; pid=0
 clean() {
     [ "$pid" -gt 1 ] && kill "$pid" 2>/dev/null
@@ -34,6 +35,20 @@ split() { "$run" pane split w1:p1 --direction right --cwd /tmp --no-focus 2>/dev
 "$run" agent start tests --kind claude --pane "$(split)" >/dev/null 2>&1
 "$run" agent prompt docs "work 600" >/dev/null 2>&1
 "$run" agent prompt tests "ask" >/dev/null 2>&1
+[ -x "$app/Contents/MacOS/build-desktop" ] || { echo "no app was built" >&2; exit 1; }
+"$run" api snapshot >/dev/null 2>&1 || { echo "no runtime of its own" >&2; exit 1; }
+if [ "$2" = --prove ]; then
+    "$run" env ORCHESTRATOR_RT_UI_PROVE=1 ORCHESTRATOR_RT_UI_SHOTS="$out/shots" "$app/Contents/MacOS/build-desktop" >"$out/prove.log" 2>&1 & pid=$!
+    for _ in $(seq 120); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+    cat "$out/shots/report.txt"; exit
+fi
+idle() { ioreg -c IOHIDSystem -d 4 | awk '/"HIDIdleTime"/{print int($NF / 1000000000); exit}'; }
+free=0
+for _ in $(seq 600); do
+    if [ "$(idle)" -ge 20 ] && [ "$(locked)" = 0 ]; then free=1; break; fi
+    sleep 1
+done
+[ $free = 1 ] || { echo "not started: the Mac was in use or locked for ten minutes" >&2; exit 3; }
 "$run" env ORCHESTRATOR_RT_UI_SESSION=1 ORCHESTRATOR_RT_UI_SHOTS="$out/shots" "$app/Contents/MacOS/build-desktop" >/dev/null 2>&1 & pid=$!
 begin=$(date +%s)
 while kill -0 "$pid" 2>/dev/null; do
