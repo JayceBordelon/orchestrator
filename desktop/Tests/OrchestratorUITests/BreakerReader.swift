@@ -67,6 +67,21 @@ enum BreakerReader {
         return 1 - Double(row.min() ?? a.count) / Double(a.count)
     }
 
+    /// The parts of a text up to each place where a sentence or a clause ends: a
+    /// mark with a space or nothing after it, so no dot in a file's name, or one
+    /// of Japanese.
+    static func clauses(_ text: String) -> [String] {
+        var ends: [String] = [], part = ""
+        let all = Array(text)
+        for (index, character) in all.enumerated() {
+            part.append(character)
+            let next = index + 1 < all.count ? all[index + 1] : " "
+            if ".!?,;:".contains(character), next == " " { ends.append(part) }
+            if "。、！？".contains(character) { ends.append(part) }
+        }
+        return ends
+    }
+
     // MARK: The rules, measured by their own means
 
     private static let separators = Set("/\\._-:?&=,;@+#")
@@ -93,7 +108,8 @@ enum BreakerReader {
             let wide = width(part, size, bold: bold)
             if used > 0, used + wide > room { lines += 1; used = 0 }
             // One that is wider than a line takes as many as it needs.
-            lines += Int(max(0, (wide / room).rounded(.up) - 1))
+            // Broken at characters a line is never quite full.
+            lines += Int(max(0, (wide / max(room - 0.8 * size, 1)).rounded(.up) - 1))
             used = wide > room ? wide.truncatingRemainder(dividingBy: room) : used + wide
         }
         return lines
@@ -112,6 +128,20 @@ enum BreakerReader {
         return stands.isEmpty ? told.now : "\(told.now). \(stands)"
     }
 
+    /// Whether there is no room for two more lines under what is drawn, by pixels.
+    static func isFull(_ card: BreakerRig.Card, _ rig: BreakerRig) -> Bool {
+        guard let pixels = rig.ink(card.host, 1) else { return false }
+        let height = card.host.bounds.height
+        var lowest: CGFloat = 0
+        // The line of its progress stands in the last points and is no text.
+        var y = Int(height) - 12
+        while y > 0 {
+            if pixels.hasInk(CGRect(x: 8, y: CGFloat(y), width: card.host.bounds.width - 16, height: 1)) { lowest = CGFloat(y); break }
+            y -= 1
+        }
+        return height - 13 - lowest < 2.2 * 21 * card.card.scale
+    }
+
     static func check(_ rig: BreakerRig) -> [Violation] {
         var out: [Violation] = []
         for card in rig.cards where card.frame.minX >= rig.stage.frames.row.minX - 1 && card.frame.maxX <= rig.stage.frames.row.maxX + 1 {
@@ -127,7 +157,7 @@ enum BreakerReader {
             for scale in [3, 4, 2] as [CGFloat] {
                 let found = judge(
                     name: row.name, state: stateWords(row), note: note, isChip: card.card.form == .chips, hasNote: card.card.form == .cards,
-                    read: lines(card, rig, scale), room: card.frame.width - 24, scale: card.card.scale)
+                    read: lines(card, rig, scale), room: card.frame.width - 24, scale: card.card.scale, isFull: isFull(card, rig))
                 faults = faults.map { old in old.filter { fault in found.contains { $0.kind == fault.kind } } } ?? found
                 if faults?.isEmpty == true { break }
             }
@@ -137,7 +167,9 @@ enum BreakerReader {
     }
 
     /// The rules for what a card says, against what was read on it.
-    static func judge(name: String, state: String, note: String, isChip: Bool, hasNote: Bool, read: [String], room: CGFloat, scale: CGFloat) -> [Violation] {
+    static func judge(
+        name: String, state: String, note: String, isChip: Bool, hasNote: Bool, read: [String], room: CGFloat, scale: CGFloat, isFull: Bool = false
+    ) -> [Violation] {
         var out: [Violation] = []
         let all = read.joined(separator: " ")
         // Endless words are not read well enough to be judged.
@@ -167,14 +199,14 @@ enum BreakerReader {
         if !mayShorten, let part = broken(name, bold: true) { out.append(Violation(kind: "read: a name breaks inside a word", detail: "'\(part)' in \(read)")) }
         guard hasNote, note.unicodeScalars.allSatisfy({ $0.isASCII }), !note.contains(".."), core(note).count > 6 else { return out }
         // Where it may stop: after a sentence or clause, or without any after a word.
-        var ends: [String] = [note], part = ""
-        for character in note {
-            if ".!?,;:".contains(character) { ends.append(part) }
-            part.append(character)
-        }
+        var ends: [String] = [note] + clauses(note)
         let inner = note.trimmingCharacters(in: CharacterSet(charactersIn: ".!?,;: "))
-        if !inner.contains(where: { ".!?,;:".contains($0) }) {
-            let words = inner.split(separator: " ")
+        let hasNoClause = clauses(inner).isEmpty
+        if hasNoClause || isFull {
+            // On a card that is full a note whose first clause does not fit ends at
+            // its last whole word. Not later than that clause.
+            let first = clauses(inner).first ?? inner
+            let words = first.split(separator: " ")
             ends += (1..<max(words.count, 2)).map { words.prefix($0).joined(separator: " ") }
         }
         let choices = ends.filter { core($0).count > 2 }

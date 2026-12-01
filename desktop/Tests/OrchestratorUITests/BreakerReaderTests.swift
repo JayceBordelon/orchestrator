@@ -54,4 +54,16 @@ final class BreakerReaderTests: XCTestCase {
             }
         }
     }
+
+    /// Half a first clause is right on a full card and wrong where there is room.
+    /// Half a second clause is wrong on both.
+    func testAnEarlyEndIsOnlyForFullCards() {
+        let early = ["fitness-race", "working", "Both red tests", "are about"]
+        let late = ["fitness-race", "working", "Both red tests are about", "glyphs wider than one cell,", "so I sent it"]
+        for (read, full, isGood) in [(early, true, true), (early, false, false), (late, true, false), (late, false, false)] {
+            let found = BreakerReader.judge(
+                name: "fitness-race", state: "working", note: Self.note, isChip: false, hasNote: true, read: read, room: 200, scale: 1, isFull: full)
+            XCTAssertEqual(found.isEmpty, isGood, "\(read), \(full ? "full" : "room"): \(found.map(\.kind))")
+        }
+    }
 }

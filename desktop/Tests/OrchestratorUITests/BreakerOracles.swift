@@ -162,7 +162,12 @@ enum Oracles {
             return [Violation(kind: "no message field", detail: "")]
         }
         var out: [Violation] = []
-        let box = scroll.convert(scroll.bounds, to: rig.stage)
+        var box = scroll.convert(scroll.bounds, to: rig.stage)
+        // Laid out a turn later, or a few when the Mac is busy.
+        for _ in 0..<40 where !rig.stage.frames.bar.insetBy(dx: -0.5, dy: -0.5).contains(box) {
+            rig.turn(1)
+            box = scroll.convert(scroll.bounds, to: rig.stage)
+        }
         if !rig.stage.bounds.insetBy(dx: -0.5, dy: -0.5).contains(box) {
             out.append(Violation(kind: "message field off the window", detail: "\(box) in \(rig.stage.bounds)"))
         }
@@ -287,7 +292,11 @@ enum Oracles {
             if isIn, outside > 0.5 {
                 out.append(Violation(kind: "a card in sight leaves the row", detail: "\(card.card.row.name) is \(Int(outside)) pt out, \(rig.cards.count) cards of \(Int(card.frame.width)) in \(Int(row.width))"))
             }
-            if card.card.row.state == .needsYou, !isIn || shown < 0.95 {
+            // Where more ask than have room, the first ones are in sight and the
+            // count is warm for the rest.
+            let asks = rig.cards.filter { $0.card.row.state == .needsYou }.count, room = rig.cards.count - counts.left - counts.right
+            let isCounted = asks > room && rig.countWaits(left: card.frame.midX < row.midX)
+            if card.card.row.state == .needsYou, !isCounted, !isIn || shown < 0.95 {
                 out.append(Violation(kind: "the one that asks can not be read", detail: "\(card.card.row.name), strength \(shown), \(card.frame) in \(row)"))
             }
         }
@@ -336,13 +345,20 @@ enum Oracles {
                 if shown.filter({ $0 == "…" }).count > text.filter({ $0 == "…" }).count {
                     out.append(Violation(kind: "the app's own ellipsis in a \(what)", detail: "'\(shown.suffix(50))' of '\(text.prefix(80))', \(row.name.prefix(20))"))
                 } else if plain(shown) != plain(text) {
-                    let ends = shown.last.map { ".!?,:;".contains($0) } == true || plain(text).dropFirst(plain(shown).count).first.map { "(,;:.!?".contains($0) } == true
+                    // Japanese may end at any character.
+                    let isWide = shown.last?.unicodeScalars.first.map { $0.value > 0x2E80 && $0.value < 0xFFF0 } == true
+                    let ends = isWide || shown.last.map { ".!?,:;".contains($0) } == true || plain(text).dropFirst(plain(shown).count).first.map { "(,;:.!?".contains($0) } == true
                     // Without punctuation it ends at its last whole word.
                     let core = text.trimmingCharacters(in: CharacterSet(charactersIn: ".!?,;: "))
                     let isPlain = !core.contains { ".!?,;:".contains($0) } && plain(text).hasPrefix(plain(shown)) && (plain(shown).last.map { "_-/.".contains($0) } == true || text.split(separator: " ").reduce(into: [""]) { $0.append($0.last! + plain(String($1))) }.contains(plain(shown)))
                     // An endless word has no clause to stop at.
                     let isEndless = text.split(separator: " ").contains { $0.count > 60 }
-                    if !plain(text).hasPrefix(plain(shown)) || !ends && !isEndless && !isPlain {
+                    // On a full card a note whose first clause does not fit ends at a whole word of it.
+                    let first = plain(BreakerReader.clauses(text).first ?? text)
+                    let wholeWords = text.split(separator: " ").reduce(into: [""]) { $0.append($0.last! + plain(String($1))) }
+                    let isWord = wholeWords.contains(plain(shown)) || plain(shown).last.map { "/_-.".contains($0) } == true
+                    let isEarly = index == 3 && plain(shown).count < first.count + 1 && isWord && BreakerReader.isFull(card, rig)
+                    if !plain(text).hasPrefix(plain(shown)) || !ends && !isEndless && !isPlain && !isEarly {
                         out.append(Violation(kind: "a \(what) stops inside a clause", detail: "'\(shown.suffix(50))' of '\(text.prefix(80))'"))
                     }
                 }

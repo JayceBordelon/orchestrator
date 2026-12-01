@@ -288,7 +288,7 @@ final class BreakerBugTests: XCTestCase {
     /// B23. No ellipsis of the app's own: whole sentences, or whole clauses.
     func testB23NothingEndsInTheAppsOwnEllipsis() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/BuildUI")
+            .appendingPathComponent("Sources/OrchestratorUI")
         // Only what shortens names may name one, the oracle sees to when it may.
         var marks = 0
         for file in try FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil) where file.pathExtension == "swift" {
@@ -550,6 +550,16 @@ final class BreakerBugTests: XCTestCase {
                 }
                 XCTAssertGreaterThanOrEqual(least, 100, "\(from) to \(to), text \(scale), \(queue) queued\(asks ? ", one asks" : ""): \(Int(least)) pt at frame \(at), under 100 for \(under) frames of 120 a second")
             } } }
+        }
+    }
+
+    /// B43. The pane comes to its place softly, at the end of a motion too.
+    func testB43ThePaneDoesNotSnapAtTheEnd() throws {
+        for seed in [10280, 10465, 10547, 10852, 10953, 11143, 11476] as [UInt64] {
+            try autoreleasepool {
+                let found = try BreakerFuzzTests.run(BreakerCase(seed: seed)).filter { $0.kind.contains("jumps") }
+                XCTAssertEqual(found, [], "seed \(seed)")
+            }
         }
     }
 
