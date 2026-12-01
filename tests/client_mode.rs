@@ -2157,14 +2157,10 @@ fn client_receives_notify_on_agent_state_change() {
 
     // Report agent as Blocked via the API — this should trigger a
     // ServerMessage::Notify with kind=Sound (Request sound).
-    let mut report_stream = UnixStream::connect(&api_socket).expect("connect to API");
     let report_request = format!(
         r#"{{"id":"3","method":"pane.report_agent","params":{{"pane_id":"{pane_id}","agent":"pi","state":"blocked","source":"test"}}}}"#
     );
-    writeln!(report_stream, "{}", report_request).unwrap();
-    let mut report_reader = BufReader::new(report_stream);
-    let mut report_response = String::new();
-    report_reader.read_line(&mut report_response).unwrap();
+    support::relay::as_pane(&api_socket, &pane_id, &report_request);
 
     // Read messages from the client stream and look for the semantic notification.
     stream
@@ -2226,14 +2222,10 @@ fn client_receives_notify_on_agent_state_change() {
 
     // Report agent as Working first, then Idle — this transition in a
     // background workspace should trigger a Done sound notification.
-    let mut work_stream = UnixStream::connect(&api_socket).expect("connect to API");
     let work_request = format!(
         r#"{{"id":"6","method":"pane.report_agent","params":{{"pane_id":"{pane_id}","agent":"pi","state":"working","source":"test"}}}}"#
     );
-    writeln!(work_stream, "{}", work_request).unwrap();
-    let mut work_reader = BufReader::new(work_stream);
-    let mut work_response = String::new();
-    work_reader.read_line(&mut work_response).unwrap();
+    support::relay::as_pane(&api_socket, &pane_id, &work_request);
 
     assert!(
         wait_until(Duration::from_secs(2), Duration::from_millis(25), || {
@@ -2242,14 +2234,10 @@ fn client_receives_notify_on_agent_state_change() {
         "server should stay responsive after working state report"
     );
 
-    let mut idle_stream = UnixStream::connect(&api_socket).expect("connect to API");
     let idle_request = format!(
         r#"{{"id":"7","method":"pane.report_agent","params":{{"pane_id":"{pane_id}","agent":"pi","state":"idle","source":"test"}}}}"#
     );
-    writeln!(idle_stream, "{}", idle_request).unwrap();
-    let mut idle_reader = BufReader::new(idle_stream);
-    let mut idle_response = String::new();
-    idle_reader.read_line(&mut idle_response).unwrap();
+    support::relay::as_pane(&api_socket, &pane_id, &idle_request);
 
     // Read messages and look for the done semantic notification.
     stream

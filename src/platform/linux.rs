@@ -741,6 +741,11 @@ pub(super) fn process_name_and_parent(pid: u32) -> Option<(String, u32)> {
     Some((name, parent))
 }
 
+/// The app is for the Mac.
+pub(crate) fn is_our_app(_pid: u32) -> bool {
+    false
+}
+
 /// Whether a person started this process: it or a parent has a terminal.
 pub(crate) fn started_by_a_person(pid: u32) -> bool {
     super::unix_common::process_ancestry(pid)

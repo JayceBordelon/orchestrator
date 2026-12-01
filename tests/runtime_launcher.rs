@@ -17,6 +17,9 @@ use std::time::{Duration, Instant};
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use serde_json::{json, Value};
 
+#[path = "support/relay.rs"]
+mod relay;
+
 const BIN: &str = env!("CARGO_BIN_EXE_orchestrator");
 const NAME: &str = "orchestrator";
 const WAIT: Duration = Duration::from_secs(30);
@@ -69,6 +72,7 @@ impl Home {
             "onboarding = false\n",
         )
         .unwrap();
+        fs::write(home.file("relay.pl"), relay::RELAY).unwrap();
         home
     }
 
@@ -126,6 +130,11 @@ impl Home {
             .command(&args)
             // An agent that stands is woken at once, so a test can see it.
             .env("ORCHESTRATOR_RT_TASK_GRACE_MS", "1000")
+            // What the test does itself counts as done by the person.
+            .env(
+                "ORCHESTRATOR_RT_TEST_PERSON",
+                std::process::id().to_string(),
+            )
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -143,6 +152,13 @@ impl Home {
         let response = self.api_response(session, method, params);
         assert!(response.get("error").is_none(), "{method}: {response}");
         response["result"].clone()
+    }
+
+    /// What a process in the pane asks, see `relay`.
+    fn api_in(&self, pane: &str, method: &str, params: Value) {
+        let request = json!({ "id": "t", "method": method, "params": params });
+        let response = relay::as_pane(&self.socket(None), pane, &request.to_string());
+        assert!(response.get("error").is_none(), "{method}: {response}");
     }
 
     fn api_response(&self, session: Option<&str>, method: &str, params: Value) -> Value {
@@ -360,6 +376,11 @@ struct Terminal {
 }
 
 impl Terminal {
+    fn type_keys(&mut self, keys: &str) {
+        let mut writer = self._master.take_writer().unwrap();
+        writer.write_all(keys.as_bytes()).unwrap();
+    }
+
     fn text(&self) -> String {
         String::from_utf8_lossy(&self.output.lock().unwrap()).into_owned()
     }
@@ -733,6 +754,14 @@ if ($ENV{WHO}) {
         }
     }
 }
+(my $at = $ENV{ORCHESTRATOR_RT_SOCKET_PATH}) =~ s{[^/]*$}{};
+(my $pane = $ENV{ORCHESTRATOR_RT_PANE_ID}) =~ s{[:/]}{-}g;
+unlink "$at$pane.relay";
+if (!fork) {
+    open STDIN, '<', '/dev/null';
+    exec 'perl', "$ENV{HOME}/relay.pl", "$at$pane.relay", $ENV{ORCHESTRATOR_RT_SOCKET_PATH};
+}
+for (1 .. 200) { last if -S "$at$pane.relay"; select undef, undef, undef, 0.05; }
 open F, '>', "$ENV{HOME}/master"; print F $$; close F;
 system 'stty', 'raw', '-echo';
 $| = 1;
@@ -773,8 +802,8 @@ fn latest_handoff(home: &Home) -> String {
 fn report_master(home: &Home, state: &str) {
     let panes = home.api(None, "pane.list", json!({}));
     let pane = panes["panes"][0]["pane_id"].as_str().unwrap();
-    home.api(
-        None,
+    home.api_in(
+        pane,
         "pane.report_agent",
         json!({ "pane_id": pane, "source": "custom:test", "agent": "claude", "state": state }),
     );
@@ -901,6 +930,7 @@ fn an_answer_goes_only_to_the_question_that_was_seen() {
         json!({ "target_pane_id": master, "direction": "right", "focus": false }),
     );
     let other = third["pane"]["pane_id"].as_str().unwrap().to_owned();
+    relay::start(&home.socket(None), &pane);
     let script = "printf 'Proceed?\\n1. Yes\\n2. No\\n'; read -n 1 x; echo got:$x:";
     home.api(
         None,
@@ -918,8 +948,8 @@ fn an_answer_goes_only_to_the_question_that_was_seen() {
     wait_until("the question", || {
         screen(&home).contains("2. No\n") || screen(&home).ends_with("2. No")
     });
-    home.api(
-        None,
+    home.api_in(
+        &pane,
         "pane.report_agent",
         json!({ "pane_id": pane, "source": "custom:test", "agent": "claude", "state": "blocked" }),
     );
@@ -1098,8 +1128,8 @@ fn run_in(home: &Home, pane: &str, mark: &str, args: &str) -> String {
 }
 
 fn report(home: &Home, pane: &str, state: &str) {
-    home.api(
-        None,
+    home.api_in(
+        pane,
         "pane.report_agent",
         json!({ "pane_id": pane, "source": "custom:test", "agent": "claude", "state": state }),
     );
@@ -1560,14 +1590,245 @@ fn nobody_else_types_into_a_question() {
     wait_until("the text", || heard() == "2x");
 }
 
+/// A process that an agent left behind, with no pane among its parents. It asks
+/// once for each line of its file, and writes down what it was told.
+const LEFT_BEHIND: &str = r#"
+use POSIX;
+use IO::Socket::UNIX;
+my ($socket, $asks, $told, $way) = @ARGV;
+exit if fork;
+POSIX::setsid() if $way eq 'setsid';
+exit if fork;
+sleep 1;
+open my $in, '<', $asks; open my $out, '>', "$told.part";
+while (my $line = <$in>) {
+    my $to = IO::Socket::UNIX->new(Peer => $socket) or die;
+    print $to $line; $to->flush;
+    print $out scalar <$to>;
+}
+close $out; rename "$told.part", $told;
+"#;
+
+/// A report counts from a process in the pane it is about, and from nobody else.
+#[test]
+fn an_agent_reports_only_its_own_state() {
+    let mut home = Home::new();
+    home.start_server(None);
+    let panes = panes(&home, 2);
+    let one = panes[1].as_str();
+    for pane in &panes {
+        relay::start(&home.socket(None), pane);
+    }
+    home.api(None, "workspace.report_metadata", json!({
+        "workspace_id": one.split(':').next().unwrap(), "source": "user:x", "tokens": { "a": "b" }
+    }));
+    report(&home, one, "blocked");
+    let state = || home.api(None, "agent.get", json!({ "target": one }))["agent"].clone();
+    assert_eq!(state()["agent_status"], "blocked");
+    let reports = [
+        (
+            "pane.report_agent",
+            json!({ "pane_id": one, "source": "custom:test", "agent": "claude", "state": "idle" }),
+        ),
+        (
+            "pane.report_agent_session",
+            json!({ "pane_id": one, "source": "orchestrator:claude", "agent": "claude", "agent_session_id": "stolen" }),
+        ),
+        (
+            "pane.report_metadata",
+            json!({ "pane_id": one, "source": "user:x", "title": "forged" }),
+        ),
+        (
+            "pane.clear_agent_authority",
+            json!({ "pane_id": one, "source": "custom:test" }),
+        ),
+        (
+            "pane.release_agent",
+            json!({ "pane_id": one, "source": "custom:test", "agent": "claude" }),
+        ),
+    ];
+    let request = |method: &str, params: &Value| {
+        let mut params = params.clone();
+        // What is claimed counts for nothing.
+        params["sender"] = json!("Attached");
+        params["caller_pid"] = json!(home.pane_pid(None, one));
+        json!({ "id": "r", "method": method, "params": params }).to_string()
+    };
+    let refused = |who: &str, said: &Value| {
+        assert_eq!(said["error"]["code"], "not_your_pane", "{who}: {said}");
+    };
+    let mut asks = String::new();
+    for (method, params) in &reports {
+        let line = request(method, params);
+        for (who, pane) in [
+            ("the orchestrator", &panes[0]),
+            ("another agent", &panes[2]),
+        ] {
+            refused(who, &relay::as_pane(&home.socket(None), pane, &line));
+        }
+        let mut claimed = params.clone();
+        claimed["sender"] = json!("Attached");
+        refused("outside", &home.api_response(None, method, claimed));
+        asks += &format!("{line}\n");
+    }
+    // Cut off from its pane with a session of its own, as Claude's shell has one.
+    fs::write(home.file("left.pl"), LEFT_BEHIND).unwrap();
+    fs::write(home.file("asks"), &asks).unwrap();
+    let left = |way: &str| {
+        let told = home.file(&format!("told-{way}"));
+        home.type_line(
+            None,
+            &panes[2],
+            &format!(
+                "perl $HOME/left.pl {} $HOME/asks {} {way}",
+                home.socket(None).display(),
+                told.display()
+            ),
+        );
+        wait_until(way, || told.exists());
+        let told = fs::read_to_string(told).unwrap();
+        told.lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    for way in ["fork", "setsid"] {
+        let told = left(way);
+        assert_eq!(told.len(), reports.len());
+        told.iter().for_each(|said| refused(way, said));
+    }
+    assert_eq!(state()["agent_status"], "blocked");
+    assert!(state().get("title").is_none() && state().get("agent_session").is_none());
+    // From its own pane each of them counts.
+    for (method, params) in &reports {
+        let said = relay::as_pane(&home.socket(None), one, &request(method, params));
+        assert!(said.get("error").is_none(), "{method}: {said}");
+    }
+}
+
+/// The hook of 0.9.5 knows the old names only. It runs in the pane, so it counts.
+#[test]
+fn the_hook_of_before_still_reports_from_its_pane() {
+    let mut home = Home::new();
+    home.start_server(None);
+    let panes = panes(&home, 1);
+    let hook = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/integration/assets/claude/orchestrator-agent-state.sh"
+    ))
+    .unwrap()
+    .replace("ORCHESTRATOR_RT_", "BUILD_RT_")
+    .replace("orchestrator:", "build:");
+    fs::write(home.file("hook.sh"), hook).unwrap();
+    fs::write(
+        home.file("input"),
+        json!({ "hook_event_name": "SessionStart", "session_id": "s-95", "source": "startup" })
+            .to_string(),
+    )
+    .unwrap();
+    fs::write(home.file("claude.pl"), FAKE_CLAUDE).unwrap();
+    home.type_line(
+        None,
+        &panes[1],
+        "(sh $HOME/hook.sh session < $HOME/input; exec -a claude perl $HOME/claude.pl)",
+    );
+    home.wait_for_pid_file("master");
+    wait_until("its session", || {
+        home.api_response(None, "agent.get", json!({ "target": panes[1] }))["result"]["agent"]
+            ["agent_session"]["value"]
+            == "s-95"
+    });
+}
+
+/// Of a process that nothing is known of, notes are taken and nothing else.
+#[test]
+fn what_an_agent_left_behind_is_nobody() {
+    let mut home = Home::new();
+    home.start_server(None);
+    let panes = panes(&home, 2);
+    report(&home, &panes[1], "idle");
+    home.api(
+        None,
+        "agent.rename",
+        json!({ "target": panes[1], "name": "one" }),
+    );
+    home.api(
+        None,
+        "task.open",
+        json!({ "agent": "one", "goal": "fix it" }),
+    );
+    let asks = [
+        ("task.list", json!({})),
+        (
+            "task.update",
+            json!({ "agent": "one", "change": { "kind": "note", "text": "seen" } }),
+        ),
+        (
+            "task.update",
+            json!({ "agent": "one", "change": { "kind": "resume" } }),
+        ),
+        (
+            "task.update",
+            json!({ "agent": "one", "change": { "kind": "wait_user", "question": "x" } }),
+        ),
+        (
+            "task.update",
+            json!({ "agent": "one", "change": { "kind": "ask", "question": "x" } }),
+        ),
+        ("task.open", json!({ "agent": "two", "goal": "mine" })),
+        (
+            "task.close",
+            json!({ "agent": "one", "result": "x", "drop": true }),
+        ),
+    ];
+    let lines: String = asks
+        .iter()
+        .map(|(method, params)| {
+            format!(
+                "{}\n",
+                json!({ "id": "n", "method": method, "params": params })
+            )
+        })
+        .collect();
+    fs::write(home.file("left.pl"), LEFT_BEHIND).unwrap();
+    fs::write(home.file("asks"), lines).unwrap();
+    let told = home.file("told");
+    home.type_line(
+        None,
+        &panes[2],
+        &format!(
+            "perl $HOME/left.pl {} $HOME/asks {} setsid",
+            home.socket(None).display(),
+            told.display()
+        ),
+    );
+    wait_until("the answers", || told.exists());
+    let told = fs::read_to_string(&told).unwrap();
+    let codes: Vec<_> = told
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["error"]["code"].clone())
+        .collect();
+    let no = json!("not_your_task");
+    assert_eq!(
+        codes,
+        [&Value::Null, &Value::Null, &no, &no, &no, &no, &no].map(Clone::clone),
+        "{told}"
+    );
+    // The person, from their own shell.
+    home.api(
+        None,
+        "task.close",
+        json!({ "agent": "one", "result": "x", "drop": true }),
+    );
+}
+
 /// A client that an agent started and cut off from itself, so that no pane is
 /// among its parents. `$1` is the terminal, what it types is `1`.
 const CUT_OFF: &str = r#"
 import os, pty, select, sys, time, fcntl, termios, struct
 home = os.environ['HOME']
-if sys.argv[3] == 'fork':
+if sys.argv[3] != 'stay':
     if os.fork(): os._exit(0)
-    os.setsid()
+    if sys.argv[3] == 'setsid': os.setsid()
     if os.fork(): os._exit(0)
     time.sleep(0.5)
 pid, fd = pty.fork()
@@ -1589,9 +1850,11 @@ except OSError: pass
 open(home + '/cut-off.done', 'w').write(str(sent))
 "#;
 
-/// Whatever goes into a question is in the journal, with where it came from.
+/// No client that an agent started answers, however it cut itself off, and none
+/// comes in silence. One that counts as the person's, as a terminal that `open`
+/// started would, answers and is recorded.
 #[test]
-fn an_answer_of_anyone_is_in_the_journal() {
+fn a_client_that_is_cut_off_answers_nothing_and_every_client_is_recorded() {
     let mut home = Home::new();
     home.start_server(None);
     let panes = panes(&home, 2);
@@ -1610,34 +1873,54 @@ fn an_answer_of_anyone_is_in_the_journal() {
     let info = home.api(None, "agent.get", json!({ "target": one }));
     let terminal = info["agent"]["terminal_id"].as_str().unwrap().to_owned();
     fs::write(home.file("cut-off.py"), CUT_OFF).unwrap();
-    report(&home, one, "blocked");
-    home.type_line(
-        None,
-        &panes[2],
-        &format!("/usr/bin/python3 $HOME/cut-off.py {BIN} {terminal} fork"),
-    );
-    wait_until("the client", || home.file("cut-off.done").exists());
-    let heard = fs::read_to_string(home.file("heard-one")).unwrap_or_default();
-    let history = home.api(None, "orchestration.history", json!({}));
-    let answered = history["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|entry| entry["kind"] == "answered" && entry["source"] == "unknown")
-        .collect::<Vec<_>>();
-    assert_eq!(
-        heard.matches('1').count(),
-        answered.len(),
-        "{heard:?} {history}"
-    );
-    for entry in &answered {
-        assert!(entry["text"].as_str().unwrap().starts_with("1\n"));
-        assert!(
-            entry["by"].as_str().unwrap().contains("orchestrator"),
-            "{entry}"
+    let heard = || fs::read_to_string(home.file("heard-one")).unwrap_or_default();
+    let steps = |kind: &str| {
+        let history = home.api(None, "orchestration.history", json!({}));
+        let entries = history["entries"].as_array().unwrap().clone();
+        entries
+            .into_iter()
+            .filter(|entry| entry["kind"] == kind)
+            .collect::<Vec<_>>()
+    };
+    let cut_off = |way: &str| {
+        let _ = fs::remove_file(home.file("cut-off.done"));
+        home.type_line(
+            None,
+            &panes[2],
+            &format!("/usr/bin/python3 $HOME/cut-off.py {BIN} {terminal} {way}"),
         );
+        wait_until(way, || home.file("cut-off.done").exists());
+    };
+    // Each reaches an agent that asks nothing, so the refusals below say something.
+    for (count, way) in ["stay", "fork", "setsid"].into_iter().enumerate() {
+        cut_off(way);
+        assert_eq!(heard().matches('1').count(), count + 1, "{way}");
     }
-    assert!(!answered.is_empty(), "it passed and was seen");
+    report(&home, one, "blocked");
+    for way in ["stay", "fork", "setsid"] {
+        cut_off(way);
+    }
+    assert_eq!(heard().matches('1').count(), 3, "nothing was answered");
+    assert!(steps("answered").is_empty());
+    let came = steps("attached");
+    assert_eq!(came.len(), 6, "{came:?}");
+    for step in &came {
+        assert_eq!(
+            (&step["source"], &step["pane_id"]),
+            (&json!("unknown"), &json!(one))
+        );
+        assert!(step["by"].as_str().unwrap().contains("orchestrator"));
+    }
+
+    let mut person = home.terminal(&["terminal", "attach", &terminal, "--takeover"]);
+    wait_until("the person", || steps("attached").len() == 7);
+    assert_eq!(steps("attached")[6]["source"], "terminal");
+    std::thread::sleep(Duration::from_secs(1));
+    person.type_keys("\r");
+    wait_until("the answer", || !steps("answered").is_empty());
+    let answered = steps("answered");
+    assert_eq!(answered[0]["source"], "terminal");
+    assert!(answered[0]["text"].as_str().unwrap().starts_with("Enter\n"));
 }
 
 #[test]

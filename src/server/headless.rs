@@ -229,8 +229,10 @@ pub struct HeadlessServer {
     /// Server config warning with keybinding diagnostics removed for local-keybinding clients.
     server_config_diagnostic_without_keybindings: Option<String>,
     /// Writable direct attach owner per terminal id string.
+    /// When clients attached, in the last hour.
+    attaches_noted: std::collections::VecDeque<Instant>,
     /// How much of each client into each question is in the journal.
-    answers_noted: HashMap<(u64, crate::layout::PaneId), u32>,
+    answers_noted: HashMap<(u64, crate::layout::PaneId), (u64, u32, bool)>,
     terminal_attach_owners: HashMap<String, u64>,
     /// Deferred application-history reads currently driving alternate-screen viewports.
     pending_alt_screen_reads: Vec<crate::server::alt_screen_read::PendingAltScreenRead>,
@@ -312,40 +314,102 @@ fn spawn_windows_client_accept_thread(
     })
 }
 
+/// Of all clients in an hour.
+const MAX_ATTACHES_NOTED: usize = 60;
+
 /// Of one client into one question, then one line says there was more.
 const MAX_NOTED: u32 = 40;
 
-/// Bytes as a person reads them in the journal.
-fn shown(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).escape_debug().to_string()
+/// What was typed, for the journal.
+pub(super) struct Typed {
+    text: String,
+    /// A single key or click that is no text.
+    named: Option<String>,
 }
 
-fn shown_events(events: &[protocol::ClientPaneInputEvent]) -> String {
-    let mut shown = Vec::new();
-    for event in events {
-        if let protocol::ClientPaneInputEvent::Mouse { kind, .. } = event {
-            if matches!(kind, protocol::ClientMouseKind::Down(_)) {
-                shown.push("a click".to_owned());
-            }
-            continue;
-        }
-        match event.to_raw_input_event() {
-            crate::raw_input::RawInputEvent::Key(key) => {
-                let key = key.as_key_event();
-                if key.kind != crossterm::event::KeyEventKind::Release {
-                    shown.push(match (key.code, key.modifiers.is_empty()) {
-                        (crossterm::event::KeyCode::Char(ch), true) => ch.to_string(),
-                        (code, true) => format!("{code:?}"),
-                        (code, false) => format!("{:?} {code:?}", key.modifiers),
-                    });
-                }
-            }
-            crate::raw_input::RawInputEvent::Text(text) => shown.push(text.as_str().to_owned()),
-            crate::raw_input::RawInputEvent::Paste(text) => shown.push(text),
-            _ => {}
+impl Typed {
+    fn named(name: &str) -> Self {
+        Self {
+            text: name.to_owned(),
+            named: Some(name.to_owned()),
         }
     }
-    shown.join(" ")
+
+    fn bytes(bytes: &[u8]) -> Self {
+        let named = match bytes {
+            b"\r" | b"\x1b[13u" => Some("Enter".to_owned()),
+            b"\x1b" | b"\x1b[27u" => Some("Escape".to_owned()),
+            [digit @ b'1'..=b'9'] => Some(char::from(*digit).to_string()),
+            _ => None,
+        };
+        Self {
+            text: String::from_utf8_lossy(bytes).escape_debug().to_string(),
+            named,
+        }
+    }
+
+    /// Nothing when no event is a key or a click.
+    fn events(events: &[protocol::ClientPaneInputEvent]) -> Option<Self> {
+        use crossterm::event::{KeyCode, KeyEventKind};
+        let mut said = Vec::new();
+        for event in events {
+            if let protocol::ClientPaneInputEvent::Mouse { kind, .. } = event {
+                if matches!(kind, protocol::ClientMouseKind::Down(_)) {
+                    said.push(Self::named("a click"));
+                }
+                continue;
+            }
+            match event.to_raw_input_event() {
+                crate::raw_input::RawInputEvent::Key(key) => {
+                    let key = key.as_key_event();
+                    if key.kind == KeyEventKind::Release {
+                        continue;
+                    }
+                    said.push(match (key.code, key.modifiers.is_empty()) {
+                        (KeyCode::Enter, true) => Self::named("Enter"),
+                        (KeyCode::Esc, true) => Self::named("Escape"),
+                        (KeyCode::Char(ch), true) => Self::bytes(ch.to_string().as_bytes()),
+                        (code, _) => Self {
+                            text: format!("{:?} {code:?}", key.modifiers),
+                            named: None,
+                        },
+                    });
+                }
+                crate::raw_input::RawInputEvent::Text(text) => {
+                    said.push(Self::bytes(text.as_str().as_bytes()));
+                }
+                crate::raw_input::RawInputEvent::Paste(text) => {
+                    said.push(Self { text, named: None })
+                }
+                _ => {}
+            }
+        }
+        match said.len() {
+            0 => None,
+            1 => said.pop(),
+            _ => Some(Self {
+                text: said
+                    .iter()
+                    .map(|typed| typed.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                named: None,
+            }),
+        }
+    }
+
+    /// What the person chose. A digit only where the screen offers it, because it
+    /// can be one of a password.
+    fn chosen(&self, screen: &str) -> Option<&str> {
+        let named = self.named.as_deref()?;
+        let offered = !named.starts_with(|ch: char| ch.is_ascii_digit())
+            || screen.lines().any(|line| {
+                let line = line.trim_start_matches(|ch: char| !ch.is_alphanumeric());
+                line.strip_prefix(named)
+                    .is_some_and(|rest| rest.starts_with(['.', ')']))
+            });
+        offered.then_some(named)
+    }
 }
 
 impl HeadlessServer {
@@ -421,6 +485,7 @@ impl HeadlessServer {
             server_config_diagnostic_without_keybindings,
             terminal_attach_owners: HashMap::new(),
             answers_noted: HashMap::new(),
+            attaches_noted: Default::default(),
             pending_alt_screen_reads: Vec::new(),
             deferred_alt_screen_reads: Vec::new(),
             next_activity_stamp: 1,
@@ -1229,7 +1294,7 @@ impl HeadlessServer {
                 if self.may_not_answer(client_id, terminal_id) {
                     return false;
                 }
-                self.note_typed_at(client_id, terminal_id, "a picture");
+                self.note_typed_at(client_id, terminal_id, &Typed::named("a picture"));
                 if let Some(runtime) = self.runtime_for_terminal_id_string(terminal_id) {
                     let payload = paste_payload_for_runtime(runtime, &path);
                     if let Err(err) = runtime.try_send_bytes(Bytes::from(payload)) {
@@ -1261,7 +1326,12 @@ impl HeadlessServer {
                 {
                     return false;
                 }
-                self.note_typed(client_id, workspace_index, runtime_pane_id, "a picture");
+                self.note_typed(
+                    client_id,
+                    workspace_index,
+                    runtime_pane_id,
+                    &Typed::named("a picture"),
+                );
                 let foreground_changed = self.promote_client_to_foreground(client_id);
                 let geometry_changed = self.claim_shell_tab_geometry(client_id, false);
                 let Some(runtime) = self.app.state.runtime_for_pane_in_workspace(
@@ -1411,7 +1481,7 @@ impl HeadlessServer {
             return false;
         }
         if let AttachScrollSource::PageKey { input } = &source {
-            self.note_typed_at(client_id, terminal_id, &shown(input));
+            self.note_typed_at(client_id, terminal_id, &Typed::bytes(input));
         }
         let Some(runtime) = self.runtime_for_terminal_id_string(terminal_id) else {
             return false;
@@ -1426,71 +1496,164 @@ impl HeadlessServer {
     }
 
     fn client_peer(&self, pid: Option<u32>) -> super::clients::ClientPeer {
-        let in_a_pane = self.app.pane_of_process(pid).is_some();
         #[cfg(unix)]
-        let (person, line) = (
-            !in_a_pane && pid.is_some_and(crate::platform::started_by_a_person),
-            pid.map(crate::platform::process_line),
-        );
+        let line = pid.map(crate::platform::process_line);
         #[cfg(not(unix))]
-        let (person, line) = (true, None);
+        let line = None;
         super::clients::ClientPeer {
             pid,
-            in_a_pane,
-            person,
+            person: self.app.is_person(pid),
             line,
         }
     }
 
-    /// A client that an agent started answers nobody's question.
+    /// Only a client that a person started answers a question.
     fn may_not_answer(&self, client_id: u64, terminal_id: &str) -> bool {
         self.clients
             .get(&client_id)
-            .is_some_and(|client| client.peer.in_a_pane)
+            .is_some_and(|client| !client.peer.person)
             && self.app.state.terminals.iter().any(|(id, terminal)| {
                 id.as_str() == terminal_id && terminal.state == crate::detect::AgentState::Blocked
             })
     }
 
+    /// A client that is not our app and shows a terminal, so it can not be silent.
+    fn note_attached(&mut self, client_id: u64, terminal_id: Option<&str>, took_over: bool) {
+        let Some(peer) = self
+            .clients
+            .get(&client_id)
+            .map(|client| client.peer.clone())
+        else {
+            return;
+        };
+        if peer.person && peer.pid.is_some_and(crate::platform::is_our_app) {
+            return;
+        }
+        let now = Instant::now();
+        while self
+            .attaches_noted
+            .front()
+            .is_some_and(|at| now.duration_since(*at) > Duration::from_secs(3600))
+        {
+            self.attaches_noted.pop_front();
+        }
+        // Nobody pushes the rest out by coming again and again.
+        if self.attaches_noted.len() > MAX_ATTACHES_NOTED {
+            return;
+        }
+        let more = self.attaches_noted.len() == MAX_ATTACHES_NOTED;
+        self.attaches_noted.push_back(now);
+        let pane = match terminal_id {
+            Some(terminal_id) => {
+                self.app
+                    .state
+                    .workspaces
+                    .iter()
+                    .enumerate()
+                    .find_map(|(ws_idx, workspace)| {
+                        workspace.tabs.iter().find_map(|tab| {
+                            tab.panes
+                                .iter()
+                                .find(|(_, pane)| pane.attached_terminal_id.as_str() == terminal_id)
+                                .and_then(|(pane, _)| self.app.public_pane_id(ws_idx, *pane))
+                        })
+                    })
+            }
+            None => self.app.master_public_pane(),
+        };
+        let text = match (more, took_over, terminal_id.is_some()) {
+            (true, _, _) => "more clients in this hour, not listed",
+            (_, true, _) => "took the terminal over",
+            (_, _, true) => "attached to the terminal",
+            (_, _, false) => "opened the board",
+        };
+        self.app.orchestration.record_attached(
+            &pane.unwrap_or_default(),
+            if peer.person {
+                api::schema::AnswerSource::Terminal
+            } else {
+                api::schema::AnswerSource::Unknown
+            },
+            peer.line,
+            text,
+        );
+    }
+
     /// Whatever goes into a question is in the journal, whoever it came from. Called
-    /// before it is sent.
+    /// before it is sent. What the person types may be a password or a note, so only
+    /// that they answered is kept, and a key that chose something.
     fn note_typed(
         &mut self,
         client_id: u64,
         ws_idx: usize,
         pane: crate::layout::PaneId,
-        what: &str,
+        typed: &Typed,
     ) {
-        if !self.app.asks(ws_idx, pane) {
-            self.answers_noted.retain(|(_, noted), _| *noted != pane);
+        let question = self
+            .app
+            .state
+            .workspaces
+            .get(ws_idx)
+            .and_then(|workspace| workspace.terminal_id(pane))
+            .and_then(|terminal_id| self.app.state.terminals.get(terminal_id))
+            .filter(|terminal| terminal.state == crate::detect::AgentState::Blocked)
+            .map(|terminal| terminal.last_agent_state_change_seq.unwrap_or(0));
+        let Some(question) = question else { return };
+        let Some(peer) = self
+            .clients
+            .get(&client_id)
+            .map(|client| client.peer.clone())
+        else {
             return;
-        }
+        };
+        let screen = self
+            .app
+            .lookup_runtime_sender(ws_idx, pane)
+            .map(|runtime| runtime.detection_text())
+            .unwrap_or_default();
+        self.answers_noted
+            .retain(|(_, noted), (asked, _, _)| *noted != pane || *asked == question);
+        let (_, count, text_noted) = self
+            .answers_noted
+            .entry((client_id, pane))
+            .or_insert((question, 0, false));
+        let first = *count == 0;
+        let what = if peer.person {
+            match typed.chosen(&screen) {
+                Some(chosen) => chosen.to_owned(),
+                None if std::mem::replace(text_noted, true) => return,
+                None => "text, which is not kept".to_owned(),
+            }
+        } else {
+            typed.text.clone()
+        };
         // A long text is one key at a time, and must not push the rest out.
-        let count = self.answers_noted.entry((client_id, pane)).or_insert(0);
         *count += 1;
         let what = match *count {
             0..=MAX_NOTED => what,
-            count if count == MAX_NOTED + 1 => "and more",
+            count if count == MAX_NOTED + 1 => "and more".to_owned(),
             _ => return,
-        };
-        let Some(peer) = self.clients.get(&client_id).map(|client| &client.peer) else {
-            return;
         };
         let source = match peer.person {
             true => api::schema::AnswerSource::Terminal,
             false => api::schema::AnswerSource::Unknown,
         };
-        let by = Some(match (&peer.line, peer.pid) {
-            (Some(line), _) => line.clone(),
+        let by = Some(match (peer.line, peer.pid) {
+            (Some(line), _) => line,
             (None, Some(pid)) => format!("pid {pid}"),
             (None, None) => "a client of which nothing is known".to_owned(),
         });
-        let what = what.chars().take(200).collect::<String>();
+        // Later screens can show what the person typed.
+        let screen = if first || !peer.person {
+            screen
+        } else {
+            String::new()
+        };
         self.app
-            .record_typed_at_client(ws_idx, pane, source, by, &what);
+            .record_typed_at_client(ws_idx, pane, source, by, &what, &screen);
     }
 
-    fn note_typed_at(&mut self, client_id: u64, terminal_id: &str, what: &str) {
+    fn note_typed_at(&mut self, client_id: u64, terminal_id: &str, typed: &Typed) {
         let found = self
             .app
             .state
@@ -1506,7 +1669,7 @@ impl HeadlessServer {
                 })
             });
         if let Some((ws_idx, pane)) = found {
-            self.note_typed(client_id, ws_idx, pane, what);
+            self.note_typed(client_id, ws_idx, pane, typed);
         }
     }
 
@@ -1529,7 +1692,7 @@ impl HeadlessServer {
             .clients
             .values()
             .filter(|client| {
-                !client.peer.in_a_pane
+                client.peer.person
                     && match &client.mode {
                         ClientConnectionMode::TerminalAttach { .. } => true,
                         ClientConnectionMode::ClientShell => client.shell_surface_active,
@@ -1567,7 +1730,7 @@ impl HeadlessServer {
         let pixel_mouse = client.pixel_mouse;
         let host_sgr_pixels_active = client.host_sgr_pixels_active == Some(true);
         if matches!(kind, protocol::ClientMouseKind::Down(_)) {
-            self.note_typed_at(client_id, &terminal_id, "a click");
+            self.note_typed_at(client_id, &terminal_id, &Typed::named("a click"));
         }
         let Some(runtime) = self.runtime_for_terminal_id_string(&terminal_id) else {
             return false;
@@ -1966,6 +2129,10 @@ impl HeadlessServer {
             return false;
         }
 
+        let took_over = self
+            .terminal_attach_owners
+            .get(&terminal_id)
+            .is_some_and(|owner| *owner != client_id);
         if let Some(existing_owner) = self.terminal_attach_owners.get(&terminal_id).copied() {
             if existing_owner != client_id && !takeover {
                 self.send_to_client(
@@ -1990,6 +2157,7 @@ impl HeadlessServer {
             }
         }
 
+        self.note_attached(client_id, Some(&terminal_id), took_over);
         let stamp = self.allocate_activity_stamp();
         let Some(client) = self.clients.get_mut(&client_id) else {
             return false;
@@ -2198,6 +2366,7 @@ impl HeadlessServer {
                 connection.shell_agent_completions = Some(completion_projection);
                 connection.shell_agent_view = agent_view;
                 self.clients.insert(client_id, connection);
+                self.note_attached(client_id, None, false);
                 if self.app.state.popup_pane.is_some() && self.popup_owner_tab_id.is_none() {
                     self.popup_owner_tab_id = self.shell_tab_id_for_client(client_id);
                 }
@@ -2285,11 +2454,11 @@ impl HeadlessServer {
                 };
                 let terminal_id = terminal_id.clone();
                 if self.may_not_answer(client_id, &terminal_id) {
-                    warn!(client_id, terminal_id = %terminal_id, "input of a client in a pane into a question dropped");
+                    warn!(client_id, terminal_id = %terminal_id, "input of no person into a question dropped");
                     return false;
                 }
                 if crate::draft::says_something(&data) {
-                    self.note_typed_at(client_id, &terminal_id, &shown(&data));
+                    self.note_typed_at(client_id, &terminal_id, &Typed::bytes(&data));
                 }
                 if let Some(runtime) = self.runtime_for_terminal_id_string(&terminal_id) {
                     if let Err(err) = apply_terminal_attach_input(runtime, data) {
@@ -2624,12 +2793,11 @@ impl HeadlessServer {
                 if self.may_not_answer_pane(client_id, workspace_index, runtime_pane_id) {
                     warn!(
                         client_id,
-                        pane_id, "input of a client in a pane into a question dropped"
+                        pane_id, "input of no person into a question dropped"
                     );
                     return false;
                 }
-                let typed = shown_events(&events);
-                if !typed.is_empty() {
+                if let Some(typed) = Typed::events(&events) {
                     self.note_typed(client_id, workspace_index, runtime_pane_id, &typed);
                 }
                 let interaction = client_pane_input_has_interaction(&events);

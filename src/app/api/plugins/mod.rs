@@ -3494,6 +3494,7 @@ action = "missing"
         let _ = app.handle_pane_report_agent(
             "report".into(),
             crate::api::schema::PaneReportAgentParams {
+                sender: crate::api::schema::Sender::Test,
                 pane_id: pane_public.clone(),
                 source: "test".into(),
                 agent: "codex".into(),

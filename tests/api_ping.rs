@@ -862,6 +862,7 @@ fn pane_info_reports_foreground_cwd_without_changing_pane_cwd() {
         .as_str()
         .unwrap()
         .to_string();
+    support::relay::start(&socket_path, &pane_id);
     let command = format!(
         "/bin/sh -c 'cd {} && printf %s $$ > {} && touch {} && sleep 30; :'",
         foreground.display(),
@@ -950,8 +951,9 @@ fn pane_info_reports_foreground_cwd_without_changing_pane_cwd() {
         .expect("foreground sleep child should be reported separately");
     assert_eq!(foreground_sleep["cwd"], foreground.display().to_string());
 
-    let reported = send_request(
+    let reported = support::relay::as_pane(
         &socket_path,
+        &pane_id,
         &format!(
             r#"{{"id":"fg_report","method":"pane.report_agent","params":{{"pane_id":"{}","source":"test","agent":"probe","state":"working"}}}}"#,
             pane_id
@@ -1260,8 +1262,9 @@ fn agent_methods_round_trip_over_socket() {
     );
     assert_eq!(renamed["result"]["pane"]["label"], "worker");
 
-    let reported = send_request(
+    let reported = support::relay::as_pane(
         &socket_path,
+        &pane_id,
         &format!(
             r#"{{"id":"agent_report","method":"pane.report_agent","params":{{"pane_id":"{}","source":"test","agent":"pi","state":"working"}}}}"#,
             pane_id
@@ -1336,8 +1339,9 @@ fn agent_methods_round_trip_over_socket() {
         .as_str()
         .unwrap();
 
-    let second_reported = send_request(
+    let second_reported = support::relay::as_pane(
         &socket_path,
+        second_pane_id,
         &format!(
             r#"{{"id":"agent_second_report","method":"pane.report_agent","params":{{"pane_id":"{}","source":"test","agent":"codex","state":"idle"}}}}"#,
             second_pane_id
@@ -1796,6 +1800,7 @@ fn pane_report_agent_updates_effective_state() {
         .as_str()
         .unwrap()
         .to_string();
+    support::relay::start(&socket_path, &pane_id);
 
     let send_pi = send_request(
         &socket_path,
@@ -1834,8 +1839,9 @@ fn pane_report_agent_updates_effective_state() {
     }
 
     let session_path = base.join("pi-session.jsonl");
-    let session = send_request(
+    let session = support::relay::as_pane(
         &socket_path,
+        &pane_id,
         &format!(
             r#"{{"id":"req_hook_session","method":"pane.report_agent_session","params":{{"pane_id":"{}","source":"orchestrator:pi","agent":"pi","agent_session_path":"{}","session_start_source":"startup","seq":1}}}}"#,
             pane_id,
@@ -1843,8 +1849,9 @@ fn pane_report_agent_updates_effective_state() {
         ),
     );
     assert_eq!(session["result"]["type"], "ok");
-    let hook = send_request(
+    let hook = support::relay::as_pane(
         &socket_path,
+        &pane_id,
         &format!(
             r#"{{"id":"req_hook_5","method":"pane.report_agent","params":{{"pane_id":"{}","source":"orchestrator:pi","agent":"pi","state":"working","message":"thinking","agent_session_path":"{}","seq":2}}}}"#,
             pane_id,
@@ -1873,8 +1880,9 @@ fn pane_report_agent_updates_effective_state() {
         session_path.display().to_string()
     );
 
-    let metadata = send_request(
+    let metadata = support::relay::as_pane(
         &socket_path,
+        &pane_id,
         &format!(
             r#"{{"id":"req_hook_metadata","method":"pane.report_metadata","params":{{"pane_id":"{}","source":"user:pi-display","agent":"pi","applies_to_source":"orchestrator:pi","title":"Refactor auth","display_agent":"Pi auth","state_labels":{{"working":"deep in the mines"}},"tokens":{{"summary":"reviewing auth","model":"opus"}}}}}}"#,
             pane_id
@@ -1933,8 +1941,9 @@ fn pane_report_agent_updates_effective_state() {
     );
     assert_eq!(agent["result"]["agent"]["tokens"]["model"], "opus");
 
-    let blank_source_metadata = send_request(
+    let blank_source_metadata = support::relay::as_pane(
         &socket_path,
+        &pane_id,
         &format!(
             r#"{{"id":"req_hook_metadata_blank_source","method":"pane.report_metadata","params":{{"pane_id":"{}","source":"   ","title":"x"}}}}"#,
             pane_id
@@ -1945,8 +1954,9 @@ fn pane_report_agent_updates_effective_state() {
         "invalid_metadata_source"
     );
 
-    let blank_title_clear_metadata = send_request(
+    let blank_title_clear_metadata = support::relay::as_pane(
         &socket_path,
+        &pane_id,
         &format!(
             r#"{{"id":"req_hook_metadata_blank_title_clear","method":"pane.report_metadata","params":{{"pane_id":"{}","source":"user:pi-display","title":"   ","clear_title":true}}}}"#,
             pane_id
@@ -1957,8 +1967,9 @@ fn pane_report_agent_updates_effective_state() {
         "invalid_metadata_request"
     );
 
-    let blank_authority_source_metadata = send_request(
+    let blank_authority_source_metadata = support::relay::as_pane(
         &socket_path,
+        &pane_id,
         &format!(
             r#"{{"id":"req_hook_metadata_blank_authority_source","method":"pane.report_metadata","params":{{"pane_id":"{}","source":"user:pi-display","applies_to_source":"   ","title":"x"}}}}"#,
             pane_id
@@ -1995,8 +2006,9 @@ fn pane_report_agent_accepts_unknown_agent_labels() {
         .unwrap()
         .to_string();
 
-    let hook = send_request(
+    let hook = support::relay::as_pane(
         &socket_path,
+        &pane_id,
         &format!(
             r#"{{"id":"req_hook_generic_2","method":"pane.report_agent","params":{{"pane_id":"{}","source":"custom:hermes","agent":"hermes","state":"working"}}}}"#,
             pane_id
@@ -2067,6 +2079,7 @@ fn official_release_waits_for_confirmed_process_exit() {
         .as_str()
         .unwrap()
         .to_string();
+    support::relay::start(&socket_path, &pane_id);
 
     let send_pi = send_request(
         &socket_path,
@@ -2105,8 +2118,9 @@ fn official_release_waits_for_confirmed_process_exit() {
     }
 
     let session_path = base.join("release-session.jsonl");
-    let session = send_request(
+    let session = support::relay::as_pane(
         &socket_path,
+        &pane_id,
         &format!(
             r#"{{"id":"req_release_session","method":"pane.report_agent_session","params":{{"pane_id":"{}","source":"orchestrator:pi","agent":"pi","agent_session_path":"{}","session_start_source":"startup","seq":1}}}}"#,
             pane_id,
@@ -2114,8 +2128,9 @@ fn official_release_waits_for_confirmed_process_exit() {
         ),
     );
     assert_eq!(session["result"]["type"], "ok");
-    let hook = send_request(
+    let hook = support::relay::as_pane(
         &socket_path,
+        &pane_id,
         &format!(
             r#"{{"id":"req_release_4","method":"pane.report_agent","params":{{"pane_id":"{}","source":"orchestrator:pi","agent":"pi","state":"working","agent_session_path":"{}","seq":2}}}}"#,
             pane_id,
@@ -2124,8 +2139,9 @@ fn official_release_waits_for_confirmed_process_exit() {
     );
     assert_eq!(hook["result"]["type"], "ok");
 
-    let released = send_request(
+    let released = support::relay::as_pane(
         &socket_path,
+        &pane_id,
         &format!(
             r#"{{"id":"req_release_5","method":"pane.release_agent","params":{{"pane_id":"{}","source":"orchestrator:pi","agent":"pi"}}}}"#,
             pane_id
@@ -2218,6 +2234,7 @@ fn pane_clear_agent_authority_restores_fallback_state() {
         .as_str()
         .unwrap()
         .to_string();
+    support::relay::start(&socket_path, &pane_id);
 
     let send_pi = send_request(
         &socket_path,
@@ -2267,8 +2284,9 @@ fn pane_clear_agent_authority_restores_fallback_state() {
         .unwrap()
         .to_string();
 
-    let hook = send_request(
+    let hook = support::relay::as_pane(
         &socket_path,
+        &pane_id,
         &format!(
             r#"{{"id":"req_clear_4","method":"pane.report_agent","params":{{"pane_id":"{}","source":"orchestrator:pi","agent":"pi","state":"idle"}}}}"#,
             pane_id
@@ -2276,8 +2294,9 @@ fn pane_clear_agent_authority_restores_fallback_state() {
     );
     assert_eq!(hook["result"]["type"], "ok");
 
-    let cleared = send_request(
+    let cleared = support::relay::as_pane(
         &socket_path,
+        &pane_id,
         &format!(
             r#"{{"id":"req_clear_5","method":"pane.clear_agent_authority","params":{{"pane_id":"{}","source":"orchestrator:pi"}}}}"#,
             pane_id
@@ -2595,8 +2614,9 @@ fn metadata_status_subscription_filter_and_ttl_expiry_are_observable() {
         .unwrap()
         .to_string();
 
-    let report_agent = send_request(
+    let report_agent = support::relay::as_pane(
         &socket_path,
+        &pane_id,
         &format!(
             r#"{{"id":"req_meta_sub_2","method":"pane.report_agent","params":{{"pane_id":"{}","source":"custom:pi","agent":"pi","state":"working"}}}}"#,
             pane_id
@@ -2615,8 +2635,9 @@ fn metadata_status_subscription_filter_and_ttl_expiry_are_observable() {
     assert_eq!(ack["id"], "sub_meta_done");
     assert_eq!(ack["result"]["type"], "subscription_started");
 
-    let metadata = send_request(
+    let metadata = support::relay::as_pane(
         &socket_path,
+        &pane_id,
         &format!(
             r#"{{"id":"req_meta_sub_3","method":"pane.report_metadata","params":{{"pane_id":"{}","source":"user:pi-display","agent":"pi","applies_to_source":"custom:pi","title":"filtered out"}}}}"#,
             pane_id
@@ -2641,8 +2662,9 @@ fn metadata_status_subscription_filter_and_ttl_expiry_are_observable() {
     assert_eq!(ack["id"], "sub_meta_ttl");
     assert_eq!(ack["result"]["type"], "subscription_started");
 
-    let metadata = send_request(
+    let metadata = support::relay::as_pane(
         &socket_path,
+        &pane_id,
         &format!(
             r#"{{"id":"req_meta_sub_4","method":"pane.report_metadata","params":{{"pane_id":"{}","source":"user:pi-display","agent":"pi","applies_to_source":"custom:pi","title":"short lived","ttl_ms":100}}}}"#,
             pane_id

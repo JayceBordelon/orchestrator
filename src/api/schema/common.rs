@@ -265,4 +265,7 @@ pub enum Sender {
     Process(u32),
     /// The person at a client that shows this runtime's terminals.
     Attached,
+    /// A test that is about something else.
+    #[cfg(test)]
+    Test,
 }

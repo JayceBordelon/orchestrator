@@ -23,6 +23,10 @@ pub(super) fn process_name_and_parent(_pid: u32) -> Option<(String, u32)> {
     None
 }
 
+pub(crate) fn is_our_app(_pid: u32) -> bool {
+    false
+}
+
 #[cfg(unix)]
 pub(crate) fn started_by_a_person(_pid: u32) -> bool {
     false

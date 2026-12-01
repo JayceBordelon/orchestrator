@@ -431,6 +431,9 @@ crate::cli::projection::cli_params! {
         /// first element must be a plain command name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub resume_argv: Option<Vec<String>> => Field::new(None).input(binding::resume()),
+        /// Who reports. Never from the wire.
+        #[serde(skip)]
+        pub sender: super::common::Sender => Field::new(super::common::Sender::default()),
     }
 }
 
@@ -453,6 +456,9 @@ crate::cli::projection::cli_params! {
         /// first element must be a plain command name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub resume_argv: Option<Vec<String>> => Field::new(None).input(binding::resume()),
+        /// Who reports. Never from the wire.
+        #[serde(skip)]
+        pub sender: super::common::Sender => Field::new(super::common::Sender::default()),
     }
 }
 
@@ -486,6 +492,9 @@ crate::cli::projection::cli_params! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(range(min = 1, max = 86_400_000))]
         pub ttl_ms: Option<u64> => Field::new(None).input(binding::number("ttl-ms", "N")),
+        /// Who reports. Never from the wire.
+        #[serde(skip)]
+        pub sender: super::common::Sender => Field::new(super::common::Sender::default()),
     }
 }
 
@@ -500,6 +509,9 @@ pub struct PaneClearAgentAuthorityParams {
     pub source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seq: Option<u64>,
+    /// Who reports. Never from the wire.
+    #[serde(skip)]
+    pub sender: super::common::Sender,
 }
 
 crate::cli::projection::cli_params! {
@@ -511,6 +523,9 @@ crate::cli::projection::cli_params! {
         pub agent: String => Field::new(String::new()).input(binding::text("agent", "LABEL").required()),
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub seq: Option<u64> => Field::new(None).input(binding::number("seq", "N")),
+        /// Who reports. Never from the wire.
+        #[serde(skip)]
+        pub sender: super::common::Sender => Field::new(super::common::Sender::default()),
     }
 }
 

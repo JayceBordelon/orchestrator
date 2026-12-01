@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 
 use portable_pty::CommandBuilder;
 
+#[allow(dead_code)]
+pub mod relay;
+
 static PID_REGISTRY: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
 static RUNTIME_DIR_REGISTRY: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 static INIT: Once = Once::new();
@@ -29,6 +32,11 @@ const CLIENT_MESSAGE_ENDPOINT_CONTROL: u32 = 20;
 pub fn isolate_orchestrator_test_process(command: &mut CommandBuilder) {
     command.env_remove("ORCHESTRATOR_RT_STARTUP_CWD");
     command.env_remove("ORCHESTRATOR_RT_SESSION");
+    // What this test does itself counts as done by the person.
+    command.env(
+        "ORCHESTRATOR_RT_TEST_PERSON",
+        std::process::id().to_string(),
+    );
 }
 
 pub fn register_spawned_orchestrator_pid(pid: Option<u32>) {
