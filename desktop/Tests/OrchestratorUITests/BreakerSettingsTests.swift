@@ -139,6 +139,11 @@ final class BreakerSettingsTests: XCTestCase {
         return BreakerReader.share(of: plain, in: known) < likeness
     }
 
+    /// A line over two rows that were also read, each as itself, is none.
+    static func isGhost(_ line: BreakerEye.Line, _ lines: [BreakerEye.Line], _ known: String) -> Bool {
+        lines.filter { $0.box != line.box && line.box.insetBy(dx: -8, dy: -4).contains($0.box) && $0.box.height < line.box.height * 0.6 && $0.text.filter(\.isLetter).count >= 4 && !strange($0.text, known) }.count >= 2
+    }
+
     static let likeness = 0.82
 
     /// The texts of a page where each has its room, to compare what is read elsewhere.
@@ -169,7 +174,7 @@ final class BreakerSettingsTests: XCTestCase {
         let isRead = letters.filter { !$0.isASCII }.count * 4 < letters.count
         if isRead, let title, !lines.contains(where: { BreakerReader.share(of: title, in: $0.text) > 0.85 }),
             // Not at another size either.
-            ![3, 1.5].contains(where: { scale in
+            ![3, 1.5, 4].contains(where: { scale in
                 BreakerEye.ink(view, dark: dark, scale: scale).map { other in
                     BreakerEye.lines(other, dark: dark).contains { BreakerReader.share(of: title, in: $0.text) > 0.85 }
                 } ?? false
@@ -180,16 +185,17 @@ final class BreakerSettingsTests: XCTestCase {
         // What one reading finds and another does not is a letter misread: it counts
         // when three scales find it in the same place.
         let foot = rig.layout.panel.maxY - 44
-        func others() -> [[BreakerEye.Line]] { [3, 1.5].map { scale in BreakerEye.ink(view, dark: dark, scale: scale).map { BreakerEye.lines($0, dark: dark) } ?? [] } }
+        func others() -> [[BreakerEye.Line]] { [3, 4].map { scale in BreakerEye.ink(view, dark: dark, scale: scale).map { BreakerEye.lines($0, dark: dark) } ?? [] } }
         func near(_ a: CGRect, _ b: CGRect) -> Bool { abs(a.midY - b.midY) < 8 && a.insetBy(dx: -6, dy: 0).intersects(b) }
         func isCut(_ line: BreakerEye.Line) -> Bool { line.text.contains("…") || line.text.hasSuffix("...") }
-        let cut = lines.filter { isCut($0) && $0.box.maxY < foot }, strange = known.map { known in lines.filter { $0.box.maxY < foot && Self.strange($0.text, known) } } ?? []
+        let cut = lines.filter { isCut($0) && $0.box.maxY < foot }, strange = known.map { known in lines.filter { $0.box.maxY < foot && Self.strange($0.text, known) && !Self.isGhost($0, lines, known) } } ?? []
         if !cut.isEmpty || !strange.isEmpty {
             let again = others()
             let sure = cut.filter { line in again.allSatisfy { $0.contains { isCut($0) && near($0.box, line.box) } } }
             if !sure.isEmpty { out.append(Violation(kind: "an ellipsis", detail: "\(sure.map(\.text))")) }
-            // Two of three, one scale may read by luck.
-            for line in strange where again.contains(where: { $0.filter { near($0.box, line.box) && $0.text.filter(\.isLetter).count >= 8 }.contains { Self.strange($0.text, known!) } || $0.filter { near($0.box, line.box) }.isEmpty }) {
+            // All three, small letters are misread at one scale or another. A line that
+            // is not there at another scale is no proof that it reads well.
+            for line in strange where again.allSatisfy({ $0.filter { near($0.box, line.box) && $0.text.filter(\.isLetter).count >= 8 }.contains { Self.strange($0.text, known!) } || $0.filter { near($0.box, line.box) }.isEmpty }) {
                 print("strange: \(line.text), likeness \(BreakerReader.share(of: line.text.folding(options: .diacriticInsensitive, locale: nil), in: known!))"); out.append(Violation(kind: "text over text", detail: "'\(line.text)' is no text of the page"))
             }
         }
@@ -378,7 +384,7 @@ final class BreakerSettingsTests: XCTestCase {
         defer { rig.close() }
         var report = "", least = 1.0
         let known = reference(rig, .usage) + " Usage Plainly written words Other things beneath Something that was cut"
-        for (size, scale) in [(CGSize(width: 900, height: 640), 1), (CGSize(width: 2560, height: 1440), 1), (CGSize(width: 440, height: 700), 1.3), (CGSize(width: 2293, height: 1339), 1.6)] as [(CGSize, CGFloat)] { for dark in [true, false] {
+        for (size, scale) in [(CGSize(width: 900, height: 640), 1), (CGSize(width: 2560, height: 1440), 1), (CGSize(width: 440, height: 700), 1.3), (CGSize(width: 2293, height: 1339), 1.6), (CGSize(width: 1400, height: 800), 0.8)] as [(CGSize, CGFloat)] { for dark in [true, false] {
             // A page with room, so what is planted is over nothing else.
             rig.model.show(.usage)
             rig.open(size, scale: scale, dark: dark)
@@ -441,7 +447,8 @@ final class BreakerSettingsTests: XCTestCase {
         let all = environment["BREAKER_MATRIX"] == "all"
         let rig = try rig()
         defer { rig.close() }
-        var counts: [String: Int] = [:], first: [String: String] = [:], count = 0, failing = 0
+        var counts: [String: Int] = [:], first: [String: String] = [:], count = 0, failing = 0, every = ""
+        let known = Dictionary(uniqueKeysWithValues: SettingsPage.allCases.map { ($0, reference(rig, $0)) })
         for (index, (cell, name)) in BreakerMatrix.cells(least: LayoutProposal.least).enumerated() where index % shard[1] == shard[0] && (all || index % 40 == 7) {
             for scale in BreakerMatrix.scales {
                 let page = SettingsPage.allCases[(index + Int(scale * 10)) % SettingsPage.allCases.count]
@@ -449,17 +456,19 @@ final class BreakerSettingsTests: XCTestCase {
                     let least = LayoutProposal.least(scale), size = CGSize(width: max(CGFloat(cell.width), least.width), height: max(CGFloat(cell.height), least.height))
                     rig.model.show(page)
                     rig.open(size, scale: scale, dark: index % 2 == 0)
-                    let found = try faults(rig, dark: index % 2 == 0, title: page.title)
+                    let found = try faults(rig, dark: index % 2 == 0, title: page.title, known: known[page])
                     count += 1
                     if !found.isEmpty { failing += 1 }
                     for fault in found {
                         counts[fault.kind, default: 0] += 1
+                        // Every one by name, not only the first of its kind.
+                        every += "cell\t\(fault.kind)\t\(Int(size.width))x\(Int(size.height))\t\(scale)\t\(page)\t\(index % 2 == 0 ? "dark" : "light")\t\(fault.detail)\n"
                         if first[fault.kind] == nil { first[fault.kind] = "\(name) \(size) text \(scale) \(page): \(fault.detail)" }
                     }
                 }
             }
         }
-        let report = "cells \(count), with a fault \(failing)\n" + counts.sorted { $0.value > $1.value }.map { "\($0.value)\t\($0.key)\t\(first[$0.key]!)" }.joined(separator: "\n") + "\n"
+        let report = "cells \(count), with a fault \(failing)\n" + counts.sorted { $0.value > $1.value }.map { "\($0.value)\t\($0.key)\t\(first[$0.key]!)" }.joined(separator: "\n") + "\n" + every
         print(report)
         if let out = environment["BREAKER_OUT"] {
             try report.write(toFile: "\(out)/settings\((environment["BREAKER_SHARD"] ?? "").replacingOccurrences(of: "/", with: "of")).txt", atomically: true, encoding: .utf8)
