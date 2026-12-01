@@ -49,7 +49,7 @@ if session_id is None:
 seq = time.time_ns()
 params = {
     "pane_id": os.environ["ORCHESTRATOR_RT_PANE_ID"],
-    "source": "build:antigravity_cli",
+    "source": "orchestrator:antigravity_cli",
     "agent": "agy",
     "seq": seq,
     "agent_session_id": session_id,
@@ -60,7 +60,7 @@ if transcript_path is not None:
     params["agent_session_path"] = transcript_path
 
 request = json.dumps({
-    "id": f"build:antigravity_cli:{seq}",
+    "id": f"orchestrator:antigravity_cli:{seq}",
     "method": "pane.report_agent_session",
     "params": params,
 })

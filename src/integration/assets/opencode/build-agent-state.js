@@ -6,7 +6,7 @@
 
 import net from "node:net";
 
-const SOURCE = "build:opencode";
+const SOURCE = "orchestrator:opencode";
 const AGENT = "opencode";
 let reportSeq = Date.now() * 1000;
 let requestChain = Promise.resolve();

@@ -115,6 +115,7 @@ pub struct PaneSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PaneAgentResumeSnapshot {
+    #[serde(deserialize_with = "crate::old_name::source_tag")]
     pub source: String,
     pub agent: String,
     pub argv: Vec<String>,
@@ -122,6 +123,7 @@ pub struct PaneAgentResumeSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PaneAgentSessionSnapshot {
+    #[serde(deserialize_with = "crate::old_name::source_tag")]
     pub source: String,
     pub agent: String,
     pub kind: crate::agent_resume::AgentSessionRefKind,
@@ -1277,12 +1279,12 @@ mod tests {
             crate::detect::AgentState::Idle,
         );
         terminal.set_persisted_agent_session(crate::agent_resume::PersistedAgentSession {
-            source: "build:pi".into(),
+            source: "orchestrator:pi".into(),
             agent: "pi".into(),
             session_ref: crate::agent_resume::AgentSessionRef::path(session_path.clone()).unwrap(),
         });
         terminal.set_hook_authority_with_session_ref(
-            "build:pi".into(),
+            "orchestrator:pi".into(),
             "pi".into(),
             crate::detect::AgentState::Working,
             None,
@@ -1296,13 +1298,32 @@ mod tests {
             .as_ref()
             .expect("agent session should be captured");
 
-        assert_eq!(agent_session.source, "build:pi");
+        assert_eq!(agent_session.source, "orchestrator:pi");
         assert_eq!(agent_session.agent, "pi");
         assert_eq!(
             agent_session.kind,
             crate::agent_resume::AgentSessionRefKind::Path
         );
         assert_eq!(agent_session.value, session_path);
+    }
+
+    #[test]
+    fn a_session_saved_under_the_old_name_is_read_under_todays() {
+        for (tag, now) in [
+            ("build:claude", "orchestrator:claude"),
+            ("orchestrator:claude", "orchestrator:claude"),
+        ] {
+            let saved: PaneAgentSessionSnapshot = serde_json::from_value(serde_json::json!({
+                "source": tag, "agent": "claude", "kind": "id", "value": "abc",
+            }))
+            .unwrap();
+            assert_eq!(serde_json::to_value(&saved).unwrap()["source"], now);
+            let resume: PaneAgentResumeSnapshot = serde_json::from_value(serde_json::json!({
+                "source": tag, "agent": "claude", "argv": ["claude"],
+            }))
+            .unwrap();
+            assert_eq!(resume.source, now);
+        }
     }
 
     #[test]
@@ -1352,7 +1373,7 @@ mod tests {
             .get_mut(&terminal_id)
             .unwrap()
             .set_persisted_agent_session(crate::agent_resume::PersistedAgentSession {
-                source: "build:opencode".into(),
+                source: "orchestrator:opencode".into(),
                 agent: "opencode".into(),
                 session_ref: crate::agent_resume::AgentSessionRef::id("opencode-session").unwrap(),
             });
@@ -1363,7 +1384,7 @@ mod tests {
             .as_ref()
             .expect("persisted agent session should be captured");
 
-        assert_eq!(agent_session.source, "build:opencode");
+        assert_eq!(agent_session.source, "orchestrator:opencode");
         assert_eq!(agent_session.agent, "opencode");
         assert_eq!(
             agent_session.kind,

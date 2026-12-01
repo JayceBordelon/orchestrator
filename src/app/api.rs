@@ -1788,7 +1788,7 @@ mod tests {
             .get_mut(&terminal_id)
             .unwrap()
             .set_hook_authority(
-                "build:omp".to_string(),
+                "orchestrator:omp".to_string(),
                 "omp".to_string(),
                 AgentState::Working,
                 None,
@@ -2208,7 +2208,7 @@ mod tests {
         terminal.set_detected_state(Some(Agent::Codex), AgentState::Working);
         terminal
             .set_hook_authority_at(
-                "build:codex".into(),
+                "orchestrator:codex".into(),
                 "codex".into(),
                 AgentState::Working,
                 None,
@@ -2354,7 +2354,7 @@ mod tests {
         terminal.respawn_shell_on_exit = true;
         terminal.set_agent_name("codex".into());
         terminal.set_persisted_agent_session(crate::agent_resume::PersistedAgentSession {
-            source: "build:codex".into(),
+            source: "orchestrator:codex".into(),
             agent: "codex".into(),
             session_ref: crate::agent_resume::AgentSessionRef::id("codex-session")
                 .expect("test session id should be valid"),

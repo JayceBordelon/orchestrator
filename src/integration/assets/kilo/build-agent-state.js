@@ -6,7 +6,7 @@
 
 import net from "node:net";
 
-const SOURCE = "build:kilo";
+const SOURCE = "orchestrator:kilo";
 const AGENT = "kilo";
 let reportSeq = Date.now() * 1000;
 

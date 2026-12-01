@@ -49,6 +49,6 @@ if ([string]::IsNullOrWhiteSpace($sessionId)) { exit 0 }
 $seq = [DateTime]::UtcNow.Ticks
 $build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "build" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
 try {
-    & $build pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source build:devin --agent devin --seq $seq --agent-session-id $sessionId 2>$null | Out-Null
+    & $build pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:devin --agent devin --seq $seq --agent-session-id $sessionId 2>$null | Out-Null
 } catch {
 }

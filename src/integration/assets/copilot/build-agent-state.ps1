@@ -53,4 +53,4 @@ if ([string]::IsNullOrWhiteSpace($sessionId)) { exit 0 }
 
 $seq = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 $build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "build" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
-& $build pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source build:copilot --agent copilot --agent-session-id $sessionId --seq $seq 2>$null | Out-Null
+& $build pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:copilot --agent copilot --agent-session-id $sessionId --seq $seq 2>$null | Out-Null

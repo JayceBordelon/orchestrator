@@ -25,7 +25,7 @@ try:
         [
             os.environ.get("ORCHESTRATOR_RT_BIN_PATH") or "build",
             "pane", "report-agent-session", os.environ["ORCHESTRATOR_RT_PANE_ID"],
-            "--source", "build:qodercli", "--agent", "qodercli",
+            "--source", "orchestrator:qodercli", "--agent", "qodercli",
             "--agent-session-id", session_id, "--seq", str(time.time_ns()),
         ],
         stdin=subprocess.DEVNULL,

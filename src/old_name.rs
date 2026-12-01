@@ -43,6 +43,26 @@ pub(crate) fn adopt_env() {
     }
 }
 
+/// Who reported something. Hooks and saved sessions from before the rename say
+/// `build:claude`, from here on that is `orchestrator:claude`.
+fn new_source_tag(tag: String) -> String {
+    match tag.strip_prefix("build:") {
+        Some(agent) => format!("orchestrator:{agent}"),
+        None => tag,
+    }
+}
+
+pub(crate) fn source_tag<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+    serde::Deserialize::deserialize(input).map(new_source_tag)
+}
+
+pub(crate) fn optional_source_tag<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<String>, D::Error> {
+    let tag: Option<String> = serde::Deserialize::deserialize(input)?;
+    Ok(tag.map(new_source_tag))
+}
+
 /// Gives the program of a pane the variables under both names, so hooks and
 /// agents from before the rename still find their runtime.
 pub(crate) fn mirror_pane_env(command: &mut CommandBuilder) {
@@ -309,6 +329,34 @@ pub(crate) fn marker_value<'a>(line: &'a str, name: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A hook of before, a session file of before, and one of today.
+    #[test]
+    fn tags_of_before_are_read_as_those_of_today() {
+        for (tag, now) in [
+            ("build:claude", "orchestrator:claude"),
+            ("orchestrator:claude", "orchestrator:claude"),
+            ("custom:pi-metadata", "custom:pi-metadata"),
+            ("builder:x", "builder:x"),
+        ] {
+            let report: crate::api::schema::PaneReportAgentSessionParams =
+                serde_json::from_value(serde_json::json!({
+                    "pane_id": "w1:p1", "source": tag, "agent": "claude",
+                }))
+                .unwrap();
+            assert_eq!(report.source, now);
+            let metadata: crate::api::schema::PaneReportMetadataParams =
+                serde_json::from_value(serde_json::json!({
+                    "pane_id": "w1:p1", "source": "x", "applies_to_source": tag,
+                }))
+                .unwrap();
+            assert_eq!(metadata.applies_to_source.as_deref(), Some(now));
+        }
+        // What is left out stays left out.
+        let none: crate::api::schema::PaneClearAgentAuthorityParams =
+            serde_json::from_str(r#"{"pane_id":"w1:p1"}"#).unwrap();
+        assert_eq!(none.source, None);
+    }
 
     #[test]
     fn names_pair_up_and_other_names_do_not() {

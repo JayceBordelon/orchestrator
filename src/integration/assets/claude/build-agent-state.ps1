@@ -36,7 +36,7 @@ try {
         "report-agent-session",
         $env:ORCHESTRATOR_RT_PANE_ID,
         "--source",
-        "build:claude",
+        "orchestrator:claude",
         "--agent",
         "claude",
         "--seq",

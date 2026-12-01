@@ -406,6 +406,7 @@ crate::cli::projection::cli_params! {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
     pub struct PaneReportAgentParams => PaneReportAgentProjection {
         pub pane_id: String => Field::new(String::new()).input(binding::pane_id()),
+        #[serde(deserialize_with = "crate::old_name::source_tag")]
         pub source: String => Field::new(String::new()).input(binding::source()),
         pub agent: String => Field::new(String::new()).input(binding::text("agent", "LABEL").required()),
         pub state: PaneAgentState => Field::new(PaneAgentState::Unknown).input(binding::state()),
@@ -428,6 +429,7 @@ crate::cli::projection::cli_params! {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
     pub struct PaneReportAgentSessionParams => PaneReportSessionProjection {
         pub pane_id: String => Field::new(String::new()).input(binding::pane_id()),
+        #[serde(deserialize_with = "crate::old_name::source_tag")]
         pub source: String => Field::new(String::new()).input(binding::source()),
         pub agent: String => Field::new(String::new()).input(binding::text("agent", "LABEL").required()),
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -449,10 +451,11 @@ crate::cli::projection::cli_params! {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
     pub struct PaneReportMetadataParams => PaneMetadataProjection {
         pub pane_id: String => Field::new(String::new()).input(binding::pane_id()),
+        #[serde(deserialize_with = "crate::old_name::source_tag")]
         pub source: String => Field::new(String::new()).input(binding::source()),
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub agent: Option<String> => Field::new(None).input(binding::optional_text("agent", "LABEL")),
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::old_name::optional_source_tag")]
         pub applies_to_source: Option<String> => Field::new(None).input(binding::optional_text("applies-to-source", "ID")),
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub title: Option<String> => Field::new(None).input(binding::optional_text("title", "TEXT").configure(|arg| arg.conflicts_with("clear-title"))),
@@ -480,7 +483,11 @@ crate::cli::projection::cli_params! {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PaneClearAgentAuthorityParams {
     pub pane_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::old_name::optional_source_tag"
+    )]
     pub source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seq: Option<u64>,
@@ -490,6 +497,7 @@ crate::cli::projection::cli_params! {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
     pub struct PaneReleaseAgentParams => PaneReleaseProjection {
         pub pane_id: String => Field::new(String::new()).input(binding::pane_id()),
+        #[serde(deserialize_with = "crate::old_name::source_tag")]
         pub source: String => Field::new(String::new()).input(binding::source()),
         pub agent: String => Field::new(String::new()).input(binding::text("agent", "LABEL").required()),
         #[serde(default, skip_serializing_if = "Option::is_none")]

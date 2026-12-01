@@ -27,7 +27,7 @@ $seq = [DateTime]::UtcNow.Ticks
 $build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "build" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
 $commandArgs = @(
     "pane", "report-agent-session", $env:ORCHESTRATOR_RT_PANE_ID,
-    "--source", "build:qwen", "--agent", "qwen",
+    "--source", "orchestrator:qwen", "--agent", "qwen",
     "--agent-session-id", [string]$payload.session_id,
     "--seq", [string]$seq
 )

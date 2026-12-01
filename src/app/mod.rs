@@ -3104,7 +3104,7 @@ mod tests {
         assert_eq!(
             retry["result"]["agent"]["agent_session"],
             serde_json::json!({
-                "source": "build:codex",
+                "source": "orchestrator:codex",
                 "agent": "codex",
                 "kind": "id",
                 "value": "codex-session",

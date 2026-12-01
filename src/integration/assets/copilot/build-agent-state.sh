@@ -23,7 +23,7 @@ import random
 import socket
 import time
 
-source = "build:copilot"
+source = "orchestrator:copilot"
 pane_id = os.environ.get("ORCHESTRATOR_RT_PANE_ID")
 socket_path = os.environ.get("ORCHESTRATOR_RT_SOCKET_PATH")
 hook_input_file = os.environ.get("ORCHESTRATOR_RT_HOOK_INPUT_FILE")

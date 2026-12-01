@@ -43,7 +43,7 @@ try {
         "report-agent-session",
         $env:ORCHESTRATOR_RT_PANE_ID,
         "--source",
-        "build:antigravity_cli",
+        "orchestrator:antigravity_cli",
         "--agent",
         "agy",
         "--seq",

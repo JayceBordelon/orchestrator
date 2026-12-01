@@ -30,7 +30,7 @@ try:
     command = os.environ.get("ORCHESTRATOR_RT_BIN_PATH") or "build"
     args = [
         command, "pane", "report-agent-session", os.environ["ORCHESTRATOR_RT_PANE_ID"],
-        "--source", "build:qwen", "--agent", "qwen",
+        "--source", "orchestrator:qwen", "--agent", "qwen",
         "--agent-session-id", session_id, "--seq", str(time.time_ns()),
     ]
     if source in ("startup", "resume", "clear", "compact", "branch"):

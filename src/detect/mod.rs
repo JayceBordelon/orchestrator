@@ -330,22 +330,22 @@ pub fn detect_agent_with_osc(
 pub(crate) fn full_lifecycle_hook_authority(source: &str, agent_label: &str) -> bool {
     matches!(
         (source, agent_label),
-        ("build:pi", "pi")
-            | ("build:omp", "omp")
-            | ("build:mastracode", "mastracode")
-            | ("build:opencode", "opencode")
-            | ("build:kilo", "kilo")
-            | ("build:kimi", "kimi")
+        ("orchestrator:pi", "pi")
+            | ("orchestrator:omp", "omp")
+            | ("orchestrator:mastracode", "mastracode")
+            | ("orchestrator:opencode", "opencode")
+            | ("orchestrator:kilo", "kilo")
+            | ("orchestrator:kimi", "kimi")
     )
 }
 
 pub(crate) fn session_identity_only_integration(source: &str, agent_label: &str) -> bool {
     matches!(
         (source, agent_label),
-        ("build:hermes", "hermes")
-            | ("build:qwen", "qwen")
-            | ("build:letta", "letta")
-            | ("build:antigravity_cli", "agy")
+        ("orchestrator:hermes", "hermes")
+            | ("orchestrator:qwen", "qwen")
+            | ("orchestrator:letta", "letta")
+            | ("orchestrator:antigravity_cli", "agy")
     )
 }
 
@@ -1128,7 +1128,7 @@ mod tests {
     #[test]
     fn mastracode_is_hook_authority_without_screen_manifest() {
         assert!(full_lifecycle_hook_authority(
-            "build:mastracode",
+            "orchestrator:mastracode",
             "mastracode"
         ));
         assert!(!Agent::SCREEN_MANIFEST_AGENTS.contains(&Agent::Mastracode));
@@ -1137,10 +1137,10 @@ mod tests {
     #[test]
     fn session_identity_integrations_leave_state_to_screen_detection() {
         for (source, label, agent) in [
-            ("build:hermes", "hermes", Agent::Hermes),
-            ("build:qwen", "qwen", Agent::Qwen),
-            ("build:letta", "letta", Agent::Letta),
-            ("build:antigravity_cli", "agy", Agent::Antigravity),
+            ("orchestrator:hermes", "hermes", Agent::Hermes),
+            ("orchestrator:qwen", "qwen", Agent::Qwen),
+            ("orchestrator:letta", "letta", Agent::Letta),
+            ("orchestrator:antigravity_cli", "agy", Agent::Antigravity),
         ] {
             assert!(!full_lifecycle_hook_authority(source, label));
             assert!(session_identity_only_integration(source, label));

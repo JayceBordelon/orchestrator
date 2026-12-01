@@ -9,7 +9,7 @@ import os
 import subprocess
 import time
 
-_SOURCE = "build:hermes"
+_SOURCE = "orchestrator:hermes"
 _AGENT = "hermes"
 _INTERACTIVE_PLATFORMS = {"cli", "tui", "desktop", "acp"}
 

@@ -25,6 +25,6 @@ if ($null -eq $payload -or [string]::IsNullOrWhiteSpace($payload.session_id)) { 
 $seq = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 $build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "build" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
 try {
-    & $build pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source build:droid --agent droid --agent-session-id $payload.session_id --seq $seq 2>$null | Out-Null
+    & $build pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:droid --agent droid --agent-session-id $payload.session_id --seq $seq 2>$null | Out-Null
 } catch {
 }

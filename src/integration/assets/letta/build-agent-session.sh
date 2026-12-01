@@ -39,7 +39,7 @@ try:
     command = os.environ.get("ORCHESTRATOR_RT_BIN_PATH") or "build"
     args = [
         command, "pane", "report-agent-session", os.environ["ORCHESTRATOR_RT_PANE_ID"],
-        "--source", "build:letta", "--agent", "letta",
+        "--source", "orchestrator:letta", "--agent", "letta",
         "--agent-session-id", session_id, "--seq", str(time.time_ns()),
         "--session-start-source", "new" if payload.get("is_new_session") else "resume",
     ]

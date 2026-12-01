@@ -26,9 +26,9 @@ $build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "bui
 try {
     if ($Action -eq "session") {
         if ([string]::IsNullOrWhiteSpace($sessionId)) { exit 0 }
-        & $build pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source build:mastracode --agent mastracode --seq $seq --session-start-source startup --agent-session-id $sessionId 2>$null | Out-Null
+        & $build pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:mastracode --agent mastracode --seq $seq --session-start-source startup --agent-session-id $sessionId 2>$null | Out-Null
     } else {
-        $args = @("pane", "report-agent", $env:ORCHESTRATOR_RT_PANE_ID, "--source", "build:mastracode", "--agent", "mastracode", "--state", $Action, "--seq", "$seq")
+        $args = @("pane", "report-agent", $env:ORCHESTRATOR_RT_PANE_ID, "--source", "orchestrator:mastracode", "--agent", "mastracode", "--state", $Action, "--seq", "$seq")
         if (-not [string]::IsNullOrWhiteSpace($sessionId)) {
             $args += @("--agent-session-id", $sessionId)
         }

@@ -38,11 +38,11 @@ if session_id is None:
 
 seq = time.time_ns()
 request = json.dumps({
-    "id": f"build:cursor:{seq}",
+    "id": f"orchestrator:cursor:{seq}",
     "method": "pane.report_agent_session",
     "params": {
         "pane_id": os.environ["ORCHESTRATOR_RT_PANE_ID"],
-        "source": "build:cursor",
+        "source": "orchestrator:cursor",
         "agent": "cursor",
         "seq": seq,
         "agent_session_id": session_id,

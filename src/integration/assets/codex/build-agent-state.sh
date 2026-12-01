@@ -29,7 +29,7 @@ import random
 import socket
 import time
 
-source = "build:codex"
+source = "orchestrator:codex"
 action = os.environ.get("ORCHESTRATOR_RT_ACTION", "")
 pane_id = os.environ.get("ORCHESTRATOR_RT_PANE_ID")
 socket_path = os.environ.get("ORCHESTRATOR_RT_SOCKET_PATH")

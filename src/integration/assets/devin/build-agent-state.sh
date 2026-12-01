@@ -32,7 +32,7 @@ import socket
 import subprocess
 import time
 
-SOURCE = "build:devin"
+SOURCE = "orchestrator:devin"
 AGENT = "devin"
 
 

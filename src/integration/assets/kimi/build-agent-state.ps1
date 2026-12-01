@@ -27,12 +27,12 @@ $build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "bui
 try {
     if ($Action -eq "session") {
         if ([string]::IsNullOrWhiteSpace($sessionId)) { exit 0 }
-        & $build pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source build:kimi --agent kimi --agent-session-id $sessionId --session-start-source startup --seq $seq 2>$null | Out-Null
+        & $build pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:kimi --agent kimi --agent-session-id $sessionId --session-start-source startup --seq $seq 2>$null | Out-Null
     } else {
         if ([string]::IsNullOrWhiteSpace($sessionId)) {
-            & $build pane report-agent $env:ORCHESTRATOR_RT_PANE_ID --source build:kimi --agent kimi --state $Action --seq $seq 2>$null | Out-Null
+            & $build pane report-agent $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:kimi --agent kimi --state $Action --seq $seq 2>$null | Out-Null
         } else {
-            & $build pane report-agent $env:ORCHESTRATOR_RT_PANE_ID --source build:kimi --agent kimi --state $Action --agent-session-id $sessionId --seq $seq 2>$null | Out-Null
+            & $build pane report-agent $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:kimi --agent kimi --state $Action --agent-session-id $sessionId --seq $seq 2>$null | Out-Null
         }
     }
 } catch {

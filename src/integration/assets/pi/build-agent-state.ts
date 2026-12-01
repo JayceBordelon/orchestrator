@@ -13,7 +13,7 @@ const socketPath = process.env.ORCHESTRATOR_RT_SOCKET_PATH;
 const socketEndpoint =
   process.platform === "win32" && socketPath ? `\\\\.\\pipe\\${socketPath}` : socketPath;
 const paneId = process.env.ORCHESTRATOR_RT_PANE_ID;
-const source = "build:pi";
+const source = "orchestrator:pi";
 
 function enabled() {
   return ORCHESTRATOR_RT_ENV === "1" && !!socketPath && !!paneId;
