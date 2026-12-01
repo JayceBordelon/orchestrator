@@ -1,0 +1,638 @@
+#!/usr/bin/python3 -I
+"""Moves everything outside the repository from the name build to orchestrator.
+
+    rename-everything --plan  [--home DIR] [--binary FILE]   say what would change, with diffs
+    rename-everything --apply [--home DIR] [--binary FILE]   do the stage that is due
+    rename-everything --undo  [--home DIR]                   take back everything, newest first
+
+Two stages, because the runtime moves its own folders when it starts:
+  1 runtime       the new binary, the old command as a link to it
+  2 integrations  once a runtime of the new name has moved ~/.config/build: rules, hooks, shell,
+                  tasks, memories, the setting for permission questions, the project folder
+
+It edits exact known lines and nothing else, backs up each file before, prints a diff, and
+refuses, before it changes anything, when something is not as it expects. Old paths stay as
+links, so what still names them goes on working. Each change is in a journal, and --undo
+refuses to touch a file that someone changed after it.
+"""
+import argparse
+import difflib
+import hashlib
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+STATE = ".local/state/orchestrator-rename"
+BYPASS = "bypass permissions"
+
+
+class Refused(Exception):
+    pass
+
+
+def digest(path):
+    """What is there: a link by its target, a file by its bytes, a folder as a folder."""
+    if os.path.islink(path):
+        return "link:" + os.readlink(path)
+    if os.path.isdir(path):
+        return "dir"
+    if not os.path.exists(path):
+        return None
+    with open(path, "rb") as file:
+        return hashlib.sha256(file.read()).hexdigest()
+
+
+class Home:
+    def __init__(self, root):
+        self.root = os.path.abspath(root)
+        self.real = os.path.realpath(root) == os.path.realpath(os.path.expanduser("~"))
+
+    def at(self, path):
+        return os.path.join(self.root, path)
+
+    def read(self, path):
+        with open(self.at(path), encoding="utf-8") as file:
+            return file.read()
+
+
+# How rules, hooks and scripts name things. Longest first, so no part is replaced twice.
+PATHS = [
+    (".local/state/build-work", ".local/state/orchestrator-work"),
+    (".zshrc.d/build-master.md", ".zshrc.d/orchestrator.md"),
+    (".zshrc.d/build-agent.md", ".zshrc.d/orchestrator-agent.md"),
+    (".local/bin/build-progress", ".local/bin/orchestrator-progress"),
+    (".local/bin/build-task", ".local/bin/orchestrator-task"),
+    ("BUILD_RT_", "ORCHESTRATOR_RT_"),
+]
+WORDS = [
+    (r"\bbuild-master\.md\b", "orchestrator.md"),
+    (r"\bbuild-agent\.md\b", "orchestrator-agent.md"),
+    (r"\bbuild-progress\b", "orchestrator-progress"),
+    (r"\bbuild-task\b", "orchestrator-task"),
+    (r"(?<=\.local/bin/)build\b(?!-)", "orchestrator"),
+    (r"(?<=`)build(?= (?:pane|agent|tab|workspace|session|server|handoff|runtime|config|status|skill|--))", "orchestrator"),
+]
+# Sentences of the rules, where the word is the product.
+SENTENCES = [
+    ("You are the build master session", "You are the orchestrator session"),
+    ("You run in build's master pane", "You run in Orchestrator's master pane"),
+    ("standing request to use build for delegation", "standing request to use Orchestrator for delegation"),
+    ("Delegate through build", "Delegate through Orchestrator"),
+    ("Never run bare `build`:", "Never run bare `orchestrator`:"),
+    ("build agent session", "Orchestrator agent session"),
+    ("build command. If you were", "orchestrator command. If you were"),
+    ("inside a build pane", "inside an Orchestrator pane"),
+]
+# The word as the verb or noun of making software, which stays.
+ORDINARY = re.compile(
+    r"build leftovers|build or test run|build, test|npm run build|build:html|build-launch|"
+    r"build/|/build\b|builds?\b(?= (?:output|logs?|step|fails|failed))|full[- ]build"
+)
+
+# Sentences in memories that are about the product, for the list of what is left by hand.
+PRODUCT = re.compile(r"[Ii]nside build\b|\bbuild's\b|build agents?\b|build pane|build desktop app|build session|through build\b")
+
+
+def rename_names(text):
+    """Paths, commands and variables. A line that already accepts both variables stays."""
+    lines = []
+    for line in text.split("\n"):
+        both = "ORCHESTRATOR_RT_" in line
+        for old, new in PATHS:
+            if not (both and old == "BUILD_RT_"):
+                line = line.replace(old, new)
+        for old, new in WORDS:
+            line = re.sub(old, new, line)
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def rename_text(text):
+    text = rename_names(text)
+    for old, new in SENTENCES:
+        text = text.replace(old, new)
+    return text
+
+
+def left_over(text):
+    """Lines that still have the word and are not known to mean something else."""
+    found = []
+    for number, line in enumerate(text.split("\n"), 1):
+        if re.search(r"\bbuild\b", ORDINARY.sub("", line)):
+            found.append(f"{number}: {line.strip()[:120]}")
+    return found
+
+
+SHELL_OLD = '''# Starting build upgrades Homebrew packages first, without asking. Only a plain `build`
+# does this: subcommands, scripts and agents inside build are left alone.
+build() {
+  if (( $# == 0 )) && [[ -z "$BUILD_RT_ENV" && -o interactive ]] && (( $+commands[brew] )); then
+    brew upgrade --yes || print -u2 "brew upgrade did not finish, starting build anyway"
+  fi
+  command build "$@"
+}
+'''
+SHELL_NEW = '''# Starting orchestrator upgrades Homebrew packages first, without asking. Only a plain
+# `orchestrator` does this: subcommands, scripts and agents inside it are left alone.
+orchestrator() {
+  if (( $# == 0 )) && [[ -z "$ORCHESTRATOR_RT_ENV$BUILD_RT_ENV" && -o interactive ]] && (( $+commands[brew] )); then
+    brew upgrade --yes || print -u2 "brew upgrade did not finish, starting orchestrator anyway"
+  fi
+  command orchestrator "$@"
+}
+# The name of before.
+build() { orchestrator "$@" }
+'''
+CCD_OLD = '''  # Inside build, ccd starts the master session that orchestrates the other agents.
+  [[ "$BUILD_RT_ENV" == 1 ]] && common+=(--append-system-prompt-file ~/.zshrc.d/build-master.md)
+'''
+CCD_NEW = '''  # Inside Orchestrator, ccd starts the session that orchestrates the other agents.
+  [[ "$ORCHESTRATOR_RT_ENV$BUILD_RT_ENV" == 1* ]] && common+=(--append-system-prompt-file ~/.zshrc.d/orchestrator.md)
+'''
+
+
+class Run:
+    def __init__(self, home, binary, dry):
+        self.home = home
+        self.binary = binary
+        self.dry = dry
+        self.folder = home.at(STATE)
+        self.journal_path = os.path.join(self.folder, "journal.json")
+        self.journal = []
+        if os.path.exists(self.journal_path):
+            with open(self.journal_path, encoding="utf-8") as file:
+                self.journal = json.load(file)
+        self.notes = []
+
+    # What a step may do. Each is written to the journal before it happens.
+
+    def record(self, entry):
+        entry["at"] = time.time()
+        os.makedirs(self.folder, mode=0o700, exist_ok=True)
+        self.journal.append(entry)
+        temporary = self.journal_path + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as file:
+            json.dump(self.journal, file, indent=1)
+        os.replace(temporary, self.journal_path)
+
+    def backup(self, path):
+        os.makedirs(os.path.join(self.folder, "backup"), mode=0o700, exist_ok=True)
+        target = os.path.join(self.folder, "backup", f"{len(self.journal):03d}-{os.path.basename(path)}")
+        if os.path.exists(target):
+            raise Refused(f"{target} is already there")
+        shutil.copy2(path, target)
+        return target
+
+    def write(self, path, text):
+        """Replaces the text of a file, with its mode kept."""
+        full = self.home.at(path)
+        before = self.home.read(path)
+        if before == text:
+            return
+        print("".join(difflib.unified_diff(
+            before.splitlines(True), text.splitlines(True), path, path, n=1)))
+        if self.dry:
+            return
+        entry = {"kind": "write", "path": path, "backup": self.backup(full),
+                 "after": hashlib.sha256(text.encode()).hexdigest()}
+        self.record(entry)
+        temporary = full + ".rename-tmp"
+        with open(temporary, "w", encoding="utf-8") as file:
+            file.write(text)
+        shutil.copymode(full, temporary)
+        os.replace(temporary, full)
+
+    def move(self, old, new, link=True):
+        """Renames, and leaves a link at the old place."""
+        if os.path.islink(self.home.at(old)) or not os.path.exists(self.home.at(old)):
+            return
+        if os.path.lexists(self.home.at(new)):
+            raise Refused(f"~/{new} is already there, and so is ~/{old}")
+        print(f"move  ~/{old} to ~/{new}" + (", a link stays" if link else ""))
+        if self.dry:
+            return
+        self.record({"kind": "move", "path": old, "to": new, "link": link})
+        os.rename(self.home.at(old), self.home.at(new))
+        if link:
+            target = os.path.relpath(self.home.at(new), os.path.dirname(self.home.at(old)))
+            os.symlink(target, self.home.at(old))
+
+    def install(self, source, path):
+        """Puts the new binary in place. One that is there is kept."""
+        full = self.home.at(path)
+        if digest(full) == digest(source):
+            return
+        print(f"write ~/{path} from {source}")
+        if self.dry:
+            return
+        entry = {"kind": "install", "path": path, "after": digest(source),
+                 "backup": self.backup(full) if os.path.exists(full) else None}
+        self.record(entry)
+        temporary = full + ".rename-tmp"
+        shutil.copy2(source, temporary)
+        os.replace(temporary, full)
+
+    def command(self, what, argv, undo=None):
+        print(f"run   {what}")
+        if self.dry:
+            return ""
+        self.record({"kind": "command", "what": what, "undo": undo})
+        return self.run(argv)
+
+    def run(self, argv):
+        env = {name: value for name, value in os.environ.items()
+               if not name.startswith(("ORCHESTRATOR_RT", "BUILD_RT", "HERDR"))}
+        env["HOME"] = self.home.root
+        for name in ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR"):
+            env.pop(name, None)
+        done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60)
+        if done.returncode != 0:
+            raise Refused(f"{' '.join(argv)} failed: {done.stderr.strip() or done.stdout.strip()}")
+        return done.stdout
+
+    def say(self, text):
+        self.notes.append(text)
+
+
+def answers(path):
+    """Whether anything listens on this socket. Nothing is sent."""
+    probe = socket.socket(socket.AF_UNIX)
+    probe.settimeout(1)
+    try:
+        probe.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        probe.close()
+
+
+def old_runtime_is_up(home):
+    place = home.at(".config/build")
+    if os.path.islink(place) or not os.path.isdir(place):
+        return False
+    sockets = [os.path.join(place, "build.sock")]
+    for folder, _, files in os.walk(os.path.join(place, "sessions")):
+        sockets += [os.path.join(folder, name) for name in files if name == "build.sock"]
+    return any(answers(path) for path in sockets)
+
+
+def stage_is_two(home):
+    """The runtime has moved its folder, so a new one ran."""
+    return os.path.islink(home.at(".config/build")) and os.path.isdir(home.at(".config/orchestrator"))
+
+
+# Stage 1
+
+
+def stage_runtime(run):
+    home = run.home
+    if not run.binary:
+        raise Refused("stage 1 needs --binary, the new orchestrator")
+    version = run.run([run.binary, "--version"]).strip()
+    if not version.startswith("Orchestrator "):
+        raise Refused(f"{run.binary} says it is {version!r}")
+    old = home.at(".local/bin/build")
+    run.install(run.binary, ".local/bin/orchestrator")
+    if not os.path.islink(old):
+        if os.path.exists(old):
+            run.move(".local/bin/build", ".local/bin/build-before-orchestrator", link=False)
+        print("link  ~/.local/bin/build to orchestrator")
+        if not run.dry:
+            run.record({"kind": "link", "path": ".local/bin/build", "target": "orchestrator"})
+            os.symlink("orchestrator", old)
+    elif os.readlink(old) != "orchestrator":
+        raise Refused(f"~/.local/bin/build leads to {os.readlink(old)}")
+    run.say("Now start `orchestrator` once. It moves ~/.config/build and ~/.local/state/build by "
+            "itself. Then run --apply again for the rest.")
+
+
+# Stage 2
+
+
+def edit(run, path, text=None, strict=True):
+    if not os.path.exists(run.home.at(path)) or os.path.islink(run.home.at(path)):
+        return
+    before = run.home.read(path)
+    after = rename_text(before) if text is None else text
+    if strict and (lines := left_over(after)):
+        raise Refused(f"~/{path} has lines I do not know:\n  " + "\n  ".join(lines))
+    run.write(path, after)
+
+
+def shell(run):
+    path = ".zshrc.d/tooling.zsh"
+    if not os.path.exists(run.home.at(path)):
+        return
+    text = run.home.read(path)
+    for old, new in ((SHELL_OLD, SHELL_NEW), (CCD_OLD, CCD_NEW)):
+        if new in text:
+            continue
+        if text.count(old) != 1:
+            raise Refused(f"~/{path} does not have this part exactly once:\n{old}")
+        text = text.replace(old, new)
+    edit(run, path, text, strict=False)
+
+
+def rules(run):
+    for old, new in (("build-master.md", "orchestrator.md"), ("build-agent.md", "orchestrator-agent.md")):
+        edit(run, f".zshrc.d/{old}")
+        run.move(f".zshrc.d/{old}", f".zshrc.d/{new}")
+
+
+def scripts(run):
+    for name in ("progress", "task"):
+        edit(run, f".local/bin/build-{name}", strict=False)
+        run.move(f".local/bin/build-{name}", f".local/bin/orchestrator-{name}")
+    run.move(".local/state/build-work", ".local/state/orchestrator-work")
+    edit(run, ".claude/hooks/orchestrator-context.sh", strict=False)
+
+
+def hooks(run):
+    """The product adopts its own hook and skill. Only the Stop hook is ours to edit."""
+    path = ".claude/settings.json"
+    if not os.path.exists(run.home.at(path)):
+        return
+    text = run.home.read(path)
+    settings = json.loads(text)
+    stop = [hook for group in settings.get("hooks", {}).get("Stop", []) for hook in group.get("hooks", [])]
+    named = [hook for hook in stop if "build-task stop-hook" in hook.get("command", "")]
+    if len(named) > 1:
+        raise Refused(f"~/{path} has {len(named)} Stop hooks of build-task")
+    if named:
+        run.write(path, text.replace(".local/bin/build-task stop-hook", ".local/bin/orchestrator-task stop-hook"))
+    binary = run.home.at(".local/bin/orchestrator")
+    if "build-agent-state" in text:
+        run.keep(path)
+        run.keep(".claude/hooks")
+        run.command("orchestrator integration install claude", [binary, "integration", "install", "claude"])
+    skill = ".claude/skills/teardown/SKILL.md"
+    if os.path.exists(run.home.at(skill)):
+        run.keep(skill)
+        run.command("orchestrator skill install teardown", [binary, "skill", "install", "teardown"])
+
+
+def keep(run, path):
+    """Before a program of ours changes something: a copy that --undo puts back."""
+    full = run.home.at(path)
+    if run.dry or not os.path.exists(full):
+        return
+    folder = os.path.join(run.folder, "backup", f"{len(run.journal):03d}-{os.path.basename(path)}")
+    os.makedirs(os.path.dirname(folder), mode=0o700, exist_ok=True)
+    if os.path.isdir(full):
+        shutil.copytree(full, folder, symlinks=True)
+    else:
+        shutil.copy2(full, folder)
+    run.record({"kind": "keep", "path": path, "backup": folder})
+
+
+Run.keep = keep
+
+
+def memories(run):
+    """Only names in code and paths. Sentences are Jayce's and master's, they are listed."""
+    projects = run.home.at(".claude/projects")
+    if not os.path.isdir(projects):
+        return
+    for project in sorted(os.listdir(projects)):
+        folder = f".claude/projects/{project}/memory"
+        if not os.path.isdir(run.home.at(folder)):
+            continue
+        for name in sorted(os.listdir(run.home.at(folder))):
+            # History, where the old name is the point.
+            if not name.endswith(".md") or name in ("herdr-fork.md", "build-renamed-orchestrator.md"):
+                continue
+            path = f"{folder}/{name}"
+            text = run.home.read(path)
+            after = rename_names(text)
+            # Links between memories name files, which keep their names.
+            after = re.sub(r"(\]\(|\[\[|^name: )orchestrator-(agent-delegation|renamed)", r"\1build-\2", after, flags=re.M)
+            edit(run, path, after, strict=False)
+            for line in left_over(after):
+                if PRODUCT.search(line):
+                    run.say(f"by hand, ~/{path} {line}")
+
+
+def permissions(run):
+    """Jayce wants agents to run without permission questions."""
+    binary = run.home.at(".local/bin/orchestrator")
+    argv = [binary, "config", "bypass-permissions"]
+    if not run.dry:
+        shown = run.run(argv).strip()
+        if re.search(r"\bon\b", shown) and not re.search(r"\boff\b", shown):
+            return
+        run.keep(".config/orchestrator/config.toml")
+    run.command(f"orchestrator config bypass-permissions on ({BYPASS}: agents ask nothing)",
+                argv + ["on"], undo=["config", "bypass-permissions", "off"])
+
+
+def project_moves(run):
+    home = run.home
+    pairs = []
+    for name in sorted(os.listdir(home.at("Personal"))) if os.path.isdir(home.at("Personal")) else []:
+        if re.fullmatch(r"vcer(-[a-z]+)?", name) and not os.path.islink(home.at(f"Personal/{name}")):
+            pairs.append((f"Personal/{name}", f"Personal/orchestrator{name[4:]}"))
+    return pairs
+
+
+def in_use(folders):
+    """Processes that stand in one of these folders. They would lose their place."""
+    folders = [os.path.realpath(folder) for folder in folders]
+    done = subprocess.run(["/usr/sbin/lsof", "-a", "-d", "cwd", "-Fpcn"], capture_output=True, text=True)
+    found, pid, name = [], "", ""
+    for line in done.stdout.split("\n"):
+        if line.startswith("p"):
+            pid = line[1:]
+        elif line.startswith("c"):
+            name = line[1:]
+        elif line.startswith("n") and any(line[1:] == f or line[1:].startswith(f + "/") for f in folders):
+            found.append(f"{name} ({pid}) in {line[1:]}")
+    return found
+
+
+def project_folders(run):
+    home = run.home
+    pairs = project_moves(run)
+    if not pairs:
+        return
+    standing = in_use([home.at(old) for old, _ in pairs])
+    if standing:
+        raise Refused("these stand in the project, end them first:\n  " + "\n  ".join(standing))
+    # Claude Code keeps sessions and memories under the path of their project.
+    key = re.sub(r"[^A-Za-z0-9]", "-", home.root)
+    for old, new in pairs:
+        run.move(old, new)
+        run.move(f".claude/projects/{key}-{old.replace('/', '-')}",
+                 f".claude/projects/{key}-{new.replace('/', '-')}")
+    if not run.dry:
+        main = home.at("Personal/orchestrator")
+        if os.path.isdir(os.path.join(main, ".git")):
+            trees = [home.at(new) for old, new in pairs if new != "Personal/orchestrator"]
+            run.command("git worktree repair", ["/usr/bin/git", "-C", main, "worktree", "repair", *trees])
+    run.say("Claude asks once whether it may trust the new project folder: ~/.claude.json is Claude's and stays as it is.")
+    run.say("Compiled tests name the old folder. Run `cargo clean -p orchestrator-cli` once in each checkout.")
+
+
+def others(run):
+    """What I looked for. None of it is edited, a hit is a reason to stop."""
+    agents = run.home.at("Library/LaunchAgents")
+    if os.path.isdir(agents):
+        for name in os.listdir(agents):
+            if re.search(r"dev\.build\.|vcer", name):
+                raise Refused(f"~/Library/LaunchAgents/{name} is unexpected")
+    if run.home.real:
+        table = subprocess.run(["/usr/bin/crontab", "-l"], capture_output=True, text=True).stdout
+        if re.search(r"\.local/bin/build|vcer", table):
+            raise Refused("the crontab names the old command")
+
+
+STAGE_TWO = [others, shell, rules, scripts, hooks, memories, permissions, project_folders]
+
+
+def check(home, binary, stage_two):
+    """Every step as a dry run first, so nothing is half done when one refuses."""
+    run = Run(home, binary, dry=True)
+    for step in STAGE_TWO if stage_two else [stage_runtime]:
+        step(run)
+    return run
+
+
+def go(home, binary, apply):
+    if old_runtime_is_up(home):
+        raise Refused("a runtime of the old name is up. Its sessions would lose their commands. End it first.")
+    stage_two = stage_is_two(home)
+    if not stage_two and os.path.isdir(home.at(".config/build")) and os.path.isdir(home.at(".config/orchestrator")):
+        raise Refused("~/.config/build and ~/.config/orchestrator are both folders of their own")
+    print(f"stage {2 if stage_two else 1}: {'integrations' if stage_two else 'runtime'}\n")
+    if apply:
+        # What the dry run prints is printed again by the real one.
+        with open(os.devnull, "w", encoding="utf-8") as quiet:
+            shown, sys.stdout = sys.stdout, quiet
+            try:
+                check(home, binary, stage_two)
+            finally:
+                sys.stdout = shown
+        run = Run(home, binary, dry=False)
+        for step in STAGE_TWO if stage_two else [stage_runtime]:
+            step(run)
+    else:
+        run = check(home, binary, stage_two)
+        if not stage_two:
+            print("\nstage 2, as far as it can be said before the runtime has moved its folders:\n")
+            for step in STAGE_TWO:
+                step(run)
+    for note in run.notes:
+        print("note  " + note)
+    print("\ndone" if apply else "\nnothing was changed")
+
+
+def undo(home):
+    """Everything is looked at first, and nothing is taken back if one thing was changed since."""
+    run = Run(home, None, dry=False)
+    if not run.journal:
+        print("nothing to take back")
+        return
+    if answers(home.at(".config/orchestrator/orchestrator.sock")):
+        raise Refused("a runtime is up. End it first.")
+    newer = set()
+    problems = []
+    for entry in reversed(run.journal):
+        path = entry.get("path")
+        if entry["kind"] in ("write", "install") and path not in newer:
+            newer.add(path)
+            full = home.at(where_now(run.journal, entry))
+            # A file a later `keep` covers was changed by our own program.
+            kept = any(e["kind"] == "keep" and (path == e["path"] or path.startswith(e["path"] + "/"))
+                       for e in run.journal)
+            if not kept and digest(full) != entry["after"]:
+                problems.append(f"~/{path} was changed after the rename")
+    if problems:
+        raise Refused("\n  ".join(["not taken back:"] + problems))
+    trees = [home.at(e["path"]) for e in run.journal if e["kind"] == "move" and e["path"].startswith("Personal/vcer-")]
+    moved = any(e.get("path") == "Personal/vcer" for e in run.journal)
+    if moved and (standing := in_use([home.at("Personal/orchestrator")])):
+        raise Refused("these stand in the project, end them first:\n  " + "\n  ".join(standing))
+    while run.journal:
+        entry = run.journal[-1]
+        take_back(run, entry)
+        run.journal.pop()
+        temporary = run.journal_path + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as file:
+            json.dump(run.journal, file, indent=1)
+        os.replace(temporary, run.journal_path)
+    if moved and os.path.isdir(home.at("Personal/vcer/.git")):
+        run.run(["/usr/bin/git", "-C", home.at("Personal/vcer"), "worktree", "repair", *trees])
+    print("\ntaken back. ~/.config/orchestrator is the runtime's own move and stays, with ~/.config/build leading there.")
+
+
+def where_now(journal, entry):
+    """Where a file is that was moved after it was written."""
+    path = entry["path"]
+    for later in journal[journal.index(entry) + 1:]:
+        if later["kind"] == "move" and (path == later["path"] or path.startswith(later["path"] + "/")):
+            path = later["to"] + path[len(later["path"]):]
+    return path
+
+
+def take_back(run, entry):
+    home, kind = run.home, entry["kind"]
+    if kind in ("write", "install"):
+        print(f"back  ~/{entry['path']}")
+        full = home.at(entry["path"])
+        if entry["backup"]:
+            shutil.copy2(entry["backup"], full + ".rename-tmp")
+            os.replace(full + ".rename-tmp", full)
+        else:
+            os.unlink(full)
+    elif kind == "keep":
+        print(f"back  ~/{entry['path']}")
+        full = home.at(entry["path"])
+        if os.path.isdir(entry["backup"]):
+            # Files of ours that came since go, others stay.
+            kept = set(os.listdir(entry["backup"]))
+            for name in os.listdir(full):
+                if name not in kept and name.startswith("orchestrator-agent-"):
+                    os.unlink(os.path.join(full, name))
+            shutil.copytree(entry["backup"], full, symlinks=True, dirs_exist_ok=True)
+        else:
+            shutil.copy2(entry["backup"], full)
+    elif kind == "link":
+        print(f"back  ~/{entry['path']}")
+        full = home.at(entry["path"])
+        if os.path.islink(full) and os.readlink(full) == entry["target"]:
+            os.unlink(full)
+    elif kind == "move":
+        print(f"back  ~/{entry['path']}")
+        old, new = home.at(entry["path"]), home.at(entry["to"])
+        if entry["link"] and os.path.islink(old):
+            os.unlink(old)
+        if os.path.lexists(old):
+            raise Refused(f"~/{entry['path']} is there again")
+        os.rename(new, old)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    what = parser.add_mutually_exclusive_group(required=True)
+    for name in ("plan", "apply", "undo"):
+        what.add_argument(f"--{name}", action="store_true")
+    parser.add_argument("--home", default=os.path.expanduser("~"))
+    parser.add_argument("--binary")
+    options = parser.parse_args()
+    home = Home(options.home)
+    try:
+        if options.undo:
+            undo(home)
+        else:
+            go(home, options.binary, options.apply)
+    except Refused as why:
+        sys.exit(f"refused: {why}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,231 @@
+"""The rename of a whole setup, on a home that is made here."""
+import hashlib
+import os
+import re
+import socket
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).with_name("rename-everything")
+BINARY = """#!/bin/sh
+case "$*" in
+  --version) echo "Orchestrator 1.0.0" ;;
+  "integration install claude")
+    sed -i.x s/build-agent-state/orchestrator-agent-state/ "$HOME/.claude/settings.json" && rm "$HOME/.claude/settings.json.x"
+    echo new > "$HOME/.claude/hooks/orchestrator-agent-state.sh" ;;
+  "skill install teardown") echo new > "$HOME/.claude/skills/teardown/SKILL.md" ;;
+  "config bypass-permissions") grep -q bypass_permissions "$HOME/.config/orchestrator/config.toml" && echo on || echo off ;;
+  "config bypass-permissions on") echo "bypass_permissions = true" >> "$HOME/.config/orchestrator/config.toml" ;;
+  *) echo "unexpected: $*" >&2; exit 1 ;;
+esac
+"""
+
+
+def module():
+    namespace = {"__name__": "rename_everything", "__file__": str(SCRIPT)}
+    exec(compile(SCRIPT.read_text(), str(SCRIPT), "exec"), namespace)
+    return namespace
+
+
+class RenameTest(unittest.TestCase):
+    def setUp(self):
+        # Short, because sockets live in it.
+        holder = tempfile.TemporaryDirectory(dir="/tmp", prefix="rn-")
+        self.addCleanup(holder.cleanup)
+        self.home = Path(holder.name).resolve() / "h"
+        self.binary = Path(holder.name) / "new"
+        self.binary.write_text(BINARY)
+        self.binary.chmod(0o755)
+        code = module()
+        for path, text in {
+            ".local/bin/build": "old binary",
+            ".local/bin/build-progress": 'b="$HOME/.local/bin/build"\npane=${BUILD_RT_PANE_ID:?run this inside a build pane}\n',
+            ".local/bin/build-task": 'STATE = HOME + "/.local/state/build-work"\n',
+            ".zshrc.d/tooling.zsh": "before\n" + code["CCD_OLD"] + "\n" + code["SHELL_OLD"] + "after\n",
+            ".zshrc.d/build-master.md": "# You are the build master session\nRun `build agent list`, then `build-task watch`.\n",
+            ".zshrc.d/build-agent.md": "Report `build-progress 1 2`. Remove build leftovers.\n",
+            ".claude/hooks/build-agent-state.sh": "old hook\n",
+            ".claude/hooks/orchestrator-context.sh": "cat ~/.zshrc.d/build-agent.md\n",
+            ".claude/settings.json": '{"hooks": {"SessionStart": [{"hooks": [{"command": "bash build-agent-state.sh"}]}], "Stop": [{"hooks": [{"command": "~/.local/bin/build-task stop-hook"}]}]}}\n',
+            ".claude/skills/teardown/SKILL.md": "old skill\n",
+            ".claude/projects/-x/memory/a.md": "Read `build --skill`. See [[build-agent-delegation]]. Always `npm run build`.\n",
+            ".claude/projects/-x/memory/build-renamed-orchestrator.md": "`build agent` was its name\n",
+            ".config/build/config.toml": "theme = 1\n",
+            ".local/state/build-work/tasks/a.json": "{}\n",
+            ".local/state/build/handoffs/a.md": "x\n",
+        }.items():
+            full = self.home / path
+            full.parent.mkdir(parents=True, exist_ok=True)
+            full.write_text(text)
+        project = self.home / "Personal/vcer"
+        project.mkdir(parents=True)
+        for argv in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "x"], ["worktree", "add", "-q", "-b", "server", "../vcer-server"]):
+            subprocess.run(["git", "-C", project, "-c", "user.name=t", "-c", "user.email=t@t", *argv], check=True)
+        key = re.sub(r"[^A-Za-z0-9]", "-", str(self.home))
+        self.sessions = self.home / f".claude/projects/{key}-Personal-vcer/s.jsonl"
+        self.sessions.parent.mkdir(parents=True)
+        self.sessions.write_text("{}")
+
+    def call(self, what, ok=True):
+        done = subprocess.run(
+            [SCRIPT, what, "--home", self.home, "--binary", self.binary], capture_output=True, text=True)
+        self.assertEqual(done.returncode == 0, ok, done.stdout + done.stderr)
+        return done.stdout + done.stderr
+
+    def text(self, path):
+        return (self.home / path).read_text()
+
+    def tree(self):
+        """Everything but git's own files and the journal."""
+        found = {}
+        for folder, folders, files in os.walk(self.home):
+            folders[:] = [f for f in folders if f not in (".git", "orchestrator-rename")]
+            for name in folders + files:
+                path = os.path.join(folder, name)
+                if os.path.islink(path):
+                    found[path] = os.readlink(path)
+                elif os.path.isfile(path) and name != ".git":
+                    found[path] = (hashlib.sha256(Path(path).read_bytes()).hexdigest(), os.stat(path).st_mode)
+        return found
+
+    def runtime_moves_its_folder(self):
+        config = self.home / ".config"
+        (config / "build").rename(config / "orchestrator")
+        (config / "build").symlink_to("orchestrator")
+
+    def both_stages(self):
+        self.call("--apply")
+        self.runtime_moves_its_folder()
+        self.call("--apply")
+
+    def test_plan_changes_nothing_in_either_stage(self):
+        before = self.tree()
+        self.assertIn("stage 2", self.call("--plan"))
+        self.assertEqual(self.tree(), before)
+        self.call("--apply")
+        self.runtime_moves_its_folder()
+        before = self.tree()
+        self.call("--plan")
+        self.assertEqual(self.tree(), before)
+
+    def test_the_first_stage_is_only_the_command(self):
+        before = self.tree()
+        self.assertIn("start `orchestrator` once", self.call("--apply"))
+        changed = {os.path.relpath(p, self.home) for p in set(before) ^ set(self.tree())}
+        changed |= {os.path.relpath(p, self.home) for p, v in self.tree().items() if before.get(p, v) != v}
+        self.assertEqual(changed, {".local/bin/build", ".local/bin/orchestrator", ".local/bin/build-before-orchestrator"})
+        self.assertEqual(os.readlink(self.home / ".local/bin/build"), "orchestrator")
+        self.assertEqual(self.text(".local/bin/build-before-orchestrator"), "old binary")
+
+    def test_everything_has_its_new_name_and_the_old_paths_lead_there(self):
+        self.both_stages()
+        for old, new in {
+            ".zshrc.d/build-master.md": ".zshrc.d/orchestrator.md",
+            ".zshrc.d/build-agent.md": ".zshrc.d/orchestrator-agent.md",
+            ".local/bin/build-task": ".local/bin/orchestrator-task",
+            ".local/state/build-work/tasks/a.json": ".local/state/orchestrator-work/tasks/a.json",
+            "Personal/vcer/.git/HEAD": "Personal/orchestrator/.git/HEAD",
+        }.items():
+            self.assertEqual(self.text(old), self.text(new))
+        self.assertIn("orchestrator() {", self.text(".zshrc.d/tooling.zsh"))
+        self.assertIn('build() { orchestrator "$@" }', self.text(".zshrc.d/tooling.zsh"))
+        self.assertEqual(self.text(".zshrc.d/orchestrator.md"),
+                         "# You are the orchestrator session\nRun `orchestrator agent list`, then `orchestrator-task watch`.\n")
+        self.assertEqual(self.text(".zshrc.d/orchestrator-agent.md"),
+                         "Report `orchestrator-progress 1 2`. Remove build leftovers.\n")
+        self.assertIn("ORCHESTRATOR_RT_PANE_ID", self.text(".local/bin/build-progress"))
+        settings = self.text(".claude/settings.json")
+        self.assertIn("orchestrator-task stop-hook", settings)
+        self.assertNotIn("build-", settings)
+        self.assertEqual(self.text(".claude/projects/-x/memory/a.md"),
+                         "Read `orchestrator --skill`. See [[build-agent-delegation]]. Always `npm run build`.\n")
+        self.assertIn("`build agent`", self.text(".claude/projects/-x/memory/build-renamed-orchestrator.md"))
+        self.assertIn("bypass_permissions = true", self.text(".config/orchestrator/config.toml"))
+        self.assertEqual(self.sessions.read_text(), "{}")
+        self.assertTrue((self.sessions.parent.parent / (self.sessions.parent.name[:-4] + "orchestrator")).is_dir())
+        out = subprocess.run(["git", "-C", self.home / "Personal/orchestrator-server", "status", "--short", "--branch"],
+                             capture_output=True, text=True, check=True).stdout
+        self.assertIn("## server", out)
+
+    def test_applied_twice_changes_nothing_more(self):
+        self.both_stages()
+        before = self.tree()
+        self.call("--apply")
+        self.assertEqual(self.tree(), before)
+
+    def test_undo_takes_back_every_byte(self):
+        before = self.tree()
+        self.both_stages()
+        self.call("--undo")
+        after = self.tree()
+        # The runtime moved its own folder.
+        moved = str(self.home / ".config")
+        self.assertEqual({p: v for p, v in after.items() if not p.startswith(moved)},
+                         {p: v for p, v in before.items() if not p.startswith(moved)})
+        self.assertNotIn("bypass", self.text(".config/build/config.toml"))
+        subprocess.run(["git", "-C", self.home / "Personal/vcer-server", "status"], check=True, capture_output=True)
+        self.assertIn("nothing to take back", self.call("--undo"))
+
+    def test_undo_of_the_first_stage_alone(self):
+        before = self.tree()
+        self.call("--apply")
+        self.call("--undo")
+        self.assertEqual(self.tree(), before)
+
+    def test_undo_refuses_when_a_file_was_changed_since(self):
+        self.both_stages()
+        path = self.home / ".zshrc.d/tooling.zsh"
+        path.write_text(path.read_text() + "mine\n")
+        before = self.tree()
+        self.assertIn("was changed after the rename", self.call("--undo", ok=False))
+        self.assertEqual(self.tree(), before)
+
+    def test_refuses_while_an_old_runtime_is_up(self):
+        server = socket.socket(socket.AF_UNIX)
+        self.addCleanup(server.close)
+        server.bind(str(self.home / ".config/build/build.sock"))
+        server.listen(1)
+        before = self.tree()
+        self.assertIn("a runtime of the old name is up", self.call("--apply", ok=False))
+        self.assertEqual(self.tree(), before)
+
+    def test_refuses_what_it_does_not_know_before_it_changes_anything(self):
+        self.call("--apply")
+        self.runtime_moves_its_folder()
+        for path, text, why in [
+            (".zshrc.d/build-agent.md", "Start build and wait.\n", "lines I do not know"),
+            (".zshrc.d/tooling.zsh", "build() { mine }\n", "exactly once"),
+            (".zshrc.d/orchestrator.md", "mine\n", "already there"),
+            ("Library/LaunchAgents/dev.build.server.plist", "", "unexpected"),
+        ]:
+            full = self.home / path
+            was = full.read_text() if full.exists() else None
+            full.parent.mkdir(parents=True, exist_ok=True)
+            full.write_text(text)
+            before = self.tree()
+            self.assertIn(why, self.call("--apply", ok=False), path)
+            self.assertEqual(self.tree(), before, path)
+            full.unlink() if was is None else full.write_text(was)
+        self.call("--apply")
+
+    def test_refuses_while_a_process_stands_in_the_project(self):
+        self.call("--apply")
+        self.runtime_moves_its_folder()
+        standing = subprocess.Popen(["sleep", "30"], cwd=self.home / "Personal/vcer")
+        try:
+            before = self.tree()
+            self.assertIn("stand in the project", self.call("--apply", ok=False))
+            self.assertEqual(self.tree(), before)
+        finally:
+            standing.kill()
+            standing.wait()
+
+    def test_a_binary_of_another_product_is_refused(self):
+        self.binary.write_text("#!/bin/sh\necho build 0.9.5\n")
+        self.assertIn("says it is", self.call("--apply", ok=False))
+
+
+if __name__ == "__main__":
+    unittest.main()
