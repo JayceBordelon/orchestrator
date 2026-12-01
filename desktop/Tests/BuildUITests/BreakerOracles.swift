@@ -1,0 +1,248 @@
+import AppKit
+import SwiftUI
+
+@testable import BuildCore
+@testable import BuildUI
+
+/// What must be so in every frame, seen without eyes.
+@MainActor
+enum Oracles {
+    /// Where things stand. For every frame, also in the middle of a motion.
+    static func places(_ rig: BreakerRig) -> [Violation] {
+        var out: [Violation] = []
+        let found = rig.stage.frames, window = CGRect(origin: .zero, size: rig.size)
+        for (name, frame) in [("row", found.row), ("pane", found.pane), ("bar", found.bar)] {
+            if !window.insetBy(dx: -0.5, dy: -0.5).contains(frame) {
+                out.append(Violation(kind: "\(name) off the window", detail: "\(frame) in \(window)"))
+            }
+        }
+        if found.row.maxY > found.pane.minY + 0.5, !rig.cards.isEmpty {
+            out.append(Violation(kind: "row over pane", detail: "\(found.row) \(found.pane)"))
+        }
+        if found.pane.maxY > found.bar.minY + 0.5 { out.append(Violation(kind: "pane over bar", detail: "\(found.pane) \(found.bar)")) }
+        if found.pane.height < 100 { out.append(Violation(kind: "pane under 100 pt", detail: "\(found.pane) in \(window)")) }
+        if found.bar.height > rig.size.height * 0.5 { out.append(Violation(kind: "bar over half the window", detail: "\(found.bar) in \(window)")) }
+        if found.row.height > Stage.tallest * max(rig.scale, 1) + 0.5 { out.append(Violation(kind: "row too tall", detail: "\(found.row)")) }
+        let cards = rig.cards
+        for (a, b) in zip(cards, cards.dropFirst()) where a.frame.maxX > b.frame.minX + 0.01 {
+            out.append(Violation(kind: "cards overlap", detail: "\(a.id) \(a.frame) \(b.id) \(b.frame)"))
+        }
+        for card in cards {
+            guard let end = rig.model.strands.ends[card.id] else { continue }
+            if abs(end.midX - card.frame.midX) > 0.01 || abs(end.maxY - card.frame.maxY) > 0.01 {
+                out.append(Violation(kind: "strand off its card", detail: "\(card.id) \(end) \(card.frame)"))
+            }
+        }
+        return out + movingText(cards, rig)
+    }
+
+    static func texts(_ card: AgentCard) -> [(String, TextStyle)] {
+        let row = card.row, showsTask = card.width >= Stage.withTask * card.scale
+        let note: String = switch row.state {
+        case .needsYou: row.question?.gist ?? ""
+        case .done: row.activity.isEmpty ? (showsTask ? "" : row.task) : row.activity
+        default: row.activity
+        }
+        return [(row.name, .title), (row.state.word, .body), (showsTask ? row.task : "", .body), (note, .small)]
+    }
+
+    /// A card that stays must not cut its text while its width is on the way.
+    private static func movingText(_ cards: [BreakerRig.Card], _ rig: BreakerRig) -> [Violation] {
+        for card in cards where card.frame.width > 0 && abs(card.host.frame.width - card.frame.width) < 0.5 {
+            let inset = AgentCard.inset(card.card.width, card.card.scale)
+            let room = card.card.width - inset.leading - inset.trailing
+            guard card.frame.width < card.card.width - 0.5 else { continue }
+            for (text, style) in texts(card.card) {
+                let font = style.nsFont(card.card.scale)
+                for line in Lines.broken(text, font: font, room: room) {
+                    let width = (line as NSString).size(withAttributes: [.font: font]).width
+                    if inset.leading + width > card.frame.width + 0.5 {
+                        return [Violation(
+                            kind: "text cut while a card's width moves",
+                            detail: "\(card.id) is \(card.frame.width) wide, laid out for \(card.card.width), '\(line)' needs \(inset.leading + width)")]
+                    }
+                }
+            }
+        }
+        return []
+    }
+
+    /// Whole words on cards: a word only breaks at a separator, unless one part
+    /// of it alone is wider than the widest a card can be asked to be.
+    static func words(_ rig: BreakerRig) -> [Violation] {
+        var out: [Violation] = []
+        for card in rig.cards {
+            let inset = AgentCard.inset(card.card.width, card.card.scale)
+            let room = card.card.width - inset.leading - inset.trailing
+            for (kind, entry) in zip(["name", "state", "task", "note"], texts(card.card)) {
+                let font = entry.1.nsFont(card.card.scale)
+                for part in Fit.parts(entry.0) {
+                    let width = (part as NSString).size(withAttributes: [.font: font]).width
+                    let isEndless = width > 180 * max(card.card.scale, 1) - 24
+                    let breaksAnywhere = part.unicodeScalars.contains { $0.value > 0x2E80 && $0.value < 0xFFFF }
+                    if width > room, !isEndless, !breaksAnywhere {
+                        out.append(Violation(
+                            kind: "word broken inside, in a \(kind)",
+                            detail: "'\(part)' needs \(Int(width)), a card of \(Int(card.card.width)) has \(Int(room)), \(rig.cards.count) cards in \(Int(rig.size.width))"))
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /// Pixels of each card: nothing at its edges, nothing taller than it.
+    static func cardInk(_ rig: BreakerRig) -> [Violation] {
+        var out: [Violation] = []
+        for card in rig.cards where card.frame.width > 30 && card.frame.maxX > 0 && card.frame.minX < rig.size.width {
+            guard let pixels = rig.ink(card.host) else { continue }
+            let box = card.host.bounds
+            let edges = [
+                ("left", CGRect(x: 0, y: 0, width: 6, height: box.height)), ("right", CGRect(x: box.width - 6, y: 0, width: 6, height: box.height)),
+                ("top", CGRect(x: 0, y: 0, width: box.width, height: 4)), ("bottom", CGRect(x: 0, y: box.height - 4, width: box.width, height: 4)),
+            ]
+            for (edge, rect) in edges where pixels.hasInk(rect) {
+                out.append(Violation(
+                    kind: "text at the \(edge) edge of a card", detail: "\(card.id) '\(card.card.row.name.prefix(20))' \(box.size), text \(rig.scale)"))
+            }
+            if !pixels.hasInk(box) { out.append(Violation(kind: "blank card", detail: "\(card.id) \(card.card.row.name)")) }
+        }
+        return out
+    }
+
+    /// The person's lines drawn by the app: over nothing else, and in the pane.
+    static func said(_ rig: BreakerRig) -> [Violation] {
+        guard let host = rig.terminal else { return [] }
+        var out: [Violation] = []
+        let terminal = host.screen.getTerminal()
+        let height = host.screen.frame.height / CGFloat(max(terminal.rows, 1))
+        let views = rig.said
+        for (index, view) in views.enumerated() {
+            for other in views[(index + 1)...] where other.frame.insetBy(dx: 0.5, dy: 0.5).intersects(view.frame) {
+                out.append(Violation(kind: "pill over pill", detail: "\(view.frame) \(other.frame)"))
+            }
+            if view.frame.maxX > host.bounds.maxX + 0.5 || view.frame.minY < -0.5 || view.frame.maxY > host.bounds.maxY + 0.5 {
+                out.append(Violation(kind: "pill out of the pane", detail: "\(view.frame) in \(host.bounds), '\(view.text.prefix(30))'"))
+            }
+            for row in 0..<terminal.rows where !host.screen.hiddenRows.contains(row) {
+                guard let line = terminal.getLine(row: row), line.getTrimmedLength() > 0 else { continue }
+                let top = host.screen.frame.maxY - CGFloat(row) * height
+                // The letters stand at the foot of their row.
+                let text = CGRect(x: host.screen.frame.minX, y: top - height, width: host.screen.frame.width, height: host.screen.textHeight)
+                let over = text.insetBy(dx: 0, dy: 2).intersection(view.frame)
+                if !over.isNull, over.height > 1 {
+                    out.append(Violation(kind: "pill over a line of the terminal", detail: "\(over.height) pt of row \(row), '\(view.text.prefix(30))'"))
+                }
+            }
+        }
+        return out
+    }
+
+    /// The message field: its text and cursor inside, on the window.
+    static func field(_ rig: BreakerRig) -> [Violation] {
+        guard let text = rig.model.messageText, let scroll = text.enclosingScrollView else {
+            return [Violation(kind: "no message field", detail: "")]
+        }
+        var out: [Violation] = []
+        let box = scroll.convert(scroll.bounds, to: rig.stage)
+        if !rig.stage.bounds.insetBy(dx: -0.5, dy: -0.5).contains(box) {
+            out.append(Violation(kind: "message field off the window", detail: "\(box) in \(rig.stage.bounds)"))
+        }
+        if !rig.stage.frames.bar.insetBy(dx: -0.5, dy: -0.5).contains(box) {
+            out.append(Violation(kind: "message field out of its bar", detail: "\(box) in \(rig.stage.frames.bar)"))
+        }
+        if box.height < 15 * rig.scale { out.append(Violation(kind: "message field too low for a line", detail: "\(box)")) }
+        if text.window?.firstResponder !== text, !rig.model.paletteShown, !rig.model.keysGoToTerminal, rig.model.searching == nil {
+            out.append(Violation(kind: "cursor not in the message", detail: "\(String(describing: text.window?.firstResponder))"))
+        }
+        // The words over the field stay in the bar and off the field.
+        // Probes are in the window's points here.
+        for probe in Probes.hosts["bar"] ?? [] where probe.frame.maxX > rig.stage.frames.bar.maxX + 0.5 {
+            out.append(Violation(kind: "text wider than the bar", detail: "\(probe.frame) in \(rig.stage.frames.bar)"))
+        }
+        return out
+    }
+
+    /// The pane shows what its program printed.
+    static func pane(_ rig: BreakerRig, hasContent: Bool) -> [Violation] {
+        guard hasContent, let host = rig.terminal, !rig.model.showsHistory, rig.model.open.isEmpty, rig.model.searching == nil else { return [] }
+        if host.isHiddenOrHasHiddenAncestor || host.bounds.width < 30 || host.bounds.height < 30 {
+            return [Violation(kind: "terminal not shown", detail: "\(host.bounds)")]
+        }
+        let room = host.convert(host.bounds, to: rig.stage), pane = rig.stage.frames.pane
+        if abs(room.maxY - pane.maxY) > 0.5 || abs(room.width - pane.width) > 0.5 {
+            return [Violation(kind: "terminal is not its pane", detail: "\(room) \(pane)")]
+        }
+        let terminal = host.screen.getTerminal()
+        guard (0..<terminal.rows).contains(where: { (terminal.getLine(row: $0)?.getTrimmedLength() ?? 0) > 0 }) else { return [] }
+        guard let pixels = rig.ink(host.screen, 1), pixels.hasInk(host.screen.bounds, over: 0.1) || !rig.said.isEmpty else {
+            return [Violation(kind: "empty pane that has content", detail: "\(host.screen.frame)")]
+        }
+        return []
+    }
+
+    /// The picture as a whole: something is drawn all over it, and each text on
+    /// a card keeps 4.5 against what is drawn behind it.
+    static func contrast(_ rig: BreakerRig) -> [Violation] {
+        guard let image = rig.worldImage(1) else { return [Violation(kind: "no picture", detail: "")] }
+        let world = NSBitmapImageRep(cgImage: image)
+        var out: [Violation] = []
+        let size = rig.size
+        func ground(_ x: CGFloat, _ y: CGFloat) -> (r: Double, g: Double, b: Double, a: Double)? {
+            guard x >= 0, y >= 0, x < size.width, y < size.height, let c = world.colorAt(x: Int(x), y: Int(y))?.usingColorSpace(.sRGB)
+            else { return nil }
+            return (Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent), 1)
+        }
+        let spots = (0..<24).compactMap { ground(size.width * CGFloat($0 % 6) / 6 + 5, size.height * CGFloat($0 / 6) / 4 + 5) }
+        if spots.allSatisfy({ $0.r + $0.g + $0.b < 0.02 }) { out.append(Violation(kind: "black frame", detail: "")) }
+        for card in rig.cards where card.frame.minX > 0 && card.frame.maxX < size.width && card.frame.width > 60 && rig.stage.counts == (0, 0) {
+            guard let pixels = rig.ink(card.host) else { continue }
+            var worst = (ratio: Double.infinity, detail: "")
+            // By lines of text. The middle of a stroke is where its ink is as
+            // strong as anywhere in the card. Softer pixels are its edges.
+            let full = (0..<pixels.height).reduce(0.0) { most, y in
+                max(most, stride(from: 0, to: pixels.width, by: 1).reduce(0.0) { max($0, pixels.at($1, y).a) })
+            }
+            // Emoji have their own colors and are no text to read.
+            let hasEmoji = texts(card.card).contains { $0.0.unicodeScalars.contains { $0.properties.isEmojiPresentation || $0.value == 0xFE0F } }
+            let line = Int(21 * rig.scale * 2)
+            for y in stride(from: 0, to: hasEmoji ? 0 : pixels.height, by: max(line, 8)) {
+                var ratios: [Double] = []
+                for row in y..<min(y + line, pixels.height) {
+                    for x in 0..<pixels.width {
+                        let c = pixels.at(x, row)
+                        guard c.a > full * 0.97, let g = ground(card.frame.minX + CGFloat(x) / 2, card.frame.minY + CGFloat(row) / 2) else { continue }
+                        let over = (r: c.r * 1.0 + g.r * (1 - c.a), g: c.g + g.g * (1 - c.a), b: c.b + g.b * (1 - c.a), a: 1.0)
+                        let (a, b) = (Pixels.luminance(over), Pixels.luminance(g))
+                        ratios.append((max(a, b) + 0.05) / (min(a, b) + 0.05))
+                    }
+                }
+                guard ratios.count > 30 else { continue }
+                let middle = ratios.sorted()[ratios.count / 2]
+                if middle < worst.ratio { worst = (middle, "\(card.id) \(card.card.row.state.word) at \(y / 2), \(ratios.count) px, ink \(full)") }
+            }
+            if worst.ratio < 4.5 {
+                out.append(Violation(kind: "contrast under 4.5, \(card.card.row.state.word), \(rig.dark ? "dark" : "light")", detail: "\(worst)"))
+            }
+        }
+        return out
+    }
+
+    /// The note is the last thing the agent said, whole.
+    static func notes(_ rig: BreakerRig, _ world: BreakerWorld) -> [Violation] {
+        var out: [Violation] = []
+        for agent in world.agents where !agent.isGone && agent.state != .blocked && agent.state != .working {
+            guard case let .said(text)? = agent.blocks.last, let row = rig.model.store.rows.first(where: { $0.id == "w1:p\(agent.pane)" })
+            else { continue }
+            func plain(_ text: String) -> String { String(Text.clean(text).filter { !$0.isWhitespace }) }
+            if plain(row.activity) != plain(text) {
+                out.append(Violation(kind: "note is not what was said last", detail: "said '\(text.prefix(120))' shown '\(row.activity.prefix(120))'"))
+            }
+        }
+        for agent in world.agents where !agent.isGone && agent.state == .blocked {
+            guard let row = rig.model.store.rows.first(where: { $0.id == "w1:p\(agent.pane)" }) else { continue }
+            if row.question == nil { out.append(Violation(kind: "question not found", detail: "\(agent.question.prefix(2))")) }
+        }
+        return out
+    }
+}
