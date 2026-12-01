@@ -38,12 +38,13 @@ enum BreakerEye {
         context.draw(image, in: all)
         guard let flat = context.makeImage() else { return [] }
         // Large pictures are read in tiles that overlap, whole ones lose lines.
-        let tile = Int(1000 * pixels.scale), step = Int(800 * pixels.scale)
+        // Wide ones overlap by more than any line of a page is long.
+        let tile = Int(1000 * pixels.scale), step = Int(800 * pixels.scale), wide = Int(1400 * pixels.scale), aside = Int(600 * pixels.scale)
         if image.width > tile * 3 / 2 || image.height > tile * 3 / 2 {
             var found: [Line] = []
             for y in stride(from: 0, to: max(image.height - tile / 5, 1), by: step) {
-                for x in stride(from: 0, to: max(image.width - tile / 5, 1), by: step) {
-                    let place = CGRect(x: x, y: y, width: min(tile, image.width - x), height: min(tile, image.height - y))
+                for x in stride(from: 0, to: max(image.width - (wide - aside), 1), by: aside) {
+                    let place = CGRect(x: x, y: y, width: min(wide, image.width - x), height: min(tile, image.height - y))
                     guard let part = flat.cropping(to: place) else { continue }
                     for line in read(part, pixels.scale) {
                         let box = line.box.offsetBy(dx: CGFloat(x) / pixels.scale, dy: CGFloat(y) / pixels.scale)

@@ -135,6 +135,7 @@ final class BreakerBannerTests: XCTestCase {
             let steps = (0..<10).map { (row: $0, step: abs(ground(top + last + $0) - ground(top + last + $0 + 1)) / ground(top + last + $0)) }
             let most = steps.max { $0.step < $1.step }!
             print("slice: \(dark ? "dark" : "light") last row \(last), the ground steps by \(Int(most.step * 1000)) thousandths \(most.row) rows under it")
+            // 42 percent without the fade, 3.5 with it: ten is far from both.
             if most.step > 0.10 { report += "\(dark ? "dark" : "light"): the ground ends \(most.row) rows under the letters, by \(Int(most.step * 100)) percent\n" }
         }
         XCTAssertEqual(report, "")
