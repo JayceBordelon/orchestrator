@@ -10,9 +10,14 @@ pub(crate) fn remove_file_if_exists(path: &Path) -> io::Result<bool> {
     }
 }
 
+/// Removes a file of an integration, under today's name and the one of before.
+pub(crate) fn remove_integration_file(path: &Path) -> io::Result<bool> {
+    Ok(remove_file_if_exists(path)? | crate::old_name::remove_old_integration(path)?)
+}
+
 #[cfg(windows)]
 pub(crate) fn legacy_bash_hook_path(hook_path: &Path) -> std::path::PathBuf {
-    hook_path.with_file_name("build-agent-state.sh")
+    hook_path.with_file_name("orchestrator-agent-state.sh")
 }
 
 #[cfg(windows)]

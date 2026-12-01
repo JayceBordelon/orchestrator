@@ -18,7 +18,7 @@ general engineering rules, and this file wins where they differ.
   `orchestrator.sock`, `orchestrator-client.sock`, `orchestrator-server.log` and
   `orchestrator-handoff-*.sock`. The launchd label is `dev.build.*`.
 - Source tags are `orchestrator:claude` and so on, plugins use `build-plugin.toml`,
-  integration hooks are `build-agent-state.*`, and the agent skill is
+  integration hooks are `orchestrator-agent-state.*`, and the agent skill is
   `skills/build/SKILL.md`.
 - Release URLs use the reserved `.invalid` domain and
   `DISTRIBUTION_ENABLED` is false. Never invent a real domain.

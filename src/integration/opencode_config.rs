@@ -282,7 +282,7 @@ mod tests {
         const CHILD_CONFIG: &str = "ORCHESTRATOR_RT_TEST_3970_CONFIG_DIR";
         if let Some(dir) = std::env::var_os(CHILD_CONFIG) {
             let dir = PathBuf::from(dir);
-            let result = add_cli_plugin(&dir, &dir.join("state"), "./build-opencode");
+            let result = add_cli_plugin(&dir, &dir.join("state"), "./orchestrator-opencode");
             assert_eq!(result.unwrap_err().raw_os_error(), Some(libc::EFBIG));
             println!("registration reached the file-size limit");
             return;
@@ -334,8 +334,8 @@ mod tests {
         )
         .unwrap();
 
-        add_tui_plugin(&dir, "./build-tui-state.js").unwrap();
-        add_tui_plugin(&dir, "./build-tui-state.js").unwrap();
+        add_tui_plugin(&dir, "./orchestrator-tui-state.js").unwrap();
+        add_tui_plugin(&dir, "./orchestrator-tui-state.js").unwrap();
         let installed_content = fs::read_to_string(&config_path).unwrap();
         assert!(installed_content.contains("// Keep this comment."));
         let installed = parse_config(&config_path);
@@ -345,12 +345,12 @@ mod tests {
             json!([
                 "example",
                 ["configured", {"enabled": true}],
-                "./build-tui-state.js"
+                "./orchestrator-tui-state.js"
             ])
         );
 
         assert_eq!(
-            remove_tui_plugin(&dir, "./build-tui-state.js").unwrap(),
+            remove_tui_plugin(&dir, "./orchestrator-tui-state.js").unwrap(),
             vec![config_path.clone()]
         );
         let removed_content = fs::read_to_string(&config_path).unwrap();
@@ -372,7 +372,7 @@ mod tests {
         let legacy_config = "{\n  \"theme\": \"system\"\n}\n";
         fs::write(&legacy_config_path, legacy_config).unwrap();
 
-        let config_path = add_tui_plugin(&dir, "./build-tui-state.js").unwrap();
+        let config_path = add_tui_plugin(&dir, "./orchestrator-tui-state.js").unwrap();
 
         assert_eq!(config_path, dir.join("tui.jsonc"));
         assert!(!dir.join("tui.json").exists());
@@ -382,7 +382,7 @@ mod tests {
         );
         assert_eq!(
             parse_config(&config_path),
-            json!({ "plugin": ["./build-tui-state.js"] })
+            json!({ "plugin": ["./orchestrator-tui-state.js"] })
         );
 
         fs::remove_dir_all(dir).unwrap();
@@ -391,10 +391,10 @@ mod tests {
     #[test]
     fn remove_tui_plugin_leaves_empty_managed_config() {
         let dir = unique_dir();
-        let config_path = add_tui_plugin(&dir, "./build-tui-state.js").unwrap();
+        let config_path = add_tui_plugin(&dir, "./orchestrator-tui-state.js").unwrap();
 
         assert_eq!(
-            remove_tui_plugin(&dir, "./build-tui-state.js").unwrap(),
+            remove_tui_plugin(&dir, "./orchestrator-tui-state.js").unwrap(),
             vec![config_path.clone()]
         );
         assert!(config_path.is_file());
@@ -408,11 +408,11 @@ mod tests {
         let dir = unique_dir();
         fs::write(
             dir.join("tui.json"),
-            r#"{"plugin":["./build-tui-session.js"]}"#,
+            r#"{"plugin":["./orchestrator-tui-session.js"]}"#,
         )
         .unwrap();
 
-        let configured = tui_plugin_is_configured(&dir, "./build-tui-session.js");
+        let configured = tui_plugin_is_configured(&dir, "./orchestrator-tui-session.js");
         fs::remove_dir_all(dir).unwrap();
         assert!(
             configured,
@@ -425,13 +425,13 @@ mod tests {
         let dir = unique_dir();
         fs::write(
             dir.join(TUI_CONFIG_NAME),
-            r#"{"plugin":[["./build-tui-state.js",{"enabled":true}]]}"#,
+            r#"{"plugin":[["./orchestrator-tui-state.js",{"enabled":true}]]}"#,
         )
         .unwrap();
 
-        assert!(tui_plugin_is_configured(&dir, "./build-tui-state.js"));
+        assert!(tui_plugin_is_configured(&dir, "./orchestrator-tui-state.js"));
         assert_eq!(
-            remove_tui_plugin(&dir, "./build-tui-state.js").unwrap(),
+            remove_tui_plugin(&dir, "./orchestrator-tui-state.js").unwrap(),
             vec![dir.join(TUI_CONFIG_NAME)]
         );
 
@@ -443,19 +443,19 @@ mod tests {
         let dir = unique_dir();
         let state = unique_dir();
         let path = dir.join("cli.json");
-        fs::write(&path, r#"{"theme":{"name":"catppuccin"},"plugins":[{"package":"./build-opencode","options":{"custom":true}},"example"]}"#).unwrap();
-        add_cli_plugin(&dir, &state, "./build-opencode").unwrap();
-        assert!(cli_plugin_is_configured(&dir, "./build-opencode"));
+        fs::write(&path, r#"{"theme":{"name":"catppuccin"},"plugins":[{"package":"./orchestrator-opencode","options":{"custom":true}},"example"]}"#).unwrap();
+        add_cli_plugin(&dir, &state, "./orchestrator-opencode").unwrap();
+        assert!(cli_plugin_is_configured(&dir, "./orchestrator-opencode"));
         assert_eq!(parse_config(&path)["plugins"].as_array().unwrap().len(), 2);
         assert_eq!(parse_config(&path)["plugins"][0]["options"]["custom"], true);
-        assert!(remove_cli_plugin(&dir, "./build-opencode").unwrap());
+        assert!(remove_cli_plugin(&dir, "./orchestrator-opencode").unwrap());
         assert_eq!(parse_config(&path)["plugins"], json!(["example"]));
         assert_eq!(parse_config(&path)["theme"]["name"], "catppuccin");
-        add_cli_plugin(&dir, &state, "./build-opencode").unwrap();
-        add_cli_plugin(&dir, &state, "./build-opencode").unwrap();
+        add_cli_plugin(&dir, &state, "./orchestrator-opencode").unwrap();
+        add_cli_plugin(&dir, &state, "./orchestrator-opencode").unwrap();
         assert_eq!(
             parse_config(&path)["plugins"],
-            json!(["example", "./build-opencode"])
+            json!(["example", "./orchestrator-opencode"])
         );
         fs::remove_dir_all(dir).unwrap();
         fs::remove_dir_all(state).unwrap();
@@ -465,15 +465,15 @@ mod tests {
     fn cli_registration_creates_missing_config_when_no_migration_pending() {
         let dir = unique_dir();
         let state = unique_dir();
-        let path = add_cli_plugin(&dir, &state, "./build-opencode")
+        let path = add_cli_plugin(&dir, &state, "./orchestrator-opencode")
             .unwrap()
             .expect("cli.json should be created when OpenCode has nothing to migrate");
         assert_eq!(path, dir.join("cli.json"));
         assert_eq!(
             parse_config(&path),
-            json!({ "plugins": ["./build-opencode"] })
+            json!({ "plugins": ["./orchestrator-opencode"] })
         );
-        assert!(cli_plugin_is_configured(&dir, "./build-opencode"));
+        assert!(cli_plugin_is_configured(&dir, "./orchestrator-opencode"));
         fs::remove_dir_all(dir).unwrap();
         fs::remove_dir_all(state).unwrap();
     }
@@ -483,14 +483,14 @@ mod tests {
         let dir = unique_dir();
         let state = unique_dir();
         fs::write(dir.join("tui.json"), "{}").unwrap();
-        assert!(add_cli_plugin(&dir, &state, "./build-opencode")
+        assert!(add_cli_plugin(&dir, &state, "./orchestrator-opencode")
             .unwrap()
             .is_none());
         assert!(!dir.join("cli.json").exists());
 
         fs::remove_file(dir.join("tui.json")).unwrap();
         fs::write(state.join("kv.json"), "{}").unwrap();
-        assert!(add_cli_plugin(&dir, &state, "./build-opencode")
+        assert!(add_cli_plugin(&dir, &state, "./orchestrator-opencode")
             .unwrap()
             .is_none());
         assert!(!dir.join("cli.json").exists());

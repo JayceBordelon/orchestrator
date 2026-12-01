@@ -1,7 +1,7 @@
 """Hermes plugin installed by build to report resumable session identity."""
 
 # ORCHESTRATOR_RT_INTEGRATION_ID=hermes
-# ORCHESTRATOR_RT_INTEGRATION_VERSION=5
+# ORCHESTRATOR_RT_INTEGRATION_VERSION=6
 
 from __future__ import annotations
 

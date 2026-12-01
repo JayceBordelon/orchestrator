@@ -26,7 +26,7 @@ use super::env::{
     omp_extension_dir, opencode_dir, opencode_state_dir, pi_extension_dir, qodercli_dir, qwen_dir,
 };
 use super::file_ops::{
-    make_executable, remove_dir_all_if_exists, remove_file_if_exists, remove_legacy_bash_hook_file,
+    make_executable, remove_dir_all_if_exists, remove_file_if_exists, remove_integration_file, remove_legacy_bash_hook_file,
 };
 use super::opencode_config::{
     add_cli_plugin, add_tui_plugin, remove_cli_plugin, remove_tui_plugin,
@@ -83,6 +83,8 @@ pub(crate) fn install_pi() -> io::Result<PathBuf> {
 
     let path = dir.join(PI_EXTENSION_INSTALL_NAME);
     fs::write(&path, PI_EXTENSION_ASSET)?;
+    // It loads by being there, so the one of before would report twice.
+    crate::old_name::remove_old_integration(&path)?;
     Ok(path)
 }
 
@@ -100,6 +102,8 @@ pub(crate) fn install_omp() -> io::Result<OmpInstallPaths> {
     let removed_legacy_pi_extension = remove_legacy_pi_extension_from_omp_dir(&dir)?;
     let extension_path = dir.join(OMP_EXTENSION_INSTALL_NAME);
     fs::write(&extension_path, OMP_EXTENSION_ASSET)?;
+    // It loads by being there, so the one of before would report twice.
+    crate::old_name::remove_old_integration(&extension_path)?;
     Ok(OmpInstallPaths {
         extension_path,
         removed_legacy_pi_extension,
@@ -476,12 +480,17 @@ pub(crate) fn install_opencode() -> io::Result<OpenCodeInstallPaths> {
 
     let plugin_path = plugins_dir.join(OPENCODE_PLUGIN_INSTALL_NAME);
     fs::write(&plugin_path, OPENCODE_PLUGIN_ASSET)?;
+    // It loads by being there, so the one of before would report twice.
+    crate::old_name::remove_old_integration(&plugin_path)?;
     let tui_plugin_path = dir.join(OPENCODE_TUI_PLUGIN_INSTALL_NAME);
     fs::write(&tui_plugin_path, OPENCODE_TUI_PLUGIN_ASSET)?;
+    // It loads by being there, so the one of before would report twice.
+    crate::old_name::remove_old_integration(&tui_plugin_path)?;
     let tui_config_path = add_tui_plugin(&dir, OPENCODE_TUI_PLUGIN_SPEC)?;
     let v2_dir = dir.join(super::OPENCODE_V2_TUI_PLUGIN_DIR);
     fs::create_dir_all(&v2_dir)?;
     fs::write(v2_dir.join("tui.js"), super::OPENCODE_V2_TUI_PLUGIN_ASSET)?;
+    crate::old_name::remove_old_integration(&v2_dir)?;
     let cli_config_path = add_cli_plugin(
         &dir,
         &opencode_state_dir()?,
@@ -510,6 +519,8 @@ pub(crate) fn install_kilo() -> io::Result<KiloInstallPaths> {
 
     let plugin_path = plugins_dir.join(KILO_PLUGIN_INSTALL_NAME);
     fs::write(&plugin_path, KILO_PLUGIN_ASSET)?;
+    // It loads by being there, so the one of before would report twice.
+    crate::old_name::remove_old_integration(&plugin_path)?;
 
     Ok(KiloInstallPaths { plugin_path })
 }
@@ -534,6 +545,7 @@ pub(crate) fn install_hermes() -> io::Result<HermesInstallPaths> {
         plugin_dir.join(HERMES_PLUGIN_INIT_INSTALL_NAME),
         HERMES_PLUGIN_INIT_ASSET,
     )?;
+    crate::old_name::remove_old_integration(&plugin_dir)?;
 
     let config_path = dir.join("config.yaml");
     let existing_config = if config_path.is_file() {
@@ -554,7 +566,7 @@ pub(crate) fn install_hermes() -> io::Result<HermesInstallPaths> {
 
 pub(crate) fn uninstall_pi() -> io::Result<PiUninstallResult> {
     let extension_path = pi_extension_dir()?.join(PI_EXTENSION_INSTALL_NAME);
-    let removed_extension = remove_file_if_exists(&extension_path)?;
+    let removed_extension = remove_integration_file(&extension_path)?;
 
     Ok(PiUninstallResult {
         extension_path,
@@ -564,7 +576,7 @@ pub(crate) fn uninstall_pi() -> io::Result<PiUninstallResult> {
 
 pub(crate) fn uninstall_omp() -> io::Result<OmpUninstallResult> {
     let extension_path = omp_extension_dir()?.join(OMP_EXTENSION_INSTALL_NAME);
-    let removed_extension = remove_file_if_exists(&extension_path)?;
+    let removed_extension = remove_integration_file(&extension_path)?;
 
     Ok(OmpUninstallResult {
         extension_path,
@@ -590,7 +602,7 @@ pub(crate) fn uninstall_claude() -> io::Result<ClaudeUninstallResult> {
     }
 
     let removed_hook_file =
-        remove_file_if_exists(&hook_path)? | remove_legacy_bash_hook_file(&hook_path)?;
+        remove_integration_file(&hook_path)? | remove_legacy_bash_hook_file(&hook_path)?;
 
     Ok(ClaudeUninstallResult {
         hook_path,
@@ -639,7 +651,7 @@ pub(crate) fn uninstall_codex() -> io::Result<CodexUninstallResult> {
     }
 
     let removed_hook_file =
-        remove_file_if_exists(&hook_path)? | remove_legacy_bash_hook_file(&hook_path)?;
+        remove_integration_file(&hook_path)? | remove_legacy_bash_hook_file(&hook_path)?;
 
     Ok(CodexUninstallResult {
         hook_path,
@@ -667,7 +679,7 @@ pub(crate) fn uninstall_kimi() -> io::Result<KimiUninstallResult> {
     }
 
     let removed_hook_file =
-        remove_file_if_exists(&hook_path)? | remove_legacy_bash_hook_file(&hook_path)?;
+        remove_integration_file(&hook_path)? | remove_legacy_bash_hook_file(&hook_path)?;
 
     Ok(KimiUninstallResult {
         hook_path,
@@ -713,7 +725,7 @@ pub(crate) fn uninstall_copilot() -> io::Result<CopilotUninstallResult> {
     }
 
     let removed_hook_file =
-        remove_file_if_exists(&hook_path)? | remove_legacy_bash_hook_file(&hook_path)?;
+        remove_integration_file(&hook_path)? | remove_legacy_bash_hook_file(&hook_path)?;
 
     Ok(CopilotUninstallResult {
         hook_path,
@@ -759,7 +771,7 @@ pub(crate) fn uninstall_devin() -> io::Result<DevinUninstallResult> {
     }
 
     let removed_hook_file =
-        remove_file_if_exists(&hook_path)? | remove_legacy_bash_hook_file(&hook_path)?;
+        remove_integration_file(&hook_path)? | remove_legacy_bash_hook_file(&hook_path)?;
 
     Ok(DevinUninstallResult {
         hook_path,
@@ -832,7 +844,7 @@ pub(crate) fn uninstall_droid() -> io::Result<DroidUninstallResult> {
     }
 
     let removed_hook_file =
-        remove_file_if_exists(&hook_path)? | remove_legacy_bash_hook_file(&hook_path)?;
+        remove_integration_file(&hook_path)? | remove_legacy_bash_hook_file(&hook_path)?;
 
     Ok(DroidUninstallResult {
         hook_path,
@@ -864,11 +876,11 @@ pub(crate) fn uninstall_opencode() -> io::Result<OpenCodeUninstallResult> {
             errors.push(err.to_string());
             Vec::new()
         });
-    let removed_plugin = remove_file_if_exists(&plugin_path).unwrap_or_else(|err| {
+    let removed_plugin = remove_integration_file(&plugin_path).unwrap_or_else(|err| {
         errors.push(format!("failed to remove {}: {err}", plugin_path.display()));
         false
     });
-    let removed_tui_plugin = remove_file_if_exists(&tui_plugin_path).unwrap_or_else(|err| {
+    let removed_tui_plugin = remove_integration_file(&tui_plugin_path).unwrap_or_else(|err| {
         errors.push(format!(
             "failed to remove {}: {err}",
             tui_plugin_path.display()
@@ -890,7 +902,7 @@ pub(crate) fn uninstall_opencode() -> io::Result<OpenCodeUninstallResult> {
 
 pub(crate) fn uninstall_kilo() -> io::Result<KiloUninstallResult> {
     let plugin_path = kilo_dir()?.join("plugin").join(KILO_PLUGIN_INSTALL_NAME);
-    let removed_plugin = remove_file_if_exists(&plugin_path)?;
+    let removed_plugin = remove_integration_file(&plugin_path)?;
 
     Ok(KiloUninstallResult {
         plugin_path,
@@ -904,7 +916,8 @@ pub(crate) fn uninstall_hermes() -> io::Result<HermesUninstallResult> {
     let plugin_dir = hermes_plugin_dir()?;
     let config_path = dir.join("config.yaml");
 
-    let removed_plugin_dir = remove_dir_all_if_exists(&plugin_dir)?;
+    let removed_plugin_dir = remove_dir_all_if_exists(&plugin_dir)?
+        | crate::old_name::remove_old_integration(&plugin_dir)?;
     let mut updated_config = false;
     if config_path.is_file() {
         let existing_config = fs::read_to_string(&config_path)?;
@@ -1047,7 +1060,7 @@ fn letta_install_artifact_path(path: &Path, role: &str) -> io::Result<PathBuf> {
         .file_name()
         .ok_or_else(|| io::Error::other(format!("invalid install path: {}", path.display())))?;
     let mut artifact_name = file_name.to_os_string();
-    artifact_name.push(format!(".build-install-{}-{role}", std::process::id()));
+    artifact_name.push(format!(".orchestrator-install-{}-{role}", std::process::id()));
     Ok(path.with_file_name(artifact_name))
 }
 
@@ -1168,6 +1181,7 @@ pub(crate) fn install_letta() -> io::Result<LettaInstallPaths> {
         )));
     }
 
+    check_config_targets(&dir, &["settings.json"])?;
     let hooks_dir = dir.join("hooks");
     fs::create_dir_all(&hooks_dir)?;
 
@@ -1336,7 +1350,7 @@ pub(crate) fn uninstall_qodercli() -> io::Result<QodercliUninstallResult> {
     }
 
     let removed_hook_file =
-        remove_file_if_exists(&hook_path)? | remove_legacy_bash_hook_file(&hook_path)?;
+        remove_integration_file(&hook_path)? | remove_legacy_bash_hook_file(&hook_path)?;
 
     Ok(QodercliUninstallResult {
         hook_path,
@@ -1378,7 +1392,7 @@ pub(crate) fn uninstall_qwen() -> io::Result<QwenUninstallResult> {
         }
     }
 
-    let removed_hook_file = remove_file_if_exists(&hook_path)?;
+    let removed_hook_file = remove_integration_file(&hook_path)?;
 
     Ok(QwenUninstallResult {
         hook_path,
@@ -1390,6 +1404,7 @@ pub(crate) fn uninstall_qwen() -> io::Result<QwenUninstallResult> {
 
 pub(crate) fn uninstall_letta() -> io::Result<LettaUninstallResult> {
     let dir = letta_dir()?;
+    check_config_targets(&dir, &["settings.json"])?;
     let hook_path = dir.join("hooks").join(LETTA_HOOK_INSTALL_NAME);
     let settings_path = dir.join("settings.json");
     let mut updated_settings = false;
@@ -1418,7 +1433,7 @@ pub(crate) fn uninstall_letta() -> io::Result<LettaUninstallResult> {
         }
     }
 
-    let removed_hook_file = remove_file_if_exists(&hook_path)?;
+    let removed_hook_file = remove_integration_file(&hook_path)?;
 
     Ok(LettaUninstallResult {
         hook_path,
@@ -1464,7 +1479,7 @@ pub(crate) fn uninstall_cursor() -> io::Result<CursorUninstallResult> {
         }
     }
 
-    let removed_hook_file = remove_file_if_exists(&hook_path)?;
+    let removed_hook_file = remove_integration_file(&hook_path)?;
 
     Ok(CursorUninstallResult {
         hook_path,
@@ -1572,7 +1587,7 @@ pub(crate) fn uninstall_mastracode() -> io::Result<MastracodeUninstallResult> {
         }
     }
 
-    let removed_hook_file = remove_file_if_exists(&hook_path)?;
+    let removed_hook_file = remove_integration_file(&hook_path)?;
 
     Ok(MastracodeUninstallResult {
         hook_path,
@@ -1617,6 +1632,7 @@ pub(crate) fn install_antigravity_cli() -> io::Result<AntigravityCliInstallPaths
 
     // The build block is build-owned, so rewrite it wholesale and leave every
     // other named hook untouched.
+    remove_old_antigravity_block(hooks);
     hooks.insert(
         ANTIGRAVITY_CLI_HOOK_BLOCK_NAME.to_string(),
         antigravity_cli_hook_block(&hook_path),
@@ -1628,6 +1644,15 @@ pub(crate) fn install_antigravity_cli() -> io::Result<AntigravityCliInstallPaths
         hook_path,
         hooks_path,
     })
+}
+
+/// The block was called after the product. A block of someone else that has
+/// that name does not run our hook.
+fn remove_old_antigravity_block(hooks: &mut Map<String, Value>) -> bool {
+    let is_ours = hooks
+        .get("build")
+        .is_some_and(|block| block.to_string().contains("orchestrator-agent-state"));
+    is_ours && hooks.remove("build").is_some()
 }
 
 pub(crate) fn antigravity_cli_hook_command(hook_path: &Path, action: &str) -> String {
@@ -1678,14 +1703,15 @@ pub(crate) fn uninstall_antigravity_cli() -> io::Result<AntigravityCliUninstallR
             ))
         })?;
 
-        updated_hooks = hooks.remove(ANTIGRAVITY_CLI_HOOK_BLOCK_NAME).is_some();
+        updated_hooks = hooks.remove(ANTIGRAVITY_CLI_HOOK_BLOCK_NAME).is_some()
+            | remove_old_antigravity_block(hooks);
 
         if updated_hooks {
             write_config(&hooks_path, serde_json::to_string_pretty(&hooks_file)?)?;
         }
     }
 
-    let removed_hook_file = remove_file_if_exists(&hook_path)?;
+    let removed_hook_file = remove_integration_file(&hook_path)?;
 
     Ok(AntigravityCliUninstallResult {
         hook_path,
@@ -1754,6 +1780,7 @@ pub(crate) fn install_grok() -> io::Result<GrokInstallPaths> {
         &config_path,
         serde_json::to_string_pretty(&grok_hook_config(&hook_path))?,
     )?;
+    crate::old_name::remove_old_integration(&config_path)?;
 
     Ok(GrokInstallPaths {
         hook_path,
@@ -1767,8 +1794,8 @@ pub(crate) fn uninstall_grok() -> io::Result<GrokUninstallResult> {
     let config_path = hooks_dir.join(GROK_HOOK_CONFIG_INSTALL_NAME);
 
     // build owns both files outright, so removal is a straight delete.
-    let removed_config_file = remove_file_if_exists(&config_path)?;
-    let removed_hook_file = remove_file_if_exists(&hook_path)?;
+    let removed_config_file = remove_integration_file(&config_path)?;
+    let removed_hook_file = remove_integration_file(&hook_path)?;
 
     Ok(GrokUninstallResult {
         hook_path,

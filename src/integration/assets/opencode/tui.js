@@ -1,5 +1,5 @@
 // installed by build
 // ORCHESTRATOR_RT_INTEGRATION_ID=opencode-tui-v2
-// ORCHESTRATOR_RT_INTEGRATION_VERSION=13
+// ORCHESTRATOR_RT_INTEGRATION_VERSION=14
 // V2 resolves the directory's tui entrypoint; V1 uses the original file.
-export { default } from "../build-tui-session.js";
+export { default } from "../orchestrator-tui-session.js";

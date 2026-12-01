@@ -593,7 +593,7 @@ mod tests {
     fn paths() -> (&'static Path, &'static Path) {
         (
             Path::new("/home/test/.claude/settings.json"),
-            Path::new("/home/test/.claude/hooks/build-agent-state.sh"),
+            Path::new("/home/test/.claude/hooks/orchestrator-agent-state.sh"),
         )
     }
 

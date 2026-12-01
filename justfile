@@ -112,9 +112,9 @@ bench-api-fairness:
 
 # Test bundled agent integration assets
 integration-assets-test:
-    bun test src/integration/assets/build-agent-state.test.ts
-    bun test src/integration/assets/opencode/build-agent-state.test.ts
-    bun test src/integration/assets/opencode/build-tui-session.test.ts
+    bun test src/integration/assets/orchestrator-agent-state.test.ts
+    bun test src/integration/assets/opencode/orchestrator-agent-state.test.ts
+    bun test src/integration/assets/opencode/orchestrator-tui-session.test.ts
 
 # Regenerate the C API bindings with bindgen-cli 0.72.1
 libghostty-bindings *clang_args:

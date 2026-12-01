@@ -63,6 +63,71 @@ pub(crate) fn optional_source_tag<'de, D: serde::Deserializer<'de>>(
     Ok(tag.map(new_source_tag))
 }
 
+/// What our integrations were called, and are called, in the configs of agents
+/// and as files beside them.
+const INTEGRATION_NAMES: &[(&str, &str)] = &[
+    ("build-agent-state", "orchestrator-agent-state"),
+    ("build-agent-session", "orchestrator-agent-session"),
+    ("build-tui-session", "orchestrator-tui-session"),
+    ("./build-opencode", "./orchestrator-opencode"),
+    ("# >>> build kimi", "# >>> orchestrator kimi"),
+    ("# <<< build kimi", "# <<< orchestrator kimi"),
+];
+
+/// A config of an agent under today's names, or nothing if it is that already.
+pub(crate) fn integration_names(config: &str) -> Option<String> {
+    let mut renamed = config.to_string();
+    for (old, new) in INTEGRATION_NAMES {
+        renamed = renamed.replace(old, new);
+    }
+    (renamed != config).then_some(renamed)
+}
+
+/// The same file or folder as it was called before.
+pub(crate) fn old_integration_path(path: &Path) -> Option<PathBuf> {
+    let rest = path.file_name()?.to_str()?.strip_prefix("orchestrator")?;
+    Some(path.with_file_name(format!("build{rest}")))
+}
+
+/// The file of before that stands where `path` would, also in a renamed folder.
+pub(crate) fn old_integration_file(path: &Path) -> Option<PathBuf> {
+    let beside = old_integration_path(path);
+    let inside = path
+        .parent()
+        .and_then(old_integration_path)
+        .zip(path.file_name())
+        .map(|(folder, name)| folder.join(name));
+    beside
+        .into_iter()
+        .chain(inside)
+        .find(|old| std::fs::read_to_string(old).is_ok_and(|text| text.contains("_RT_INTEGRATION_ID=")))
+}
+
+/// Removes our own file or folder of before, and nothing that only has its name.
+pub(crate) fn remove_old_integration(path: &Path) -> io::Result<bool> {
+    let Some(old) = old_integration_path(path) else {
+        return Ok(false);
+    };
+    let is_ours = |file: &Path| {
+        std::fs::read_to_string(file).is_ok_and(|text| {
+            text.contains("_RT_INTEGRATION_ID=") || text.contains("build-agent-state")
+        })
+    };
+    if old.is_dir() {
+        let mut entries = std::fs::read_dir(&old)?.flatten();
+        if !entries.any(|entry| is_ours(&entry.path())) {
+            return Ok(false);
+        }
+        std::fs::remove_dir_all(&old)?;
+        return Ok(true);
+    }
+    if !is_ours(&old) {
+        return Ok(false);
+    }
+    std::fs::remove_file(&old)?;
+    Ok(true)
+}
+
 /// Gives the program of a pane the variables under both names, so hooks and
 /// agents from before the rename still find their runtime.
 pub(crate) fn mirror_pane_env(command: &mut CommandBuilder) {

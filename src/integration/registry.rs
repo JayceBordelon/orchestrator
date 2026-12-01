@@ -446,7 +446,15 @@ fn integration_state_for_path(
     expected_version: u32,
 ) -> (super::IntegrationStatusKind, Option<u32>) {
     if !path.is_file() {
-        return (super::IntegrationStatusKind::NotInstalled, None);
+        // One from before the rename works on, and is to be brought up to date.
+        let old = crate::old_name::old_integration_file(path);
+        return match old.and_then(|old| fs::read_to_string(old).ok()) {
+            Some(content) => (
+                super::IntegrationStatusKind::Outdated,
+                parse_integration_version(&content),
+            ),
+            None => (super::IntegrationStatusKind::NotInstalled, None),
+        };
     }
 
     let installed_version = fs::read_to_string(path)
@@ -468,7 +476,7 @@ pub(crate) fn integration_status_at(
 ) -> super::IntegrationStatus {
     let (mut state, installed_version) = integration_state_for_path(&path, expected_version);
 
-    // Grok only invokes the hook when the build-owned `hooks/build.json`
+    // Grok only invokes the hook when the build-owned `hooks/orchestrator.json`
     // registers it, so a current hook script with a missing or broken config
     // is a nonfunctional install: report it as outdated so `build integration
     // status` flags it and a reinstall rewrites both files.

@@ -16,7 +16,24 @@ pub(super) fn check_config_targets(dir: &Path, names: &[&str]) -> io::Result<()>
     for name in names {
         check_config_target(&dir.join(name))?;
     }
+    for name in names {
+        adopt_old_names(&dir.join(name))?;
+    }
     Ok(())
+}
+
+/// A config from before the rename names our files as they were called then.
+/// Under today's names everything that follows finds its own entries.
+fn adopt_old_names(path: &Path) -> io::Result<()> {
+    let content = match fs::read_to_string(path) {
+        Ok(content) => content,
+        // What can not be read is told by what reads it next.
+        Err(_) => return Ok(()),
+    };
+    match crate::old_name::integration_names(&content) {
+        Some(renamed) => write_config(path, renamed),
+        None => Ok(()),
+    }
 }
 
 pub(super) fn check_config_target(path: &Path) -> io::Result<()> {

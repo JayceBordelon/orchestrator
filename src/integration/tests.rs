@@ -19,7 +19,7 @@ use serde_json::{json, Map, Value};
 fn windows_powershell_encoded_hook_command_preserves_script_invocation() {
     use base64::Engine;
 
-    let hook_path = Path::new(r"C:\Users\O'Neil λ\App Data\hooks\build-agent-state.ps1");
+    let hook_path = Path::new(r"C:\Users\O'Neil λ\App Data\hooks\orchestrator-agent-state.ps1");
     let command = powershell_encoded_hook_command(hook_path, "session");
     let encoded = command
         .strip_prefix("powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand ")
@@ -35,14 +35,14 @@ fn windows_powershell_encoded_hook_command_preserves_script_invocation() {
     assert!(chunks.remainder().is_empty(), "UTF-16LE payload");
     assert_eq!(
         String::from_utf16(&utf16).expect("PowerShell script"),
-        r"& 'C:\Users\O''Neil λ\App Data\hooks\build-agent-state.ps1' session"
+        r"& 'C:\Users\O''Neil λ\App Data\hooks\orchestrator-agent-state.ps1' session"
     );
 }
 
 #[cfg(windows)]
 #[test]
 fn windows_antigravity_cli_hook_command_uses_encoded_powershell() {
-    let hook_path = Path::new(r"C:\Users\reporter\.gemini\config\hooks\build-agent-state.ps1");
+    let hook_path = Path::new(r"C:\Users\reporter\.gemini\config\hooks\orchestrator-agent-state.ps1");
     assert_eq!(
         antigravity_cli_hook_command(hook_path, "session"),
         powershell_encoded_hook_command(hook_path, "session")
@@ -181,7 +181,7 @@ fn assert_kimi_hook(
     );
 }
 
-fn unique_base() -> PathBuf {
+pub(super) fn unique_base() -> PathBuf {
     clear_integration_path_env();
     unique_base_without_clearing_env()
 }
@@ -519,7 +519,7 @@ fn integration_recommendation_installs_available_or_outdated_targets() {
         label: "claude",
         command: "claude",
         available: false,
-        path: PathBuf::from("/tmp/build-agent-state.sh"),
+        path: PathBuf::from("/tmp/orchestrator-agent-state.sh"),
         state: IntegrationStatusKind::NotInstalled,
     };
     assert!(!recommendation.needs_install());
@@ -1137,7 +1137,7 @@ fn claude_v9_integration_status_is_outdated_until_reinstalled() {
 
     assert_eq!(claude.path, hook_path);
     assert_eq!(claude.installed_version, Some(9));
-    assert_eq!(claude.expected_version, 11);
+    assert_eq!(claude.expected_version, 12);
     assert_eq!(claude.state, IntegrationStatusKind::Outdated);
 
     install_claude().unwrap();
@@ -1146,7 +1146,7 @@ fn claude_v9_integration_status_is_outdated_until_reinstalled() {
         hook_path,
         CLAUDE_INTEGRATION_VERSION,
     );
-    assert_eq!(status.installed_version, Some(11));
+    assert_eq!(status.installed_version, Some(12));
     assert_eq!(status.state, IntegrationStatusKind::Current);
 
     std::env::remove_var("HOME");
@@ -1176,7 +1176,7 @@ fn claude_v2_integration_status_is_outdated() {
 
     assert_eq!(claude.path, hook_path);
     assert_eq!(claude.installed_version, Some(2));
-    assert_eq!(claude.expected_version, 11);
+    assert_eq!(claude.expected_version, 12);
     assert_eq!(claude.state, IntegrationStatusKind::Outdated);
 
     std::env::remove_var("HOME");
@@ -1193,38 +1193,38 @@ fn windows_hooks_decode_stdin_as_utf8() {
     for (name, asset) in [
         (
             "antigravity_cli",
-            include_str!("assets/antigravity_cli/build-agent-state.ps1"),
+            include_str!("assets/antigravity_cli/orchestrator-agent-state.ps1"),
         ),
         (
             "claude",
-            include_str!("assets/claude/build-agent-state.ps1"),
+            include_str!("assets/claude/orchestrator-agent-state.ps1"),
         ),
-        ("codex", include_str!("assets/codex/build-agent-state.ps1")),
+        ("codex", include_str!("assets/codex/orchestrator-agent-state.ps1")),
         (
             "copilot",
-            include_str!("assets/copilot/build-agent-state.ps1"),
+            include_str!("assets/copilot/orchestrator-agent-state.ps1"),
         ),
         (
             "cursor",
-            include_str!("assets/cursor/build-agent-state.ps1"),
+            include_str!("assets/cursor/orchestrator-agent-state.ps1"),
         ),
-        ("devin", include_str!("assets/devin/build-agent-state.ps1")),
-        ("droid", include_str!("assets/droid/build-agent-state.ps1")),
-        ("grok", include_str!("assets/grok/build-agent-state.ps1")),
-        ("kimi", include_str!("assets/kimi/build-agent-state.ps1")),
+        ("devin", include_str!("assets/devin/orchestrator-agent-state.ps1")),
+        ("droid", include_str!("assets/droid/orchestrator-agent-state.ps1")),
+        ("grok", include_str!("assets/grok/orchestrator-agent-state.ps1")),
+        ("kimi", include_str!("assets/kimi/orchestrator-agent-state.ps1")),
         (
             "letta",
-            include_str!("assets/letta/build-agent-session.ps1"),
+            include_str!("assets/letta/orchestrator-agent-session.ps1"),
         ),
         (
             "mastracode",
-            include_str!("assets/mastracode/build-agent-state.ps1"),
+            include_str!("assets/mastracode/orchestrator-agent-state.ps1"),
         ),
         (
             "qodercli",
-            include_str!("assets/qodercli/build-agent-state.ps1"),
+            include_str!("assets/qodercli/orchestrator-agent-state.ps1"),
         ),
-        ("qwen", include_str!("assets/qwen/build-agent-session.ps1")),
+        ("qwen", include_str!("assets/qwen/orchestrator-agent-session.ps1")),
     ] {
         assert!(
             !asset.contains("[Console]::In.ReadToEnd()"),
@@ -1435,7 +1435,7 @@ fn codex_v2_integration_status_is_outdated() {
 
     assert_eq!(codex.path, hook_path);
     assert_eq!(codex.installed_version, Some(2));
-    assert_eq!(codex.expected_version, 10);
+    assert_eq!(codex.expected_version, 11);
     assert_eq!(codex.state, IntegrationStatusKind::Outdated);
 
     std::env::remove_var("HOME");
@@ -2650,7 +2650,7 @@ fn opencode_reuses_json_registration_in_symlinked_config_directory() {
     std::os::unix::fs::symlink(&dotfiles, &dir).unwrap();
     std::env::set_var("HOME", &home);
     let json_path = dir.join("tui.json");
-    let original = "{\n  // User preferences\n  \"theme\":\"system\",\n  \"plugin\":[\"other\",[\"./build-tui-session.js\",{\"enabled\":true}]]\n}\n";
+    let original = "{\n  // User preferences\n  \"theme\":\"system\",\n  \"plugin\":[\"other\",[\"./orchestrator-tui-session.js\",{\"enabled\":true}]]\n}\n";
     fs::write(&json_path, original).unwrap();
 
     for _ in 0..2 {
@@ -2674,7 +2674,7 @@ fn opencode_reuses_json_registration_in_symlinked_config_directory() {
     let jsonc_path = dir.join("tui.jsonc");
     fs::write(
         &jsonc_path,
-        r#"{"plugin":["./build-tui-session.js","another"]}"#,
+        r#"{"plugin":["./orchestrator-tui-session.js","another"]}"#,
     )
     .unwrap();
     assert_eq!(install_opencode().unwrap().tui_config_path, jsonc_path);
@@ -2685,7 +2685,7 @@ fn opencode_reuses_json_registration_in_symlinked_config_directory() {
     );
     let json = fs::read_to_string(&json_path).unwrap();
     assert!(json.contains("// User preferences"));
-    assert!(!json.contains("build-tui-session.js"));
+    assert!(!json.contains("orchestrator-tui-session.js"));
     assert!(json.contains("\"other\""));
     assert!(json.contains("\"system\""));
     assert_eq!(
@@ -2780,7 +2780,7 @@ fn opencode_hard_link_rejection_precedes_install_and_uninstall_asset_changes() {
     let plugin = dir.join("plugins").join(OPENCODE_PLUGIN_INSTALL_NAME);
     fs::write(&plugin, "previous integration").unwrap();
     let config = dir.join("cli.json");
-    let original = r#"{"plugins":["./build-opencode"],"theme":"system"}"#;
+    let original = r#"{"plugins":["./orchestrator-opencode"],"theme":"system"}"#;
     fs::write(&config, original).unwrap();
     let alias = base.join("linked-config");
     fs::hard_link(&config, &alias).unwrap();
@@ -2818,7 +2818,7 @@ fn opencode_json_config_validation_precedes_asset_changes() {
         .to_string()
         .contains("plugin list"));
     assert_eq!(fs::read_to_string(&plugin).unwrap(), "previous integration");
-    let original = r#"{"plugin":["./build-tui-session.js"]}"#;
+    let original = r#"{"plugin":["./orchestrator-tui-session.js"]}"#;
     fs::write(&config, original).unwrap();
     let alias = base.join("linked-config");
     fs::hard_link(&config, &alias).unwrap();
@@ -2850,7 +2850,7 @@ fn opencode_recovery_copy_blocks_retry_before_parsing_or_asset_changes() {
     fs::write(&plugin, "previous integration").unwrap();
     let config = dir.join("cli.json");
     let backup = dir.join("cli.json.build-backup");
-    let original = r#"{"plugins":["./build-opencode"],"theme":"system"}"#;
+    let original = r#"{"plugins":["./orchestrator-opencode"],"theme":"system"}"#;
     fs::write(&backup, original).unwrap();
     let target = crate::api::schema::IntegrationTarget::Opencode;
     for contents in [Some("{"), Some(original), None] {
@@ -3005,7 +3005,7 @@ fn uninstall_opencode_removes_plugins_when_tui_config_is_invalid() {
     let json_path = opencode_dir.join("tui.json");
     fs::write(
         &json_path,
-        r#"{"plugin":["./build-tui-session.js","other"]}"#,
+        r#"{"plugin":["./orchestrator-tui-session.js","other"]}"#,
     )
     .unwrap();
     std::env::set_var("HOME", &home);
@@ -3128,7 +3128,7 @@ fn install_hermes_writes_plugin_and_enables_it() {
     );
     assert_eq!(manifest, HERMES_PLUGIN_MANIFEST_ASSET);
     assert_eq!(init, HERMES_PLUGIN_INIT_ASSET);
-    assert!(config.contains("plugins:\n  enabled:\n    - build-agent-state"));
+    assert!(config.contains("plugins:\n  enabled:\n    - orchestrator-agent-state"));
 
     std::env::remove_var("HOME");
     let _ = fs::remove_dir_all(base);
@@ -3143,7 +3143,7 @@ fn install_hermes_is_idempotent_for_enabled_entry() {
     fs::create_dir_all(&hermes_dir).unwrap();
     fs::write(
         hermes_dir.join("config.yaml"),
-        "plugins:\n  enabled:\n    - build-agent-state\n",
+        "plugins:\n  enabled:\n    - orchestrator-agent-state\n",
     )
     .unwrap();
     std::env::set_var("HOME", &home);
@@ -3152,7 +3152,7 @@ fn install_hermes_is_idempotent_for_enabled_entry() {
     install_hermes().unwrap();
 
     let config = fs::read_to_string(hermes_dir.join("config.yaml")).unwrap();
-    assert_eq!(config.matches("build-agent-state").count(), 1);
+    assert_eq!(config.matches("orchestrator-agent-state").count(), 1);
 
     std::env::remove_var("HOME");
     let _ = fs::remove_dir_all(base);
@@ -3177,7 +3177,7 @@ fn install_hermes_preserves_flat_plugin_list() {
     let config = fs::read_to_string(hermes_dir.join("config.yaml")).unwrap();
     assert_eq!(
         config,
-        "plugins:\n  - build-agent-state\n  - platforms/discord\n"
+        "plugins:\n  - orchestrator-agent-state\n  - platforms/discord\n"
     );
 
     std::env::remove_var("HOME");
@@ -3203,7 +3203,7 @@ fn install_hermes_converts_flow_plugin_list_to_block_list() {
     let config = fs::read_to_string(hermes_dir.join("config.yaml")).unwrap();
     assert_eq!(
         config,
-        "plugins:\n  - build-agent-state\n  - platforms/discord\n"
+        "plugins:\n  - orchestrator-agent-state\n  - platforms/discord\n"
     );
 
     std::env::remove_var("HOME");
@@ -3215,7 +3215,7 @@ fn install_hermes_converts_inline_enabled_list_to_block_list() {
     let config = update_hermes_enabled_plugin("plugins:\n  enabled: [example-plugin]\n", true);
     assert_eq!(
         config,
-        "plugins:\n  enabled:\n    - build-agent-state\n    - example-plugin\n"
+        "plugins:\n  enabled:\n    - orchestrator-agent-state\n    - example-plugin\n"
     );
 }
 
@@ -3225,7 +3225,7 @@ fn install_hermes_preserves_indentless_enabled_list() {
     let actual = update_hermes_enabled_plugin(input, true);
     assert_eq!(
         actual,
-        "plugins:\n  enabled:\n  - build-agent-state\n  - example-plugin\n  disabled:\n  - other-plugin\n",
+        "plugins:\n  enabled:\n  - orchestrator-agent-state\n  - example-plugin\n  disabled:\n  - other-plugin\n",
         "new plugin must share the existing sequence indentation"
     );
 }
@@ -3238,10 +3238,10 @@ fn hermes_block_sequences_preserve_indentation_comments_and_siblings() {
             let item_padding = " ".repeat(item_indent);
             let header = format!("plugins:\n{key_padding}enabled: # selected plugins\n");
             let tail = format!(
-                "{item_padding}# existing plugin\n{item_padding}- 'example-plugin' # keep\n\n{key_padding}disabled:\n{key_padding}- build-agent-state\nmodel: example"
+                "{item_padding}# existing plugin\n{item_padding}- 'example-plugin' # keep\n\n{key_padding}disabled:\n{key_padding}- orchestrator-agent-state\nmodel: example"
             );
             let input = format!("{header}{tail}");
-            let expected = format!("{header}{item_padding}- build-agent-state\n{tail}");
+            let expected = format!("{header}{item_padding}- orchestrator-agent-state\n{tail}");
             let installed = update_hermes_enabled_plugin(&input, true);
             assert_eq!(installed, expected);
             assert_eq!(update_hermes_enabled_plugin(&installed, true), installed);
@@ -3255,7 +3255,7 @@ fn hermes_block_sequences_preserve_indentation_comments_and_siblings() {
             "plugins: # selected\n# keep comment\n{padding}- other-plugin\nmodel: example\n"
         );
         let installed = update_hermes_enabled_plugin(&input, true);
-        assert_eq!(installed, format!("plugins: # selected\n{padding}- build-agent-state\n# keep comment\n{padding}- other-plugin\nmodel: example\n"));
+        assert_eq!(installed, format!("plugins: # selected\n{padding}- orchestrator-agent-state\n# keep comment\n{padding}- other-plugin\nmodel: example\n"));
         assert_eq!(update_hermes_enabled_plugin(&installed, true), installed);
         assert_eq!(update_hermes_enabled_plugin(&installed, false), input);
     }
@@ -3264,15 +3264,15 @@ fn hermes_block_sequences_preserve_indentation_comments_and_siblings() {
 #[test]
 fn hermes_sequence_membership_is_scoped_to_direct_enabled_items() {
     for input in [
-        "plugins:\n  disabled:\n  - build-agent-state\n  enabled:\n  - other\n",
-        "plugins:\n  enabled:\n    - options:\n        - build-agent-state\n",
+        "plugins:\n  disabled:\n  - orchestrator-agent-state\n  enabled:\n  - other\n",
+        "plugins:\n  enabled:\n    - options:\n        - orchestrator-agent-state\n",
     ] {
         let expected = input.replacen(
             "  enabled:\n",
             if input.contains("options:") {
-                "  enabled:\n    - build-agent-state\n"
+                "  enabled:\n    - orchestrator-agent-state\n"
             } else {
-                "  enabled:\n  - build-agent-state\n"
+                "  enabled:\n  - orchestrator-agent-state\n"
             },
             1,
         );
@@ -3285,14 +3285,14 @@ fn hermes_sequence_membership_is_scoped_to_direct_enabled_items() {
 
 #[test]
 fn install_hermes_does_not_treat_disabled_as_a_flat_plugin_list() {
-    let input = "plugins:\n    disabled:\n    - build-agent-state\nmodel: example\n";
+    let input = "plugins:\n    disabled:\n    - orchestrator-agent-state\nmodel: example\n";
     let installed = update_hermes_enabled_plugin(input, true);
-    assert_eq!(installed, "plugins:\n    enabled:\n      - build-agent-state\n    disabled:\n    - build-agent-state\nmodel: example\n");
+    assert_eq!(installed, "plugins:\n    enabled:\n      - orchestrator-agent-state\n    disabled:\n    - orchestrator-agent-state\nmodel: example\n");
     assert_eq!(update_hermes_enabled_plugin(&installed, true), installed);
     let uninstalled = update_hermes_enabled_plugin(&installed, false);
     assert_eq!(
         uninstalled,
-        "plugins:\n    enabled: []\n    disabled:\n    - build-agent-state\nmodel: example\n"
+        "plugins:\n    enabled: []\n    disabled:\n    - orchestrator-agent-state\nmodel: example\n"
     );
     assert_eq!(
         update_hermes_enabled_plugin(&uninstalled, false),
@@ -3303,9 +3303,9 @@ fn install_hermes_does_not_treat_disabled_as_a_flat_plugin_list() {
 #[test]
 fn uninstall_hermes_keeps_empty_sequences_and_removes_duplicate_direct_items() {
     for (input, expected) in [
-        ("plugins:\n  enabled: # keep\n  - 'build-agent-state'\n  - build-agent-state # duplicate\n  disabled: []\n", "plugins:\n  enabled: [] # keep\n  disabled: []\n"),
-        ("plugins: # keep\n- build-agent-state\n", "plugins: [] # keep\n"),
-        ("plugins:\n    enabled: [build-agent-state, build-agent-state] # keep\n", "plugins:\n    enabled: [] # keep\n"),
+        ("plugins:\n  enabled: # keep\n  - 'orchestrator-agent-state'\n  - orchestrator-agent-state # duplicate\n  disabled: []\n", "plugins:\n  enabled: [] # keep\n  disabled: []\n"),
+        ("plugins: # keep\n- orchestrator-agent-state\n", "plugins: [] # keep\n"),
+        ("plugins:\n    enabled: [orchestrator-agent-state, orchestrator-agent-state] # keep\n", "plugins:\n    enabled: [] # keep\n"),
     ] {
         let uninstalled = update_hermes_enabled_plugin(input, false);
         assert_eq!(uninstalled, expected);
@@ -3324,7 +3324,7 @@ fn uninstall_hermes_preserves_bare_sequence_items() {
         for indicator in ["-", "-   ", "- # keep"] {
             let remaining = format!("{indent}{indicator}\n{indent}  other-plugin\n");
             for plugin_first in [true, false] {
-                let plugin = format!("{indent}- build-agent-state\n");
+                let plugin = format!("{indent}- orchestrator-agent-state\n");
                 let input = if plugin_first {
                     format!("{header}{plugin}{remaining}model: example\n")
                 } else {
@@ -3379,7 +3379,7 @@ fn uninstall_hermes_preserves_empty_sequence_node_properties() {
             ("plugins:\n  enabled:", "    ", "  disabled: *selected\n"),
         ] {
             let input =
-                format!("{header} {properties} # keep\n{indent}- build-agent-state\n{alias}");
+                format!("{header} {properties} # keep\n{indent}- orchestrator-agent-state\n{alias}");
             let expected = format!("{header} {properties} [] # keep\n{alias}");
             let uninstalled = update_hermes_enabled_plugin(&input, false);
             assert_eq!(uninstalled, expected);
@@ -3387,7 +3387,7 @@ fn uninstall_hermes_preserves_empty_sequence_node_properties() {
             assert_eq!(update_hermes_enabled_plugin(&uninstalled, true), input);
 
             let flow =
-                format!("{header} {properties} [build-agent-state, other-plugin] # keep\n{alias}");
+                format!("{header} {properties} [orchestrator-agent-state, other-plugin] # keep\n{alias}");
             assert_eq!(
                 update_hermes_enabled_plugin(&flow, false),
                 format!("{header} {properties} # keep\n{indent}- other-plugin\n{alias}")
@@ -3406,9 +3406,9 @@ fn hermes_bare_plugin_items_use_the_continued_scalar() {
     ] {
         for indicator in ["-", "-   ", "- # plugin"] {
             for value in [
-                "build-agent-state",
-                "'build-agent-state'",
-                "\"build-agent-state\" # installed",
+                "orchestrator-agent-state",
+                "'orchestrator-agent-state'",
+                "\"orchestrator-agent-state\" # installed",
             ] {
                 let plugin = format!("{indent}{indicator}\n{indent}  {value}\n");
                 let other = format!("{indent}-\n{indent}  other-plugin\n");
@@ -3427,7 +3427,7 @@ fn hermes_bare_plugin_items_use_the_continued_scalar() {
             }
         }
     }
-    let input = "plugins:\n  enabled:\n  - # plugin\n    # keep comment\n\n    build-agent-state\n  - build-agent-state # duplicate\n  # keep trailing comment\n  disabled: []\n";
+    let input = "plugins:\n  enabled:\n  - # plugin\n    # keep comment\n\n    orchestrator-agent-state\n  - orchestrator-agent-state # duplicate\n  # keep trailing comment\n  disabled: []\n";
     assert_eq!(
         update_hermes_enabled_plugin(input, false),
         "plugins:\n  enabled: []\n    # keep comment\n\n  # keep trailing comment\n  disabled: []\n"
@@ -3437,16 +3437,16 @@ fn hermes_bare_plugin_items_use_the_continued_scalar() {
 #[test]
 fn hermes_does_not_match_scalar_prefixes_or_nested_continuations() {
     for item in [
-        "  - build-agent-state\n    other\n",
-        "  -\n    build-agent-state\n    other\n",
-        "  -\n    - build-agent-state\n",
+        "  - orchestrator-agent-state\n    other\n",
+        "  -\n    orchestrator-agent-state\n    other\n",
+        "  -\n    - orchestrator-agent-state\n",
     ] {
         let input = format!("plugins:\n  enabled:\n{item}  disabled: []\n");
         assert_eq!(update_hermes_enabled_plugin(&input, false), input);
         let installed = update_hermes_enabled_plugin(&input, true);
         assert_eq!(
             installed,
-            format!("plugins:\n  enabled:\n  - build-agent-state\n{item}  disabled: []\n")
+            format!("plugins:\n  enabled:\n  - orchestrator-agent-state\n{item}  disabled: []\n")
         );
         assert_eq!(update_hermes_enabled_plugin(&installed, false), input);
     }
@@ -3455,8 +3455,8 @@ fn hermes_does_not_match_scalar_prefixes_or_nested_continuations() {
 #[test]
 fn hermes_flow_sequence_edits_keep_following_comments() {
     for (input, expected) in [
-        ("plugins: [other] # selected\n# keep following comment\nmodel: example\n", "plugins: # selected\n  - build-agent-state\n  - other\n# keep following comment\nmodel: example\n"),
-        ("plugins:\n    enabled: [other] # selected\n    # keep following comment\n    disabled: []\n", "plugins:\n    enabled: # selected\n      - build-agent-state\n      - other\n    # keep following comment\n    disabled: []\n"),
+        ("plugins: [other] # selected\n# keep following comment\nmodel: example\n", "plugins: # selected\n  - orchestrator-agent-state\n  - other\n# keep following comment\nmodel: example\n"),
+        ("plugins:\n    enabled: [other] # selected\n    # keep following comment\n    disabled: []\n", "plugins:\n    enabled: # selected\n      - orchestrator-agent-state\n      - other\n    # keep following comment\n    disabled: []\n"),
     ] {
         assert_eq!(update_hermes_enabled_plugin(input, true), expected);
         assert_eq!(update_hermes_enabled_plugin(expected, true), expected);
@@ -3475,7 +3475,7 @@ fn hermes_install_and_uninstall_are_idempotent_with_indentless_config() {
 
     let installed = install_hermes().unwrap();
     let first = fs::read_to_string(&config_path).unwrap();
-    assert_eq!(first, "plugins:\n  enabled:\n  - build-agent-state\n  - example-plugin\n  disabled:\n  - other-plugin\n");
+    assert_eq!(first, "plugins:\n  enabled:\n  - orchestrator-agent-state\n  - example-plugin\n  disabled:\n  - other-plugin\n");
     assert!(installed
         .plugin_dir
         .join(HERMES_PLUGIN_INIT_INSTALL_NAME)
@@ -3502,7 +3502,7 @@ fn install_hermes_preserves_quoted_inline_enabled_items() {
         update_hermes_enabled_plugin("plugins:\n  enabled: [\"null\", 'foo: bar']\n", true);
     assert_eq!(
         config,
-        "plugins:\n  enabled:\n    - build-agent-state\n    - \"null\"\n    - 'foo: bar'\n"
+        "plugins:\n  enabled:\n    - orchestrator-agent-state\n    - \"null\"\n    - 'foo: bar'\n"
     );
 }
 
@@ -3514,7 +3514,7 @@ fn install_hermes_preserves_inline_enabled_comment() {
     );
     assert_eq!(
         config,
-        "plugins:\n  enabled: # managed locally\n    - build-agent-state\n    - example-plugin\n"
+        "plugins:\n  enabled: # managed locally\n    - orchestrator-agent-state\n    - example-plugin\n"
     );
 }
 
@@ -3524,19 +3524,19 @@ fn install_hermes_preserves_inline_plugins_comment() {
         update_hermes_enabled_plugin("plugins: [platforms/discord] # managed locally\n", true);
     assert_eq!(
         config,
-        "plugins: # managed locally\n  - build-agent-state\n  - platforms/discord\n"
+        "plugins: # managed locally\n  - orchestrator-agent-state\n  - platforms/discord\n"
     );
 }
 
 #[test]
 fn install_hermes_is_idempotent_for_inline_enabled_list_entry() {
     let config = update_hermes_enabled_plugin(
-        "plugins:\n  enabled: [build-agent-state, example-plugin]\n",
+        "plugins:\n  enabled: [orchestrator-agent-state, example-plugin]\n",
         true,
     );
     assert_eq!(
         config,
-        "plugins:\n  enabled: [build-agent-state, example-plugin]\n"
+        "plugins:\n  enabled: [orchestrator-agent-state, example-plugin]\n"
     );
 }
 
@@ -3549,7 +3549,7 @@ fn install_hermes_is_idempotent_for_quoted_flat_plugin_entry() {
     fs::create_dir_all(&hermes_dir).unwrap();
     fs::write(
         hermes_dir.join("config.yaml"),
-        "plugins:\n  - \"build-agent-state\" # installed by build\n",
+        "plugins:\n  - \"orchestrator-agent-state\" # installed by build\n",
     )
     .unwrap();
     std::env::set_var("HOME", &home);
@@ -3559,7 +3559,7 @@ fn install_hermes_is_idempotent_for_quoted_flat_plugin_entry() {
     let config = fs::read_to_string(hermes_dir.join("config.yaml")).unwrap();
     assert_eq!(
         config,
-        "plugins:\n  - \"build-agent-state\" # installed by build\n"
+        "plugins:\n  - \"orchestrator-agent-state\" # installed by build\n"
     );
 
     std::env::remove_var("HOME");
@@ -3581,7 +3581,7 @@ fn uninstall_hermes_removes_plugin_and_enabled_entry() {
     .unwrap();
     fs::write(
         hermes_dir.join("config.yaml"),
-        "plugins:\n  enabled:\n    - other-plugin\n    - build-agent-state\n",
+        "plugins:\n  enabled:\n    - other-plugin\n    - orchestrator-agent-state\n",
     )
     .unwrap();
     std::env::set_var("HOME", &home);
@@ -3593,7 +3593,7 @@ fn uninstall_hermes_removes_plugin_and_enabled_entry() {
     assert!(result.updated_config);
     assert!(!plugin_dir.exists());
     assert!(config.contains("    - other-plugin"));
-    assert!(!config.contains("build-agent-state"));
+    assert!(!config.contains("orchestrator-agent-state"));
 
     std::env::remove_var("HOME");
     let _ = fs::remove_dir_all(base);
@@ -3614,7 +3614,7 @@ fn uninstall_hermes_preserves_flat_plugin_list() {
     .unwrap();
     fs::write(
         hermes_dir.join("config.yaml"),
-        "plugins:\n  - other-plugin\n  - build-agent-state\n",
+        "plugins:\n  - other-plugin\n  - orchestrator-agent-state\n",
     )
     .unwrap();
     std::env::set_var("HOME", &home);
@@ -3645,7 +3645,7 @@ fn uninstall_hermes_removes_flow_plugin_list_entry() {
     .unwrap();
     fs::write(
         hermes_dir.join("config.yaml"),
-        "plugins: [other-plugin, build-agent-state]\n",
+        "plugins: [other-plugin, orchestrator-agent-state]\n",
     )
     .unwrap();
     std::env::set_var("HOME", &home);
@@ -3664,7 +3664,7 @@ fn uninstall_hermes_removes_flow_plugin_list_entry() {
 #[test]
 fn uninstall_hermes_removes_inline_enabled_list_entry() {
     let config = update_hermes_enabled_plugin(
-        "plugins:\n  enabled: [example-plugin, build-agent-state]\n",
+        "plugins:\n  enabled: [example-plugin, orchestrator-agent-state]\n",
         false,
     );
     assert_eq!(config, "plugins:\n  enabled:\n    - example-plugin\n");
@@ -3673,7 +3673,7 @@ fn uninstall_hermes_removes_inline_enabled_list_entry() {
 #[test]
 fn uninstall_hermes_preserves_quoted_inline_enabled_items() {
     let config = update_hermes_enabled_plugin(
-        "plugins:\n  enabled: ['foo: bar', build-agent-state]\n",
+        "plugins:\n  enabled: ['foo: bar', orchestrator-agent-state]\n",
         false,
     );
     assert_eq!(config, "plugins:\n  enabled:\n    - 'foo: bar'\n");
@@ -3681,7 +3681,7 @@ fn uninstall_hermes_preserves_quoted_inline_enabled_items() {
 
 #[test]
 fn uninstall_hermes_converts_single_inline_enabled_entry_to_empty_list() {
-    let config = update_hermes_enabled_plugin("plugins:\n  enabled: [build-agent-state]\n", false);
+    let config = update_hermes_enabled_plugin("plugins:\n  enabled: [orchestrator-agent-state]\n", false);
     assert_eq!(config, "plugins:\n  enabled: []\n");
 }
 
@@ -3700,7 +3700,7 @@ fn uninstall_hermes_removes_commented_flat_plugin_entry() {
     .unwrap();
     fs::write(
         hermes_dir.join("config.yaml"),
-        "plugins:\n  - other-plugin\n  - build-agent-state # installed by build\n",
+        "plugins:\n  - other-plugin\n  - orchestrator-agent-state # installed by build\n",
     )
     .unwrap();
     std::env::set_var("HOME", &home);
@@ -4135,7 +4135,7 @@ fn install_qwen_writes_session_hook_and_preserves_settings() {
     assert!(settings.get("permissions").is_some());
     let hook_asset = fs::read_to_string(&installed.hook_path).unwrap();
     assert!(hook_asset.contains("ORCHESTRATOR_RT_INTEGRATION_ID=qwen"));
-    assert!(hook_asset.contains("ORCHESTRATOR_RT_INTEGRATION_VERSION=2"));
+    assert!(hook_asset.contains("ORCHESTRATOR_RT_INTEGRATION_VERSION=3"));
     assert!(hook_asset.contains("orchestrator:qwen"));
 
     install_qwen().unwrap();
@@ -4659,7 +4659,7 @@ fn install_grok_writes_hook_and_config() {
     #[cfg(not(windows))]
     {
         assert!(command.starts_with("sh "));
-        assert!(command.contains("build-agent-state.sh"));
+        assert!(command.contains("orchestrator-agent-state.sh"));
         assert!(command.ends_with(" session"));
     }
 
@@ -5034,7 +5034,7 @@ fn antigravity_cli_v3_install_is_outdated_until_reinstalled() {
     fs::write(
         hook_dir.join(ANTIGRAVITY_CLI_HOOK_INSTALL_NAME),
         ANTIGRAVITY_CLI_HOOK_ASSET.replace(
-            "ORCHESTRATOR_RT_INTEGRATION_VERSION=4",
+            "ORCHESTRATOR_RT_INTEGRATION_VERSION=5",
             "ORCHESTRATOR_RT_INTEGRATION_VERSION=3",
         ),
     )
@@ -5050,7 +5050,7 @@ fn antigravity_cli_v3_install_is_outdated_until_reinstalled() {
     let outdated = status();
     assert_eq!(outdated.state, IntegrationStatusKind::Outdated);
     assert_eq!(outdated.installed_version, Some(3));
-    assert_eq!(outdated.expected_version, 4);
+    assert_eq!(outdated.expected_version, 5);
 
     install_antigravity_cli().unwrap();
     assert_eq!(status().state, IntegrationStatusKind::Current);
@@ -5213,7 +5213,7 @@ fn grok_status_reports_outdated_when_hook_config_missing_or_broken() {
     // nonfunctional, so neither may report current.
     fs::write(
         &config_path,
-        r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo build-agent-state.sh"}]}]}}"#,
+        r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo orchestrator-agent-state.sh"}]}]}}"#,
     )
     .unwrap();
     assert_eq!(grok_state(), IntegrationStatusKind::Outdated);

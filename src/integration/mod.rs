@@ -34,47 +34,47 @@ pub(crate) use types::{
 /// agent registry provides first-class target registration.
 pub(crate) const EXPERIMENTAL_INTEGRATION_TARGET_LABELS: &[&str] = &["letta"];
 
-const PI_EXTENSION_INSTALL_NAME: &str = "build-agent-state.ts";
-const PI_EXTENSION_ASSET: &str = include_str!("assets/pi/build-agent-state.ts");
-const PI_INTEGRATION_VERSION: u32 = 9;
+const PI_EXTENSION_INSTALL_NAME: &str = "orchestrator-agent-state.ts";
+const PI_EXTENSION_ASSET: &str = include_str!("assets/pi/orchestrator-agent-state.ts");
+const PI_INTEGRATION_VERSION: u32 = 10;
 const OMP_EXTENSION_INSTALL_NAME: &str = "build-omp-agent-state.ts";
-const OMP_EXTENSION_ASSET: &str = include_str!("assets/omp/build-agent-state.ts");
-const OMP_INTEGRATION_VERSION: u32 = 10;
+const OMP_EXTENSION_ASSET: &str = include_str!("assets/omp/orchestrator-agent-state.ts");
+const OMP_INTEGRATION_VERSION: u32 = 11;
 const CLAUDE_HOOK_INSTALL_NAME: &str = if cfg!(windows) {
-    "build-agent-state.ps1"
+    "orchestrator-agent-state.ps1"
 } else {
-    "build-agent-state.sh"
+    "orchestrator-agent-state.sh"
 };
 const CLAUDE_HOOK_ASSET: &str = if cfg!(windows) {
-    include_str!("assets/claude/build-agent-state.ps1")
+    include_str!("assets/claude/orchestrator-agent-state.ps1")
 } else {
-    include_str!("assets/claude/build-agent-state.sh")
+    include_str!("assets/claude/orchestrator-agent-state.sh")
 };
-const CLAUDE_INTEGRATION_VERSION: u32 = 11;
+const CLAUDE_INTEGRATION_VERSION: u32 = 12;
 const CODEX_HOOK_INSTALL_NAME: &str = if cfg!(windows) {
-    "build-agent-state.ps1"
+    "orchestrator-agent-state.ps1"
 } else {
-    "build-agent-state.sh"
+    "orchestrator-agent-state.sh"
 };
 const CODEX_HOOK_ASSET: &str = if cfg!(windows) {
-    include_str!("assets/codex/build-agent-state.ps1")
+    include_str!("assets/codex/orchestrator-agent-state.ps1")
 } else {
-    include_str!("assets/codex/build-agent-state.sh")
+    include_str!("assets/codex/orchestrator-agent-state.sh")
 };
-const CODEX_INTEGRATION_VERSION: u32 = 10;
+const CODEX_INTEGRATION_VERSION: u32 = 11;
 const KIMI_HOOK_INSTALL_NAME: &str = if cfg!(windows) {
-    "build-agent-state.ps1"
+    "orchestrator-agent-state.ps1"
 } else {
-    "build-agent-state.sh"
+    "orchestrator-agent-state.sh"
 };
 const KIMI_HOOK_ASSET: &str = if cfg!(windows) {
-    include_str!("assets/kimi/build-agent-state.ps1")
+    include_str!("assets/kimi/orchestrator-agent-state.ps1")
 } else {
-    include_str!("assets/kimi/build-agent-state.sh")
+    include_str!("assets/kimi/orchestrator-agent-state.sh")
 };
-const KIMI_INTEGRATION_VERSION: u32 = 8;
-const KIMI_CONFIG_BLOCK_BEGIN: &str = "# >>> build kimi integration";
-const KIMI_CONFIG_BLOCK_END: &str = "# <<< build kimi integration";
+const KIMI_INTEGRATION_VERSION: u32 = 9;
+const KIMI_CONFIG_BLOCK_BEGIN: &str = "# >>> orchestrator kimi integration";
+const KIMI_CONFIG_BLOCK_END: &str = "# <<< orchestrator kimi integration";
 const KIMI_MIN_VERSION: &str = "0.14.0";
 const KIMI_ASK_USER_QUESTION_MATCHER: &str = "^AskUserQuestion$";
 const KIMI_OTHER_TOOL_MATCHER: &str = "^(?!AskUserQuestion$).*$";
@@ -105,16 +105,16 @@ const KIMI_HOOK_EVENTS: [(&str, Option<&str>, &str); 12] = [
     ("Interrupt", None, "idle"),
 ];
 const COPILOT_HOOK_INSTALL_NAME: &str = if cfg!(windows) {
-    "build-agent-state.ps1"
+    "orchestrator-agent-state.ps1"
 } else {
-    "build-agent-state.sh"
+    "orchestrator-agent-state.sh"
 };
 const COPILOT_HOOK_ASSET: &str = if cfg!(windows) {
-    include_str!("assets/copilot/build-agent-state.ps1")
+    include_str!("assets/copilot/orchestrator-agent-state.ps1")
 } else {
-    include_str!("assets/copilot/build-agent-state.sh")
+    include_str!("assets/copilot/orchestrator-agent-state.sh")
 };
-const COPILOT_INTEGRATION_VERSION: u32 = 4;
+const COPILOT_INTEGRATION_VERSION: u32 = 5;
 const COPILOT_HOOK_EVENTS: [&str; 1] = ["SessionStart"];
 const COPILOT_REMOVED_LIFECYCLE_HOOK_EVENTS: [&str; 9] = [
     "UserPromptSubmit",
@@ -128,16 +128,16 @@ const COPILOT_REMOVED_LIFECYCLE_HOOK_EVENTS: [&str; 9] = [
     "sessionStart",
 ];
 const DEVIN_HOOK_INSTALL_NAME: &str = if cfg!(windows) {
-    "build-agent-state.ps1"
+    "orchestrator-agent-state.ps1"
 } else {
-    "build-agent-state.sh"
+    "orchestrator-agent-state.sh"
 };
 const DEVIN_HOOK_ASSET: &str = if cfg!(windows) {
-    include_str!("assets/devin/build-agent-state.ps1")
+    include_str!("assets/devin/orchestrator-agent-state.ps1")
 } else {
-    include_str!("assets/devin/build-agent-state.sh")
+    include_str!("assets/devin/orchestrator-agent-state.sh")
 };
-const DEVIN_INTEGRATION_VERSION: u32 = 3;
+const DEVIN_INTEGRATION_VERSION: u32 = 4;
 const DEVIN_HOOK_EVENTS: [(&str, &str); 6] = [
     ("SessionStart", "session"),
     ("UserPromptSubmit", "session"),
@@ -155,16 +155,16 @@ const DEVIN_REMOVED_LIFECYCLE_HOOK_EVENTS: [(&str, &str); 6] = [
     ("SessionEnd", "release"),
 ];
 const DROID_HOOK_INSTALL_NAME: &str = if cfg!(windows) {
-    "build-agent-state.ps1"
+    "orchestrator-agent-state.ps1"
 } else {
-    "build-agent-state.sh"
+    "orchestrator-agent-state.sh"
 };
 const DROID_HOOK_ASSET: &str = if cfg!(windows) {
-    include_str!("assets/droid/build-agent-state.ps1")
+    include_str!("assets/droid/orchestrator-agent-state.ps1")
 } else {
-    include_str!("assets/droid/build-agent-state.sh")
+    include_str!("assets/droid/orchestrator-agent-state.sh")
 };
-const DROID_INTEGRATION_VERSION: u32 = 4;
+const DROID_INTEGRATION_VERSION: u32 = 5;
 const DROID_HOOK_EVENTS: [(&str, &str); 1] = [("SessionStart", "session")];
 const DROID_REMOVED_LIFECYCLE_HOOK_EVENTS: [(&str, &str); 9] = [
     ("SessionStart", "idle"),
@@ -177,59 +177,59 @@ const DROID_REMOVED_LIFECYCLE_HOOK_EVENTS: [(&str, &str); 9] = [
     ("PreCompact", "working"),
     ("SessionEnd", "release"),
 ];
-const OPENCODE_PLUGIN_INSTALL_NAME: &str = "build-agent-state.js";
-const OPENCODE_PLUGIN_ASSET: &str = include_str!("assets/opencode/build-agent-state.js");
-const OPENCODE_TUI_PLUGIN_INSTALL_NAME: &str = "build-tui-session.js";
-const OPENCODE_TUI_PLUGIN_SPEC: &str = "./build-tui-session.js";
-const OPENCODE_TUI_PLUGIN_ASSET: &str = include_str!("assets/opencode/build-tui-session.js");
-const OPENCODE_V2_TUI_PLUGIN_DIR: &str = "build-opencode";
-const OPENCODE_V2_TUI_PLUGIN_SPEC: &str = "./build-opencode";
+const OPENCODE_PLUGIN_INSTALL_NAME: &str = "orchestrator-agent-state.js";
+const OPENCODE_PLUGIN_ASSET: &str = include_str!("assets/opencode/orchestrator-agent-state.js");
+const OPENCODE_TUI_PLUGIN_INSTALL_NAME: &str = "orchestrator-tui-session.js";
+const OPENCODE_TUI_PLUGIN_SPEC: &str = "./orchestrator-tui-session.js";
+const OPENCODE_TUI_PLUGIN_ASSET: &str = include_str!("assets/opencode/orchestrator-tui-session.js");
+const OPENCODE_V2_TUI_PLUGIN_DIR: &str = "orchestrator-opencode";
+const OPENCODE_V2_TUI_PLUGIN_SPEC: &str = "./orchestrator-opencode";
 const OPENCODE_V2_TUI_PLUGIN_ASSET: &str = include_str!("assets/opencode/tui.js");
-const OPENCODE_INTEGRATION_VERSION: u32 = 13;
-const KILO_PLUGIN_INSTALL_NAME: &str = "build-agent-state.js";
-const KILO_PLUGIN_ASSET: &str = include_str!("assets/kilo/build-agent-state.js");
-const KILO_INTEGRATION_VERSION: u32 = 4;
-const HERMES_PLUGIN_INSTALL_NAME: &str = "build-agent-state";
+const OPENCODE_INTEGRATION_VERSION: u32 = 14;
+const KILO_PLUGIN_INSTALL_NAME: &str = "orchestrator-agent-state.js";
+const KILO_PLUGIN_ASSET: &str = include_str!("assets/kilo/orchestrator-agent-state.js");
+const KILO_INTEGRATION_VERSION: u32 = 5;
+const HERMES_PLUGIN_INSTALL_NAME: &str = "orchestrator-agent-state";
 const HERMES_PLUGIN_MANIFEST_INSTALL_NAME: &str = "plugin.yaml";
 const HERMES_PLUGIN_INIT_INSTALL_NAME: &str = "__init__.py";
 const HERMES_PLUGIN_MANIFEST_ASSET: &str = include_str!("assets/hermes/plugin.yaml");
 const HERMES_PLUGIN_INIT_ASSET: &str = include_str!("assets/hermes/__init__.py");
-const HERMES_INTEGRATION_VERSION: u32 = 5;
+const HERMES_INTEGRATION_VERSION: u32 = 6;
 const QODERCLI_HOOK_INSTALL_NAME: &str = if cfg!(windows) {
-    "build-agent-state.ps1"
+    "orchestrator-agent-state.ps1"
 } else {
-    "build-agent-state.sh"
+    "orchestrator-agent-state.sh"
 };
 const QODERCLI_HOOK_ASSET: &str = if cfg!(windows) {
-    include_str!("assets/qodercli/build-agent-state.ps1")
+    include_str!("assets/qodercli/orchestrator-agent-state.ps1")
 } else {
-    include_str!("assets/qodercli/build-agent-state.sh")
+    include_str!("assets/qodercli/orchestrator-agent-state.sh")
 };
-const QODERCLI_INTEGRATION_VERSION: u32 = 4;
+const QODERCLI_INTEGRATION_VERSION: u32 = 5;
 const QODERCLI_HOOK_EVENTS: [(&str, &str); 1] = [("SessionStart", "session")];
 const QWEN_HOOK_INSTALL_NAME: &str = if cfg!(windows) {
-    "build-agent-session.ps1"
+    "orchestrator-agent-session.ps1"
 } else {
-    "build-agent-session.sh"
+    "orchestrator-agent-session.sh"
 };
 const QWEN_HOOK_ASSET: &str = if cfg!(windows) {
-    include_str!("assets/qwen/build-agent-session.ps1")
+    include_str!("assets/qwen/orchestrator-agent-session.ps1")
 } else {
-    include_str!("assets/qwen/build-agent-session.sh")
+    include_str!("assets/qwen/orchestrator-agent-session.sh")
 };
-const QWEN_INTEGRATION_VERSION: u32 = 2;
+const QWEN_INTEGRATION_VERSION: u32 = 3;
 const QWEN_HOOK_EVENTS: [(&str, &str); 1] = [("SessionStart", "session")];
 const LETTA_HOOK_INSTALL_NAME: &str = if cfg!(windows) {
-    "build-agent-session.ps1"
+    "orchestrator-agent-session.ps1"
 } else {
-    "build-agent-session.sh"
+    "orchestrator-agent-session.sh"
 };
 const LETTA_HOOK_ASSET: &str = if cfg!(windows) {
-    include_str!("assets/letta/build-agent-session.ps1")
+    include_str!("assets/letta/orchestrator-agent-session.ps1")
 } else {
-    include_str!("assets/letta/build-agent-session.sh")
+    include_str!("assets/letta/orchestrator-agent-session.sh")
 };
-const LETTA_INTEGRATION_VERSION: u32 = 2;
+const LETTA_INTEGRATION_VERSION: u32 = 3;
 const LETTA_HOOK_TIMEOUT_MS: u64 = 10_000;
 const QODERCLI_REMOVED_LIFECYCLE_HOOK_EVENTS: [(&str, &str); 12] = [
     ("SessionStart", "idle"),
@@ -246,30 +246,30 @@ const QODERCLI_REMOVED_LIFECYCLE_HOOK_EVENTS: [(&str, &str); 12] = [
     ("SessionEnd", "release"),
 ];
 const CURSOR_HOOK_INSTALL_NAME: &str = if cfg!(windows) {
-    "build-agent-state.ps1"
+    "orchestrator-agent-state.ps1"
 } else {
-    "build-agent-state.sh"
+    "orchestrator-agent-state.sh"
 };
 const CURSOR_HOOK_ASSET: &str = if cfg!(windows) {
-    include_str!("assets/cursor/build-agent-state.ps1")
+    include_str!("assets/cursor/orchestrator-agent-state.ps1")
 } else {
-    include_str!("assets/cursor/build-agent-state.sh")
+    include_str!("assets/cursor/orchestrator-agent-state.sh")
 };
-const CURSOR_INTEGRATION_VERSION: u32 = 2;
+const CURSOR_INTEGRATION_VERSION: u32 = 3;
 #[cfg(windows)]
-const ANTIGRAVITY_CLI_HOOK_INSTALL_NAME: &str = "build-agent-state.ps1";
+const ANTIGRAVITY_CLI_HOOK_INSTALL_NAME: &str = "orchestrator-agent-state.ps1";
 #[cfg(not(windows))]
-const ANTIGRAVITY_CLI_HOOK_INSTALL_NAME: &str = "build-agent-state.sh";
+const ANTIGRAVITY_CLI_HOOK_INSTALL_NAME: &str = "orchestrator-agent-state.sh";
 #[cfg(windows)]
 const ANTIGRAVITY_CLI_HOOK_ASSET: &str =
-    include_str!("assets/antigravity_cli/build-agent-state.ps1");
+    include_str!("assets/antigravity_cli/orchestrator-agent-state.ps1");
 #[cfg(not(windows))]
 const ANTIGRAVITY_CLI_HOOK_ASSET: &str =
-    include_str!("assets/antigravity_cli/build-agent-state.sh");
-const ANTIGRAVITY_CLI_INTEGRATION_VERSION: u32 = 4;
+    include_str!("assets/antigravity_cli/orchestrator-agent-state.sh");
+const ANTIGRAVITY_CLI_INTEGRATION_VERSION: u32 = 5;
 /// Antigravity CLI keys `hooks.json` by hook name, so every build entry lives
 /// under one build-owned block that install rewrites and uninstall removes.
-const ANTIGRAVITY_CLI_HOOK_BLOCK_NAME: &str = "build";
+const ANTIGRAVITY_CLI_HOOK_BLOCK_NAME: &str = "orchestrator";
 const ANTIGRAVITY_CLI_HOOK_TIMEOUT_SEC: u64 = 10;
 /// `(event, reported action)`. Session-only: `PreInvocation` is the only event
 /// we need because it carries `conversationId`. The others cannot express
@@ -282,16 +282,16 @@ const ANTIGRAVITY_CLI_HOOK_TIMEOUT_SEC: u64 = 10;
 /// invalidate the whole file.
 const ANTIGRAVITY_CLI_HOOK_EVENTS: [(&str, &str); 1] = [("PreInvocation", "session")];
 const MASTRACODE_HOOK_INSTALL_NAME: &str = if cfg!(windows) {
-    "build-agent-state.ps1"
+    "orchestrator-agent-state.ps1"
 } else {
-    "build-agent-state.sh"
+    "orchestrator-agent-state.sh"
 };
 const MASTRACODE_HOOK_ASSET: &str = if cfg!(windows) {
-    include_str!("assets/mastracode/build-agent-state.ps1")
+    include_str!("assets/mastracode/orchestrator-agent-state.ps1")
 } else {
-    include_str!("assets/mastracode/build-agent-state.sh")
+    include_str!("assets/mastracode/orchestrator-agent-state.sh")
 };
-const MASTRACODE_INTEGRATION_VERSION: u32 = 3;
+const MASTRACODE_INTEGRATION_VERSION: u32 = 4;
 const MASTRACODE_HOOK_TIMEOUT_MS: u64 = 10_000;
 const MASTRACODE_REMOVED_HOOK_EVENTS: [(&str, &str); 2] =
     [("SessionStart", "idle"), ("SessionEnd", "release")];
@@ -309,21 +309,23 @@ const MASTRACODE_HOOK_EVENTS: [(&str, &str); 11] = [
     ("Stop", "idle"),
 ];
 const GROK_HOOK_INSTALL_NAME: &str = if cfg!(windows) {
-    "build-agent-state.ps1"
+    "orchestrator-agent-state.ps1"
 } else {
-    "build-agent-state.sh"
+    "orchestrator-agent-state.sh"
 };
-const GROK_HOOK_CONFIG_INSTALL_NAME: &str = "build.json";
+const GROK_HOOK_CONFIG_INSTALL_NAME: &str = "orchestrator.json";
 const GROK_HOOK_ASSET: &str = if cfg!(windows) {
-    include_str!("assets/grok/build-agent-state.ps1")
+    include_str!("assets/grok/orchestrator-agent-state.ps1")
 } else {
-    include_str!("assets/grok/build-agent-state.sh")
+    include_str!("assets/grok/orchestrator-agent-state.sh")
 };
-const GROK_INTEGRATION_VERSION: u32 = 3;
+const GROK_INTEGRATION_VERSION: u32 = 4;
 
 pub(crate) const INSTALL_WARNING_PREFIX: &str = "warning:";
 
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod rename_tests;
 #[cfg(test)]
 mod tests;
