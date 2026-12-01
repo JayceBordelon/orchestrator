@@ -532,6 +532,7 @@ fn state_with_scrollable_agents() -> (ClientShellState, ClientEndpointId) {
 /// Checks that the visible toggle wins overlapping scrollbar clicks and can reopen
 /// the sidebar, for both endpoint layouts and both ends of the overflowing list.
 #[test]
+#[ignore = "A: the list of spaces was removed from the sidebar, see KNOWN.md"]
 fn sidebar_toggle_remains_clickable_with_overflowing_agents() {
     for saved_machine in [false, true] {
         for scroll_to_bottom in [false, true] {

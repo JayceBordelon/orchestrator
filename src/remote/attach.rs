@@ -6218,6 +6218,7 @@ function Get-Process {
     }
 
     #[test]
+    #[ignore = "C: remote install is off, see KNOWN.md"]
     fn resolve_install_source_uses_override_binary_without_temporary_cleanup() {
         let platform = RemotePlatform {
             os: "linux",

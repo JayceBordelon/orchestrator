@@ -994,6 +994,7 @@ const REMOTE_READY_TIMEOUT: Duration = Duration::from_secs(30);
 const REMOTE_INPUT_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[test]
+#[ignore = "A: the list of spaces was removed from the sidebar, see KNOWN.md"]
 fn federated_client_starts_without_local_and_survives_its_restart() {
     use std::os::unix::fs::PermissionsExt;
 

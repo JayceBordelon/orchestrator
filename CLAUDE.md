@@ -93,7 +93,7 @@ wakes an agent that stands still (once, then every 20 minutes, at most 6 times, 
 notification, and only progress resets it) and never prompts over a half typed message
 or into a question. The rules every session gets are `skills/rules/*.md`, printed by
 `orchestrator rules` for the caller's role, which the Claude hook runs at session start.
-Why the 30 known tests fail is in `KNOWN.md`, and every remaining use of the old name in
+Why 30 tests are ignored is in `KNOWN.md`, and every remaining use of the old name in
 `scripts/rename/remaining.tsv`, which `scripts/test_rename_gate.py` holds.
 
 Untrusted text (titles, pane screens) goes through `ui::sanitize_line` before
@@ -115,9 +115,8 @@ with RunAtLoad. `spawn_launchd_job` therefore omits RunAtLoad and runs
 
 Use `cargo nextest run` (brew `cargo-nextest`), never bare `cargo test` for
 the full suite: tests share process state and one panic cascades into dozens
-of bogus PoisonError failures. The branch has ~30 known failures that expect
-the removed spaces sidebar or the disabled remote install. Before blaming a
-change, diff failures against a baseline run of the previous commit.
+of bogus PoisonError failures. 30 tests are
+`#[ignore]`d with a letter for their cause, see `KNOWN.md`. Nothing else may fail.
 
 ## Writing style
 

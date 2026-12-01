@@ -1,6 +1,6 @@
-# The 30 tests that fail, and why
+# The 30 tests that are ignored, and why
 
-They fail since the first commit of the fork (its message names the 30). None of them fails because of a fault in today's behavior. No expected value was changed.
+They would fail since the first commit of the fork (its message names the 30). None of them fails because of a fault in today's behavior. No expected value was changed.
 
 - **A** The local sidebar lists agents only, the list of spaces was removed on purpose (`render_sidebar` in src/client/shell/sidebar.rs). The code for several machines (src/client/shell/endpoint_sidebar.rs) still has one.
 - **B** The sidebar stands at the right side, not at the left.
@@ -8,7 +8,7 @@ They fail since the first commit of the fork (its message names the 30). None of
 
 What is proven: C by running both with the switch on. B and A by reading the test and the code it fails in. `federated_client` was only read, its other causes were not excluded by a run.
 
-Choice for master: (1) keep them as they are, (2) mark them `#[ignore]` with the letter, so that the suite is green and a new failure is seen at once, (3) delete what tests a removed screen. I propose 2, because A and B test code that still exists for several machines. Nothing was done without a word.
+They are marked `#[ignore]` with their letter (master's choice), so any other failure is seen at once, and the summary counts them as skipped. Run them with `cargo nextest run --run-ignored only`.
 
 | test | cause | why |
 |---|---|---|
