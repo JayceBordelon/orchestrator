@@ -26,7 +26,7 @@ enum BreakerEye {
         return Pixels(bitmap, scale)
     }
 
-    static func lines(_ pixels: Pixels, dark: Bool, keepsCut: Bool = false) -> [Line] {
+    static func lines(_ pixels: Pixels, dark: Bool, keepsCut: Bool = false, only: CGRect? = nil) -> [Line] {
         guard let image = pixels.bitmap.cgImage,
             let context = CGContext(
                 data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -37,6 +37,10 @@ enum BreakerEye {
         context.fill(all)
         context.draw(image, in: all)
         guard let flat = context.makeImage() else { return [] }
+        if let only {
+            let place = CGRect(x: only.minX * pixels.scale, y: only.minY * pixels.scale, width: only.width * pixels.scale, height: only.height * pixels.scale)
+            return flat.cropping(to: place).map { read($0, pixels.scale) } ?? []
+        }
         // Large pictures are read in tiles that overlap, whole ones lose lines.
         // Wide ones overlap by more than any line of a page is long.
         let tile = Int(1000 * pixels.scale), step = Int(800 * pixels.scale), wide = Int(1400 * pixels.scale), aside = Int(600 * pixels.scale)
@@ -176,7 +180,10 @@ final class BreakerSettingsTests: XCTestCase {
             // Not at another size either.
             ![3, 1.5, 4].contains(where: { scale in
                 BreakerEye.ink(view, dark: dark, scale: scale).map { other in
-                    BreakerEye.lines(other, dark: dark).contains { BreakerReader.share(of: title, in: $0.text) > 0.85 }
+                    // The list at the side, or the head of the page, by itself too: a few
+                    // small words in a large empty picture are lost.
+                    (BreakerEye.lines(other, dark: dark) + BreakerEye.lines(other, dark: dark, only: CGRect(x: 0, y: 0, width: min(size.width, 420), height: min(size.height, 420))))
+                        .contains { BreakerReader.share(of: title, in: $0.text) > 0.85 }
                 } ?? false
             })
         {
