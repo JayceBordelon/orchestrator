@@ -343,8 +343,7 @@ enum Oracles {
                 }
                 // A name may lose its middle in one line forms, and on a card only
                 // past three lines at the smallest size. Nothing else ever does.
-                let smallest = NSFont(descriptor: all[index].1.nsFont(scale).fontDescriptor, size: TextStyle.least) ?? all[index].1.nsFont(scale)
-                let mayShorten = index == 0 && (card.card.form == .chips || Lines.broken(text, font: smallest, room: room).count > 3)
+                let mayShorten = index == 0 && (card.card.form == .chips || BreakerReader.linesNeeded(text, 11, room, bold: true) > 3)
                 if mayShorten { continue }
                 if shown.filter({ $0 == "…" }).count > text.filter({ $0 == "…" }).count {
                     out.append(Violation(kind: "the app's own ellipsis in a \(what)", detail: "'\(shown.suffix(50))' of '\(text.prefix(80))', \(row.name.prefix(20))"))
