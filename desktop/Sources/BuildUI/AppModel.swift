@@ -286,7 +286,7 @@ public final class AppModel: ObservableObject {
 
     public func changeFont(by step: CGFloat) {
         Preferences.textScale = step == 0 ? 1 : ((Preferences.textScale + step * 0.1) * 10).rounded() / 10
-        pool.restyle()
+        NotificationCenter.default.post(name: SolidSurfaces.changed, object: nil)
         objectWillChange.send()
     }
 

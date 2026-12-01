@@ -58,6 +58,15 @@ extension TestRun {
 /// A window that can be outside every display, where it still draws and no one
 /// sees it. A test run can not bring it anywhere else.
 final class MainWindow: NSWindow {
+    /// Larger text needs a larger window, so it grows where it is too small.
+    func fitText(_ scale: CGFloat) {
+        minSize = WindowLayout.least(scale)
+        let wide = max(frame.width, minSize.width), tall = max(frame.height, minSize.height)
+        guard wide > frame.width || tall > frame.height, !styleMask.contains(.fullScreen) else { return }
+        // Its top stays where it is.
+        setFrame(NSRect(x: frame.minX, y: frame.maxY - tall, width: wide, height: tall), display: true)
+    }
+
     static let farAway = NSPoint(x: -40_000, y: -40_000)
 
     override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect {

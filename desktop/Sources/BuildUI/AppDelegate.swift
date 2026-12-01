@@ -145,7 +145,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         window.toolbar = NSToolbar(identifier: "main")
         window.toolbarStyle = .unifiedCompact
         window.titlebarSeparatorStyle = .none
-        window.minSize = WindowLayout.least(Preferences.textScale)
+        window.fitText(Preferences.textScale)
         window.tabbingMode = .disallowed
         window.collectionBehavior = [.fullScreenPrimary, .managed]
         window.isReleasedWhenClosed = false

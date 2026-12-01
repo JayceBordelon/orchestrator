@@ -414,4 +414,24 @@ final class LayoutTests: XCTestCase {
             }
         }
     }
+
+    /// A window that is too small for larger text grows, its top stays.
+    func testLargerTextNeverLeavesTheWindowTooSmall() {
+        let window = MainWindow(contentRect: NSRect(x: 100, y: 300, width: 440, height: 298), styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
+        defer { window.close() }
+        window.isReleasedWhenClosed = false
+        window.setFrame(NSRect(x: 100, y: 300, width: 440, height: 326), display: false)
+        for scale in [1, 1.3, 1.6, 2, 0.8] as [CGFloat] {
+            let top = window.frame.maxY
+            window.fitText(scale)
+            let least = WindowLayout.least(scale)
+            XCTAssertGreaterThanOrEqual(window.frame.height, least.height)
+            XCTAssertEqual(window.frame.maxY, top, accuracy: 0.5)
+            XCTAssertEqual(window.minSize, least)
+            for (agents, asks) in [(1, 0), (1, 1), (10, 1), (40, 2)] {
+                let layout = WindowLayout(size: least, agents: agents, asks: asks, scale: scale, bar: 0) { _, _ in CGSize(width: 100, height: 100) }
+                XCTAssertNotEqual(layout.row, .none, "text \(scale), \(agents) agents")
+            }
+        }
+    }
 }

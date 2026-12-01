@@ -40,6 +40,7 @@ public struct MainView: View {
                 settings.surfaces = SolidSurfaces()
                 settings.scale = Preferences.textScale
                 model.pool.restyle()
+                for window in NSApp.windows { (window as? MainWindow)?.fitText(settings.scale) }
                 model.strands.wake()
             }
     }
