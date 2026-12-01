@@ -8346,7 +8346,7 @@
               ]
             },
             "seq": {
-              "description": "Grows by one per entry and continues after a server restart.",
+              "description": "Grows, and is never given twice, also not after a restart.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"

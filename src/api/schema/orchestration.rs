@@ -42,7 +42,7 @@ pub enum AnswerSource {
 /// One step in the history of a session's agents.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct OrchestrationEntry {
-    /// Grows by one per entry and continues after a server restart.
+    /// Grows, and is never given twice, also not after a restart.
     pub seq: u64,
     pub at_ms: u64,
     pub kind: OrchestrationKind,

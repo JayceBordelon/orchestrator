@@ -65,6 +65,16 @@ pub(crate) struct Journal {
 impl Journal {
     /// Continues the journal in `dir`. Lines it cannot read are skipped.
     pub(crate) fn open(dir: &Path) -> Self {
+        Self::open_at(dir, now_ms())
+    }
+
+    /// A number is never given twice, not after a restart, an upgrade or for a copy
+    /// of an older state, because a client asks for what came after the last it saw.
+    /// Reads take numbers and are not in the file, so each start goes on at the time,
+    /// and beyond what the file holds by more than the reads of any run, because a
+    /// clock can be set back.
+    fn open_at(dir: &Path, now: u64) -> Self {
+        const READS_OF_A_RUN: u64 = 1_000_000;
         let path = dir.join(FILE_NAME);
         let text = match std::fs::read(&path) {
             Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
@@ -81,6 +91,10 @@ impl Journal {
                 journal.keep(entry);
             }
         }
+        if journal.next_seq > 0 {
+            journal.next_seq += READS_OF_A_RUN;
+        }
+        journal.next_seq = journal.next_seq.max(now);
         // A crash can leave half a line behind. The next one starts clean.
         if !text.is_empty() && !text.ends_with('\n') {
             journal.rewrite();
@@ -458,7 +472,60 @@ mod tests {
             assert_eq!(mode & 0o077, 0);
         }
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(seqs, [1, 2, 3]);
+        assert_eq!(seqs.len(), 3);
+        assert_eq!(seqs[1], seqs[0] + 1, "by one within a run");
+        assert!(seqs[2] > seqs[1], "never back over a restart");
+    }
+
+    /// What a client asks after a start is what came since the last it saw.
+    #[test]
+    fn no_number_is_given_twice() {
+        const HOUR: u64 = 3_600_000;
+        let now = now_ms();
+        // Clocks of the next start: later, the same, set back, and from before all.
+        for (what, then) in [
+            ("a restart", now + HOUR),
+            ("at once", now),
+            ("a clock set back", now - 500 * HOUR),
+            ("no clock at all", 0),
+        ] {
+            let dir = temp_dir("twice");
+            let mut journal = Journal::open_at(&dir, now);
+            journal.record(OrchestrationKind::Prompted, "w1:p2", None, None, Some("go"));
+            let copy = std::fs::read(dir.join(FILE_NAME)).unwrap();
+            for n in 0..900 {
+                journal.record_read(&format!("w1:p{n}"), "w1:p1");
+            }
+            journal.record(OrchestrationKind::Prompted, "w1:p3", None, None, Some("go"));
+            journal.record_read("w1:p5000", "w1:p1");
+            let seen = journal.after(0, 5000).last().unwrap().seq;
+            drop(journal);
+
+            let told = |journal: &mut Journal| {
+                journal.record(OrchestrationKind::Asked, "w1:p2", None, None, None);
+                journal.after(seen, 5000).len()
+            };
+            assert_eq!(told(&mut Journal::open_at(&dir, then)), 1, "{what}");
+            // And again.
+            assert_eq!(told(&mut Journal::open_at(&dir, then)), 2, "{what}");
+            // An older copy of the state put back.
+            std::fs::write(dir.join(FILE_NAME), copy).unwrap();
+            assert_eq!(told(&mut Journal::open_at(&dir, then)), 1, "{what}, a copy");
+            // The state of a runtime of before, with numbers from 1.
+            std::fs::remove_file(dir.join(FILE_NAME)).unwrap();
+            let mut old = Journal::open_at(&dir, 0);
+            for _ in 0..5 {
+                old.record(OrchestrationKind::Prompted, "w1:p2", None, None, None);
+            }
+            for n in 0..60 {
+                old.record_read(&format!("w1:p{n}"), "w1:p1");
+            }
+            let seen = old.after(0, 5000).last().unwrap().seq;
+            let mut new = Journal::open_at(&dir, then);
+            new.record(OrchestrationKind::Asked, "w1:p2", None, None, None);
+            assert_eq!(new.after(seen, 5000).len(), 1, "{what}, an upgrade");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 
     #[test]
