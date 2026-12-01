@@ -406,7 +406,14 @@ enum CaptureSession {
             _ = await show("warm", "dark", window)
             picture("text-\(Int(size * 100))", window, directory)
         }
-        say("not done here, for the person: Cmd Tab, the Dock, the menu bar item, Split View beside another app, copy and paste (their clipboard)")
+        voice(window, directory, "main")
+        if let app = NSApp.delegate as? AppDelegate { SettingsWindow.show(app.modelForTests) }
+        await wait(2)
+        if let settings = NSApp.windows.first(where: { $0.title == "TEST settings" && $0.isVisible }) {
+            voice(settings, directory, "settings")
+            settings.close()
+        }
+        say("not done here, for the person: VoiceOver itself, Cmd Tab, the Dock, the menu bar item, Split View beside another app, copy and paste (their clipboard)")
     }
 
     /// Goes to this app alone, never to the system.
@@ -483,6 +490,27 @@ enum CaptureSession {
         if sorted.count > 20 {
             report.append(String(format: "resize: step p50 %.1f ms, p99 %.1f ms, max %.1f ms", sorted[sorted.count / 2] * 1000, sorted[sorted.count * 99 / 100] * 1000, sorted[sorted.count - 1] * 1000))
         }
+    }
+
+    /// What VoiceOver would be told of a window, in its order. VoiceOver itself is
+    /// the person's, and is not turned on.
+    private static func voice(_ window: NSWindow, _ directory: String, _ name: String) {
+        var lines: [String] = [], silent = 0
+        func walk(_ element: Any, _ depth: Int) {
+            guard depth < 24, lines.count < 2000, let item = element as? NSAccessibilityProtocol else { return }
+            if item.isAccessibilityElement() {
+                let role = item.accessibilityRole()?.rawValue ?? "", label = item.accessibilityLabel() ?? ""
+                let value = (item.accessibilityValue() as? String) ?? item.accessibilityTitle() ?? ""
+                let acts = ["AXButton", "AXTextField", "AXTextArea", "AXCheckBox", "AXSlider", "AXPopUpButton"].contains(role)
+                if acts, label.isEmpty, value.isEmpty { silent += 1 }
+                lines.append(String(repeating: " ", count: depth) + [role, label, String(value.prefix(80))].filter { !$0.isEmpty }.joined(separator: ", "))
+            }
+            for child in item.accessibilityChildren() ?? [] { walk(child, depth + 1) }
+        }
+        walk(window, 0)
+        try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        try? lines.joined(separator: "\n").write(toFile: "\(directory)/voiceover-\(name).txt", atomically: true, encoding: .utf8)
+        report.append("\(silent == 0 && lines.count > 3 ? "ok" : "FAULT") voiceover \(name): \(lines.count) elements, \(silent) controls without a word")
     }
 
     private struct Use { var time: Double, cpu: Double }
@@ -576,6 +604,7 @@ enum CaptureSession {
             await resize(window)
             report.append("at work: " + since(begin))
             await menus(window)
+            voice(window, directory, "main")
             let seen = NSApp.windows.filter { window in
                 window.isVisible && NSScreen.screens.contains { $0.frame.intersects(window.frame) }
             }

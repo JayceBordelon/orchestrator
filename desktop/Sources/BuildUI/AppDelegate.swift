@@ -16,6 +16,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var bag: Set<AnyCancellable> = []
     private var asleep = false
 
+    var modelForTests: AppModel { model }
+
     public override init() {
         let resolve: @Sendable () -> RuntimeLocation = { RuntimeLocation.resolve(
             environment: ProcessInfo.processInfo.environment,
