@@ -13,7 +13,7 @@ final class PlantedTests: XCTestCase {
         defer { rig.close() }
         try plant(rig)
         let all = Oracles.places(rig).filter { $0.kind != "pane under 100 pt" } + Oracles.field(rig) + Oracles.words(rig) + Oracles.cardInk(rig)
-            + Oracles.askedElsewhere(rig) + Oracles.form(rig)
+            + Oracles.askedElsewhere(rig) + Oracles.form(rig) + Oracles.pane(rig, hasContent: true) + Oracles.drawn(rig) + BreakerReader.mixed(rig)
         return Array(Set(all.map(\.kind))).sorted()
     }
 
@@ -56,9 +56,9 @@ final class PlantedTests: XCTestCase {
                 host.frame = host.frame.offsetBy(dx: 0, dy: -120)
             }),
         ]
-        // The rules of the matrix do not see these two. The terminal is judged by
-        // another rule, below, and text over text by the reader of drawn pixels alone.
-        let unseen: Set<String> = ["text over a card's text", "the terminal off its pane"]
+        // The terminal by its own rule and text over text by the reader of pixels, which
+        // the matrix has now.
+        let unseen: Set<String> = []
         for (what, plant) in plants {
             let kinds = try found(plant)
             print("planted \(what): \(kinds.isEmpty ? "NOT SEEN" : kinds.joined(separator: ", "))")

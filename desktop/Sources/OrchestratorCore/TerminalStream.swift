@@ -287,6 +287,7 @@ public final class TerminalStream: @unchecked Sendable {
         lastIdentity = identity
         let fresh = queuedSince.map { Date().timeIntervalSince($0) < Self.queuedInputAge } ?? false
         let pending = fresh && queuedFor != nil && queuedFor == identity ? queued : Data()
+        let isLost = pending.isEmpty && !queued.isEmpty
         queued = Data()
         queuedSince = nil
         queuedFor = nil
@@ -298,5 +299,7 @@ public final class TerminalStream: @unchecked Sendable {
         }
         if !pending.isEmpty { send(.input(pending)) }
         condition.unlock()
+        // Typed for another server, so it goes nowhere and is not swallowed in silence.
+        if isLost { onEvents([.notice(Self.dropped)]) }
     }
 }

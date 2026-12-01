@@ -16,6 +16,15 @@ final class TerminalReviewTests: XCTestCase {
         private var clients: [Int32] = []
         private var _input = Data()
         private var _accepted = 0
+        private var _tags: [UInt64] = []
+        private var _holds = false
+        /// What each message was, by its number.
+        var tags: [UInt64] { lock.withLock { _tags } }
+        /// Whether it keeps clients waiting for its welcome.
+        var holds: Bool {
+            get { lock.withLock { _holds } }
+            set { lock.withLock { _holds = newValue } }
+        }
         var input: Data { lock.withLock { _input } }
         var accepted: Int { lock.withLock { _accepted } }
         var location: RuntimeLocation { RuntimeLocation(directory: URL(fileURLWithPath: directory)) }
@@ -48,6 +57,7 @@ final class TerminalReviewTests: XCTestCase {
         }
 
         private func serve(_ client: Int32) {
+            while holds { usleep(2000) }
             let welcome = Data([4, 0, 0, 0, 0, 22, 1, 0])
             _ = welcome.withUnsafeBytes { Darwin.write(client, $0.baseAddress, $0.count) }
             var splitter = FrameSplitter()
@@ -57,7 +67,9 @@ final class TerminalReviewTests: XCTestCase {
                 guard count > 0, let frames = try? splitter.push(Data(buffer[0..<count])) else { return }
                 for frame in frames {
                     var reader = BincodeReader(frame)
-                    if let tag = try? reader.uint(), tag == 1, let bytes = try? reader.bytes() { lock.withLock { _input.append(bytes) } }
+                    guard let tag = try? reader.uint() else { continue }
+                    lock.withLock { _tags.append(tag) }
+                    if tag == 1, let bytes = try? reader.bytes() { lock.withLock { _input.append(bytes) } }
                 }
             }
         }
@@ -72,6 +84,11 @@ final class TerminalReviewTests: XCTestCase {
             let client = lock.withLock { clients.last! }
             _ = frame.withUnsafeBytes { Darwin.write(client, $0.baseAddress, $0.count) }
             shutdown(client, SHUT_RDWR)
+        }
+
+        /// Those that are connected are cut off, and it goes on.
+        func drop() {
+            lock.withLock { for client in clients { shutdown(client, SHUT_RDWR) } }
         }
 
         /// Gone for a while, with whoever was connected.
@@ -269,6 +286,83 @@ final class TerminalReviewTests: XCTestCase {
             XCTAssertEqual(notices, [TerminalStream.dropped], "\(what), away")
         }
         XCTAssertEqual(server.input, Data())
+        host.disconnect()
+    }
+
+    /// 68a. What was typed for one server never goes to another that came in its
+    /// place, and that is said. The same server gets it.
+    func testKeysForOneServerDoNotGoToAnother() {
+        for isSame in [true, false] {
+            let server = Server()
+            defer { server.stop() }
+            let host = TerminalHost(paneID: "w1:p1", location: server.location, isMaster: true, metal: false)
+            var notices: [String] = []
+            host.onNotice = { notices.append($0) }
+            host.writable = { true }
+            host.connect()
+            until("connected") { host.connected }
+            server.holds = true
+            if isSame { server.drop() } else {
+                server.cut()
+                server.listen()
+            }
+            until("away") { !host.connected }
+            until("asked again") { server.accepted == 2 }
+            host.send(source: host.screen, data: ArraySlice("rm -rf x".utf8))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            XCTAssertEqual(server.input, Data(), "it waits for the welcome")
+            server.holds = false
+            until("back") { host.connected }
+            if isSame { until("sent") { !server.input.isEmpty } } else { RunLoop.main.run(until: Date().addingTimeInterval(0.4)) }
+            XCTAssertEqual(String(decoding: server.input, as: UTF8.self), isSame ? "rm -rf x" : "")
+            XCTAssertEqual(notices, isSame ? [] : [TerminalStream.dropped], "said, the same server: \(isSame)")
+            host.disconnect()
+        }
+    }
+
+    /// 68b. A link a program prints opens pages and mail, and nothing else.
+    func testALinkOpensPagesAndMailOnly() {
+        let host = TerminalHost(paneID: "w1:p1", location: RuntimeLocation(directory: URL(fileURLWithPath: "/tmp/none")), isMaster: true, metal: false)
+        var opened: [String] = []
+        host.openLink = { opened.append($0.absoluteString) }
+        for link in [
+            "file:///Applications/Calculator.app", "FILE:///etc/hosts", "File://localhost/etc/hosts", "/etc/hosts", "etc/hosts", "", "javascript:alert(1)", "data:text/html,x", "ssh://x", "smb://x/y",
+            "vnc://x", "tel:1", "x-apple.systempreferences:", "shortcuts://run-shortcut?name=x", "applescript://x", "orchestrator://x", " file:///etc/hosts", "httpsx://x", "xhttp://x", "http", "//x",
+        ] {
+            host.requestOpenLink(source: host.screen, link: link, params: [:])
+            XCTAssertEqual(opened, [], "'\(link)'")
+            opened = []
+        }
+        for link in ["https://example.com/a", "HTTP://example.com", "mailto:a@example.com"] {
+            host.requestOpenLink(source: host.screen, link: link, params: [:])
+            XCTAssertEqual(opened, [link])
+            opened = []
+        }
+    }
+
+    /// 68c. The wheel reaches a program only where keys do or where it scrolls.
+    func testTheWheelReachesNoQuestion() throws {
+        let server = Server()
+        defer { server.stop() }
+        let host = TerminalHost(paneID: "w1:p1", location: server.location, isMaster: true, metal: false)
+        host.frame = NSRect(x: 0, y: 0, width: 800, height: 500)
+        host.layoutSubtreeIfNeeded()
+        let scroll = UInt64(try XCTUnwrap(ClientMessage.scroll(up: true, lines: 1, column: nil, row: nil, modifiers: 0).encoded().first))
+        host.connect()
+        until("connected") { host.connected }
+        let event = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 3, wheel2: 0, wheel3: 0).flatMap { NSEvent(cgEvent: $0) })
+        for (writable, scrolls) in [(false, false), (true, false), (false, true), (true, true)] {
+            host.writable = { writable }
+            host.scrolls = { scrolls }
+            let before = server.tags.filter { $0 == scroll }.count
+            host.scrollWheel(with: event)
+            if writable || scrolls {
+                until("sent, \(writable) \(scrolls)") { server.tags.filter { $0 == scroll }.count > before }
+            } else {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+                XCTAssertEqual(server.tags.filter { $0 == scroll }.count, before, "a question was scrolled")
+            }
+        }
         host.disconnect()
     }
 }

@@ -157,7 +157,10 @@ final class OpenFindingsTests: XCTestCase {
             rig.turn(5)
             func read() throws -> String {
                 rig.turn(8)
-                return try BreakerEye.lines(XCTUnwrap(BreakerEye.ink(rig.root, dark: dark)), dark: dark, keepsCut: true).map(\.text).joined(separator: " ")
+                let lines = try BreakerEye.lines(XCTUnwrap(BreakerEye.ink(rig.root, dark: dark)), dark: dark, keepsCut: true).map(\.text)
+                // A button stands beside the first line of its sentence, so it is read last.
+                let isBeside = { (line: String) in line.hasPrefix("Dismiss") || line.hasPrefix("and ") && line.hasSuffix("more") }
+                return (lines.filter { !isBeside($0) } + lines.filter(isBeside)).joined(separator: " ")
             }
             func has(_ want: String, _ what: String) throws {
                 let all = try read()
@@ -231,5 +234,40 @@ final class OpenFindingsTests: XCTestCase {
             } }
         }
         XCTAssertGreaterThan(shortened, 20, "no name was long enough")
+    }
+
+    /// B52. Under a banner of nobody known the first one of the orchestrator has its
+    /// Dismiss in sight, whole and as dark as any, at every size.
+    func testB52TheFirstDismissIsInSight() throws {
+        func entry(_ seq: UInt64, _ source: String, by: String? = nil) throws -> JournalEntry {
+            var object: [String: Any] = ["seq": seq, "at_ms": 1, "kind": "answered", "pane_id": "w1:p2", "source": source]
+            object["text"] = "2\n Do you want to proceed?\n ❯ 1. Yes\n   2. No, and tell Claude what to do differently\n\n Esc to cancel"
+            object["by"] = by
+            return try JSONDecoder().decode(JournalEntry.self, from: JSONSerialization.data(withJSONObject: object))
+        }
+        var report = ""
+        for (size, scale) in [
+            (CGSize(width: 1440, height: 900), 1), (CGSize(width: 900, height: 600), 1), (CGSize(width: 520, height: 800), 1.3), (CGSize(width: 520, height: 800), 1),
+            (CGSize(width: 900, height: 600), 1.6), (CGSize(width: 700, height: 560), 1), (WindowLayout.least(1), 1), (WindowLayout.least(1.6), 1.6), (WindowLayout.least(2), 2),
+        ] as [(CGSize, CGFloat)] { for dark in [true, false] { for crowd in [1, 5] as [UInt64] { try autoreleasepool {
+            let rig = try BreakerRig(size: size, scale: scale, dark: dark, moves: false)
+            defer { rig.close() }
+            var world = BreakerWorld()
+            for (name, prompt) in BreakerSceneTests.day.prefix(2) { world.apply(.join(name, prompt)) }
+            rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .idle)
+            rig.turn(5)
+            rig.model.store.onTraffic([try entry(1, "unknown", by: "zsh (pid 812) of Terminal")])
+            for seq in 2...(crowd + 1) { rig.model.store.onTraffic([try entry(seq, "orchestrator")]) }
+            rig.turn(8)
+            let lines = BreakerEye.lines(try XCTUnwrap(BreakerEye.ink(rig.root, dark: dark)), dark: dark, keepsCut: true)
+            let picture = try rig.picture(2), pane = rig.stage.frames.pane
+            if let out = ProcessInfo.processInfo.environment["BREAKER_OUT"], crowd == 5, dark { try MockupGateTests.write(picture, "\(out)/b52-\(Int(size.width))x\(Int(size.height)).png") }
+            let found = lines.filter { BreakerReader.share(of: "Dismiss", in: $0.text) > 0.8 }
+            let whole = found.filter { pane.contains($0.box) && (BreakerEye.ratio(picture, 2, $0.box.insetBy(dx: -1, dy: -2)) ?? 0) >= 4.14 }
+            if whole.count < 2 {
+                report += "\(Int(size.width))x\(Int(size.height)) text \(scale) \(dark ? "dark" : "light"), \(crowd): \(whole.count) of \(found.map { "\(Int($0.box.minY)) to \(Int($0.box.maxY))" }), pane \(Int(pane.minY)) to \(Int(pane.maxY))\n"
+            }
+        } } } }
+        XCTAssertEqual(report, "")
     }
 }

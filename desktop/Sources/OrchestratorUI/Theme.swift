@@ -1,5 +1,6 @@
 import AppKit
 import OrchestratorCore
+import os
 import SwiftUI
 
 /// The text size of the interface, 1 is the system's own.
@@ -264,8 +265,30 @@ struct Lines: View {
     }
 
     /// The lines as they are drawn, and the size of the text in them.
+    private struct Asked: Hashable {
+        var text: String, style: TextStyle, scale: CGFloat, room: CGFloat, most: Int, tall: CGFloat?
+    }
+
+    /// What was laid out already. Most texts of a card stay as they are while one
+    /// changes, and a long name takes a while to fit.
+    private static let known = OSAllocatedUnfairLock<[Asked: (lines: [String], size: CGFloat)]>(uncheckedState: [:])
+
     static func layout(
         _ text: String, style: TextStyle, scale: CGFloat, room: CGFloat, most: Int = .max, tall: CGFloat? = nil
+    ) -> (lines: [String], size: CGFloat) {
+        let asked = Asked(text: text, style: style, scale: scale, room: room, most: most, tall: tall)
+        if let found = known.withLock({ $0[asked] }) { return found }
+        let found = laidOut(text, style: style, scale: scale, room: room, most: most, tall: tall)
+        known.withLock {
+            // Widths change all the time while a window is resized.
+            if $0.count >= 4000 { $0.removeAll(keepingCapacity: true) }
+            $0[asked] = found
+        }
+        return found
+    }
+
+    private static func laidOut(
+        _ text: String, style: TextStyle, scale: CGFloat, room: CGFloat, most: Int, tall: CGFloat?
     ) -> (lines: [String], size: CGFloat) {
         let whole = style.nsFont(scale)
         func lines(_ size: CGFloat) -> ([String], NSFont, Bool) {
@@ -323,15 +346,18 @@ struct Lines: View {
     /// A name of more lines than there are, without its middle.
     private static func shortName(_ name: String, _ font: NSFont, _ room: CGFloat, _ most: Int) -> [String] {
         let mark = "…"  // names only
-        var keep = name.count - 1
-        while keep > 2 {
+        func lines(_ keep: Int) -> [String]? {
             let short = String(name.prefix((keep + 1) / 2)) + mark + String(name.suffix(keep / 2))
-            let lines = broken(short, font: font, room: room)
-            let fitted = lines.flatMap { split($0, font, room) }
-            if fitted.count <= max(most, 1) { return fitted }
-            keep -= 1
+            let fitted = broken(short, font: font, room: room).flatMap { split($0, font, room) }
+            return fitted.count <= max(most, 1) ? fitted : nil
         }
-        return [mark]
+        // By halves, a long name is laid out a few times and not once for each letter.
+        var (fits, not) = (2, name.count)
+        while not - fits > 1 {
+            let middle = (fits + not) / 2
+            if lines(middle) != nil { fits = middle } else { not = middle }
+        }
+        return lines(fits) ?? [mark]
     }
 
     /// The height of one line. One of a name that got smaller for its height is

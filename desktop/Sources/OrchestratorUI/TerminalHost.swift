@@ -103,6 +103,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     /// Tests have their own.
     var pasteboard = NSPasteboard.general
     var beep: () -> Void = { NSSound.beep() }
+    var openLink: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// Time from a key to the first frame after it, for the latency test.
     var onEcho: ((TimeInterval) -> Void)?
     private var keySent: CFAbsoluteTime?
@@ -134,6 +135,9 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         screen.optionAsMetaKey = true
         screen.allowMouseReporting = false
         screen.changeScrollback(0)
+        // Where there is hardly room its screen keeps its size, so the program is not
+        // resized, and does not lie over what stands above it.
+        clipsToBounds = true
         addSubview(screen)
         registerForDraggedTypes([.fileURL, .string])
         applyTheme()
@@ -672,7 +676,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         // What a program prints may name any scheme. Only pages and mail open.
         guard let url = URL(string: link), ["https", "http", "mailto"].contains(url.scheme?.lowercased())
         else { return }
-        NSWorkspace.shared.open(url)
+        MainActor.assumeIsolated { openLink(url) }
     }
 }
 
