@@ -57,7 +57,7 @@ struct Tall: ViewModifier {
         ViewThatFits(in: .vertical) {
             content
             if fades {
-                ScrollView { content.padding(.bottom, FootFade.height) }.modifier(FootFade())
+                ScrollView { content.padding(.bottom, Theme.fade) }.modifier(FootFade(over: Theme.fade))
             } else {
                 ScrollView { content }
             }

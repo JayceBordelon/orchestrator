@@ -91,10 +91,10 @@ final class BreakerBannerTests: XCTestCase {
             let rows = (top..<top + 300).map(strong)
             // The lowest row with letters, and how many rows before it had some.
             guard let last = rows.lastIndex(where: { $0 > 0 }) else { report += "nothing can be read\n"; continue }
-            // A whole banner has its ground for eight points under its letters. A slice
+            // Right of the letters, which would be taken for the ground. A whole banner has its ground for eight points under its letters. A slice
             // ends it right there, in one row. A soft end has no such row.
             func ground(_ y: Int) -> Double {
-                let tones = (left + 900..<left + 1000).map { x -> Double in
+                let tones = (left + 1700..<left + 1800).map { x -> Double in
                     let c = picture.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
                     return Pixels.luminance((Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent), 1))
                 }.sorted()

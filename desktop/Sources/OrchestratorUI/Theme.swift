@@ -459,12 +459,13 @@ struct Prompt: ViewModifier {
 /// What scrolls goes out softly at its foot, so no line is cut through.
 struct FootFade: ViewModifier {
     static let height: CGFloat = 9
+    var over = Self.height
 
     func body(content: Content) -> some View {
         content.mask {
             VStack(spacing: 0) {
                 Rectangle()
-                Theme.footFade.frame(height: Self.height)
+                Theme.footFade.frame(height: over)
             }
         }
     }
