@@ -19,8 +19,7 @@ pub(crate) trait Lid {
     fn set(&mut self, on: bool) -> io::Result<()>;
 }
 
-/// In place of the Mac's setting. There is no other one before it was seen to work
-/// on a closed lid.
+/// In place of the Mac's setting, for tests.
 struct FileLid(PathBuf);
 
 impl Lid for FileLid {
@@ -34,11 +33,82 @@ fn backend() -> Option<Box<dyn Lid>> {
     if let Some(path) = std::env::var_os("ORCHESTRATOR_RT_TEST_LID") {
         return Some(Box::new(FileLid(path.into())));
     }
+    #[cfg(all(feature = "lid-live", target_os = "macos", not(test)))]
+    {
+        Some(Box::new(live::LiveLid))
+    }
+    #[cfg(not(all(feature = "lid-live", target_os = "macos", not(test))))]
     None
 }
 
 pub(crate) fn is_available() -> bool {
     backend().is_some()
+}
+
+/// The Mac's setting. Not in a build without the feature, and in no test.
+#[cfg(all(feature = "lid-live", target_os = "macos", not(test)))]
+mod live {
+    use std::ffi::{c_char, c_void};
+    use std::io;
+
+    /// kPMSetClamshellSleepState of IOPMLibDefs.h.
+    const SET_CLAMSHELL_SLEEP_STATE: u32 = 12;
+
+    #[link(name = "IOKit", kind = "framework")]
+    unsafe extern "C" {
+        fn IOServiceMatching(name: *const c_char) -> *mut c_void;
+        fn IOServiceGetMatchingService(port: u32, matching: *mut c_void) -> u32;
+        fn IOServiceOpen(service: u32, task: u32, kind: u32, connection: *mut u32) -> i32;
+        fn IOServiceClose(connection: u32) -> i32;
+        fn IOObjectRelease(object: u32) -> i32;
+        fn IOConnectCallScalarMethod(
+            connection: u32,
+            selector: u32,
+            input: *const u64,
+            inputs: u32,
+            output: *mut u64,
+            outputs: *mut u32,
+        ) -> i32;
+    }
+
+    unsafe extern "C" {
+        static mach_task_self_: u32;
+    }
+
+    pub(super) struct LiveLid;
+
+    impl super::Lid for LiveLid {
+        fn set(&mut self, on: bool) -> io::Result<()> {
+            let failed = |what: &str, code: i32| io::Error::other(format!("{what}: {code:#x}"));
+            unsafe {
+                let matching = IOServiceMatching(c"IOPMrootDomain".as_ptr());
+                let service = IOServiceGetMatchingService(0, matching);
+                if service == 0 {
+                    return Err(failed("no root domain", 0));
+                }
+                let mut connection = 0;
+                let opened = IOServiceOpen(service, mach_task_self_, 0, &mut connection);
+                IOObjectRelease(service);
+                if opened != 0 {
+                    return Err(failed("not opened", opened));
+                }
+                let disable = u64::from(on);
+                let set = IOConnectCallScalarMethod(
+                    connection,
+                    SET_CLAMSHELL_SLEEP_STATE,
+                    &disable,
+                    1,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                );
+                IOServiceClose(connection);
+                match set {
+                    0 => Ok(()),
+                    code => Err(failed("not set", code)),
+                }
+            }
+        }
+    }
 }
 
 /// The runtime's side.

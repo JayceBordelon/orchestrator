@@ -7,7 +7,8 @@
 - Our app replaces Amphetamine: no integration, no detection, no AppleScript, no words about it in
   the app. Jayce removes it themselves. The comparison below is kept as the record of the choice.
 - Built: the guard process with a heartbeat (10 s of silence counts as dead), tested with a file in
-  place of the Mac's setting. The set call itself is not in the code at all.
+  place of the Mac's setting. The set call is in the code behind the cargo feature lid-live, which
+  is off. It was compiled and never run. Without the feature the app and the command do not offer it.
 - Different from the design below: no launchd job. When runtime and guard are killed at once, the
   next start of a runtime clears, by a mark that is written before anything is set. Until then it
   stays on.
