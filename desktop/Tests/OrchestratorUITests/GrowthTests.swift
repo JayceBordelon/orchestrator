@@ -43,6 +43,9 @@ final class GrowthTests: XCTestCase {
 
     /// A line of text that comes is a view that SwiftUI adds to the card's hosting
     /// view, and AppKit keeps something of each that came, three blocks more with it.
+    /// That shows only in an app whose window is displayed, so `scripts/growth-test`
+    /// is the guard for it. This one passes with and without, and stands for what a
+    /// change may never leave even here.
     func testAChangeOfACardLeavesNothingInAppKit() {
         // In a window as the app's, which is never put on the screen.
         let model = PictureTests().model()
