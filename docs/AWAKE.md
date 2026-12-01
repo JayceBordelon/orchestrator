@@ -94,6 +94,11 @@ IOPMCopyAssertionsByProcess), so "Amphetamine is holding" can be shown without A
 - A turn that the sleep cut off ends with an error, and its agent then stands until something is
   sent to it. So an error in the first minute after a wake must be tried again by the runtime.
 
+- Sleep and wake are already heard (HostPowerEvent, src/platform/macos/power.rs), but only the
+  client uses it, to reconnect. The server does nothing with it, and the app has didWake. The
+  server's task watch wakes agents that stand with work left, 60 s after their turn ended and at
+  most every 20 minutes, and only agents that reported n/m. (An earlier text here said there was
+  no wake handling at all. That was wrong.)
 - Plan: at a clock jump over 60 s (CLOCK_MONOTONIC_RAW against wall) or a wake message, wait for
   network, look at every agent: idle or ended in an API error while its n/m is below m, or it had
   been working at sleep: prompt it once, master gets one line of what was continued.
