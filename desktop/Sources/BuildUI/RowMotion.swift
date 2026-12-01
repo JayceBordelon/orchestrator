@@ -64,12 +64,12 @@ struct RowMotion {
     }
     private var didShow = false
     /// The width no card gets narrower than, the row scrolls instead.
-    private var least = Stage.narrowest
+    private var least = Spring(Double(Stage.narrowest), pull: pull)
     /// How far the row is scrolled, when its cards do not fit.
     var scroll: CGFloat = 0
 
     var isAtRest: Bool {
-        width.isAtRest && height.isAtRest && gap.isAtRest && rooms.allSatisfy(\.isAtRest)
+        width.isAtRest && least.isAtRest && height.isAtRest && gap.isAtRest && rooms.allSatisfy(\.isAtRest)
             && items.allSatisfy { $0.presence.isAtRest && !$0.isLeaving }
     }
 
@@ -98,10 +98,18 @@ struct RowMotion {
                 items.insert(item, at: place)
             }
         }
-        self.least = least
-        width.target = Double(wanted ?? Stage.cardWidth(count: ids.count, inner: inner, least: least))
-        // With more cards each moves by the change of all before it.
-        width.pull = Self.pull * min(1, 10 / Double(max(ids.count, 1)))
+        let wide = Double(wanted ?? Stage.cardWidth(count: ids.count, inner: inner, least: least))
+        if wide != width.target {
+            // Each card moves by the change of all before it, so a long row takes
+            // longer. The steepest of a spring is its way times its pull, over e.
+            let before = Double(min(CGFloat(ids.count), inner / max(CGFloat(min(wide, width.value)), 1)))
+            let most = 0.9 * max(7, Double(inner) * 0.003) * 120 * M_E
+            width.pull = max(0.8, min(Self.pull, most / max(abs(wide - width.value) * before, 1)))
+            width.target = wide
+        }
+        // As the width does, so a row that becomes full has no step.
+        self.least.pull = width.pull
+        self.least.target = Double(least)
         gap.target = Double(Stage.cardGap(ids.count))
         height.target = ids.isEmpty ? 0 : Double(full)
         if !animated || !didShow { settle() }
@@ -113,20 +121,39 @@ struct RowMotion {
     /// One that gets another place in the row comes in there, and where it was
     /// closes softly, so no other card jumps.
     private mutating func reorder(_ ids: [String]) {
-        for (place, id) in ids.enumerated() {
-            let there = items.indices.filter { !items[$0].isLeaving && ids.contains(items[$0].id) }
-            let known = ids.prefix(place).filter { id in there.contains { items[$0].id == id } }
-            guard there.contains(where: { items[$0].id == id }) else { continue }
-            let at = known.count
-            guard at < there.count, items[there[at]].id != id, let from = items.firstIndex(where: { $0.id == id }) else { continue }
-            var gone = items[from]
-            gone = Item(id: Self.trace + id, presence: gone.presence, isLeaving: true)
+        let rank = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
+        let there = items.filter { !$0.isLeaving && rank[$0.id] != nil }.map(\.id)
+        // The most that can stay where they are, so only those move that have to.
+        let stays = Self.inOrder(there.map { rank[$0]! })
+        for id in ids where there.contains(id) && !stays.contains(rank[id]!) {
+            guard let from = items.firstIndex(where: { $0.id == id }) else { continue }
+            var gone = Item(id: Self.trace + id, presence: items[from].presence, isLeaving: true)
             gone.presence.target = 0
             var coming = Item(id: id, presence: Spring(0, pull: Self.pull))
             coming.presence.target = 1
             items[from] = gone
-            items.insert(coming, at: there[at])
+            // Behind the one it follows now, which stands where it should already.
+            let before = ids.prefix(rank[id]!).last { there.contains($0) }
+            let place = before.flatMap { other in items.firstIndex { $0.id == other } }.map { $0 + 1 } ?? 0
+            items.insert(coming, at: place)
         }
+    }
+
+    /// The longest part of a list that is in order already.
+    static func inOrder(_ list: [Int]) -> Set<Int> {
+        var length = [Int](repeating: 1, count: list.count), last = [Int?](repeating: nil, count: list.count)
+        for index in list.indices {
+            for other in 0..<index where list[other] < list[index] && length[other] + 1 > length[index] {
+                length[index] = length[other] + 1
+                last[index] = other
+            }
+        }
+        var found: Set<Int> = [], at = length.indices.max { length[$0] < length[$1] }
+        while let index = at {
+            found.insert(list[index])
+            at = last[index]
+        }
+        return found
     }
 
     /// Where a card was, with no card in it.
@@ -143,6 +170,8 @@ struct RowMotion {
         width.speed = 0
         height.value = height.target
         height.speed = 0
+        least.value = least.target
+        least.speed = 0
         gap.value = gap.target
         gap.speed = 0
         for index in rooms.indices {
@@ -154,6 +183,7 @@ struct RowMotion {
     /// Moves on. False when everything rests.
     mutating func advance(_ seconds: Double) -> Bool {
         width.step(seconds, close: 0.1)
+        least.step(seconds, close: 0.1)
         height.step(seconds, close: 0.1)
         gap.step(seconds, close: 0.05)
         for index in rooms.indices { rooms[index].step(seconds, close: 0.05) }
@@ -165,12 +195,18 @@ struct RowMotion {
     }
 
     func places(inner: CGFloat, full: CGFloat) -> [Place] {
-        let gaps = items.map { CGFloat(gap.value * max($0.presence.value, 0)) }
+        // A gap is between two, so it opens with the later one and only as far as
+        // there is something before it.
+        var sum = 0.0
+        let gaps = items.map { item -> CGFloat in
+            defer { sum += max(item.presence.value, 0) }
+            return CGFloat(gap.value * max(item.presence.value, 0) * min(1, sum))
+        }
         // Those that join push before the shared width has followed, so a row
         // that does not scroll yields to the room there is.
         let presence = items.reduce(0) { $0 + CGFloat($1.presence.value) }
         let free = (inner - gaps.dropFirst().reduce(0, +)) / max(presence, 0.001)
-        let unit = max(min(CGFloat(width.value), free), min(CGFloat(width.value), least))
+        let unit = max(min(CGFloat(width.value), free), min(CGFloat(width.value), CGFloat(least.value)))
         let parts = items.map { (item: $0, width: unit * CGFloat(max($0.presence.value, 0))) }
         let total = parts.reduce(0) { $0 + $1.width } + gaps.dropFirst().reduce(0, +)
         let room = max(total - inner, 0)
