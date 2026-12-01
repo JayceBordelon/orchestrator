@@ -186,7 +186,7 @@ final class LayoutTests: XCTestCase {
                     let hidden = stage.counts.left + stage.counts.right
                     if count >= 24, width <= 1440 { XCTAssertGreaterThan(hidden, 0, "\(count) at \(width)") }
                     if count <= 8 { XCTAssertEqual(hidden, 0, "\(count) at \(width)") }
-                    if count == 0 { XCTAssertEqual(stage.frames.pane.minY, Stage.chrome, "the room is the orchestrator's") }
+                    if count == 0 { XCTAssertEqual(stage.frames.pane.minY, 49, "the room is the orchestrator's") }
                 }
             }
         }

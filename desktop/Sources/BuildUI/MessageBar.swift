@@ -19,7 +19,7 @@ struct MessageBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !lines.isEmpty || !model.outbox.isEmpty { above.modifier(Tall(limit: room)) }
+            if !lines.isEmpty || !model.outbox.isEmpty, room >= 24 { above.modifier(Tall(limit: room)) }
             field
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -34,7 +34,10 @@ struct MessageBar: View {
         .accessibilityLabel("Message to the orchestrator")
     }
 
-    @Environment(\.roomAbove) private var room
+    @Environment(\.layout) private var layout
+
+    /// What the field leaves for what stands over it.
+    private var room: CGFloat { (layout?.barMost ?? 400) - fieldHeight }
 
     /// What waits for an answer, then what is queued. What has no room is a count.
     private var above: some View {
@@ -59,22 +62,29 @@ struct MessageBar: View {
         .padding(.horizontal, 6)
     }
 
-    private var fieldHeight: CGFloat { max(Self.least, min(max(textHeight, line), 150) + 30) }
+    private var isTight: Bool { layout?.isTight ?? false }
+    /// Over and under the text.
+    private var pad: CGFloat { isTight ? 9 : 15 }
+    private var fieldHeight: CGFloat {
+        let most = layout?.barMost ?? 400
+        let least = min(isTight ? WindowLayout.field(scale) : Self.least, most)
+        return max(least, min(min(max(textHeight, line), 150 * max(scale, 1)) + 2 * pad, most))
+    }
 
     private var field: some View {
         HStack(alignment: .bottom, spacing: 0) {
             MessageField(model: model, height: $textHeight, scale: scale, placeholder: placeholder)
-                .padding(.leading, 19).padding(.vertical, 15)
+                .padding(.leading, isTight ? 13 : 19).padding(.vertical, pad)
                 .frame(height: fieldHeight)
             Button { model.sendMessage() } label: {
                 Fit("Send", whole: true)
-                    .frame(width: Self.sendWidth(scale), height: 32.5)
+                    .frame(width: Self.sendWidth(scale), height: isTight ? 26 * max(scale, 1) : 32.5 * max(scale, 1))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .opacity(model.canSend ? 1 : 0.35)
             .allowsHitTesting(model.canSend)
-            .padding(.leading, 18).padding([.trailing, .bottom], 11)
+            .padding(.leading, isTight ? 10 : 18).padding([.trailing, .bottom], isTight ? 7.5 : 11)
         }
     }
 

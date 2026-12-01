@@ -27,6 +27,7 @@ enum Theme {
         static let field: CGFloat = 12
         static let row: CGFloat = 10
         static let said: CGFloat = 10
+        static let chip: CGFloat = 10
         static let button: CGFloat = 9
     }
 

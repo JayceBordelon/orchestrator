@@ -284,7 +284,7 @@ public final class AppModel: ObservableObject {
     }
 
     public func changeFont(by step: CGFloat) {
-        Preferences.fontSize = step == 0 ? 13 : Preferences.fontSize + step
+        Preferences.fontSize = step == 0 ? 14 : Preferences.fontSize + step
         pool.restyle()
         objectWillChange.send()
     }

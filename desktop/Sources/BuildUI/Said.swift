@@ -74,19 +74,21 @@ final class SaidView: NSView {
     static let side: CGFloat = 11
     static let top: CGFloat = 5
 
+    var fontSize = Preferences.fontSize { didSet { if fontSize != oldValue { needsDisplay = true } } }
     var text = "" { didSet { if text != oldValue { needsDisplay = true } } }
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    static func size(of text: String, width: CGFloat) -> NSSize {
+    static func size(of text: String, font: CGFloat, width: CGFloat) -> NSSize {
         let view = SaidView()
         view.text = text
+        view.fontSize = font
         return view.fitting(width)
     }
 
     private var styled: NSAttributedString {
-        let font = Theme.saidFont(Preferences.fontSize)
+        let font = Theme.saidFont(fontSize)
         let style = NSMutableParagraphStyle()
         let line = Theme.Terminal.line * font.pointSize / Theme.Terminal.size
         style.minimumLineHeight = line

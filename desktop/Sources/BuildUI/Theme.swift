@@ -77,13 +77,13 @@ struct Fit: View {
     }
 }
 
-/// How tall what stands over the message field may be.
-private struct RoomAboveKey: EnvironmentKey { static let defaultValue: CGFloat = 200 }
+/// How everything stands in the window, nothing before it is known.
+private struct LayoutKey: EnvironmentKey { static let defaultValue: WindowLayout? = nil }
 
 extension EnvironmentValues {
-    var roomAbove: CGFloat {
-        get { self[RoomAboveKey.self] }
-        set { self[RoomAboveKey.self] = newValue }
+    var layout: WindowLayout? {
+        get { self[LayoutKey.self] }
+        set { self[LayoutKey.self] = newValue }
     }
 }
 

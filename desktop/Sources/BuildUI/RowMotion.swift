@@ -56,6 +56,12 @@ struct RowMotion {
     private(set) var width = Spring(Double(Stage.widest), pull: pull)
     private(set) var height = Spring(0, pull: pull)
     private(set) var gap = Spring(Double(Stage.cardGap(1)), pull: pull)
+    /// Edge, window controls, over the row, under it, and over the bar.
+    private var rooms: [Spring] = [19, 49, 0, 0, 14].map { Spring($0, pull: pull) }
+    var room: Stage.Room {
+        let v = rooms.map { CGFloat($0.value) }
+        return Stage.Room(edge: v[0], chrome: v[1], over: v[2], under: v[3], gap: v[4])
+    }
     private var didShow = false
     /// The width no card gets narrower than, the row scrolls instead.
     private var least = Stage.narrowest
@@ -63,14 +69,18 @@ struct RowMotion {
     var scroll: CGFloat = 0
 
     var isAtRest: Bool {
-        width.isAtRest && height.isAtRest && gap.isAtRest
+        width.isAtRest && height.isAtRest && gap.isAtRest && rooms.allSatisfy(\.isAtRest)
             && items.allSatisfy { $0.presence.isAtRest && !$0.isLeaving }
     }
 
     /// The agents in their own order, which does not change with their states.
     mutating func follow(
-        _ ids: [String], inner: CGFloat, height full: CGFloat, least: CGFloat = Stage.narrowest, animated: Bool
+        _ ids: [String], inner: CGFloat, height full: CGFloat, least: CGFloat = Stage.narrowest, animated: Bool,
+        width wanted: CGFloat? = nil, room: Stage.Room = Stage.Room()
     ) {
+        let target = [room.edge, room.chrome, ids.isEmpty ? 0 : room.over, ids.isEmpty ? 0 : room.under, room.gap]
+        for index in rooms.indices { rooms[index].target = Double(target[index]) }
+        reorder(ids)
         for index in items.indices where !ids.contains(items[index].id) {
             items[index].isLeaving = true
             items[index].presence.target = 0
@@ -89,7 +99,7 @@ struct RowMotion {
             }
         }
         self.least = least
-        width.target = Double(Stage.cardWidth(count: ids.count, inner: inner, least: least))
+        width.target = Double(wanted ?? Stage.cardWidth(count: ids.count, inner: inner, least: least))
         gap.target = Double(Stage.cardGap(ids.count))
         height.target = ids.isEmpty ? 0 : Double(full)
         if !animated || !didShow { settle() }
@@ -97,6 +107,28 @@ struct RowMotion {
         if items.allSatisfy({ $0.presence.value == 0 }) { width.value = width.target }
         didShow = true
     }
+
+    /// One that gets another place in the row comes in there, and where it was
+    /// closes softly, so no other card jumps.
+    private mutating func reorder(_ ids: [String]) {
+        for (place, id) in ids.enumerated() {
+            let there = items.indices.filter { !items[$0].isLeaving && ids.contains(items[$0].id) }
+            let known = ids.prefix(place).filter { id in there.contains { items[$0].id == id } }
+            guard there.contains(where: { items[$0].id == id }) else { continue }
+            let at = known.count
+            guard at < there.count, items[there[at]].id != id, let from = items.firstIndex(where: { $0.id == id }) else { continue }
+            var gone = items[from]
+            gone = Item(id: Self.trace + id, presence: gone.presence, isLeaving: true)
+            gone.presence.target = 0
+            var coming = Item(id: id, presence: Spring(0, pull: Self.pull))
+            coming.presence.target = 1
+            items[from] = gone
+            items.insert(coming, at: there[at])
+        }
+    }
+
+    /// Where a card was, with no card in it.
+    static let trace = "trace of "
 
     /// Everything at its end at once.
     mutating func settle() {
@@ -111,6 +143,10 @@ struct RowMotion {
         height.speed = 0
         gap.value = gap.target
         gap.speed = 0
+        for index in rooms.indices {
+            rooms[index].value = rooms[index].target
+            rooms[index].speed = 0
+        }
     }
 
     /// Moves on. False when everything rests.
@@ -118,6 +154,7 @@ struct RowMotion {
         width.step(seconds, close: 0.1)
         height.step(seconds, close: 0.1)
         gap.step(seconds, close: 0.05)
+        for index in rooms.indices { rooms[index].step(seconds, close: 0.05) }
         for index in items.indices {
             items[index].presence.step(seconds, close: 0.002)
         }

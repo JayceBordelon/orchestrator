@@ -16,7 +16,10 @@ struct AgentCardText: View {
         return width - inset.leading - inset.trailing
     }
 
-    private var showsTask: Bool { width >= Stage.withTask * scale }
+    /// The small form has the name and the state.
+    var hasNote = true
+
+    private var showsTask: Bool { hasNote && width >= Stage.withTask * scale }
 
     /// The height of the card, with nothing when its own is asked for.
     var height: CGFloat?
@@ -57,7 +60,7 @@ struct AgentCardText: View {
     }
 
     /// As tall as its texts are in whole, with the insets of a card.
-    static func natural(_ row: AgentRow, width: CGFloat, scale: CGFloat) -> CGFloat {
+    static func natural(_ row: AgentRow, width: CGFloat, scale: CGFloat, notes: Bool = true) -> CGFloat {
         let inset = AgentCard.inset(width, scale)
         let room = width - inset.leading - inset.trailing
         func tall(_ text: String, _ style: TextStyle) -> CGFloat {
@@ -66,15 +69,15 @@ struct AgentCardText: View {
             return CGFloat(lines) * Lines.lineHeight(style) * scale
         }
         let showsTask = width >= Stage.withTask * scale
-        let task = showsTask && !row.task.isEmpty ? tall(row.task, .body) + 2 : 0
+        let task = notes && showsTask && !row.task.isEmpty ? tall(row.task, .body) + 2 : 0
         return inset.top + inset.bottom + tall(row.name, .title) + tall(row.state.word, .body) + task
-            + tall(note(row, showsTask: showsTask), .small)
+            + (notes ? tall(note(row, showsTask: showsTask), .small) : 0)
     }
 
     /// Nothing was asked of it yet.
     private var isNew: Bool { row.state == .working && row.prompt == nil && row.task.isEmpty && row.activity.isEmpty }
 
-    private var note: String { Self.note(row, showsTask: showsTask) }
+    private var note: String { hasNote ? Self.note(row, showsTask: showsTask) : "" }
 
     static func note(_ row: AgentRow, showsTask: Bool) -> String {
         switch row.state {
@@ -82,6 +85,22 @@ struct AgentCardText: View {
         case .done: row.activity.isEmpty ? (showsTask ? "" : row.task) : row.activity
         case .failed, .working, .idle: row.activity
         }
+    }
+}
+
+/// An agent in one line: its state as a dot, and its name.
+struct AgentChip: View {
+    let row: AgentRow
+    let width: CGFloat
+    let scale: CGFloat
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Circle().fill(Theme.color(row.state)).frame(width: 8, height: 8)
+            Lines(text: row.name, style: .title, room: max(width - 34, 20), most: 1)
+        }
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 }
 
@@ -102,11 +121,11 @@ struct AgentCard: View {
     let scale: CGFloat
     /// Of the row, so only whole lines are shown.
     var height: CGFloat?
+    var form = WindowLayout.Row.cards
 
     /// The width at which no state, no name and no word of a note breaks inside
-    /// a word. Names that are one endless word break after all. Where every card
-    /// has its place in the row, a long word of a note does not make it scroll.
-    static func leastWidth(_ rows: [AgentRow], scale: CGFloat, inner: CGFloat) -> CGFloat {
+    /// a word. Names that are one endless word get smaller, or lose their middle.
+    static func leastWidth(_ rows: [AgentRow], scale: CGFloat, notes: Bool) -> CGFloat {
         func wide(_ text: String, _ style: TextStyle) -> CGFloat {
             (text as NSString).size(withAttributes: [.font: style.nsFont(scale)]).width
         }
@@ -114,31 +133,42 @@ struct AgentCard: View {
         let states = RowState.allCases.flatMap { $0.word.split(separator: " ") }.map { wide(String($0), .body) }
         let names = rows.flatMap { Fit.parts($0.name) }.map { wide($0 + "-", .title) }
         let base = max(Stage.narrowest, card(max(states.max() ?? 0, names.max() ?? 0)))
+        guard notes else { return base }
         let words = rows.flatMap { row in
-            AgentCardText.note(row, showsTask: false).split(whereSeparator: \.isWhitespace).map { wide(String($0), .small) }
+            Fit.parts(AgentCardText.note(row, showsTask: false)).map { wide($0 + "-", .small) }
         }
-        let needed = max(base, card(words.filter { $0 < 150 * scale }.max() ?? 0))
-        let shared = Stage.cardWidth(count: rows.count, inner: inner, least: 0)
-        return shared >= base ? max(base, min(needed, shared)) : needed
+        return max(base, card(words.filter { $0 < 150 * scale }.max() ?? 0))
     }
 
     var body: some View {
         Button(action: act) {
             // What has no room is told by the last line and opens in full.
-            AgentCardText(row: row, width: width, scale: scale, height: height)
-                .padding(Self.inset(width, scale))
+            Group {
+                if form == .chips {
+                    AgentChip(row: row, width: width, scale: scale)
+                } else {
+                    AgentCardText(row: row, width: width, scale: scale, hasNote: form == .cards, height: height)
+                        .padding(Self.inset(width, scale))
+                }
+            }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .opacity(row.state == .done ? Theme.doneInk(scheme == .dark) : 1)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help([row.name, row.task].filter { !$0.isEmpty }.joined(separator: "\n"))
+        .help(hint)
         .onHover { model.hovered = $0 ? row.id : (model.hovered == row.id ? nil : model.hovered) }
         .contextMenu { Button("Show terminal") { model.select(row.id) } }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(spoken)
         .accessibilityAction(.default, act)
+    }
+
+    /// In full, also what had no room.
+    private var hint: String {
+        let parts: [String] = [row.name, row.task, AgentCardText.note(row, showsTask: true)]
+        return parts.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     /// An agent is shown. One that asks is answered at the orchestrator.

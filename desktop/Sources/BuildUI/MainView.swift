@@ -19,7 +19,7 @@ public struct MainView: View {
             .overlay(alignment: .top) {
                 if model.paletteShown {
                     PaletteView(model: model, store: store)
-                        .frame(maxWidth: 600).padding(.horizontal, 2 * Stage.edge)
+                        .frame(maxWidth: 600).padding(.horizontal, 2 * (settings.layout?.edge ?? 19))
                         .padding(.top, 10 * Theme.unit)
                 }
             }
@@ -42,10 +42,10 @@ public struct MainView: View {
 
     private var title: some View {
         HStack(spacing: Theme.unit) {
-            MarkView(height: 30)
+            MarkView(height: (settings.layout?.isShort ?? false) ? 20 : 30)
             if TestRun.isOn { Fit("TEST, not the app", .title, color: Theme.color(.needsYou)).fixedSize() }
         }
-        .frame(height: Stage.chrome)
+        .frame(height: settings.layout?.chrome ?? 49)
         .accessibilityHidden(true)
     }
 }

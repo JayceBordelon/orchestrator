@@ -30,7 +30,7 @@ struct SettingsView: View {
             }
             group("Text") {
                 Fit("Interface, \(Int((textScale * 100).rounded())) percent")
-                Slider(value: $textScale, in: 0.85...1.6)
+                Slider(value: $textScale, in: 0.8...2)
                     .accessibilityLabel("Size of the interface text")
                 Fit("Terminals, \(Int(fontSize)) points")
                 Slider(value: $fontSize, in: 8...32, step: 1)

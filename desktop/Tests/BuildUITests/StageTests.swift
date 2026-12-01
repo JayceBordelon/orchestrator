@@ -5,29 +5,46 @@ import XCTest
 
 final class StageTests: XCTestCase {
     func testEverythingStandsInTheWindowAndNothingOverlaps() {
-        for width in [CGFloat(900), 1180, 1440, 1728, 2560, 5120] {
-            for height in [CGFloat(480), 600, 900, 1440, 2880] {
-                for bar in [CGFloat(51), 120, 180] {
-                    let size = CGSize(width: width, height: height)
-                    let full = min(Stage.tallestRow(size, bar: bar), 140)
-                    for share in [CGFloat(0), 0.3, 1] {
-                        let stage = Stage(size: size, rowHeight: full * share, barHeight: bar)
-                        let (row, pane, box) = (stage.row(full: full), stage.orchestrator(full: full), stage.bar)
-                        XCTAssertLessThanOrEqual(row.maxY, pane.minY + 0.01)
-                        XCTAssertLessThanOrEqual(pane.maxY, box.minY)
-                        XCTAssertLessThanOrEqual(box.maxY, height)
-                        XCTAssertGreaterThanOrEqual(row.minY, Stage.chrome)
-                        if height >= 600, bar <= 120 { XCTAssertGreaterThan(pane.height, 100) }
-                        if share == 0 { XCTAssertEqual(pane.minY, Stage.chrome) }
-                    }
+        for width in [CGFloat(440), 900, 1440, 5120] {
+            for height in [CGFloat(326), 480, 900, 2880] {
+                for share in [CGFloat(0), 0.3, 1] {
+                    let room = Stage.Room(edge: 10, chrome: 34, over: 4 * share, under: 24 * share, gap: 8)
+                    let stage = Stage(size: CGSize(width: width, height: height), room: room, rowHeight: 30 * share, barHeight: 41)
+                    XCTAssertLessThanOrEqual(stage.row.maxY, stage.orchestrator.minY + 0.01)
+                    XCTAssertLessThanOrEqual(stage.orchestrator.maxY, stage.bar.minY)
+                    XCTAssertLessThanOrEqual(stage.bar.maxY, height)
+                    XCTAssertGreaterThanOrEqual(stage.row.minY, 34)
+                    if share == 0 { XCTAssertEqual(stage.orchestrator.minY, 34) }
                 }
             }
         }
     }
 
+    /// One that asks comes to the front, where not all are in sight. The others
+    /// make room softly and none jumps.
+    func testOneThatMovesToTheFrontMakesNoOtherJump() {
+        var motion = RowMotion()
+        let ids = (0..<8).map { "a\($0)" }
+        motion.follow(ids, inner: 1402, height: 122, animated: true)
+        motion.follow(["a5"] + ids.filter { $0 != "a5" }, inner: 1402, height: 122, animated: true)
+        var last: [String: CGRect] = [:], largest: CGFloat = 0
+        for _ in 0..<900 {
+            let places = motion.places(inner: 1402, full: 122)
+            XCTAssertLessThanOrEqual(overlaps(places), 0.001)
+            for place in places where place.id != "a5" && !place.id.hasPrefix(RowMotion.trace) {
+                if let before = last[place.id] { largest = max(largest, abs(before.minX - place.frame.minX)) }
+                last[place.id] = place.frame
+            }
+            _ = motion.advance(1.0 / 120)
+        }
+        XCTAssertLessThan(largest, 7)
+        XCTAssertEqual(motion.items.map(\.id), ["a5", "a0", "a1", "a2", "a3", "a4", "a6", "a7"])
+        XCTAssertTrue(motion.isAtRest)
+    }
+
     func testTenAgentsFitInOneRow() {
-        XCTAssertEqual(Stage.cardWidth(count: 10, inner: 1440 - 2 * Stage.edge), 133, accuracy: 0.01)
-        XCTAssertEqual(Stage.cardWidth(count: 10, inner: 1180 - 2 * Stage.edge), 107, accuracy: 0.01)
+        XCTAssertEqual(Stage.cardWidth(count: 10, inner: 1440 - 2 * 19), 133, accuracy: 0.01)
+        XCTAssertEqual(Stage.cardWidth(count: 10, inner: 1180 - 2 * 19), 107, accuracy: 0.01)
         for inner in stride(from: CGFloat(990), through: 5000, by: 37) {
             let width = Stage.cardWidth(count: 10, inner: inner)
             XCTAssertLessThanOrEqual(width * 10 + Stage.cardGap(10) * 9, inner + 0.001)

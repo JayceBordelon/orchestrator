@@ -196,7 +196,7 @@ final class BreakerMatrixTests: XCTestCase {
     func testTheAppOnEveryCell() throws {
         let out = environment["BREAKER_OUT"], all = environment["BREAKER_MATRIX"] == "all"
         var faults: [String: (count: Int, cells: Int, first: String)] = [:], count = 0, failing = 0
-        for (cell, name) in BreakerMatrix.cells(least: CGSize(width: 900, height: 480)) {
+        for (cell, name) in BreakerMatrix.cells(least: LayoutProposal.least) {
             let size = CGSize(width: cell.width, height: cell.height)
             for agents in all ? BreakerMatrix.agents : [0, 10] { for scale in all ? BreakerMatrix.scales : [1] {
                 for bar in all ? BreakerMatrix.Bar.allCases : [.empty, .asks] {

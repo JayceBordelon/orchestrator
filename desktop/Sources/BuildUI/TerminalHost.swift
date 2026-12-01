@@ -40,13 +40,12 @@ public enum Preferences {
     static var textScale: CGFloat {
         get {
             let scale = defaults.double(forKey: "textScale")
-            return scale == 0 ? 1 : min(max(scale, 0.85), 1.6)
+            return scale == 0 ? 1 : min(max(scale, 0.8), 2)
         }
-        set { defaults.set(Double(min(max(newValue, 0.85), 1.6)), forKey: "textScale") }
+        set { defaults.set(Double(min(max(newValue, 0.8), 2)), forKey: "textScale") }
     }
 
-    static func terminalFont() -> NSFont {
-        let size = fontSize
+    static func terminalFont(_ size: CGFloat = fontSize) -> NSFont {
         if let name = defaults.string(forKey: "terminalFontName"), let font = NSFont(name: name, size: size) {
             return font
         }
@@ -253,7 +252,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
                 return (isHalf ? "" : character == "\0" ? " " : String(character), cell.attribute.bg != .defaultColor)
             }.filter { item in
                 // One that is taller than its rows would lie over others.
-                SaidView.size(of: item.text, width: screen.frame.width).height
+                SaidView.size(of: item.text, font: fontSize, width: screen.frame.width).height
                     <= CGFloat(item.rows.count) * screen.cellHeight + 2 * SaidView.top + 1
             } : []
         let idle = isMaster && !keepsInput() && screen.getSelection()?.isEmpty != false
@@ -274,6 +273,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         }
         for (view, item) in zip(said, found) {
             view.text = item.text
+            view.fontSize = fontSize
             var size = view.fitting(screen.frame.width)
             let isBelowBlank = isBlank(item.rows.upperBound + 1)
             // Between two lines it has only the room over the text of the next.
@@ -355,7 +355,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         // The server scrolls, so the screen has nothing to show a bar for.
         for view in screen.subviews where view is NSScroller { view.isHidden = true }
         screen.needsDisplay = true
-        let font = Preferences.terminalFont()
+        let font = Preferences.terminalFont(fontSize)
         if screen.font != font { screen.font = font }
         let natural = font.ascender - font.descender + font.leading
         let spacing = (Theme.Terminal.line * font.pointSize / Theme.Terminal.size - 0.5) / natural
@@ -373,6 +373,18 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
 
     static let inset: CGFloat = 23
 
+    /// Where its text stands, as the window's layout says. Without one it fills
+    /// its view.
+    struct Place: Equatable { var left: CGFloat, width: CGFloat, top: CGFloat, bottom: CGFloat, font: CGFloat }
+    var place: Place? {
+        didSet {
+            guard place != oldValue else { return }
+            if place?.font != oldValue?.font { applyTheme() }
+            needsLayout = true
+        }
+    }
+    private var fontSize: CGFloat { place?.font ?? Preferences.fontSize }
+
     public override func layout() {
         super.layout()
         // The header above has its own space, so the top needs less.
@@ -380,7 +392,8 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         let room = bounds.width - 2 * Self.inset
         let most = isMaster ? CGFloat(Preferences.maxColumns) * cellWidth + 2 : room
         let frame = NSRect(
-            x: Self.inset, y: 17, width: min(room, most), height: bounds.height - 17 - (isMaster ? 27 : 8))
+            x: place?.left ?? Self.inset, y: place?.bottom ?? 17, width: place.map { min($0.width + 2, bounds.width - $0.left) } ?? min(room, most),
+            height: bounds.height - (place?.bottom ?? 17) - (place?.top ?? 8))
         guard frame.width > 20, frame.height > 20, screen.frame != frame else { return }
         screen.frame = frame
         showSaid()

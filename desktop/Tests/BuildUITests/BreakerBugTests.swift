@@ -212,7 +212,8 @@ final class BreakerBugTests: XCTestCase {
             }
             let full = most(box), foot = most(CGRect(x: 0, y: box.height - 16, width: box.width, height: 16))
             XCTAssertTrue(foot < 0.02 || foot > full * 0.9, "\(card.card.row.name): the last line has \(foot) of \(full) of its ink")
-            if card.card.row.state == .needsYou {
+            // The small form has no note, there the bar has the question.
+            if card.card.row.state == .needsYou, card.card.form == .cards {
                 let inset = AgentCard.inset(card.card.width, 1)
                 let room = card.card.width - inset.leading - inset.trailing
                 let lines = Oracles.texts(card.card).filter { !$0.0.isEmpty }.map { text, style in

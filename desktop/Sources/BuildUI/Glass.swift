@@ -93,10 +93,11 @@ final class MainWindow: NSWindow {
     /// layout, so this follows each.
     func placeButtons() {
         guard !styleMask.contains(.fullScreen) else { return }
+        let first = Stage.buttons(short: frame.height < 560)
         for (index, kind) in [ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
             guard let button = standardWindowButton(kind), let bar = button.superview else { continue }
-            let x = Stage.buttons.x + CGFloat(index) * 20 - button.frame.width / 2
-            let y = bar.bounds.height - Stage.buttons.y - button.frame.height / 2
+            let x = first.x + CGFloat(index) * 20 - button.frame.width / 2
+            let y = bar.bounds.height - first.y - button.frame.height / 2
             let origin = NSPoint(x: x, y: max(0, y))
             if button.frame.origin != origin { button.setFrameOrigin(origin) }
         }

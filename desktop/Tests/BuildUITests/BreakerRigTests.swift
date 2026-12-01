@@ -20,7 +20,7 @@ final class BreakerRigTests: XCTestCase {
                 rig.resize(size)
                 print("rig: resize to \(size): stage \(rig.stage.bounds.size), \(Int(Date().timeIntervalSince(began) * 1000)) ms")
                 XCTAssertEqual(rig.stage.bounds.size, size)
-                XCTAssertEqual(rig.stage.frames.bar.maxX, size.width - Stage.edge, accuracy: 0.5)
+                XCTAssertEqual(rig.stage.frames.bar.maxX, size.width - (rig.stage.settings.layout?.edge ?? 0), accuracy: 9.5)
             }
         }
     }

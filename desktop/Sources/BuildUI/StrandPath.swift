@@ -6,6 +6,8 @@ struct StrandSpace: Equatable {
     var orchestrator: CGRect = .zero
     /// The part of the row one can see.
     var row: CGRect = .zero
+    /// The room over the row.
+    var over: CGFloat = 34
     /// The part of the row where no count stands.
     var clear: CGRect?
     /// Where the person writes.
@@ -29,7 +31,7 @@ struct StrandSpace: Equatable {
     func path(from: CGRect, to: CGRect) -> [CGPoint] {
         let a = CGPoint(x: across(from), y: from.minY), b = CGPoint(x: across(to), y: to.minY)
         // A curve reaches three quarters of its handles.
-        let lift = min(26 + abs(a.x - b.x) * 0.06, 58)
+        let lift = min(26 + abs(a.x - b.x) * 0.06, 58) * min(1, over / 34)
         return Self.curve(a, CGPoint(x: a.x, y: a.y - lift), CGPoint(x: b.x, y: b.y - lift), b)
     }
 
