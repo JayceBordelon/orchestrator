@@ -1,56 +1,61 @@
 import Foundation
 
 /// Which files of a repository differ from its last commit, without running
-/// anything it names. `git` gets a folder of its own with a config of ours. From the
-/// repository it has the objects and a copy of the index, which are data, and the
-/// files. A filter or a monitor that .gitattributes or .git/config names is not known
-/// there, so there is nothing to run.
+/// anything it names. `git` gets a folder of its own, in a place only the person's own
+/// programs write, and no config file at all. From the repository it has the objects
+/// and a copy of the index, which are data, and the files. A filter or a monitor that
+/// .gitattributes or .git/config names is not known there, so nothing can run.
 public enum Changes {
     static let git = "/usr/bin/git"
     static let most = 500
     static let seconds = 10.0
+    /// Says it where files are kept through a filter, which is not run.
+    static let filtered = "Files that go through a filter are compared as they are."
+
+    /// The app's own folder, or beside its runtime in a test run.
+    public static var ownPlace: URL {
+        let environment = ProcessInfo.processInfo.environment
+        return MessageFile.directory(testRun: bundledTestDirectory ?? environment["ORCHESTRATOR_RT_DESKTOP_DIR"]).appendingPathComponent("changes")
+    }
 
     /// Nil when there is no repository, or it can not be read this way.
-    public static func list(in cwd: String) -> [String]? {
-        guard let repository = Repository(cwd) else { return nil }
-        let own = FileManager.default.temporaryDirectory.appendingPathComponent("changes-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: own) }
-        do {
-            for name in ["objects", "refs", "home"] {
-                try FileManager.default.createDirectory(
-                    at: own.appendingPathComponent(name), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            }
-            guard let head = repository.head() else { return nil }
-            let isLong = head.count == 64
-            try Data((head.isEmpty ? "ref: refs/heads/none\n" : head + "\n").utf8).write(to: own.appendingPathComponent("HEAD"))
-            try Data("""
-            [core]
-            \trepositoryformatversion = \(isLong ? 1 : 0)
-            \tbare = false
-            \tignorecase = true
-            \tprecomposeunicode = true
-            \tfsmonitor = false
-            \thooksPath = /dev/null
-
-            """.utf8).write(to: own.appendingPathComponent("config"))
-            if isLong { try Data("[extensions]\n\tobjectformat = sha256\n".utf8).append(to: own.appendingPathComponent("config")) }
-            if let index = Plain.read(repository.folder.appendingPathComponent("index"), limit: 256 << 20) {
-                try index.write(to: own.appendingPathComponent("index"))
-            }
-        } catch { return nil }
+    public static func list(in cwd: String, place: URL = ownPlace, meanwhile: ((URL) -> Void)? = nil) -> [String]? {
+        guard let repository = Repository(cwd), let head = repository.head(), head.count != 64, let own = OwnFolder(in: place) else { return nil }
+        defer { own.remove() }
+        // Made before anything is in it, filled by descriptor.
+        guard own.folder("objects"), own.folder("refs"), own.folder("info"), own.folder("home"),
+            own.write("HEAD", Data((head.isEmpty ? "ref: refs/heads/none\n" : head + "\n").utf8))
+        else { return nil }
+        let index = repository.folder.appendingPathComponent("index")
+        switch Plain.look(index, limit: 256 << 20) {
+        case .missing: break
+        // Its date says which entries git has to look at anew.
+        case let .file(data, date): guard own.write("index", data, date: date) else { return nil }
+        case .unreadable: return nil
+        }
+        if case let .text(text) = SafeFiles.read(repository.common.appendingPathComponent("info/exclude")) { _ = own.write("info/exclude", Data(text.utf8)) }
+        meanwhile?(own.url)
+        // Whoever could write there would name a command before git reads.
+        guard own.isWhole else { return nil }
         let environment = [
-            "PATH": "/usr/bin:/bin", "HOME": own.appendingPathComponent("home").path, "XDG_CONFIG_HOME": own.appendingPathComponent("home").path,
-            "GIT_DIR": own.path, "GIT_WORK_TREE": repository.root.path, "GIT_INDEX_FILE": own.appendingPathComponent("index").path,
+            "PATH": "/usr/bin:/bin", "HOME": own.path("home"), "XDG_CONFIG_HOME": own.path("home"),
+            "GIT_DIR": own.url.path, "GIT_WORK_TREE": repository.root.path, "GIT_INDEX_FILE": own.path("index"),
             "GIT_OBJECT_DIRECTORY": repository.common.appendingPathComponent("objects").path,
-            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_ATTR_NOSYSTEM": "1", "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_CONFIG": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_ATTR_NOSYSTEM": "1", "GIT_OPTIONAL_LOCKS": "0",
             "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1", "GIT_PAGER": "/bin/cat", "PAGER": "/bin/cat",
             "GIT_SSH_COMMAND": "/usr/bin/false", "GIT_ASKPASS": "/usr/bin/false", "GIT_EDITOR": "/usr/bin/false", "LC_ALL": "C",
         ]
-        guard let data = run(
-            ["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=all", "--no-renames"],
+        var settings: [String] = []
+        for (name, value) in [
+            ("core.fsmonitor", "false"), ("core.hooksPath", "/dev/null"), ("core.ignoreCase", "true"), ("core.precomposeUnicode", "true"),
+            ("core.fileMode", repository.hasModes ? "true" : "false"), ("core.untrackedCache", "false"), ("core.attributesFile", "/dev/null"),
+        ] { settings += ["-c", "\(name)=\(value)"] }
+        let data = run(
+            settings + ["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=all", "--no-renames"],
             environment, in: repository.root)
-        else { return nil }
-        return listed(data)
+        guard let data, own.isWhole else { return nil }
+        let lines = listed(data)
+        return !lines.isEmpty && repository.hasFilters ? lines + [filtered] : lines
     }
 
     private static func run(_ arguments: [String], _ environment: [String: String], in folder: URL) -> Data? {
@@ -124,6 +129,20 @@ public enum Changes {
             return nil
         }
 
+        /// Read as text, never by git: whether the mode of a file counts here.
+        var hasModes: Bool {
+            guard case let .text(text) = SafeFiles.read(common.appendingPathComponent("config"), limit: 1 << 20) else { return true }
+            return !text.split(separator: "\n").contains {
+                $0.lowercased().filter { !$0.isWhitespace } == "filemode=false"
+            }
+        }
+
+        var hasFilters: Bool {
+            [root.appendingPathComponent(".gitattributes"), common.appendingPathComponent("info/attributes")].contains {
+                if case let .text(text) = SafeFiles.read($0) { text.contains("filter=") } else { false }
+            }
+        }
+
         /// The last commit, empty when there is none yet, nil when it can not be told.
         func head() -> String? {
             guard case let .text(text) = SafeFiles.read(folder.appendingPathComponent("HEAD"), limit: 4096) else { return nil }
@@ -166,21 +185,78 @@ public enum Changes {
 
 /// A plain file's bytes. Never waits on a pipe or a device.
 enum Plain {
-    static func read(_ url: URL, limit: Int) -> Data? {
+    enum Found { case missing, unreadable, file(Data, timespec) }
+
+    static func look(_ url: URL, limit: Int) -> Found {
         let file = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
-        guard file >= 0 else { return nil }
+        guard file >= 0 else { return errno == ENOENT ? .missing : .unreadable }
         let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
         var info = stat()
-        guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= limit else { return nil }
-        return try? handle.read(upToCount: limit) ?? Data()
+        guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= limit,
+            let data = try? handle.read(upToCount: limit) ?? Data()
+        else { return .unreadable }
+        return .file(data, info.st_mtimespec)
     }
 }
 
-extension Data {
-    fileprivate func append(to url: URL) throws {
-        let handle = try FileHandle(forWritingTo: url)
-        defer { try? handle.close() }
-        try handle.seekToEnd()
-        try handle.write(contentsOf: self)
+/// A folder that is made for one look, and everything in it, by descriptor. What was
+/// put there since by another is seen.
+private final class OwnFolder {
+    let url: URL
+    private let descriptor: Int32
+    private var inside: Set<String> = []
+    private var identity: (dev_t, ino_t) = (0, 0)
+
+    init?(in place: URL) {
+        try? FileManager.default.createDirectory(at: place, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let around = open(place.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard around >= 0 else { return nil }
+        defer { close(around) }
+        var info = stat()
+        // The person's, and no other's to write.
+        guard fstat(around, &info) == 0, info.st_uid == getuid(), fchmod(around, 0o700) == 0 else { return nil }
+        let name = UUID().uuidString
+        guard mkdirat(around, name, 0o700) == 0 else { return nil }
+        descriptor = openat(around, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        // By its real path, so no link on the way to it can be another later.
+        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard descriptor >= 0, fstat(descriptor, &info) == 0, info.st_uid == getuid(), fcntl(descriptor, F_GETPATH, &path) == 0 else { return nil }
+        identity = (info.st_dev, info.st_ino)
+        url = URL(fileURLWithPath: String(cString: path))
     }
+
+    deinit { if descriptor >= 0 { close(descriptor) } }
+
+    func path(_ name: String) -> String { url.appendingPathComponent(name).path }
+
+    func folder(_ name: String) -> Bool {
+        inside.insert(name)
+        return mkdirat(descriptor, name, 0o700) == 0
+    }
+
+    func write(_ name: String, _ data: Data, date: timespec? = nil) -> Bool {
+        let file = openat(descriptor, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard file >= 0 else { return false }
+        if !name.contains("/") { inside.insert(name) }
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+        guard (try? handle.write(contentsOf: data)) != nil else { return false }
+        if let date {
+            var times = [date, date]
+            return futimens(file, &times) == 0
+        }
+        return true
+    }
+
+    /// Still the folder that was made, at its path, with nothing in it but what was put
+    /// there. No config above all.
+    var isWhole: Bool {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, info.st_dev == identity.0, info.st_ino == identity.1, info.st_mode & 0o777 == 0o700,
+            let names = try? FileManager.default.contentsOfDirectory(atPath: url.path)
+        else { return false }
+        return Set(names).isSubset(of: inside)
+            && (try? FileManager.default.contentsOfDirectory(atPath: path("home")))?.isEmpty == true
+    }
+
+    func remove() { try? FileManager.default.removeItem(at: url) }
 }

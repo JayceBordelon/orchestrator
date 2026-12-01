@@ -31,7 +31,6 @@ public struct Masked: Equatable, Sendable {
         self.hidden = hidden
     }
 
-    /// What is saved for what was edited.
     /// One more star than any mark in the text has, none where there is no mark.
     private static func stars(_ text: String) -> Int {
         var most = 0, rest = text.utf8[...]
@@ -50,7 +49,8 @@ public struct Masked: Equatable, Sendable {
         return most
     }
 
-    /// One pass over the text, however many there are.
+    /// What is saved for what was edited. One pass over the text, however many
+    /// there are.
     public func restore(_ edited: String) -> String {
         guard let first = hidden.first?.mark, let end = first.lastIndex(of: " ") else { return edited }
         let start = String(first[..<end]) + " "

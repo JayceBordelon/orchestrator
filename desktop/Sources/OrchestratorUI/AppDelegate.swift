@@ -14,7 +14,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var window: NSWindow?
     private var statusItem: NSStatusItem?
     private var bag: Set<AnyCancellable> = []
-    private var asleep = false
 
     var modelForTests: AppModel { model }
 
@@ -182,9 +181,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
     }
 
-    /// For test runs on a Mac someone is typing on: never takes the focus.
     /// A test run that shows nothing at all.
     public static let hidden = TestRun.isHidden
+    /// For test runs on a Mac someone is typing on: never takes the focus.
     public static let quiet = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_DESKTOP_QUIET"] == "1"
 
     public func windowDidBecomeKey(_ notification: Notification) {
@@ -200,8 +199,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if model.isSeen != seen { model.isSeen = seen }
     }
 
-    public func windowDidResignKey(_ notification: Notification) {
-    }
 
     /// A window on a display that is gone comes back to one that is there.
     public func windowDidChangeScreen(_ notification: Notification) {

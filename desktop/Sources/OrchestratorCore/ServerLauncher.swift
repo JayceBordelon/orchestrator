@@ -113,26 +113,15 @@ public final class ServerLauncher: @unchecked Sendable {
         let clean = base.filter { !isOurs($0.key) }
         let shell = clean["SHELL"] ?? "/bin/zsh"
         let marker = "orchestrator-env-\(UUID().uuidString)"
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: shell)
         // Startup files may print. What counts stands between two markers.
-        process.arguments = [
-            "-ilc", "printf '%s\\0' \(marker); /usr/bin/env -0; printf '%s\\0' \(marker)",
-        ]
-        process.environment = clean.merging(["TERM": "dumb"]) { _, new in new }
-        let output = Pipe()
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return clean }
-        let timer = DispatchSource.makeTimerSource(queue: .global())
-        timer.schedule(deadline: .now() + timeout)
-        timer.setEventHandler { process.terminate() }
-        timer.resume()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        timer.cancel()
         let edge = Data(marker.utf8) + [0]
+        let data = Shell.output(
+            shell, ["-ilc", "printf '%s\\0' \(marker); /usr/bin/env -0; printf '%s\\0' \(marker)"],
+            environment: clean.merging(["TERM": "dumb"]) { _, new in new }, timeout: timeout
+        ) { data in
+            data.range(of: edge).map { data.range(of: edge, in: $0.upperBound..<data.endIndex) != nil } ?? false
+        }
+        guard let data else { return clean }
         guard let start = data.range(of: edge),
             let end = data.range(of: edge, in: start.upperBound..<data.endIndex)
         else { return clean }

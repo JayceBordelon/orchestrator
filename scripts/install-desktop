@@ -57,21 +57,31 @@ checked() {
 }
 # In place in one step: a full copy beside it, then two renames.
 swap_in() {
-    local fresh
-    fresh=$(mktemp -d "$to/.build-install.XXXXXX")
+    local fresh older=""
+    fresh=$(mktemp -d "$to/.orchestrator-install.XXXXXX")
+    # Whatever fails, what stood there stands there again.
+    put_back() {
+        [ -e "$target" ] || [ ! -e "$fresh/old.app" ] || mv "$fresh/old.app" "$target"
+        [ -z "$older" ] || [ ! -e "$older" ] || { rm -rf "$previous"; mv "$older" "$previous"; }
+        rm -rf "$fresh"
+    }
+    trap 'put_back; trap - EXIT; fail "stopped half way, what was installed before is there again"' EXIT
     ditto "$1" "$fresh/Orchestrator.app"
-    checked "$fresh/Orchestrator.app"
+    (checked "$fresh/Orchestrator.app") || { trap - EXIT; put_back; exit 1; }
     if [ -e "$target" ]; then
         mkdir -p "$keep/previous"
         rm -rf "$previous.old"
-        [ ! -e "$previous" ] || mv "$previous" "$previous.old"
+        if [ -e "$previous" ]; then
+            mv "$previous" "$previous.old"
+            older="$previous.old"
+        fi
         # A copy and not a move, because the two may be on different volumes.
         ditto "$target" "$previous"
-        rm -rf "$previous.old"
         mv "$target" "$fresh/old.app"
     fi
     mv "$fresh/Orchestrator.app" "$target"
-    rm -rf "$fresh"
+    trap - EXIT
+    rm -rf "$previous.old" "$fresh"
 }
 dock_has() { defaults read com.apple.dock persistent-apps 2>/dev/null | grep -q "file://$target/"; }
 add_to_dock() {

@@ -86,7 +86,6 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     private var mouseCaptured = false
     private var scrollRest: CGFloat = 0
     private var mouseButtonDown = false
-    private var resizeWork: DispatchWorkItem?
     private(set) var connected = false
     /// Only for the test hooks.
     static var live: [TerminalHost] { pool.allObjects }
@@ -669,13 +668,6 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         guard let url = URL(string: link), ["https", "http", "mailto"].contains(url.scheme?.lowercased())
         else { return }
         NSWorkspace.shared.open(url)
-    }
-}
-
-extension CharData {
-    var isNullOrSpace: Bool {
-        let character = getCharacter()
-        return character == " " || character == "\u{0}"
     }
 }
 

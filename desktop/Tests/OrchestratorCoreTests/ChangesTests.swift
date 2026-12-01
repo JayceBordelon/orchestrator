@@ -7,6 +7,10 @@ final class ChangesTests: XCTestCase {
     private var folder = URL(fileURLWithPath: "/")
     private var ran: URL { folder.appendingPathComponent("../ran-\(folder.lastPathComponent)").standardizedFileURL }
 
+    private var own: URL { folder.deletingLastPathComponent().appendingPathComponent("own-\(folder.lastPathComponent)", isDirectory: false) }
+
+    private func look(_ place: URL, meanwhile: ((URL) -> Void)? = nil) -> [String]? { Changes.list(in: place.path, place: own, meanwhile: meanwhile) }
+
     override func setUpWithError() throws {
         folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("changes-test-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -15,6 +19,8 @@ final class ChangesTests: XCTestCase {
     override func tearDown() {
         try? FileManager.default.removeItem(at: folder)
         try? FileManager.default.removeItem(at: ran)
+        XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: own.path)) ?? [], [], "it leaves nothing behind")
+        try? FileManager.default.removeItem(at: own)
     }
 
     @discardableResult
@@ -59,7 +65,7 @@ final class ChangesTests: XCTestCase {
 
     func testItSaysWhatGitSays() throws {
         try repository()
-        XCTAssertEqual(Changes.list(in: folder.path), [])
+        XCTAssertEqual(look(folder), [])
         try put("a.txt", "changed")
         try put("new.txt", "x")
         try put("staged.txt", "x")
@@ -67,28 +73,28 @@ final class ChangesTests: XCTestCase {
         try FileManager.default.removeItem(at: folder.appendingPathComponent("b.txt"))
         try put(".gitignore", "ignored\n")
         try put("ignored", "x")
-        let found = Changes.list(in: folder.path)
+        let found = look(folder)
         XCTAssertEqual(found, try said())
         XCTAssertEqual(found?.contains(" M a.txt"), true)
         XCTAssertEqual(found?.contains(" D b.txt"), true)
-        XCTAssertEqual(Changes.list(in: folder.appendingPathComponent("dir").path), found, "from inside of it")
+        XCTAssertEqual(look(folder.appendingPathComponent("dir")), found, "from inside of it")
         // Refs and objects that are packed, and a branch with a folder in its name.
         try git(["checkout", "-q", "-b", "feature/deep"])
         try git(["pack-refs", "--all"])
         try git(["gc", "-q"])
-        XCTAssertEqual(Changes.list(in: folder.path), try said())
+        XCTAssertEqual(look(folder), try said())
         // No branch.
         try git(["checkout", "-q", "--detach"])
-        XCTAssertEqual(Changes.list(in: folder.path), try said())
+        XCTAssertEqual(look(folder), try said())
     }
 
     func testARepositoryWithoutACommitAndNone() throws {
-        XCTAssertNil(Changes.list(in: "/"))
+        XCTAssertNil(look(URL(fileURLWithPath: "/")))
         try git(["init", "-q"])
         try put("a", "a")
         try git(["add", "a"])
         try put("b", "b")
-        XCTAssertEqual(Changes.list(in: folder.path), try said())
+        XCTAssertEqual(look(folder), try said())
     }
 
     func testAWorktreeAndLongHashes() throws {
@@ -97,8 +103,8 @@ final class ChangesTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tree) }
         try git(["worktree", "add", "-q", "-b", "other", tree.path])
         try put("a.txt", "in the tree", in: tree)
-        XCTAssertEqual(Changes.list(in: tree.path), try said(tree))
-        XCTAssertEqual(Changes.list(in: tree.path), [" M a.txt"])
+        XCTAssertEqual(look(tree), try said(tree))
+        XCTAssertEqual(look(tree), [" M a.txt"])
         let long = folder.appendingPathComponent("long")
         try FileManager.default.createDirectory(at: long, withIntermediateDirectories: true)
         if try git(["init", "-q", "--object-format=sha256"], in: long) == 0 {
@@ -106,7 +112,8 @@ final class ChangesTests: XCTestCase {
             try git(["add", "a"], in: long)
             try git(["commit", "-q", "-m", "one"], in: long)
             try put("a", "b", in: long)
-            XCTAssertEqual(Changes.list(in: long.path), [" M a"])
+            // Its form would have to be said in a config, and there is none.
+            XCTAssertNil(look(long))
         }
     }
 
@@ -121,7 +128,7 @@ final class ChangesTests: XCTestCase {
             }.sorted()
         }
         let before = try marks()
-        XCTAssertNotNil(Changes.list(in: folder.path))
+        XCTAssertNotNil(look(folder))
         XCTAssertEqual(try marks(), before)
     }
 
@@ -182,7 +189,7 @@ final class ChangesTests: XCTestCase {
             // A change of the same size, so its content has to be looked at.
             try put("a.txt", "A.txt")
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: folder.appendingPathComponent("a.txt").path)
-            let found = Changes.list(in: folder.path)
+            let found = look(folder)
             XCTAssertFalse(FileManager.default.fileExists(atPath: ran.path), "\(what) ran")
             XCTAssertEqual(found?.contains(" M a.txt"), true, "\(what): \(found ?? ["nothing"])")
         }
@@ -220,7 +227,7 @@ final class ChangesTests: XCTestCase {
         try put("x", "y", in: inside)
         try put("a.txt", "changed")
         try? FileManager.default.removeItem(at: ran)
-        XCTAssertEqual(Changes.list(in: folder.path), [" M a.txt"])
+        XCTAssertEqual(look(folder), [" M a.txt"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: ran.path))
     }
 
@@ -231,7 +238,7 @@ final class ChangesTests: XCTestCase {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try repository()
             try put(".git/\(name)", text)
-            XCTAssertNil(Changes.list(in: folder.path), "\(name) \(text)")
+            XCTAssertNil(look(folder), "\(name) \(text)")
         }
         for name in [".git", ".git/HEAD", ".git/index", ".git/packed-refs"] {
             try? FileManager.default.removeItem(at: folder)
@@ -240,9 +247,86 @@ final class ChangesTests: XCTestCase {
             let url = folder.appendingPathComponent(name)
             try? FileManager.default.removeItem(at: url)
             XCTAssertEqual(mkfifo(url.path, 0o600), 0)
-            let done = expectation(description: name), place = folder.path
-            Thread { _ = Changes.list(in: place); done.fulfill() }.start()
+            let done = expectation(description: name), place = folder.path, own = self.own
+            Thread { _ = Changes.list(in: place, place: own); done.fulfill() }.start()
             wait(for: [done], timeout: 5)
         }
+    }
+
+    /// 43. Whoever writes a config into git's folder in between gets nothing run.
+    func testARacerInItsFolderRunsNothing() throws {
+        try repository()
+        let script = folder.appendingPathComponent(".git/evil.sh")
+        try put(".git/evil.sh", "#!/bin/sh\necho x >> '\(ran.path)'\ncat\n")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        try put(".gitattributes", "* filter=x\n")
+        try put("a.txt", "A.txt")
+        let config = "[filter \"x\"]\n\tclean = \(script.path)\n[core]\n\tfsmonitor = \(script.path)\n"
+        let writes: [(String, (URL) throws -> Void)] = [
+            ("config", { try Data(config.utf8).write(to: $0.appendingPathComponent("config")) }),
+            ("worktree config", { try Data(config.utf8).write(to: $0.appendingPathComponent("config.worktree")) }),
+            ("commondir", { try Data((self.folder.appendingPathComponent(".git").path + "\n").utf8).write(to: $0.appendingPathComponent("commondir")) }),
+            ("home", { try Data(config.utf8).write(to: $0.appendingPathComponent("home/.gitconfig")) }),
+            ("open to others", { try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: $0.path) }),
+            ("another folder", {
+                try FileManager.default.moveItem(at: $0, to: $0.appendingPathExtension("old"))
+                try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true)
+            }),
+            ("a link", {
+                try FileManager.default.moveItem(at: $0, to: $0.appendingPathExtension("old"))
+                try FileManager.default.createSymbolicLink(at: $0, withDestinationURL: self.folder.appendingPathComponent(".git"))
+            }),
+        ]
+        for (what, write) in writes {
+            XCTAssertNil(look(folder) { try? write($0) }, what)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: ran.path), what)
+            for left in (try? FileManager.default.contentsOfDirectory(at: own, includingPropertiesForKeys: nil)) ?? [] { try? FileManager.default.removeItem(at: left) }
+        }
+        XCTAssertEqual(look(folder)?.contains(" M a.txt"), true, "and without one it works")
+    }
+
+    /// 43. Its folder is the person's alone, and a link in its place is not followed.
+    func testItsPlaceIsThePersonsAlone() throws {
+        try repository()
+        XCTAssertEqual(look(folder), [])
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: own.path)[.posixPermissions] as? Int, 0o700)
+        try FileManager.default.removeItem(at: own)
+        let elsewhere = folder.appendingPathComponent("elsewhere")
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: own, withDestinationURL: elsewhere)
+        XCTAssertNil(look(folder))
+        try FileManager.default.removeItem(at: own)
+    }
+
+    /// 44. A change in the second the index was written, of the same size.
+    func testAChangeInTheSameSecondIsSeen() throws {
+        for _ in 0..<15 {
+            try? FileManager.default.removeItem(at: folder)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try git(["init", "-q"])
+            try put("a.txt", "one")
+            try git(["add", "."])
+            try git(["commit", "-q", "-m", "one"])
+            try put("a.txt", "two")
+            XCTAssertEqual(look(folder), [" M a.txt"])
+        }
+    }
+
+    /// 45. What is data of the repository counts, and what can not be read is said.
+    func testItsOwnListsCountAndABadIndexIsNoList() throws {
+        try repository()
+        try put(".git/info/exclude", "secret.txt\n")
+        try put("secret.txt", "x")
+        XCTAssertEqual(look(folder), [])
+        try git(["config", "core.fileMode", "false"])
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.appendingPathComponent("a.txt").path)
+        XCTAssertEqual(look(folder), [])
+        try put("new.txt", "x")
+        try put(".gitattributes", "*.bin filter=lfs\n")
+        XCTAssertEqual(look(folder)?.last, Changes.filtered)
+        let index = folder.appendingPathComponent(".git/index")
+        try FileManager.default.removeItem(at: index)
+        try FileManager.default.createSymbolicLink(atPath: index.path, withDestinationPath: "/dev/zero")
+        XCTAssertNil(look(folder))
     }
 }

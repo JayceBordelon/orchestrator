@@ -176,15 +176,6 @@ struct Panel<Content: View>: View {
     }
 }
 
-/// The logo as a shape, drawn for the size it has.
-struct MarkShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        var flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: rect.minY + rect.maxY)
-        let glyph = Mark.glyph(in: rect, size: min(rect.width, rect.height))
-        return Path(glyph.copy(using: &flip) ?? glyph)
-    }
-}
-
 /// The logo without its tile: gold at the head, teal round to the tail, with the
 /// light it gives off.
 struct MarkView: View {

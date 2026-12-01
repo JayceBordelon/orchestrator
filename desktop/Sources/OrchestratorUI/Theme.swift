@@ -101,63 +101,6 @@ extension EnvironmentValues {
     var mayEase: Bool { isSeen && !accessibilityReduceMotion }
 }
 
-/// Text that becomes another one softly. The new one is there at once for
-/// VoiceOver and for layout, only its picture fades.
-struct Crossing: View {
-    @Environment(\.mayEase) private var mayEase
-    let text: String
-    var style: TextStyle = .body
-    var color: Color = Theme.text
-
-    var body: some View {
-        Fit(text, style, color: color)
-            .contentTransition(.opacity)
-            .animation(mayEase ? .easeInOut(duration: Theme.Motion.settle) : nil, value: text)
-    }
-}
-
-/// Holds the tallest height for a while before it shrinks, so text that
-/// changes often does not make the rows under it jump.
-struct HeldHeight: ViewModifier {
-    var hold: TimeInterval = 4
-    @State private var held: CGFloat = 0
-    @State private var natural: CGFloat = 0
-    @State private var shrink: Task<Void, Never>?
-    @Environment(\.accessibilityReduceMotion) private var still
-
-    private struct Key: PreferenceKey {
-        static var defaultValue: CGFloat { 0 }
-        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-            value = max(value, nextValue())
-        }
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .background(GeometryReader { Theme.clear.preference(key: Key.self, value: $0.size.height) })
-            .frame(minHeight: held, alignment: .top)
-            .onPreferenceChange(Key.self) { height in
-                MainActor.assumeIsolated { take(height) }
-            }
-    }
-
-    private func take(_ height: CGFloat) {
-        natural = height
-        if height >= held {
-            shrink?.cancel()
-            shrink = nil
-            held = height
-        } else if shrink == nil {
-            shrink = Task {
-                try? await Task.sleep(for: .seconds(hold))
-                guard !Task.isCancelled else { return }
-                shrink = nil
-                withAnimation(still ? nil : .easeOut(duration: Theme.Motion.quick)) { held = natural }
-            }
-        }
-    }
-}
-
 /// Side by side when it fits, else one under the other. Nothing is cut.
 struct Flow<Leading: View, Trailing: View>: View {
     var spacing: CGFloat = Theme.unit

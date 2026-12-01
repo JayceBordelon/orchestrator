@@ -24,8 +24,6 @@ public final class AppModel: ObservableObject {
     @Published public var masterConnected = false
 
     public let strands = StrandField()
-    /// The step of the history to show first.
-    @Published public var historyTarget: UInt64?
     public var hovered: String? {
         didSet { holdStrands() }
     }
@@ -39,10 +37,6 @@ public final class AppModel: ObservableObject {
         }
     }
 
-    public func showInHistory(_ entry: JournalEntry) {
-        historyTarget = entry.seq
-        showsHistory = true
-    }
 
     // MARK: Messages, see Messages.swift
 

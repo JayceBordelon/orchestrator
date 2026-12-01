@@ -13,11 +13,7 @@ enum Theme {
     static let fade: CGFloat = 24
     /// Space around and between panels.
     static let gap: CGFloat = 10
-    /// The gap the strands run in.
-    static func strandGap(_ width: CGFloat) -> CGFloat { min(max(width * 0.05, 26), 72) }
 
-    /// Beside the cards, for what agents send each other.
-    static func gutter(_ width: CGFloat) -> CGFloat { min(max(width * 0.055, 24), 84) }
 
     enum Radius {
         static let window: CGFloat = 22

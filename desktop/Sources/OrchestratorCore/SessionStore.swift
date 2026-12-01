@@ -42,9 +42,9 @@ public final class SessionStore: ObservableObject {
     @Published public private(set) var location: RuntimeLocation
     public private(set) var api: ApiClient
     private let resolve: (@Sendable () -> RuntimeLocation)?
-    /// The runtime was found in another place. Nothing of the last one counts.
     /// Another server answers where the last one did.
     public var onNewServer: (() -> Void)?
+    /// The runtime was found in another place. Nothing of the last one counts.
     public var onMoved: ((RuntimeLocation) -> Void)?
     public var onNewQuestion: ((NewQuestion) -> Void)?
 
@@ -201,7 +201,7 @@ public final class SessionStore: ObservableObject {
         wasLive = true
         if let entries = try? await api.history(after: journal.last?.seq ?? 0) {
             // What happened before the app looked is history, not traffic.
-            if hasHistory, wasRead { onTraffic(entries.filter { $0.atMs > seenUntil ?? 0 }) }
+            if hasHistory || seenUntil != nil, wasRead { onTraffic(entries.filter { $0.atMs > seenUntil ?? 0 }) }
             seenUntil = nil
             hasHistory = true
             wasRead = true

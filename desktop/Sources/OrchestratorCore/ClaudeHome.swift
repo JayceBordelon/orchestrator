@@ -310,7 +310,7 @@ extension ClaudeHome {
 
     /// The rules the orchestrator and its agents are started with.
     public func orchestratorRules() -> [Instruction] {
-        found(["build-master.md", "orchestrator-master.md", "build-agent.md", "orchestrator-agent.md"].map {
+        found(["orchestrator.md", "build-master.md", "orchestrator-agent.md", "build-agent.md"].map {
             (home.appendingPathComponent(".zshrc.d").appendingPathComponent($0), $0.contains("agent") ? "Agents start with it" : "The orchestrator starts with it")
         })
     }

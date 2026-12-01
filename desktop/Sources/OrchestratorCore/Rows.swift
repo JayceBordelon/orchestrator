@@ -33,8 +33,6 @@ public struct AgentRow: Equatable, Identifiable, Sendable {
     public var parent: String?
     public var question: Question?
     public var terminalID: String
-    /// The screen the question was read from, to answer exactly that one.
-    public var questionScreen: String?
     /// Nil where the agent never said.
     public var progress: AgentProgress?
 
@@ -48,7 +46,7 @@ public struct AgentRow: Equatable, Identifiable, Sendable {
         id: String, number: Int = 0, name: String, kind: String = "", task: String = "",
         prompt: String? = nil, state: RowState, activity: String = "", since: Date,
         repo: String? = nil, branch: String? = nil, cwd: String? = nil, parent: String? = nil,
-        question: Question? = nil, terminalID: String = "", questionScreen: String? = nil
+        question: Question? = nil, terminalID: String = ""
     ) {
         self.id = id
         self.number = number
@@ -65,7 +63,6 @@ public struct AgentRow: Equatable, Identifiable, Sendable {
         self.parent = parent
         self.question = question
         self.terminalID = terminalID
-        self.questionScreen = questionScreen
     }
 
     /// Where it works, in words.
@@ -111,8 +108,7 @@ public enum RowBuilder {
                 repo: place?.repo, branch: place?.branch, cwd: cwd,
                 parent: steps.first { $0.kind == .spawned }?.parentPaneID,
                 question: state == .needsYou ? Question.detect(screen: screen) : nil,
-                terminalID: pane.terminalID,
-                questionScreen: state == .needsYou ? screens[pane.paneID] : nil))
+                terminalID: pane.terminalID))
             rows[rows.count - 1].progress = agent?.progress.map { progress(for: $0, state: state, now: now) }
         }
         return rows

@@ -133,7 +133,6 @@ struct HistoryView: View {
             } else if shown.isEmpty {
                 message("Nothing has happened yet.")
             } else {
-                ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: Theme.unit) {
                         ForEach(shown) { entry in
@@ -150,11 +149,6 @@ struct HistoryView: View {
                     .padding(2 * Theme.unit)
                 }
                 .defaultScrollAnchor(.bottom)
-                .onAppear {
-                    if let target = model.historyTarget { reader.scrollTo(target, anchor: .center) }
-                    model.historyTarget = nil
-                }
-                }
             }
         }
         .accessibilityElement(children: .contain)

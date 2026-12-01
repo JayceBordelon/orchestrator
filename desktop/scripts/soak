@@ -44,6 +44,9 @@ start_app() {
     pid=$!
 }
 agents() {
+    # A server that came back restored its panes. Twenty more each time would be
+    # this script's leak, not the runtime's.
+    [ "$("$run" api snapshot 2>/dev/null | grep -o '"pane_id"' | sort | wc -l)" -lt 40 ] || return 0
     "$run" workspace create --cwd /tmp >/dev/null 2>&1
     sleep 1
     "$run" pane run w1:p1 claude >/dev/null 2>&1

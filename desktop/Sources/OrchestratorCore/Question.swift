@@ -11,8 +11,6 @@ public struct Question: Equatable, Sendable {
     /// Two reads with the same fingerprint show the same question.
     public var fingerprint: String { (text + ["\u{0}"] + options).joined(separator: "\n") }
 
-    /// Digits reach nine. With ten or more, a 1 could be the start of 10.
-    public var canBeAnsweredHere: Bool { (1...9).contains(options.count) }
 
     /// What is asked, without the name of the tool above it and without the
     /// question every one of them ends with.
@@ -185,7 +183,6 @@ public enum Activity {
 }
 
 public enum Text {
-    /// What ends with a full stop, a question or a shout, and the rest.
     /// The parts of a sentence between its commas.
     public static func clauses(_ text: String) -> [String] {
         var found: [String] = [], now = ""
@@ -199,6 +196,7 @@ public enum Text {
         return now.isEmpty ? found : found + [now]
     }
 
+    /// What ends with a full stop, a question or a shout, and the rest.
     public static func sentences(_ text: String) -> [String] {
         var found: [String] = [], now = ""
         var rest = text[...]

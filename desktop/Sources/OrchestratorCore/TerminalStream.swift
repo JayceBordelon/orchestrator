@@ -284,11 +284,12 @@ public final class TerminalStream: @unchecked Sendable {
         queuedSince = nil
         queuedFor = nil
         let now = size
-        condition.unlock()
+        // In line before the lock is free, so no key typed now is before them.
         if now != sent {
             send(.resize(
                 cols: now.cols, rows: now.rows, cellWidth: now.cellWidth, cellHeight: now.cellHeight))
         }
         if !pending.isEmpty { send(.input(pending)) }
+        condition.unlock()
     }
 }

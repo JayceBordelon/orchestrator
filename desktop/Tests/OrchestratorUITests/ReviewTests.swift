@@ -234,4 +234,63 @@ final class ReviewTests: XCTestCase {
         bare.text = nil
         XCTAssertGreaterThan(tall(entry), tall(bare) + 10, "a line more")
     }
+
+    /// 21. After a refused one, Send goes on while the orchestrator is idle.
+    func testSendGoesOnAfterARefusedOne() {
+        let (model, runtime, _) = make("/tmp/rvb\(getpid())")
+        defer { runtime.stop() }
+        runtime.refuse = true
+        show(model, .working)
+        model.draft = "one"
+        model.sendMessage()
+        show(model, .idle)
+        spin(0.5)
+        XCTAssertEqual(model.outbox, ["one"], "refused, so it waits")
+        runtime.refuse = false
+        model.draft = "two"
+        model.sendMessage()
+        spin(4)
+        XCTAssertEqual(runtime.prompts, ["one", "one", "two"], "the refused one and then this, each once")
+        XCTAssertEqual(model.outbox, [])
+    }
+
+    /// 23. A startup file that never ends does not hold the app.
+    func testAShellThatHangsIsNotWaitedFor() throws {
+        let home = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("shell-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        func environment(_ rc: String, timeout: Double) -> (found: [String: String], seconds: Double) {
+            try? Data(rc.utf8).write(to: home.appendingPathComponent(".zshrc"))
+            let began = Date()
+            let found = ServerLauncher.loginEnvironment(
+                base: ["HOME": home.path, "ZDOTDIR": home.path, "SHELL": "/bin/zsh", "PATH": "/usr/bin:/bin", "MARK": "base"], timeout: timeout)
+            return (found, Date().timeIntervalSince(began))
+        }
+        for rc in ["trap '' TERM INT HUP; sleep 60", "while true; do :; done", "read x < /dev/tty; sleep 60", "sleep 60 & wait"] {
+            let hung = environment(rc, timeout: 1.5)
+            XCTAssertLessThan(hung.seconds, 5, rc)
+            XCTAssertEqual(hung.found["MARK"], "base", rc)
+        }
+        // One that works is whole, and its own background jobs do not hold it.
+        let good = environment("export FROM_RC='a b\nc'\necho noise\nsleep 30 &!", timeout: 15)
+        XCTAssertEqual(good.found["FROM_RC"], "a b\nc")
+        XCTAssertLessThan(good.seconds, 10)
+        XCTAssertNil(good.found["SHLVL"])
+    }
+
+    /// 24. One agent's change touches its own card only.
+    func testOneChangeShowsOneCard() throws {
+        let rig = try BreakerRig(size: CGSize(width: 1440, height: 900), scale: 1, dark: true, moves: false)
+        defer { rig.close() }
+        var world = BreakerWorld()
+        for index in 0..<10 { world.apply(.join("agent-\(index)", "Work")) }
+        rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .working)
+        rig.turn(4)
+        let before = rig.stage.shows
+        world.apply(.work(3, "Something else now."))
+        rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .working)
+        rig.turn(2)
+        XCTAssertLessThanOrEqual(rig.stage.shows - before, 1)
+        XCTAssertTrue(rig.cards.contains { $0.card.row.activity.contains("Something else") || $0.card.row.state == .working })
+    }
 }

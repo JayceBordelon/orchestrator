@@ -93,7 +93,7 @@ final class StrandView: NSView {
         let moves = field.advance(now)
         let isSeen = window?.occlusionState.contains(.visible) ?? false
         // A steady rim needs no pictures.
-        let rimsRest = isStill && field.isCalm && field.orbits.values.allSatisfy { $0.strength >= 1 }
+        let rimsRest = (isStill || Power.isSaving && Power.isHot) && field.isCalm && field.orbits.values.allSatisfy { $0.strength >= 1 }
         link?.isPaused = !moves || !isSeen || rimsRest
         run(at: !field.isCalm ? 120 : Power.isSaving ? 30 : 60)
         // What no one can see is not drawn. It is when the window shows again.

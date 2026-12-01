@@ -69,6 +69,7 @@ extension AppModel {
     public func sendMessage() {
         let text = (messageText?.string ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        store.dismissAnswerProblem()
         guard !store.location.isWatched else {
             notice = "The app only watches this runtime until it is switched. Nothing was sent, your text stays here."
             return focusMessage()
@@ -83,7 +84,13 @@ extension AppModel {
         case .idle, .done, .unknown:
             clearMessage()
             // Behind what is on its way or waits, never past it.
-            if isSending || !outbox.isEmpty { outbox.append(text) } else { deliver(text, fromQueue: false) }
+            if isSending || !outbox.isEmpty {
+                outbox.append(text)
+                // One that was refused waits for this.
+                sendNext(asked: true)
+            } else {
+                deliver(text, fromQueue: false)
+            }
         }
     }
 
@@ -123,8 +130,9 @@ extension AppModel {
         sendNext()
     }
 
-    private func sendNext() {
-        guard !store.location.isWatched, !isSending, !outbox.isEmpty, store.masterState == .idle || store.masterState == .done else { return }
+    private func sendNext(asked: Bool = false) {
+        let state = store.masterState
+        guard !store.location.isWatched, !isSending, !outbox.isEmpty, state == .idle || state == .done || asked && state == .unknown else { return }
         deliver(outbox.removeFirst(), fromQueue: true)
     }
 

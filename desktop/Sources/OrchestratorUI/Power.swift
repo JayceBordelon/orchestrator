@@ -6,13 +6,16 @@ import IOKit.ps
 enum Power {
     private static var read = 0.0
     private static var saving = false
+    /// The Mac slows itself down. Light that circles rests then.
+    private(set) static var isHot = false
 
     static var isSaving: Bool {
         let now = CACurrentMediaTime()
         guard now - read > 5 else { return saving }
         read = now
         let source = IOPSGetProvidingPowerSourceType(nil)?.takeUnretainedValue() as String?
-        saving = ProcessInfo.processInfo.isLowPowerModeEnabled || source == kIOPMBatteryPowerKey
+        isHot = [.serious, .critical].contains(ProcessInfo.processInfo.thermalState)
+        saving = isHot || ProcessInfo.processInfo.isLowPowerModeEnabled || source == kIOPMBatteryPowerKey
         return saving
     }
 }

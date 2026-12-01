@@ -179,8 +179,10 @@ final class StageView: NSView {
     private var canMove: Bool { isShown() && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     private func show(_ found: [AgentRow]) {
+        let before = Dictionary(rows.map { ($0.id, $0) }) { first, _ in first }
         rows = found.sorted { $0.number < $1.number }
-        rows.forEach(show)
+        for row in rows where before[row.id] != row || cards[row.id] == nil { show(row) }
+        heights = heights.filter { key, _ in rows.contains { $0.id == key } }
         rowView.setAccessibilityChildrenInNavigationOrder(rows.compactMap { cards[$0.id] })
         measure()
     }
@@ -202,7 +204,11 @@ final class StageView: NSView {
         rows.forEach(show)
     }
 
+    /// How often a card was made anew, for tests.
+    private(set) var shows = 0
+
     private func show(_ row: AgentRow) {
+        shows += 1
         let card = AgentCard(model: model, row: row, now: settings.now, width: textWidth > 0 ? textWidth : cardWidth, scale: settings.scale,
             height: full > 0 ? full : nil, form: form)
         let staged = Staged(settings: settings, name: row.id, content: card)
@@ -229,6 +235,11 @@ final class StageView: NSView {
 
     private var cardWidth: CGFloat { layoutNow.map { $0.cardWidth > 0 ? $0.cardWidth : Stage.widest } ?? Stage.widest }
 
+    private var waiting: [AgentRow] { rows.filter { $0.state == .needsYou } }
+
+    /// Of each row's texts, so one that changes does not measure all.
+    private var heights: [String: (row: AgentRow, of: [String: CGFloat])] = [:]
+
     /// How tall and wide the texts of a form are, in cards of a width.
     private func need(_ form: WindowLayout.Row, _ width: CGFloat) -> CGSize {
         let scale = settings.scale
@@ -236,7 +247,15 @@ final class StageView: NSView {
         case .cards, .small:
             let least = AgentCard.leastWidth(rows, scale: scale, notes: form == .cards)
             guard width < 9000 else { return CGSize(width: least, height: 0) }
-            let tall = rows.map { AgentCardText.natural($0, width: width, scale: scale, notes: form == .cards) }.max() ?? 0
+            let tall = rows.map { row -> CGFloat in
+                let key = "\(width) \(scale) \(form == .cards)"
+                if let known = heights[row.id], known.row == row, let height = known.of[key] { return height }
+                let height = AgentCardText.natural(row, width: width, scale: scale, notes: form == .cards)
+                var known = heights[row.id].flatMap { $0.row == row && $0.of.count < 24 ? $0 : nil } ?? (row: row, of: [:])
+                known.of[key] = height
+                heights[row.id] = known
+                return height
+            }.max() ?? 0
             let most = Stage.tallest * max(scale, 1)
             return CGSize(
                 width: least, height: form == .cards ? max(min(tall.rounded(), most), Stage.lowest * max(scale, 1)) : min(tall.rounded(), most))
@@ -252,7 +271,7 @@ final class StageView: NSView {
     private func measure() {
         guard bounds.width > 1 else { return }
         let found = WindowLayout(
-            size: bounds.size, agents: rows.count, asks: rows.count { $0.state == .needsYou }, scale: settings.scale,
+            size: bounds.size, agents: rows.count, asks: waiting.count, scale: settings.scale,
             font: Preferences.fontSize, bar: fieldHeight + CGFloat(above.target), after: layoutNow,
             columns: Preferences.maxColumns, pixels: window?.backingScaleFactor ?? 2, need: need)
         let before = layoutNow
@@ -263,7 +282,7 @@ final class StageView: NSView {
         if full != wasFull || before?.row != found.row { rows.forEach(show) }
         // Who asks stands first where not all are in sight.
         let order = found.asksAreFirst
-            ? rows.filter { $0.state == .needsYou } + rows.filter { $0.state != .needsYou } : rows
+            ? waiting + rows.filter { $0.state != .needsYou } : rows
         let isSeen = found.row != .strip && found.row != .none
         motion.follow(
             order.map(\.id), inner: inner, height: full, least: found.scrolls ? found.cardWidth : Stage.narrowest, animated: canMove,
@@ -279,7 +298,7 @@ final class StageView: NSView {
 
     /// One line in place of the row, where there is no room for more.
     private func showStrip(_ layout: WindowLayout) {
-        let asks = rows.first { $0.state == .needsYou }
+        let asks = waiting.first
         let strip = StripView(
             name: asks?.name, others: rows.count - (asks == nil ? 0 : 1), working: rows.count { $0.state == .working }
         ) { [weak self] in
