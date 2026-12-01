@@ -128,6 +128,17 @@ pub(crate) fn remove_old_integration(path: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
+/// The manifest in a plugin's folder. One from before the rename is read under its
+/// own name, as long as there is none of today's.
+pub(crate) fn plugin_manifest(folder: &Path) -> PathBuf {
+    let new = folder.join("orchestrator-plugin.toml");
+    let old = folder.join("build-plugin.toml");
+    if !new.exists() && old.is_file() {
+        return old;
+    }
+    new
+}
+
 /// Gives the program of a pane the variables under both names, so hooks and
 /// agents from before the rename still find their runtime.
 pub(crate) fn mirror_pane_env(command: &mut CommandBuilder) {
@@ -394,6 +405,22 @@ pub(crate) fn marker_value<'a>(line: &'a str, name: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plugin_of_before_is_found_and_todays_manifest_wins() {
+        let folder = std::env::temp_dir().join(format!("old-plugin-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (new, old) = (
+            folder.join("orchestrator-plugin.toml"),
+            folder.join("build-plugin.toml"),
+        );
+        assert_eq!(plugin_manifest(&folder), new, "what is missing has today's name");
+        std::fs::write(&old, "").unwrap();
+        assert_eq!(plugin_manifest(&folder), old);
+        std::fs::write(&new, "").unwrap();
+        assert_eq!(plugin_manifest(&folder), new);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     /// A hook of before, a session file of before, and one of today.
     #[test]

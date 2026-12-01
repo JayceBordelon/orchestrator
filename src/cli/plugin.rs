@@ -1047,7 +1047,7 @@ fn ensure_manifest_unchanged_after_build(
         return Ok(());
     }
     Err(io::Error::other(
-        "plugin build changed build-plugin.toml after install preview; aborting install",
+        "plugin build changed orchestrator-plugin.toml after install preview; aborting install",
     ))
 }
 
@@ -1401,7 +1401,7 @@ mod tests {
             version: "0.1.0".to_string(),
             min_build_version: crate::build_info::BASE_VERSION.to_string(),
             description: None,
-            manifest_path: format!("/tmp/{id}/build-plugin.toml"),
+            manifest_path: format!("/tmp/{id}/orchestrator-plugin.toml"),
             plugin_root: format!("/tmp/{id}"),
             enabled: true,
             platforms: None,
@@ -1489,33 +1489,33 @@ mod tests {
 
     #[test]
     fn github_plugin_source_parses_root_repo() {
-        let source = GithubPluginSource::parse("example/build-plugin-examples").unwrap();
+        let source = GithubPluginSource::parse("example/orchestrator-plugin-examples").unwrap();
         assert_eq!(source.owner, "example");
-        assert_eq!(source.repo, "build-plugin-examples");
+        assert_eq!(source.repo, "orchestrator-plugin-examples");
         assert_eq!(source.subdir, None);
         assert_eq!(
             source.remote_url(),
-            "https://github.com/example/build-plugin-examples.git"
+            "https://github.com/example/orchestrator-plugin-examples.git"
         );
     }
 
     #[test]
     fn github_plugin_source_parses_subdir() {
         let source =
-            GithubPluginSource::parse("example/build-plugin-examples/worktree-bootstrap").unwrap();
+            GithubPluginSource::parse("example/orchestrator-plugin-examples/worktree-bootstrap").unwrap();
         assert_eq!(source.owner, "example");
-        assert_eq!(source.repo, "build-plugin-examples");
+        assert_eq!(source.repo, "orchestrator-plugin-examples");
         assert_eq!(source.subdir.as_deref(), Some("worktree-bootstrap"));
     }
 
     #[test]
     fn github_plugin_source_rejects_non_shorthand_sources() {
         for source in [
-            "https://github.com/example/build-plugin-examples",
-            "git@github.com:example/build-plugin-examples.git",
+            "https://github.com/example/orchestrator-plugin-examples",
+            "git@github.com:example/orchestrator-plugin-examples.git",
             "example",
-            "example/build-plugin-examples/../bad",
-            "example/build-plugin-examples//bad",
+            "example/orchestrator-plugin-examples/../bad",
+            "example/orchestrator-plugin-examples//bad",
         ] {
             assert!(
                 GithubPluginSource::parse(source).is_err(),
@@ -1527,19 +1527,19 @@ mod tests {
     #[test]
     fn github_source_lookup_matches_installed_plugin_source() {
         let source =
-            GithubPluginSource::parse("example/build-plugin-examples/agent-telegram-notify")
+            GithubPluginSource::parse("example/orchestrator-plugin-examples/agent-telegram-notify")
                 .unwrap();
         let plugins = vec![
             github_plugin(
                 "examples.github-link-preview",
                 "example",
-                "build-plugin-examples",
+                "orchestrator-plugin-examples",
                 Some("github-link-preview"),
             ),
             github_plugin(
                 "examples.agent-telegram-notify",
                 "example",
-                "build-plugin-examples",
+                "orchestrator-plugin-examples",
                 Some("agent-telegram-notify"),
             ),
         ];
@@ -1550,11 +1550,11 @@ mod tests {
 
     #[test]
     fn github_source_lookup_requires_exact_subdir() {
-        let source = GithubPluginSource::parse("example/build-plugin-examples").unwrap();
+        let source = GithubPluginSource::parse("example/orchestrator-plugin-examples").unwrap();
         let plugins = vec![github_plugin(
             "examples.agent-telegram-notify",
             "example",
-            "build-plugin-examples",
+            "orchestrator-plugin-examples",
             Some("agent-telegram-notify"),
         )];
 
@@ -1567,7 +1567,7 @@ mod tests {
         let plugins = vec![github_plugin(
             "examples.root",
             "example",
-            "build-plugin-examples",
+            "orchestrator-plugin-examples",
             None,
         )];
 
@@ -1579,8 +1579,8 @@ mod tests {
 
     #[test]
     fn github_source_lookup_ignores_local_plugins() {
-        let source = GithubPluginSource::parse("example/build-plugin-examples").unwrap();
-        let mut plugin = github_plugin("examples.local", "example", "build-plugin-examples", None);
+        let source = GithubPluginSource::parse("example/orchestrator-plugin-examples").unwrap();
+        let mut plugin = github_plugin("examples.local", "example", "orchestrator-plugin-examples", None);
         plugin.source = PluginSourceInfo::default();
 
         assert!(plugin_by_github_source([plugin], &source).is_none());

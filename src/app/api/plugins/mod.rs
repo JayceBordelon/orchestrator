@@ -998,7 +998,7 @@ action = "open"
 
     fn write_manifest(root: &std::path::Path) -> std::path::PathBuf {
         std::fs::create_dir_all(root).unwrap();
-        let manifest = root.join("build-plugin.toml");
+        let manifest = root.join("orchestrator-plugin.toml");
         std::fs::write(
             &manifest,
             r#"
@@ -1040,7 +1040,7 @@ action = "bootstrap"
 
     fn write_manifest_content(root: &std::path::Path, content: &str) -> std::path::PathBuf {
         std::fs::create_dir_all(root).unwrap();
-        let manifest = root.join("build-plugin.toml");
+        let manifest = root.join("orchestrator-plugin.toml");
         std::fs::write(&manifest, content).unwrap();
         manifest
     }
@@ -1149,7 +1149,7 @@ platforms = ["linux", "macos", "windows"]
         assert_eq!(plugin.version, "0.1.0");
         assert_eq!(
             plugin.manifest_path,
-            canonical_path_string(&root.join("build-plugin.toml"))
+            canonical_path_string(&root.join("orchestrator-plugin.toml"))
         );
         assert_eq!(
             plugin.plugin_root,
@@ -1317,7 +1317,7 @@ command = ["echo", " a", "first "]
                 source: Some(PluginSourceInfo {
                     kind: PluginSourceKind::Github,
                     owner: Some("example".into()),
-                    repo: Some("build-plugin-examples".into()),
+                    repo: Some("orchestrator-plugin-examples".into()),
                     subdir: Some("worktree-bootstrap".into()),
                     requested_ref: None,
                     resolved_commit: Some("abc123".into()),
@@ -1882,7 +1882,7 @@ command = ["sh", "-c", '"$ORCHESTRATOR_RT_BIN_PATH" --list >/dev/null; printf "%
         }
 
         let root = std::path::PathBuf::from("/var/tmp").join(format!(
-            "build-plugin-update-{}-{}",
+            "orchestrator-plugin-update-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -3504,7 +3504,7 @@ action = "missing"
         // write a manifest with a "show" action in pane context
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(
-            root.join("build-plugin.toml"),
+            root.join("orchestrator-plugin.toml"),
             r#"
 id = "example.context"
 name = "Context"
@@ -3599,7 +3599,7 @@ command = ["show-ctx"]
 
     fn write_manifest_with_bad_event(root: &std::path::Path) -> std::path::PathBuf {
         std::fs::create_dir_all(root).unwrap();
-        let manifest = root.join("build-plugin.toml");
+        let manifest = root.join("orchestrator-plugin.toml");
         std::fs::write(
             &manifest,
             r#"
@@ -3888,7 +3888,7 @@ command = ["sh", "-c", "echo ok"]
         let root = unique_temp_path("plugin-platforms");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(
-            root.join("build-plugin.toml"),
+            root.join("orchestrator-plugin.toml"),
             r#"
 id = "example.platforms"
 name = "Platforms"
@@ -3970,7 +3970,7 @@ command = ["run.bat"]
         };
 
         std::fs::write(
-            root.join("build-plugin.toml"),
+            root.join("orchestrator-plugin.toml"),
             format!(
                 r#"
 id = "example.reject"
@@ -4035,7 +4035,7 @@ command = ["act"]
         };
 
         std::fs::write(
-            root.join("build-plugin.toml"),
+            root.join("orchestrator-plugin.toml"),
             format!(
                 r#"
 id = "example.override"
@@ -4087,7 +4087,7 @@ command = ["act"]
         let root = unique_temp_path("plugin-platform-undeclared");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(
-            root.join("build-plugin.toml"),
+            root.join("orchestrator-plugin.toml"),
             r#"
 id = "example.nodecl"
 name = "No Decl"
@@ -4145,7 +4145,7 @@ command = ["act"]
         let root = unique_temp_path("plugin-bad-platform");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(
-            root.join("build-plugin.toml"),
+            root.join("orchestrator-plugin.toml"),
             r#"
 id = "example.badplatform"
 name = "Bad Platform"
@@ -4177,7 +4177,7 @@ command = ["act"]
         let root = unique_temp_path("plugin-platform-rt");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(
-            root.join("build-plugin.toml"),
+            root.join("orchestrator-plugin.toml"),
             r#"
 id = "example.platform-rt"
 name = "Platform RT"

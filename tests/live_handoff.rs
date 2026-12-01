@@ -313,7 +313,7 @@ fn wait_for_api(socket_path: &Path, timeout: Duration) {
 fn write_plugin_manifest(root: &Path, plugin_id: &str) {
     fs::create_dir_all(root).unwrap();
     fs::write(
-        root.join("build-plugin.toml"),
+        root.join("orchestrator-plugin.toml"),
         format!(
             r#"id = "{plugin_id}"
 name = "Live handoff test"

@@ -121,7 +121,7 @@ pub(crate) fn load_plugin_manifest(
 ) -> Result<InstalledPluginInfo, (&'static str, String)> {
     let path = std::path::PathBuf::from(path);
     let manifest_path = if path.is_dir() {
-        path.join("build-plugin.toml")
+        crate::old_name::plugin_manifest(&path)
     } else {
         path
     };

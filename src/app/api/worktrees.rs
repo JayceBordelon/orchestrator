@@ -688,7 +688,7 @@ mod tests {
     fn install_event_plugin(app: &mut App, name: &str, event: &str) -> PathBuf {
         let plugin_root = unique_temp_path(name);
         std::fs::create_dir_all(&plugin_root).unwrap();
-        let manifest_path = plugin_root.join("build-plugin.toml");
+        let manifest_path = plugin_root.join("orchestrator-plugin.toml");
         std::fs::write(&manifest_path, format!("id = 'example.{name}'\n")).unwrap();
         app.state.installed_plugins.insert(
             format!("example.{name}"),

@@ -994,7 +994,7 @@ fn plugin_link_list_unlink_round_trip() {
         version: "0.1.0".into(),
         min_build_version: crate::build_info::BASE_VERSION.into(),
         description: Some("Prepare new worktrees".into()),
-        manifest_path: "/plugins/worktree-bootstrap/build-plugin.toml".into(),
+        manifest_path: "/plugins/worktree-bootstrap/orchestrator-plugin.toml".into(),
         plugin_root: "/plugins/worktree-bootstrap".into(),
         enabled: true,
         platforms: None,

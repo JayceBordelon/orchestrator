@@ -3757,7 +3757,7 @@ mod tests {
         use std::os::windows::ffi::OsStrExt;
 
         let base = std::env::temp_dir().join(format!(
-            "build-plugin-runtime-path-limit-test-{}",
+            "orchestrator-plugin-runtime-path-limit-test-{}",
             std::process::id()
         ));
         fs::create_dir_all(&base).expect("create test base");

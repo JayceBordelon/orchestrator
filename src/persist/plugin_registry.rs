@@ -182,7 +182,7 @@ mod tests {
             version: "0.1.0".to_string(),
             min_build_version: crate::build_info::BASE_VERSION.to_string(),
             description: None,
-            manifest_path: format!("/tmp/{id}/build-plugin.toml"),
+            manifest_path: format!("/tmp/{id}/orchestrator-plugin.toml"),
             plugin_root: format!("/tmp/{id}"),
             enabled: true,
             platforms: None,
@@ -254,7 +254,7 @@ mod tests {
         entry.source = crate::api::schema::PluginSourceInfo {
             kind: crate::api::schema::PluginSourceKind::Github,
             owner: Some("example".into()),
-            repo: Some("build-plugin-examples".into()),
+            repo: Some("orchestrator-plugin-examples".into()),
             subdir: Some("worktree-bootstrap".into()),
             requested_ref: Some("main".into()),
             resolved_commit: Some("abc123".into()),
@@ -269,7 +269,7 @@ mod tests {
                 version: "0.2.0".to_string(),
                 min_build_version: crate::build_info::BASE_VERSION.to_string(),
                 description: Some("refreshed".to_string()),
-                manifest_path: "/tmp/example.reload/build-plugin.toml".to_string(),
+                manifest_path: "/tmp/example.reload/orchestrator-plugin.toml".to_string(),
                 plugin_root: "/tmp/example.reload".to_string(),
                 enabled: true, // caller would pass stored enabled; fresh parse returns true
                 platforms: None,
