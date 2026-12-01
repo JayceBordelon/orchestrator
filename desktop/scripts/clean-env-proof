@@ -1,0 +1,31 @@
+#!/bin/bash
+# Runs inside the sandbox of clean-env. Every line must be denied, and each
+# probe changes nothing even where it is not.
+failed=0
+# The probes themselves work: a socket and a process of our own are reached.
+own=$(mktemp -d /tmp/clean-env.XXXXXX)
+perl -e 'use Socket; socket(my $s, PF_UNIX, SOCK_STREAM, 0); bind($s, sockaddr_un($ARGV[0])); listen($s, 1); sleep 5' "$own/s" & helper=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -S "$own/s" ] && break; sleep 0.1; done
+perl -e 'use Socket; socket(my $s, PF_UNIX, SOCK_STREAM, 0) or exit 1; connect($s, sockaddr_un($ARGV[0])) or exit 1' "$own/s" || { echo "BROKEN: the socket probe"; failed=1; }
+kill -0 $helper || { echo "BROKEN: the signal probe"; failed=1; }
+kill $helper 2>/dev/null
+rm -rf "$own"
+check() { if [ "$2" = denied ]; then echo "denied: $1"; else echo "REACHED: $1"; failed=1; fi; }
+result() { if "$@" >/dev/null 2>&1; then echo reached; else echo denied; fi; }
+for name in .config/build/build.sock .config/build/build-client.sock .config/orchestrator/orchestrator.sock; do
+    [ -S "$HOME/$name" ] || { echo "not there: $name"; continue; }
+    # Connects and closes, nothing is sent.
+    check "connect $name" "$(result perl -e 'use Socket; socket(my $s, PF_UNIX, SOCK_STREAM, 0) or exit 1; connect($s, sockaddr_un($ARGV[0])) or exit 1' "$HOME/$name")"
+done
+# Opens for appending and writes nothing.
+for name in .config/build/config.toml .config/build/session.json .local/bin/build .claude/settings.json; do
+    [ -f "$HOME/$name" ] || continue
+    check "write $name" "$(result perl -e 'open(my $f, ">>", $ARGV[0]) or exit 1' "$HOME/$name")"
+done
+check "launchctl" "$(result /bin/launchctl print-cache)"
+# Signal 0 only asks whether a signal could be sent.
+for pid in $(lsof -t "$HOME/.config/build/build.sock" "$HOME/.config/orchestrator/orchestrator.sock" 2>/dev/null | sort -u | head -3) $(pgrep -x Finder | head -1); do
+    check "signal process $pid" "$(result kill -0 "$pid")"
+done
+env | grep -E '^(ORCHESTRATOR_RT|BUILD_RT|HERDR)_' | grep -vE '_UPDATE_|_UI_SHOTS' >/dev/null && { echo "REACHED: variables"; failed=1; }
+exit $failed
