@@ -214,6 +214,9 @@ struct Lines: View {
     var tall: CGFloat?
     @Environment(\.textScale) private var scale
 
+    /// A name never has more lines.
+    static let nameLines = 3
+
     static func lineHeight(_ style: TextStyle) -> CGFloat { (style == .small ? 14 : 15) * 1.5 }
 
     /// What is wider than a line even alone breaks at any character.
@@ -289,14 +292,14 @@ struct Lines: View {
                 var small = size
                 while true {
                     // One line is one line, however small.
-                    let fits = tall == nil && most == 1 ? shown.count <= 1 : CGFloat(shown.count) * small * 1.5 <= height + 0.5
+                    let fits = tall == nil && most == 1 ? shown.count <= 1 : shown.count <= Self.nameLines && CGFloat(shown.count) * small * 1.5 <= height + 0.5
                     if fits { return (shown, small) }
                     if small <= TextStyle.least { break }
                     small = max(TextStyle.least, small - 0.5)
                     found = lines(small)
                     shown = fitted(found.0)
                 }
-                return (shortName(text, found.1, room, tall == nil && most == 1 ? 1 : max(3, Int(height / (small * 1.5)))), small)
+                return (shortName(text, found.1, room, tall == nil && most == 1 ? 1 : Self.nameLines), small)
             }
             // A whole clause in smaller text before half of one.
             var small = size
@@ -361,20 +364,10 @@ struct Lines: View {
             return lines.count <= max(most, 1)
                 && lines.allSatisfy { ($0 as NSString).size(withAttributes: [.font: font]).width <= room + 0.5 }
         }
-        func longest(_ parts: [String]) -> String? {
-            var found: String?
-            var now = ""
-            for part in parts {
-                now = now.isEmpty ? part : now + " " + part
-                guard fits(now) else { break }
-                found = now
-            }
-            return found
-        }
-        let sentences = OrchestratorCore.Text.sentences(text)
+        func longest(_ openings: [String]) -> String? { Array(openings.prefix { fits($0) }).last }
+        let sentences = OrchestratorCore.Text.sentencePrefixes(text)
         if let found = longest(sentences) { return found }
-        let clauses = OrchestratorCore.Text.clauses(sentences.first ?? text)
-        return longest(clauses)
+        return longest(OrchestratorCore.Text.clausePrefixes(sentences.first ?? text))
     }
 
     var body: some View {

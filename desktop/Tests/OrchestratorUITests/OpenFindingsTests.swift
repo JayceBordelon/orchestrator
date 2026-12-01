@@ -186,4 +186,50 @@ final class OpenFindingsTests: XCTestCase {
             XCTAssertGreaterThan(rig.stage.frames.pane.height, 100)
         } }
     }
+
+    /// B44. A note that is too long ends where a sentence or a clause does, also a
+    /// Japanese one in the middle of a run without spaces, and not at some word past it.
+    func testB44ANoteEndsAtAJapaneseSentenceToo() {
+        let japanese = "すべてのテストが成功しました。次はドキュメントを更新します。"
+        let note = "Implementing the authentication middleware x claude-opus-5-5 \(japanese) shipped I rewrote `TerminalHost.layout` in desktop/Sources/OrchestratorUI/TerminalHost.swift:355 and reran the gate, everything passes now."
+        func plain(_ text: String) -> String { text.filter { !$0.isWhitespace } }
+        for scale in [1, 1.6] as [CGFloat] { for room in [96, 150, 296] as [CGFloat] {
+            var seen = 0
+            for most in 1...14 {
+                let found = Lines.layout(note, style: .small, scale: scale, room: room, most: most)
+                let shown = plain(found.lines.joined())
+                XCTAssertLessThanOrEqual(found.lines.count, most)
+                guard shown != plain(note) else { continue }
+                let first = plain("Implementing the authentication middleware x claude-opus-5-5 すべてのテストが成功しました。")
+                if shown.count >= first.count {
+                    XCTAssertTrue(shown.last == "。" || shown.last == ",", "\(most) lines in \(room), text \(scale): '\(shown.suffix(30))'")
+                    seen += 1
+                }
+            }
+            XCTAssertGreaterThan(seen, 0, "nothing past the first sentence at \(room), text \(scale)")
+        } }
+        // What is taken from the screen keeps its own spaces.
+        XCTAssertEqual(OrchestratorCore.Text.sentencePrefixes(japanese), ["すべてのテストが成功しました。", japanese])
+        XCTAssertEqual(OrchestratorCore.Text.sentencePrefixes("はい。 次へ"), ["はい。", "はい。 次へ"])
+        XCTAssertEqual(OrchestratorCore.Text.sentencePrefixes("彼は「はい。」と言った。次"), ["彼は「はい。」", "彼は「はい。」と言った。", "彼は「はい。」と言った。次"])
+        XCTAssertEqual(OrchestratorCore.Text.sentencePrefixes("Done. Two of 4.060 failed! Why?"), ["Done.", "Done. Two of 4.060 failed!", "Done. Two of 4.060 failed! Why?"])
+        XCTAssertEqual(OrchestratorCore.Text.clausePrefixes("a, b: c.swift:35 d、e"), ["a,", "a, b:", "a, b: c.swift:35 d、", "a, b: c.swift:35 d、e"])
+    }
+
+    /// B49. A name stands on three lines at most, whatever it is made of, and then
+    /// loses its middle.
+    func testB49ANameHasThreeLinesAtMost() {
+        var shortened = 0
+        for name in [String(repeating: "W", count: 30), String(repeating: "日", count: 30), String(repeating: "long-name-", count: 5), String(repeating: "n", count: 60), "a b c d e f g h i j k l m n o p q r s t u v w x y z"] {
+            for scale in [0.85, 1, 1.3, 1.6, 2] as [CGFloat] { for room in stride(from: CGFloat(64), through: 296, by: 8) {
+                for lines in [1, 2, 3] as [CGFloat] {
+                    let tall = lines * Lines.lineHeight(.title) * scale
+                    let found = Lines.layout(name, style: .title, scale: scale, room: room, tall: tall)
+                    XCTAssertLessThanOrEqual(found.lines.count, 3, "'\(name.prefix(12))' at \(room), text \(scale), \(Int(lines)) lines of height: \(found.lines)")
+                    if found.lines.joined().contains("…") { shortened += 1 }
+                }
+            } }
+        }
+        XCTAssertGreaterThan(shortened, 20, "no name was long enough")
+    }
 }
