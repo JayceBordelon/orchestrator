@@ -547,14 +547,19 @@ final class BreakerBugTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(window.frame.width, least.width - 0.5, "a kept frame, text \(scale): \(window.frame)")
             XCTAssertGreaterThanOrEqual(window.frame.height, least.height - 0.5, "a kept frame, text \(scale): \(window.frame)")
         }
-        // A display that is gone: the window was all on it. What is put back has to
-        // be a window, on the screen that is there.
-        let gone = NSRect(x: 4000, y: 200, width: 1200, height: 800), screen = NSRect(x: 0, y: 0, width: 1728, height: 1079)
-        let back = gone.intersection(screen)
-        let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/BuildUI/AppDelegate.swift"), encoding: .utf8)
-        if source.contains("window.setFrame(window.frame.intersection(screen.visibleFrame)") {
-            XCTAssertFalse(back.isNull || back.width < 440, "windowDidChangeScreen puts the window at \(back)")
+        // A display that is gone, and any frame there can be: what comes back is a
+        // whole window, on the screen that is there.
+        var random = Seeded(38)
+        for _ in 0..<20_000 {
+            let screen = random.pick([NSRect(x: 0, y: 0, width: 1728, height: 1079), NSRect(x: -1440, y: 300, width: 1440, height: 875), NSRect(x: 0, y: 0, width: 1024, height: 743), NSRect(x: 0, y: 80, width: 1080, height: 1800)])
+            let frame = NSRect(
+                x: CGFloat(random.below(16_000)) - 8000, y: CGFloat(random.below(12_000)) - 6000, width: CGFloat(1 + random.below(6000)), height: CGFloat(1 + random.below(4000)))
+            let least = WindowLayout.least(random.pick([0.8, 1, 1.6, 2]))
+            let back = MainWindow.frame(frame, on: screen, least: least)
+            XCTAssertTrue([back.minX, back.minY, back.width, back.height].allSatisfy(\.isFinite), "\(frame) on \(screen): \(back)")
+            XCTAssertGreaterThanOrEqual(back.width, least.width - 0.5, "\(frame) on \(screen): \(back)")
+            XCTAssertGreaterThanOrEqual(back.height, least.height - 0.5, "\(frame) on \(screen): \(back)")
+            XCTAssertTrue(screen.insetBy(dx: -0.5, dy: -0.5).contains(back), "\(frame) on \(screen): \(back)")
         }
     }
 }
