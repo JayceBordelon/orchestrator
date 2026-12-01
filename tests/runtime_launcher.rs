@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use serde_json::{json, Value};
 
-const BIN: &str = env!("CARGO_BIN_EXE_build-cli");
+const BIN: &str = env!("CARGO_BIN_EXE_orchestrator");
 const NAME: &str = "orchestrator";
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -928,7 +928,7 @@ fn an_answer_goes_only_to_the_question_that_was_seen() {
         marks += 1;
         let text = format!(
             "ORCHESTRATOR_RT_PANE_ID={master} {} agent answer {pane} {option} --question {question}; echo done$(({marks}+900))",
-            env!("CARGO_BIN_EXE_build-cli")
+            env!("CARGO_BIN_EXE_orchestrator")
         );
         home.api(
             None,

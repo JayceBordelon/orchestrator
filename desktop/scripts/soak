@@ -21,7 +21,7 @@ say() { echo "$(date '+%F %T') $*" >> "$log"; }
 # The pid of the server of this run and of nothing else, or empty. A kill
 # without a pid that was proven here would reach a whole process group.
 server_pid() {
-    for found in $(pgrep -f "build server|Helpers/build|build-cli server"); do
+    for found in $(pgrep -f "build server|Helpers/build|orchestrator server"); do
         [ "$found" -gt 1 ] || continue
         ps -Eww -o command= -p "$found" 2>/dev/null | grep -q "HOME=$DEV_HOME " && { echo "$found"; return; }
     done

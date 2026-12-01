@@ -384,7 +384,7 @@ def build_local_bundle(metadata_path: Path) -> None:
             elif (
                 message.get("reason") == "compiler-artifact"
                 and message["manifest_path"] == str(PROJECT_ROOT / "Cargo.toml")
-                and message["target"]["name"] == "build-cli"
+                and message["target"]["name"] == "orchestrator"
                 and "bin" in message["target"]["kind"]
             ):
                 executable = Path(message["executable"])

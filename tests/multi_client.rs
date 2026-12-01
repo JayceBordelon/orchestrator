@@ -92,7 +92,7 @@ fn spawn_server(config: &Path, runtime: &Path, api: &Path) -> SpawnedBuild {
             pixel_height: 0,
         })
         .unwrap();
-    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
+    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
     support::isolate_build_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config);
@@ -120,7 +120,7 @@ fn spawn_client(config: &Path, runtime: &Path, api: &Path) -> SpawnedBuild {
             pixel_height: 0,
         })
         .unwrap();
-    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
+    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
     support::isolate_build_test_process(&mut cmd);
     cmd.arg("client");
     cmd.env("ORCHESTRATOR_RT_DISABLE_SOUND", "1");

@@ -10,9 +10,8 @@ general engineering rules, and this file wins where they differ.
 - The product, command and every user-visible name is `build`, lowercase.
   `src/fork_identity.rs` holds `PRODUCT_NAME` and the other identity constants.
   Use them, never a new literal.
-- Cargo reserves a bin target named `build`, so the package and bin are
-  `build-cli`, installed as `build`. Library identifiers use `build_cli`, and
-  tracing targets follow it, so log filters use `build_cli=`.
+- The package is `orchestrator-cli` and its bin is `orchestrator`. Tracing
+  targets follow the bin, so log filters use `orchestrator=`.
 - Environment variables use `ORCHESTRATOR_RT_`, never bare `BUILD_`, because CI tools
   own names such as `BUILD_ID`.
 - Config lives in `~/.config/orchestrator` (`orchestrator-dev` for debug builds), with

@@ -24,7 +24,7 @@ commit=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
 if [ -z "$server" ]; then
     # A target directory of its own, so a debug runtime keeps its binary.
     (cd "$root" && CARGO_TARGET_DIR="$root/target/desktop" cargo build --release --locked -j "$jobs")
-    server="$root/target/desktop/release/build-cli"
+    server="$root/target/desktop/release/orchestrator"
 fi
 (cd "$root/desktop" && swift build -c release --product BuildDesktop -j "$jobs")
 products=$(cd "$root/desktop" && swift build -c release --show-bin-path)

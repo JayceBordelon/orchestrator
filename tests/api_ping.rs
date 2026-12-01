@@ -140,7 +140,7 @@ fn spawn_build_with_options(
         })
         .unwrap();
 
-    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
+    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
     support::isolate_build_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);

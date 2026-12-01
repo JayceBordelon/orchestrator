@@ -156,47 +156,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "build-cli"
-version = "0.9.5"
-dependencies = [
- "base64",
- "bincode",
- "bytes",
- "clap",
- "clap_complete",
- "crossterm",
- "ctrlc",
- "futures-util",
- "ghostty-vt",
- "interprocess",
- "jsonc-parser",
- "libc",
- "png",
- "portable-pty",
- "ratatui",
- "regex",
- "schemars",
- "serde",
- "serde_ignored",
- "serde_json",
- "sha2",
- "signal-hook",
- "time",
- "tokio",
- "toml",
- "toml_edit 0.22.27",
- "tracing",
- "tracing-subscriber",
- "unicode-segmentation",
- "unicode-width",
- "widestring",
- "windows",
- "windows-sys",
- "wmi",
- "zbus",
-]
-
-[[package]]
 name = "bumpalo"
 version = "3.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1175,6 +1134,47 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "orchestrator-cli"
+version = "0.9.5"
+dependencies = [
+ "base64",
+ "bincode",
+ "bytes",
+ "clap",
+ "clap_complete",
+ "crossterm",
+ "ctrlc",
+ "futures-util",
+ "ghostty-vt",
+ "interprocess",
+ "jsonc-parser",
+ "libc",
+ "png",
+ "portable-pty",
+ "ratatui",
+ "regex",
+ "schemars",
+ "serde",
+ "serde_ignored",
+ "serde_json",
+ "sha2",
+ "signal-hook",
+ "time",
+ "tokio",
+ "toml",
+ "toml_edit 0.22.27",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-segmentation",
+ "unicode-width",
+ "widestring",
+ "windows",
+ "windows-sys",
+ "wmi",
+ "zbus",
+]
 
 [[package]]
 name = "ordered-float"

@@ -5,7 +5,7 @@
 #   dev-runtime serve | dir | env <program> ... | <any build command> ...
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-binary=${DEV_BINARY:-$root/target/gate/release/build-cli}
+binary=${DEV_BINARY:-$root/target/gate/release/orchestrator}
 # Short, because socket paths are limited to about 100 bytes.
 home=${DEV_HOME:-/tmp/build-desktop-dev}
 directory="$home/.config/orchestrator-dev"

@@ -2750,7 +2750,7 @@ fn preview_assets_for_build<'a>(
     }
     let build = manifest.builds.get(build_id).ok_or_else(|| {
         io::Error::other(format!(
-            "preview manifest no longer includes build {build_id}; run `build update` locally or set {REMOTE_BINARY_ENV_VAR}=target/release/build-cli"
+            "preview manifest no longer includes build {build_id}; run `build update` locally or set {REMOTE_BINARY_ENV_VAR}=target/release/orchestrator"
         ))
     })?;
     Ok((build.protocol, &build.assets))
@@ -2769,7 +2769,7 @@ fn remote_release_asset(asset_key: &str) -> io::Result<RemoteReleaseAsset> {
         let (protocol, assets) = preview_assets_for_build(&manifest, build_id)?;
         if protocol != CURRENT_PROTOCOL {
             return Err(io::Error::other(format!(
-                "preview manifest has build {build_id} protocol {protocol}, but this client needs protocol {CURRENT_PROTOCOL}; set {REMOTE_BINARY_ENV_VAR}=target/release/build-cli or install a matching build on the remote host manually"
+                "preview manifest has build {build_id} protocol {protocol}, but this client needs protocol {CURRENT_PROTOCOL}; set {REMOTE_BINARY_ENV_VAR}=target/release/orchestrator or install a matching build on the remote host manually"
             )));
         }
         return assets.get(asset_key).map(remote_asset_info).ok_or_else(|| {
@@ -2792,7 +2792,7 @@ fn remote_release_asset(asset_key: &str) -> io::Result<RemoteReleaseAsset> {
     if let Some(protocol) = release.protocol {
         if protocol != CURRENT_PROTOCOL {
             return Err(io::Error::other(format!(
-                "release manifest has build {current_version} protocol {protocol}, but this client needs protocol {CURRENT_PROTOCOL}; set {REMOTE_BINARY_ENV_VAR}=target/release/build-cli or install a matching build on the remote host manually"
+                "release manifest has build {current_version} protocol {protocol}, but this client needs protocol {CURRENT_PROTOCOL}; set {REMOTE_BINARY_ENV_VAR}=target/release/orchestrator or install a matching build on the remote host manually"
             )));
         }
     }
@@ -5451,13 +5451,13 @@ function Get-Process {
     fn reattach_command_includes_remote_and_session() {
         assert_eq!(
             reattach_command(
-                "target/release/build-cli",
+                "target/release/orchestrator",
                 "user@host",
                 "work",
                 RemoteKeybindings::Local,
                 false,
             ),
-            "target/release/build-cli --remote user@host --session work"
+            "target/release/orchestrator --remote user@host --session work"
         );
         assert_eq!(
             reattach_command(

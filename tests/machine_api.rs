@@ -99,8 +99,11 @@ impl Harness {
         fs::create_dir_all(root.join("bin")).unwrap();
         fs::write(root.join("bin/ssh"), SSH).unwrap();
         fs::set_permissions(root.join("bin/ssh"), fs::Permissions::from_mode(0o700)).unwrap();
-        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_build-cli"), root.join("remote build"))
-            .unwrap();
+        std::os::unix::fs::symlink(
+            env!("CARGO_BIN_EXE_orchestrator"),
+            root.join("remote build"),
+        )
+        .unwrap();
         fs::create_dir_all(root.join("remote bin")).unwrap();
         let remote_wrapper = root.join("remote bin/build");
         fs::write(
@@ -127,7 +130,7 @@ exec "$TEST_REMOTE_BUILD" "$@"
         remote.set_nonblocking(true).unwrap();
         let local = UnixListener::bind(root.join("local.sock")).unwrap();
         local.set_nonblocking(true).unwrap();
-        let status = Command::new(env!("CARGO_BIN_EXE_build-cli"))
+        let status = Command::new(env!("CARGO_BIN_EXE_orchestrator"))
             .args(["status", "client", "--json"])
             .output()
             .unwrap();
@@ -142,7 +145,7 @@ exec "$TEST_REMOTE_BUILD" "$@"
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_build-cli"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_orchestrator"));
         command
             .args(args)
             .env(
@@ -340,7 +343,7 @@ fn machine_api_bootstrap_falls_back_from_an_old_path_binary() {
     let harness = Harness::new();
     fs::create_dir_all(harness.root.join(".local/bin")).unwrap();
     std::os::unix::fs::symlink(
-        env!("CARGO_BIN_EXE_build-cli"),
+        env!("CARGO_BIN_EXE_orchestrator"),
         harness.root.join(".local/bin/build"),
     )
     .unwrap();
@@ -412,7 +415,7 @@ fn machine_api_recovers_a_stale_path_before_sending_a_mutation() {
     fs::remove_file(harness.root.join("remote bin/build")).unwrap();
     fs::create_dir_all(harness.root.join(".local/bin")).unwrap();
     std::os::unix::fs::symlink(
-        env!("CARGO_BIN_EXE_build-cli"),
+        env!("CARGO_BIN_EXE_orchestrator"),
         harness.root.join(".local/bin/build"),
     )
     .unwrap();

@@ -124,7 +124,7 @@ fn spawn_client_process_with_args_and_env(
         })
         .unwrap();
 
-    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
+    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
     support::isolate_build_test_process(&mut cmd);
     cmd.args(args);
     cmd.env("ORCHESTRATOR_RT_DISABLE_SOUND", "1");
@@ -185,7 +185,7 @@ fn spawn_server_with_config(
         })
         .unwrap();
 
-    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
+    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
     support::isolate_build_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
@@ -436,7 +436,7 @@ fn client_sees_headless_startup_config_diagnostic() {
         })
         .unwrap();
 
-    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
+    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
     support::isolate_build_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", &config_home);
@@ -498,7 +498,7 @@ fn server_unreachable_shows_clear_error() {
     )
     .unwrap();
 
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_build-cli"))
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_orchestrator"))
         .arg("client")
         .env("ORCHESTRATOR_RT_DISABLE_SOUND", "1")
         .env("XDG_CONFIG_HOME", &config_home)
@@ -1044,7 +1044,7 @@ fn federated_client_starts_without_local_and_survives_its_restart() {
     let bin = base.join("bin");
     fs::create_dir_all(&bin).unwrap();
     fs::create_dir_all(base.join("home")).unwrap();
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_build-cli"), bin.join("build")).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_orchestrator"), bin.join("build")).unwrap();
     let quote =
         |path: &std::path::Path| format!("'{}'", path.display().to_string().replace('\'', "'\\''"));
     let ssh_commands = base.join("ssh-commands");
@@ -2092,7 +2092,7 @@ fn client_receives_notify_on_agent_state_change() {
         })
         .unwrap();
 
-    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
+    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
     support::isolate_build_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", &config_home);

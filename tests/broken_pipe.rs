@@ -16,7 +16,7 @@ fn closed_pipe_writer() -> Stdio {
 }
 
 fn run_with_closed_stdout(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_build-cli"))
+    Command::new(env!("CARGO_BIN_EXE_orchestrator"))
         .args(args)
         .stdout(closed_pipe_writer())
         .stderr(Stdio::piped())

@@ -10,11 +10,8 @@ You need Rust and Zig 0.16.
 
 ```bash
 cargo build --release
-install -m 755 target/release/build-cli ~/.local/bin/build
+install -m 755 target/release/orchestrator ~/.local/bin/orchestrator
 ```
-
-Cargo reserves the name `build` for its own output, so the compiled binary is
-called `build-cli` and is installed as `build`.
 
 ## Use
 

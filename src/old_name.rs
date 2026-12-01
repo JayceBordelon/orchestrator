@@ -294,6 +294,11 @@ pub(crate) fn link_old_sockets(api: &Path, client: &Path) {
     }
 }
 
+/// A log filter that names the old crate, for the one of today.
+pub(crate) fn log_filter(filter: &str) -> String {
+    filter.replace("build_cli", "orchestrator")
+}
+
 /// Whether a line of an installed hook is the marker `name`, under either name.
 pub(crate) fn marker_value<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     [ENV_PREFIX, OLD_ENV_PREFIX]
@@ -410,6 +415,14 @@ mod tests {
         );
         link_old_sockets(&dir.join("mine.sock"), &dir.join("mine-client.sock"));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_log_filter_of_the_old_crate_still_works() {
+        assert_eq!(
+            log_filter("build_cli=debug,info"),
+            "orchestrator=debug,info"
+        );
     }
 
     #[test]

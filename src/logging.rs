@@ -19,9 +19,11 @@ pub(crate) fn init_file_logging(file_name: &str) {
         return;
     };
 
-    // Tracing targets follow the bin target name (build), not the package name.
-    let filter = EnvFilter::try_from_env("ORCHESTRATOR_RT_LOG")
-        .unwrap_or_else(|_| EnvFilter::new("build_cli=info"));
+    // Tracing targets follow the bin target name, not the package name.
+    let filter = std::env::var("ORCHESTRATOR_RT_LOG")
+        .ok()
+        .and_then(|filter| EnvFilter::try_new(crate::old_name::log_filter(&filter)).ok())
+        .unwrap_or_else(|| EnvFilter::new("orchestrator=info"));
 
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)

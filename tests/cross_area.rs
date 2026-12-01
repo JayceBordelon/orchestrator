@@ -117,7 +117,7 @@ fn spawn_server_with_path(
         })
         .unwrap();
 
-    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
+    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
     support::isolate_build_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_STATE_HOME", runtime_dir.join("state"));
@@ -156,7 +156,7 @@ fn spawn_client_process(
         })
         .unwrap();
 
-    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_build-cli"));
+    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
     support::isolate_build_test_process(&mut cmd);
     cmd.arg("client");
     cmd.env("ORCHESTRATOR_RT_DISABLE_SOUND", "1");

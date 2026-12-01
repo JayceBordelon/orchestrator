@@ -25,7 +25,7 @@ impl Scene {
     fn new(name: &'static str, size: (u16, u16), count: usize) -> Self {
         use AgentStatus::{Blocked, Done, Idle, Working};
         const UI: &str = "⏺ Update(src/client/shell/board/draw.rs)\n  ⎿  Added 42 lines, removed 17 lines\n⏺ Bash(cargo nextest run board::)\n  ⎿  39 tests run: 39 passed\n⏺ The trunk now carries the alarm down to the agent.\n✻ Refactoring the rail… (12m 04s · ↓ 48k tokens)\n";
-        const TESTS: &str = "⏺ Bash(cargo nextest run -j 4 --no-fail-fast)\n  ⎿     Compiling build-cli v0.9.5\n        Running 3973 tests across 19 binaries\n✻ Running the suite… (3m 10s)\n";
+        const TESTS: &str = "⏺ Bash(cargo nextest run -j 4 --no-fail-fast)\n  ⎿     Compiling orchestrator-cli v0.9.5\n        Running 3973 tests across 19 binaries\n✻ Running the suite… (3m 10s)\n";
         const ASK: &str = "☐ File\n\nWhich file should I summarize?\n\n❯ 1. Board.rs\n     src/client/shell/board.rs\n  2. Peek history\n  3. Agent skill\n  4. Type something.\n\nEnter to select · ↑/↓ to navigate · Esc to cancel\n";
         const PERMIT: &str = "• Running cleanup step\n\n  Allow command rm -rf target/debug in the worktree?\n  1. Yes\n  2. Yes, and do not ask again\n  3. No\n";
         const DONE: &str = "❯ Count the lines in board.rs\n  Read 1 file\n● src/client/shell/board.rs has 841 lines.\n\n✻ Cogitated for 4s\n";

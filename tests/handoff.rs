@@ -16,7 +16,7 @@ use support::{
     unregister_spawned_build_pid, wait_for_socket,
 };
 
-const BIN: &str = env!("CARGO_BIN_EXE_build-cli");
+const BIN: &str = env!("CARGO_BIN_EXE_orchestrator");
 const ENV_PREFIX: &str = "ORCHESTRATOR_RT";
 
 /// Short, because socket paths have a length limit.

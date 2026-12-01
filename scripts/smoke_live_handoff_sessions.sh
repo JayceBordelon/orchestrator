@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ORCHESTRATOR_RT_BIN="${ORCHESTRATOR_RT_BIN:-$ROOT/target/debug/build-cli}"
+ORCHESTRATOR_RT_BIN="${ORCHESTRATOR_RT_BIN:-$ROOT/target/debug/orchestrator}"
 BASE="${BASE:-$(mktemp -d /tmp/orchestrator-handoff-smoke.XXXXXX)}"
 CONFIG_HOME="$BASE/config"
 RUNTIME_DIR="$BASE/runtime"

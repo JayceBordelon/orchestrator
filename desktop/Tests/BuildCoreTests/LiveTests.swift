@@ -56,7 +56,7 @@ final class LiveTests: XCTestCase {
     override class func setUp() {
         super.setUp()
         guard FileManager.default.isExecutableFile(
-            atPath: root.appendingPathComponent("target/gate/release/build-cli").path) else { return }
+            atPath: root.appendingPathComponent("target/gate/release/orchestrator").path) else { return }
         try? startServer()
     }
 

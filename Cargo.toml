@@ -1,5 +1,5 @@
 [package]
-name = "build-cli"
+name = "orchestrator-cli"
 version = "0.9.5"
 edition = "2021"
 build = "build.rs"
@@ -20,7 +20,7 @@ include = [
 ]
 
 [[bin]]
-name = "build-cli"
+name = "orchestrator"
 path = "src/main.rs"
 
 [workspace]

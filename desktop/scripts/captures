@@ -9,7 +9,7 @@ out=${1:?out dir}
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 locked() { swift -e 'import CoreGraphics; let s = CGSessionCopyCurrentDictionary() as? [String: Any]; print(s == nil || s?["CGSSessionScreenIsLocked"] as? Bool == true ? 1 : 0)'; }
 [ "$(locked)" = 0 ] || { echo "refused: the screen is locked" >&2; exit 2; }
-export DEV_HOME=/tmp/build-captures DEV_BINARY=${DEV_BINARY:-$root/target/gate/release/build-cli}
+export DEV_HOME=/tmp/build-captures DEV_BINARY=${DEV_BINARY:-$root/target/gate/release/orchestrator}
 run="$root/desktop/scripts/dev-runtime"
 app="$out/app/build.app"
 mkdir -p "$out"; rm -rf "$out/shots"

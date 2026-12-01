@@ -81,9 +81,9 @@ rustPlatform.buildRustPackage {
   # duplicating the full Rust test suite.
   doCheck = false;
 
-  # Cargo reserves the bin name `build`, so the installed command is renamed.
+  # The command of before the rename. Remove after the first month.
   postInstall = ''
-    mv "$out/bin/build-cli" "$out/bin/build"
+    ln -s orchestrator "$out/bin/build"
   '';
 
   meta = {
