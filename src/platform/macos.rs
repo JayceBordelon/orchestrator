@@ -1335,6 +1335,26 @@ mod person_tests {
         }
     }
 
+    /// What launchd itself started is on every Mac, and only its apps are a person's.
+    #[test]
+    fn a_program_that_launchd_started_is_a_persons_only_when_it_is_an_app() {
+        let mut others = 0;
+        for pid in 2..100_000 {
+            let top =
+                parent_of_any(pid) == Some(1) && crate::platform::process_session(pid) == Some(1);
+            let Some(path) = top.then(|| process_path(pid)).flatten() else {
+                continue;
+            };
+            let app = is_a_persons_program(&path);
+            // It may have ended since.
+            if parent_of_any(pid) == Some(1) {
+                assert_eq!(started_by_a_person(pid), app, "{path}");
+            }
+            others += usize::from(!app);
+        }
+        assert!(others > 0, "no daemon was found to look at");
+    }
+
     #[test]
     fn parents_of_other_users_are_known_and_a_process_that_is_gone_is_nobody() {
         // launchd belongs to root.
