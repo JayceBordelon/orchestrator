@@ -134,6 +134,9 @@ final class BreakerSceneTests: XCTestCase {
                     found += Oracles.words(rig)
                     if scene.frames == nil { found += Oracles.inSight(rig) }
                     found += Oracles.shortened(rig)
+                    found += Oracles.askedElsewhere(rig)
+                    found += Oracles.form(rig)
+                    if scene.frames == nil { found += BreakerReader.check(rig) }
                     found += Oracles.field(rig)
                     found += Oracles.said(rig)
                     found += Oracles.notes(rig, world)

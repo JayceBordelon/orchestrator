@@ -53,8 +53,8 @@ enum Oracles {
         // The smaller forms leave the note, and then the state.
         switch card.form {
         case .cards: return [(row.name, .title), (row.state.word, .body), (showsTask ? row.task : "", .body), (note, .small)]
-        case .small: return [(row.name, .title), (row.state.word, .body), ("", .body), ("", .small)]
-        default: return [(row.name, .title), ("", .body), ("", .body), ("", .small)]
+        case .small: return [(row.name, .title), (row.state.word, .body)]
+        default: return [(row.name, .title)]
         }
     }
 
@@ -109,7 +109,7 @@ enum Oracles {
                     let width = (part as NSString).size(withAttributes: [.font: font]).width
                     let isEndless = width > 180 * max(card.card.scale, 1) - 24
                     let breaksAnywhere = part.unicodeScalars.contains { $0.value > 0x2E80 && $0.value < 0xFFFF }
-                    // A name gets smaller before it breaks.
+                    // A name gets smaller before it breaks, the reader of pixels judges that.
                     let smallest = NSFont(descriptor: font.fontDescriptor, size: TextStyle.least) ?? font
                     let least = (part as NSString).size(withAttributes: [.font: smallest]).width
                     if width > room, least > room || kind != "name", !isEndless, !breaksAnywhere {
@@ -320,29 +320,95 @@ enum Oracles {
         for card in rig.cards {
             let row = card.card.row, scale = card.card.scale, inset = AgentCard.inset(card.card.width, scale)
             let room = card.card.width - inset.leading - inset.trailing
-            let all = texts(card.card)
-            // As the card itself shares its lines out.
-            let shares = AgentCardText(
-                row: row, width: card.card.width, scale: scale, hasNote: card.card.form == .cards, height: card.card.height).shares
-            let most = [shares.name, Int.max, shares.task, shares.note]
+            // The smaller forms have fewer texts.
+            let all = texts(card.card) + Array(repeating: ("", TextStyle.body), count: 4)
+            func lines(_ index: Int) -> Int {
+                all[index].0.isEmpty ? 0 : Lines.layout(all[index].0, style: all[index].1, scale: scale, room: room).lines.count
+            }
+            let line = Lines.lineHeight(.body) * scale, small = Lines.lineHeight(.small) * scale
+            var most = [Int.max, .max, .max, .max]
+            if let height = card.card.height {
+                var left = height - inset.top - inset.bottom + 1 - CGFloat(lines(1)) * line
+                most[0] = max(1, min(lines(0), Int(left / line)))
+                left -= CGFloat(most[0]) * line
+                most[3] = max(0, min(lines(3), Int(left / small)))
+                left -= CGFloat(most[3]) * small + 2
+                most[2] = max(0, min(lines(2), Int(left / line)))
+            }
             for (index, what) in ["name", "state", "task", "note"].enumerated() where !all[index].0.isEmpty && most[index] > 0 {
                 let text = all[index].0
                 let shown = Lines.layout(text, style: all[index].1, scale: scale, room: room, most: most[index]).lines.joined(separator: " ")
                 func plain(_ text: String) -> String {
                     text.replacingOccurrences(of: "\u{200B}", with: "").replacingOccurrences(of: "\u{2011}", with: "-").filter { !$0.isWhitespace }
                 }
+                // A name may lose its middle in one line forms, and on a card only
+                // past three lines at the smallest size. Nothing else ever does.
+                let smallest = NSFont(descriptor: all[index].1.nsFont(scale).fontDescriptor, size: TextStyle.least) ?? all[index].1.nsFont(scale)
+                let mayShorten = index == 0 && (card.card.form == .chips || Lines.broken(text, font: smallest, room: room).count > 3)
+                if mayShorten { continue }
                 if shown.filter({ $0 == "…" }).count > text.filter({ $0 == "…" }).count {
                     out.append(Violation(kind: "the app's own ellipsis in a \(what)", detail: "'\(shown.suffix(50))' of '\(text.prefix(80))', \(row.name.prefix(20))"))
                 } else if plain(shown) != plain(text) {
-                    let ends = shown.last.map { ".!?,:;".contains($0) } == true || plain(text).dropFirst(plain(shown).count).first.map { "(".contains($0) } == true
+                    let ends = shown.last.map { ".!?,:;".contains($0) } == true || plain(text).dropFirst(plain(shown).count).first.map { "(,;:.!?".contains($0) } == true
                     if !plain(text).hasPrefix(plain(shown)) || !ends {
                         out.append(Violation(kind: "a \(what) stops inside a clause", detail: "'\(shown.suffix(50))' of '\(text.prefix(80))'"))
                     }
                 }
             }
-            if !all[3].0.isEmpty, most[3] == 0 {
+            // At the row's own limit the note goes before the name, as decided.
+            if !all[3].0.isEmpty, most[3] == 0, card.frame.height < Stage.tallest * max(scale, 1) - 1 {
                 out.append(Violation(kind: "a card has no room for its note", detail: "\(row.name.prefix(30)), \(Int(card.card.width)) wide, \(Int(card.card.height ?? 0)) high"))
             }
+        }
+        return out
+    }
+
+    /// Where no card says it, the strip or the bar does: who asks, and what.
+    static func askedElsewhere(_ rig: BreakerRig) -> [Violation] {
+        guard let layout = rig.stage.settings.layout, let asking = rig.model.store.rows.first(where: { $0.state == .needsYou }) else { return [] }
+        var out: [Violation] = []
+        if layout.row == .strip {
+            if let strip = rig.strip {
+                if strip.isHidden || strip.frame.height < LayoutProposal.targets - 0.5 { out.append(Violation(kind: "the strip is not shown", detail: "\(strip.frame)")) }
+                if rig.ink(strip)?.hasInk(strip.bounds) != true { out.append(Violation(kind: "the strip is empty", detail: "\(strip.frame)")) }
+            } else {
+                out.append(Violation(kind: "no strip", detail: ""))
+            }
+        }
+        if rig.strip?.isHidden == false, layout.row != .strip { out.append(Violation(kind: "strip and row at once", detail: "\(layout.row)")) }
+        if layout.row == .none { out.append(Violation(kind: "no row for the one that asks", detail: "\(rig.size)")) }
+        // Without a note on its card, the question stands over the field, in the bar.
+        if layout.row != .cards, !(asking.question?.gist ?? "").isEmpty, rig.size.height >= 560 {
+            let bar = rig.stage.frames.bar
+            if bar.height < LayoutProposal.field(rig.scale) + 15 * rig.scale {
+                out.append(Violation(kind: "what is asked is nowhere", detail: "row \(layout.row), bar \(bar.height)"))
+            }
+        }
+        return out
+    }
+
+    /// A smaller form of the row only where a richer one can not fit, by numbers
+    /// of my own with room on the safe side. A window at rest, sized from larger.
+    static func form(_ rig: BreakerRig) -> [Violation] {
+        guard let layout = rig.stage.settings.layout, !rig.model.store.rows.isEmpty else { return [] }
+        let scale = rig.scale, size = rig.size, count = CGFloat(rig.model.store.rows.count)
+        let tight = size.width < 724 || size.height < 584
+        let chrome: CGFloat = size.height < 584 ? 34 : 49, edge: CGFloat = tight ? 10 : 19
+        // Ten lines at the full font, and the bar as it is now.
+        let pane = 10 * 23 + (tight ? 20 : 44) as CGFloat
+        let left = rig.stage.frames.bar.minY - 14 - pane - chrome - 24
+        let inner = size.width - 2 * edge, gap: CGFloat = count > 6 ? 8 : 12
+        var out: [Violation] = []
+        // The tallest each can be.
+        let tallest: CGFloat = 240 * max(scale, 1) + 116, small = 6 * 22.5 * scale + 26 + 58, chips = max(24, 18 * scale + 12) + 28
+        let fitsAcross = 331 * scale * count + gap * (count - 1) < inner || count > 10
+        switch layout.row {
+        case .small where left > tallest && fitsAcross && count <= 10: out.append(Violation(kind: "small cards where whole ones fit", detail: "\(size) left \(left)"))
+        case .chips where left > small && 180 * max(scale, 1) * count + gap * (count - 1) < inner:
+            out.append(Violation(kind: "chips where cards fit", detail: "\(size) left \(left)"))
+        case .strip where left > chips: out.append(Violation(kind: "a strip where chips fit", detail: "\(size) left \(left)"))
+        case .none: out.append(Violation(kind: "no row at all", detail: "\(size)"))
+        default: break
         }
         return out
     }

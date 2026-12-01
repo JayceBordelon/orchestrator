@@ -115,6 +115,22 @@ final class BreakerRig {
         }.sorted { $0.frame.minX < $1.frame.minX }
     }
 
+    /// What VoiceOver is told in a view, and what shows under the pointer. Nil
+    /// where AppKit does not give it away.
+    func spoken(_ view: NSView) -> [String] {
+        func labels(_ element: Any, _ depth: Int) -> [String] {
+            guard depth < 8, let item = element as? NSAccessibilityProtocol else { return [] }
+            return [item.accessibilityLabel()].compactMap { $0 } + (item.accessibilityChildren() ?? []).flatMap { labels($0, depth + 1) }
+        }
+        return labels(view, 0)
+    }
+
+    func hover(_ view: NSView) -> [String] {
+        [view.toolTip].compactMap { $0 } + view.subviews.flatMap { hover($0) }
+    }
+
+    var strip: NSView? { MockupGateTests.findAll(NSHostingView<Staged<StripView>>.self, in: view).first }
+
     /// What a click on a count at the row's edge does.
     func clickCount(left: Bool) {
         MockupGateTests.findAll(NSHostingView<Staged<EdgeCount>>.self, in: view).first { $0.rootView.content.isLeft == left }?.rootView.content.act()
