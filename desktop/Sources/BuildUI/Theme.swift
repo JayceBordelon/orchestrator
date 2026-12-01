@@ -344,11 +344,12 @@ struct Lines: View {
             if style == .title {
                 let height = tall ?? CGFloat(most) * lineHeight(style) * scale
                 var small = size
-                while small > TextStyle.least {
+                while true {
+                    if CGFloat(shown.count) * small * 1.5 <= height + 0.5 { return (shown, small) }
+                    if small <= TextStyle.least { break }
                     small = max(TextStyle.least, small - 0.5)
                     found = lines(small)
                     shown = fitted(found.0)
-                    if CGFloat(shown.count) * small * 1.5 <= height + 0.5 { return (shown, small) }
                 }
                 return (shortName(text, found.1, room, max(most == 1 ? 1 : 3, Int(height / (small * 1.5)))), small)
             }
