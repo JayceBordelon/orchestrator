@@ -7,6 +7,7 @@ import XCTest
 /// Seeded sessions through the real views, with oracles on every frame.
 ///   BREAKER_SEEDS=0-499       which seeds, a few by default
 ///   BREAKER_SHRINK=1          makes the first case of each kind as small as it goes
+///   BREAKER_LIGHT=1           on slow cores, what an event costs is not checked
 ///   BREAKER_OUT=dir           failures as text, and a picture of each kind
 @MainActor
 final class BreakerFuzzTests: XCTestCase {
@@ -45,7 +46,10 @@ final class BreakerFuzzTests: XCTestCase {
             case let .prints(text):
                 rig.terminal?.show(Data(text.replacingOccurrences(of: "\n", with: "\r\n").utf8))
                 printed = printed || !text.isEmpty
-            case let .draft(text): rig.model.messageText?.put(text, replacing: true)
+            case let .draft(text):
+                // The field is as tall as its text at once, as a paste asks for.
+                explained = true
+                rig.model.messageText?.put(text, replacing: true)
             case let .queue(text): rig.model.outbox.append(text)
             case let .notice(text): rig.model.notice = text
             case let .masterState(state):
@@ -68,7 +72,7 @@ final class BreakerFuzzTests: XCTestCase {
             default: show()
             }
             let cost = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - began) / 1e6
-            if case .flip = event {} else if case .prints = event {} else if case .resize = event {} else if cost > 250 {
+            if case .flip = event {} else if case .prints = event {} else if case .resize = event {} else if cost > 250, environment["BREAKER_LIGHT"] != "1" {
                 if report([Violation(kind: "an event costs over 250 ms", detail: "\(Int(cost)) ms, \(String(describing: event).prefix(80))")]) { return out }
             }
             // Every frame of what follows, until it rests.
@@ -178,6 +182,7 @@ final class BreakerFuzzTests: XCTestCase {
             }
         }
         var report = "cases \(range[0])-\(range.last!), passed \(passed)\n"
+        if Self.environment["BREAKER_LIGHT"] == "1" { report += "\tlight run, what an event costs is not checked\n" }
         for (kind, found) in kinds.sorted(by: { $0.value.count > $1.value.count }) {
             report += "\(found.count)\t\(kind)\tseed \(found.seed)\t\(found.detail)\n"
             if Self.environment["BREAKER_SHRINK"] == "1" {

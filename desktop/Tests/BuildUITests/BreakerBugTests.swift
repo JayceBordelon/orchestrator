@@ -229,4 +229,44 @@ final class BreakerBugTests: XCTestCase {
         defer { rig.close() }
         XCTAssertEqual(Oracles.words(rig).filter { $0.kind.contains("note") }, [])
     }
+
+    /// B18. An option that is wider than its card breaks at one of its hyphens.
+    func testB18AnOptionBreaksAtAHyphen() {
+        let lines = Lines.broken("--dangerously-skip-permissions", font: TextStyle.small.nsFont(1.3), room: 141)
+        for line in lines.dropLast() { XCTAssertTrue(["-", "\u{2011}"].contains(line.replacingOccurrences(of: "\u{200B}", with: "").last), "\(lines)") }
+    }
+
+    /// B19. A row that becomes taller keeps its gaps, so the pane under it moves softly.
+    func testB19ThePaneMovesSoftlyWhenTheRowGetsTaller() throws {
+        let rig = try BreakerRig(size: CGSize(width: 1440, height: 900), scale: 1, dark: true, moves: true)
+        defer { rig.close() }
+        var world = BreakerWorld()
+        for (name, prompt) in BreakerSceneTests.day { world.apply(.join(name, prompt)) }
+        func show() {
+            rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .idle)
+            rig.turn(1)
+        }
+        show()
+        for _ in 0..<80 { _ = rig.frame(0.05) }
+        world.apply(.say(0, "Both red tests are about glyphs wider than one cell, so I sent it the three files that decide the width and asked it to stop guessing."))
+        world.apply(.idle(0))
+        var last = rig.stage.frames.pane.minY, worst: CGFloat = 0
+        show()
+        for _ in 0..<240 {
+            worst = max(worst, abs(rig.stage.frames.pane.minY - last))
+            last = rig.stage.frames.pane.minY
+            _ = rig.frame()
+        }
+        XCTAssertGreaterThan(rig.stage.frames.row.height, 130, "the row did not get taller, so nothing is tested")
+        XCTAssertLessThan(worst, 7)
+    }
+
+    /// B20. Plain cards too: the words for working and idle keep 4.5 in the brightest part of the world.
+    func testB20ContrastOnPlainCards() throws {
+        for size in [CGSize(width: 1440, height: 900), CGSize(width: 3840, height: 2160)] {
+            let (rig, _) = try rig(BreakerSceneTests.day.map { .join($0.0, $0.1) } + (0..<10).filter { $0 % 2 == 0 }.map { .idle($0) }, size: size)
+            defer { rig.close() }
+            XCTAssertEqual(Oracles.contrast(rig), [], "\(size)")
+        }
+    }
 }

@@ -298,12 +298,10 @@ struct Lines: View {
 
     /// A word in parts that end with its separators.
     private static func parts(_ word: String) -> [String] {
-        // An option of a command is one.
-        if word.first == "-" { return [word] }
         var found: [String] = [], now = ""
         for character in word {
             now.append(character)
-            if "/\\._-:?&=,;@+".contains(character), now.count > 1 || found.isEmpty == false {
+            if "/\\._-:?&=,;@+#".contains(character), now.contains(where: { $0.isLetter || $0.isNumber }) {
                 found.append(now)
                 now = ""
             }

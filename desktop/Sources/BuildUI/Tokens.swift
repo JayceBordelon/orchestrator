@@ -99,6 +99,10 @@ enum Theme {
     static let muted = Color(nsColor: mutedNS)
 
     static let tealNS = dynamic(0x05695D, 0x5FE0C8)
+    /// As a word a little lighter than as light, to be read in the brightest part
+    /// of the world.
+    static let workingNS = dynamic(0x05695D, 0x72EAD4)
+    static let idleNS = dynamic(0x35585A, 0xB8D6D0)
     static let goldNS = dynamic(0x9A6200, 0xFFCF70)
     /// As words a little lighter than as light, to be read on their glass.
     static let warmNS = dynamic(0x9C370F, 0xFFA780)
@@ -238,9 +242,9 @@ enum Theme {
         switch state {
         case .needsYou: warmNS
         case .failed: badNS
-        case .working: tealNS
+        case .working: workingNS
         case .done: okNS
-        case .idle: mutedNS
+        case .idle: idleNS
         }
     }
 
