@@ -419,6 +419,8 @@ public final class SessionStore: ObservableObject {
             answerProblem = nil
             await refresh()
             return true
+        } catch let failure as ApiFailure where failure.code == "agent_asks" {
+            answerProblem = "\(what): it asks something, so the runtime took no key from the app. Tell the orchestrator."
         } catch let failure as ApiFailure {
             answerProblem = "\(what): \(Text.clean(failure.message))"
         } catch {

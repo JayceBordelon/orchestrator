@@ -362,6 +362,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     /// asked for, and text can not end the bracket early.
     func paste(_ text: String) {
         guard mayInput() else { return toMessage?(text) ?? () }
+        guard stream != nil else { return onNotice?(TerminalStream.dropped) ?? () }
         stream?.input(Self.bracketed(text))
     }
 
@@ -371,6 +372,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     /// Puts an image where the focus is, if that is master.
     func paste(image: Data) {
         guard mayInput() else { return imageToMessage?(image) ?? () }
+        guard stream != nil else { return onNotice?(TerminalStream.dropped) ?? () }
         stream?.send(.clipboardImage(ext: "png", image))
     }
 

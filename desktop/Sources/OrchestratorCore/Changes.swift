@@ -18,6 +18,14 @@ public enum Changes {
         return MessageFile.directory(testRun: bundledTestDirectory ?? environment["ORCHESTRATOR_RT_DESKTOP_DIR"]).appendingPathComponent("changes")
     }
 
+    /// Why there is no list, where that can be said.
+    public static func why(_ cwd: String) -> String {
+        guard let repository = Repository(cwd) else { return "This folder is in no repository." }
+        if repository.head()?.count == 64 { return "This repository has long hashes (SHA-256), which are not compared here." }
+        if repository.hasSplitIndex { return "This repository keeps its index in two files, which are not compared here." }
+        return "This repository could not be read."
+    }
+
     /// Nil when there is no repository, or it can not be read this way.
     public static func list(in cwd: String, place: URL = ownPlace, meanwhile: ((URL) -> Void)? = nil) -> [String]? {
         guard let repository = Repository(cwd), let head = repository.head(), head.count != 64, let own = OwnFolder(in: place) else { return nil }
@@ -135,6 +143,11 @@ public enum Changes {
             return !text.split(separator: "\n").contains {
                 $0.lowercased().filter { !$0.isWhitespace } == "filemode=false"
             }
+        }
+
+        var hasSplitIndex: Bool {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            return names.contains { $0.hasPrefix("sharedindex.") }
         }
 
         var hasFilters: Bool {

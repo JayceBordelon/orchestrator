@@ -11,6 +11,7 @@ struct DetailView: View {
     @State private var tab = Tab.terminal
     @State private var changes: [String]?
     @State private var wasRead = false
+    @State private var why = ""
 
     enum Tab: String, CaseIterable { case terminal = "Terminal", assignments = "Assignments", changes = "Changes", history = "History" }
 
@@ -77,7 +78,7 @@ struct DetailView: View {
                 }
             }
         }
-        .task(id: tab) { if tab == .changes { changes = await Self.changes(in: row.cwd); wasRead = true } }
+        .task(id: tab) { if tab == .changes { (changes, why) = await Self.changes(in: row.cwd); wasRead = true } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(row.name), \(row.state.word)")
     }
@@ -113,16 +114,20 @@ struct DetailView: View {
                             .foregroundStyle(Theme.text).textSelection(.enabled)
                     }
                 } else if wasRead {
-                    Text("Not a repository, or it could not be read").font(TextStyle.body.font(scale)).foregroundStyle(Theme.muted)
+                    Text(why).font(TextStyle.body.font(scale)).foregroundStyle(Theme.muted)
                 } else {
                     Text("Reading").font(TextStyle.body.font(scale)).foregroundStyle(Theme.muted)
                 }
             }
     }
 
-    /// Files that differ from the last commit. Nothing of the repository runs.
-    nonisolated static func changes(in cwd: String?) async -> [String]? {
-        guard let cwd else { return [] }
-        return await Task.detached { Changes.list(in: cwd) }.value
+    /// Files that differ from the last commit, or why they are not known. Nothing of
+    /// the repository runs.
+    nonisolated static func changes(in cwd: String?) async -> ([String]?, String) {
+        guard let cwd else { return (nil, "The agent's folder is not known.") }
+        return await Task.detached {
+            let found = Changes.list(in: cwd)
+            return (found, found == nil ? Changes.why(cwd) : "")
+        }.value
     }
 }

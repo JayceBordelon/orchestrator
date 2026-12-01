@@ -13,6 +13,7 @@ extension JournalEntry.Kind {
         case .finished: "finished"
         case .closed: "closed"
         case .progress: "moved on"
+        case .stopped: "was stopped"
         case .other: "started"
         }
     }
@@ -22,7 +23,7 @@ extension JournalEntry.Kind {
         case .asked: Theme.color(.needsYou)
         case .finished: Theme.color(.done)
         case .working, .prompted: Theme.color(.working)
-        case .answered, .read, .spawned, .closed, .progress, .other: Theme.muted
+        case .answered, .read, .spawned, .closed, .progress, .stopped, .other: Theme.muted
         }
     }
 }
@@ -105,7 +106,7 @@ struct HistoryView: View {
                     told.append(entry)
                 }
             case .working, .read, .other: continue
-            case .asked, .answered, .finished, .closed, .progress: told.append(entry)
+            case .asked, .answered, .finished, .closed, .progress, .stopped: told.append(entry)
             }
         }
         return told
