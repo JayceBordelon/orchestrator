@@ -237,8 +237,8 @@ public final class AppModel: ObservableObject {
         focusMessage()
     }
 
-    /// Answers master passed on since the app looked, newest first. Each stays
-    /// until the person dismissed it.
+    /// Answers master passed on since the app looked, newest first. Each stays until
+    /// the person dismissed it or had it in sight for a while. History keeps it.
     @Published public private(set) var passed: [PassedAnswer] = []
 
     public struct PassedAnswer: Identifiable, Equatable {
@@ -249,7 +249,7 @@ public final class AppModel: ObservableObject {
 
     static func passedAnswer(_ entry: JournalEntry, name: String) -> PassedAnswer {
         let parts = (entry.text ?? "").split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
-        let option = parts.first.map(String.init) ?? "?"
+        let option = parts.first.map { Text.clean(String($0)) } ?? "?"
         let question = parts.count > 1 ? Question.detect(screen: String(parts[1])) : nil
         var sentence = "The orchestrator answered \(name) with \(option)"
         if let question, let number = Int(option), question.options.indices.contains(number - 1) {

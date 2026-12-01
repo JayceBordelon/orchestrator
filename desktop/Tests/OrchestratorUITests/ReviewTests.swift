@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import OrchestratorCore
 @testable import OrchestratorUI
@@ -191,5 +192,46 @@ final class ReviewTests: XCTestCase {
         XCTAssertEqual(model.draft, "")
         spin(4.5)
         XCTAssertEqual(runtime.prompts, ["one", "two"])
+    }
+
+    /// 42. Only seconds in sight count for what was answered for the person.
+    func testABannerIsNotGoneBeforeItWasSeen() {
+        final class State: ObservableObject { @Published var isSeen = false }
+        struct Around: View {
+            @ObservedObject var state: State
+            let gone: () -> Void
+            var body: some View { Banner(text: "The orchestrator answered tests with 2, No.", dismiss: gone, seconds: 1).environment(\.isSeen, state.isSeen) }
+        }
+        let state = State()
+        var gone = 0
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: Around(state: state) { gone += 1 })
+        window.contentView?.layoutSubtreeIfNeeded()
+        spin(2)
+        XCTAssertEqual(gone, 0, "never seen")
+        state.isSeen = true
+        spin(0.6)
+        state.isSeen = false
+        spin(2)
+        XCTAssertEqual(gone, 0, "seen for half of it")
+        state.isSeen = true
+        spin(1.4)
+        XCTAssertEqual(gone, 1)
+    }
+
+    /// 42. What was asked and what was sent stays in History.
+    func testHistoryShowsWhatWasAnswered() throws {
+        let screen = " Bash command\n\n   cargo test\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel"
+        let entry = JournalEntry(seq: 7, atMs: 1, kind: .answered, paneID: "w1:p4", text: "2\n" + screen, fromPaneID: "w1:p1")
+        XCTAssertEqual(HistoryView.story([entry]).map(\.kind), [.answered])
+        func tall(_ entry: JournalEntry) -> CGFloat {
+            let host = NSHostingView(rootView: StepLine(entry: entry, name: "tests").frame(width: 600))
+            return host.fittingSize.height
+        }
+        var bare = entry
+        bare.text = nil
+        XCTAssertGreaterThan(tall(entry), tall(bare) + 10, "a line more")
     }
 }

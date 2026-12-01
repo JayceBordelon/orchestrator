@@ -55,11 +55,15 @@ public struct MainView: View {
     }
 }
 
-/// It goes by itself after a while, but not while it is read.
+/// It goes by itself once it was in sight for a while, but not while it is read.
+/// The seconds in which the window was not seen do not count.
 struct Banner: View {
     let text: String
     let dismiss: () -> Void
     @State private var isRead = false
+    @State private var spent = 0.0
+    var seconds = Theme.Motion.banner
+    @Environment(\.isSeen) private var isSeen
 
     var body: some View {
         Flow { Fit(text) } trailing: { Button("Dismiss", action: dismiss).buttonStyle(GlassButton()) }
@@ -68,8 +72,13 @@ struct Banner: View {
         .modifier(Card())
         .padding(.horizontal, Theme.unit).padding(.bottom, Theme.unit)
         .onHover { isRead = $0 }
-        .task(id: isRead) {
-            guard !isRead, (try? await Task.sleep(for: .seconds(Theme.Motion.banner))) != nil else { return }
+        .task(id: isSeen && !isRead) {
+            guard isSeen, !isRead else { return }
+            while spent < seconds {
+                let step = min(seconds - spent, 0.5)
+                guard (try? await Task.sleep(for: .seconds(step))) != nil else { return }
+                spent += step
+            }
             dismiss()
         }
     }

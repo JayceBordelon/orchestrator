@@ -60,6 +60,11 @@ struct StepLine: View {
                         Fit(OrchestratorCore.Text.sentence(text), color: Theme.muted)
                     }
                 }
+                // What was answered for the person: who asked, what, and what was sent.
+                if entry.kind == .answered, entry.text != nil {
+                    Fit(AppModel.passedAnswer(entry, name: name ?? entry.name ?? "an agent").sentence, color: Theme.muted)
+                        .textSelection(.enabled)
+                }
             }
             Spacer(minLength: 0)
         }

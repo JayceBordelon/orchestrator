@@ -6,12 +6,13 @@ struct OrchestratorPane: View {
     @ObservedObject var model: AppModel
     @ObservedObject var store: SessionStore
     var now: Date?
+    @Environment(\.isSeen) private var isSeen
 
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
                 if model.bypass == .unset { BypassQuestion(model: model) }
-                if !model.passed.isEmpty { passed }
+                if !model.passed.isEmpty { passed.environment(\.isSeen, isSeen && !hasSheet && !model.paletteShown) }
                 ZStack {
                     if let pane = store.master {
                         TerminalSurface(pool: model.pool, paneID: pane.paneID)
