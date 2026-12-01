@@ -7,6 +7,7 @@ import re
 import socket
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -20,7 +21,10 @@ case "$*" in
     sed -i.x s/build-agent-state/orchestrator-agent-state/ "$HOME/.claude/settings.json" && rm "$HOME/.claude/settings.json.x"
     echo new > "$HOME/.claude/hooks/orchestrator-agent-state.sh" ;;
   "skill install teardown") echo new > "$HOME/.claude/skills/teardown/SKILL.md" ;;
-  "config bypass-permissions") grep -q bypass_permissions "$HOME/.config/orchestrator/config.toml" && echo on || echo off ;;
+  "config bypass-permissions") grep -q "bypass_permissions = true" "$HOME/.config/orchestrator/config.toml" 2>/dev/null && echo on || echo off ;;
+  "config bypass-permissions off")
+    sed -i.x '/^bypass_permissions/d' "$HOME/.config/orchestrator/config.toml" && rm "$HOME/.config/orchestrator/config.toml.x"
+    echo "bypass_permissions = false" >> "$HOME/.config/orchestrator/config.toml" ;;
   "config bypass-permissions on") echo "bypass_permissions = true" >> "$HOME/.config/orchestrator/config.toml" ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
@@ -303,6 +307,223 @@ class RenameTest(unittest.TestCase):
     def test_a_binary_of_another_product_is_refused(self):
         self.binary.write_text("#!/bin/sh\necho build 0.9.5\n")
         self.assertIn("says it is", self.call("--apply", ok=False))
+
+    def stopped(self, what, at):
+        """A run that stops at a step. False when it has fewer steps."""
+        done = subprocess.run(
+            [SCRIPT, what, "--home", self.home, "--binary", self.binary], capture_output=True, text=True,
+            env={**os.environ, "ORCHESTRATOR_RENAME_STOP_AT": str(at)})
+        self.assertIn(done.returncode, (0, 77), done.stdout + done.stderr)
+        return done.returncode == 77
+
+    def renewed(self):
+        """The same home, as it was made."""
+        self.doCleanups()
+        self.setUp()
+
+    def without_config(self, tree):
+        return {p[len(str(self.home)):]: v for p, v in tree.items() if not p.startswith(str(self.home / ".config"))}
+
+    def stop_everywhere(self, first, then):
+        """Every step with RENAME_EVERY_STEP=1, which takes minutes. Every ninth otherwise,
+        from another one each day."""
+        every = bool(os.environ.get("RENAME_EVERY_STEP"))
+        at = 0 if every else time.localtime().tm_yday % 9
+        while True:
+            at += 1 if every else 9
+            self.renewed()
+            before = self.without_config(self.tree())
+            if first(at):
+                break
+            then(at)
+            self.assertEqual(self.without_config(self.tree()), before, f"stopped at {at}")
+            self.assertNotIn("true", self.text(".config/orchestrator/config.toml"), f"stopped at {at}")
+            self.assertFalse((self.home / ".config/orchestrator/rules").exists(), f"stopped at {at}")
+            left = [p for p in self.tree() if p.endswith(".rename-tmp")]
+            self.assertEqual(left, [], f"stopped at {at}")
+            for name in ("vcer", "vcer-server"):
+                subprocess.run(["git", "-C", self.home / "Personal" / name, "status"], check=True, capture_output=True)
+            self.assertIn("nothing to take back", self.call("--undo"))
+        self.assertGreater(at, 10)
+
+    def stage_two_stopped(self, at):
+        self.call("--apply")
+        self.runtime_moves_its_folder()
+        return not self.stopped("--apply", at)
+
+    def test_stopped_at_any_step_it_can_be_undone(self):
+        self.stop_everywhere(self.stage_two_stopped, lambda at: self.call("--undo"))
+
+    def test_stopped_at_any_step_it_goes_on_and_can_be_undone(self):
+        def then(at):
+            self.call("--apply")
+            whole = self.text(".claude/settings.json")
+            self.assertNotIn("build-", whole, at)
+            self.assertNotIn("orchestrator-context", whole, at)
+            for old, new in ((".zshrc.d/build-agent.md", ".zshrc.d/orchestrator-agent.md"),
+                             (".local/state/build-work/tasks/a.json", ".local/state/orchestrator-work/tasks/a.json"),
+                             ("Personal/vcer-server/.git", "Personal/orchestrator-server/.git")):
+                self.assertEqual(self.text(old), self.text(new), at)
+            subprocess.run(["git", "-C", self.home / "Personal/orchestrator-server", "status"], check=True, capture_output=True)
+            before = self.tree()
+            self.call("--apply")
+            self.assertEqual(self.tree(), before, at)
+            self.call("--undo")
+        self.stop_everywhere(self.stage_two_stopped, then)
+
+    def test_stopped_at_any_step_nothing_of_the_persons_is_lost(self):
+        """They change their settings and add a hook between the stop and what comes next."""
+        for again in (False, True):
+            every = bool(os.environ.get("RENAME_EVERY_STEP"))
+            at = 0 if every else time.localtime().tm_yday % 9
+            while True:
+                at += 1 if every else 9
+                self.renewed()
+                if self.stage_two_stopped(at):
+                    break
+                path = self.home / ".claude/settings.json"
+                data = json.loads(path.read_text())
+                data["permissions"] = {"deny": ["mine"]}
+                path.write_text(json.dumps(data, indent=2) + "\n")
+                hook = path.parent / "hooks/mine.sh"
+                hook.write_text("mine\n")
+                if again:
+                    self.call("--apply")
+                said = self.call("--undo")
+                self.assertEqual(hook.read_text(), "mine\n", at)
+                after = json.loads(path.read_text())
+                if "permissions" not in after:
+                    self.assertIn("as it was is kept in", said, at)
+                    aside = (self.home / ".local/state/orchestrator-rename/backup").glob("*settings.json.aside*")
+                    self.assertTrue(any("mine" in p.read_text() for p in aside), at)
+                    after = json.loads(path.read_text())
+                commands = json.dumps(after)
+                self.assertIn("build-agent-state", commands, at)
+                self.assertNotIn("orchestrator-agent-state", commands, at)
+                self.assertIn("build-task stop-hook", commands, at)
+                self.assertIn("orchestrator-context", commands, at)
+
+    def test_the_first_stage_stopped_at_any_step(self):
+        at = 0
+        while True:
+            at += 1
+            for again in (False, True):
+                self.renewed()
+                before = {p[len(str(self.home)):]: v for p, v in self.tree().items()}
+                if not self.stopped("--apply", at):
+                    self.assertGreater(at, 5)
+                    return
+                if again:
+                    self.call("--apply")
+                    self.assertEqual(os.readlink(self.home / ".local/bin/build"), "orchestrator")
+                self.call("--undo")
+                after = {p[len(str(self.home)):]: v for p, v in self.tree().items()}
+                self.assertEqual(after, before, f"{at} {again}")
+
+    def test_an_undo_stopped_at_any_step_goes_on(self):
+        def first(at):
+            self.both_stages()
+            return not self.stopped("--undo", at)
+        self.stop_everywhere(first, lambda at: self.call("--undo"))
+
+    def test_a_write_or_a_move_that_fails_can_be_undone(self):
+        for folder in (".claude/hooks", "Personal", ".claude", ".zshrc.d", ".local/bin"):
+            self.renewed()
+            before = self.without_config(self.tree())
+            self.call("--apply")
+            self.runtime_moves_its_folder()
+            os.chmod(self.home / folder, 0o555)
+            self.call("--apply", ok=False)
+            os.chmod(self.home / folder, 0o755)
+            self.call("--undo")
+            self.assertEqual(self.without_config(self.tree()), before, folder)
+
+    def test_undo_turns_permission_questions_back_on(self):
+        config = ".config/orchestrator/config.toml"
+        for there, later in ((True, ""), (False, ""), (True, "mine = 2\n"), (False, "mine = 2\n")):
+            self.renewed()
+            if not there:
+                (self.home / ".config/build/config.toml").unlink()
+            self.both_stages()
+            self.assertIn("bypass_permissions = true", self.text(config))
+            if later:
+                with (self.home / config).open("a") as file:
+                    file.write(later)
+            self.call("--undo")
+            path = self.home / config
+            text = path.read_text() if path.exists() else ""
+            self.assertNotIn("true", text, (there, later))
+            self.assertEqual("theme = 1" in text, there)
+            self.assertIn(later, text)
+            self.assertEqual(path.exists(), there or bool(later))
+
+    def test_undo_keeps_what_came_after(self):
+        before = self.text(".claude/settings.json")
+        self.both_stages()
+        path = self.home / ".claude/settings.json"
+        data = json.loads(path.read_text())
+        data["permissions"] = {"deny": ["Bash(rm:*)"]}
+        data["hooks"]["SessionStart"].append({"hooks": [{"command": "mine"}]})
+        data["hooks"]["PreToolUse"] = [{"hooks": [{"command": "also mine"}]}]
+        hooks = self.home / ".claude/hooks"
+        (hooks / "mine.sh").write_text("mine\n")
+        (hooks / "build-agent-state.sh").chmod(0o700)
+        # Written in one line, and as it was.
+        for indent in (None, 2):
+            path.write_text(json.dumps(data, indent=indent))
+            kept = self.tree()
+            self.assertIn(str(path), kept)
+        self.call("--undo")
+        after = json.loads(path.read_text())
+        self.assertEqual(after["permissions"], {"deny": ["Bash(rm:*)"]})
+        self.assertEqual(after["hooks"]["PreToolUse"], [{"hooks": [{"command": "also mine"}]}])
+        starts = [g["hooks"][0]["command"] for g in after["hooks"]["SessionStart"]]
+        self.assertEqual(sorted(starts), sorted(
+            [g["hooks"][0]["command"] for g in json.loads(before)["hooks"]["SessionStart"]] + ["mine"]))
+        self.assertEqual(after["hooks"]["Stop"], json.loads(before)["hooks"]["Stop"])
+        self.assertEqual((hooks / "mine.sh").read_text(), "mine\n")
+        self.assertEqual((hooks / "build-agent-state.sh").read_text(), "old hook\n")
+        self.assertFalse((hooks / "orchestrator-agent-state.sh").exists())
+
+    def test_undo_refuses_what_it_can_not_take_apart_and_changes_nothing(self):
+        self.both_stages()
+        path = self.home / ".claude/settings.json"
+        text = path.read_text()
+        for changed in (text.replace("orchestrator-agent-state", "orchestrator-agent-state-mine"), "not json"):
+            path.write_text(changed)
+            before = self.tree()
+            self.assertIn("was changed after the rename", self.call("--undo", ok=False))
+            self.assertEqual(self.tree(), before)
+        path.write_text(text)
+        self.call("--undo")
+
+    def test_what_stood_there_while_our_program_stopped_is_kept_aside(self):
+        self.call("--apply")
+        self.runtime_moves_its_folder()
+        path = self.home / ".claude/settings.json"
+        at = 0
+        while True:
+            at += 1
+            if not self.stopped("--apply", at):
+                self.fail("it never stopped in our program")
+            journal = json.loads((self.home / ".local/state/orchestrator-rename/journal.json").read_text()) \
+                if (self.home / ".local/state/orchestrator-rename/journal.json").exists() else []
+            if any(e.get("what", "").endswith("install claude") and not e.get("done") for e in journal) \
+                    and "orchestrator-agent-state" in path.read_text():
+                break
+            at += 1
+            self.renewed()
+            self.call("--apply")
+            self.runtime_moves_its_folder()
+            path = self.home / ".claude/settings.json"
+        data = json.loads(path.read_text())
+        data["mine"] = 1
+        path.write_text(json.dumps(data, indent=2) + "\n")
+        said = self.call("--undo")
+        self.assertIn("as it was is kept in", said)
+        aside = list((self.home / ".local/state/orchestrator-rename/backup").glob("*settings.json.aside*"))
+        self.assertEqual(json.loads(aside[0].read_text())["mine"], 1)
+        self.assertIn("build-agent-state", path.read_text())
 
 
 if __name__ == "__main__":
