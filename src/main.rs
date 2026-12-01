@@ -63,6 +63,7 @@ mod selection;
 mod server;
 mod session;
 mod sound;
+mod tasks;
 mod terminal;
 mod terminal_effects;
 mod terminal_modes;
@@ -679,6 +680,8 @@ fn main() -> io::Result<()> {
         println!("       orchestrator session <subcommand> ...");
         println!("       orchestrator integration <subcommand> ...");
         println!("       orchestrator handoff <subcommand> ...");
+        println!("       orchestrator progress [<done> <total> <now>]");
+        println!("       orchestrator task <subcommand> ...");
         println!("       orchestrator skill <install|print> teardown");
         println!();
         println!("Common commands:");
@@ -847,6 +850,8 @@ fn main() -> io::Result<()> {
                 "workspace",
                 "worktree",
                 "pane",
+                "progress",
+                "task",
                 "session",
                 "integration",
             ]

@@ -13,6 +13,8 @@ pub enum OrchestrationKind {
     Read,
     Finished,
     Closed,
+    /// The agent said how far it is. Since 0.9.6.
+    Progress,
     /// A kind from a newer version.
     #[serde(other)]
     Other,

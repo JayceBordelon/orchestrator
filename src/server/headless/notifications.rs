@@ -219,6 +219,27 @@ impl HeadlessServer {
         self.send_notify_to_foreground_client(kind, title, body.map(str::to_string))
     }
 
+    /// Counts only when someone saw it, so it comes again otherwise.
+    pub(super) fn notify_of_standing_agent(&mut self, act: &crate::tasks::Act) {
+        let crate::tasks::Act::Notify { agent, body } = act else {
+            return;
+        };
+        let shown = self.handle_notification_show_api(
+            "server:task".into(),
+            api::schema::NotificationShowParams {
+                title: format!("{agent} stands still"),
+                body: Some(body.clone()),
+                position: None,
+                sound: api::schema::NotificationShowSound::Request,
+            },
+        );
+        let shown = serde_json::from_str::<serde_json::Value>(&shown)
+            .is_ok_and(|shown| shown["result"]["shown"] == true);
+        if shown {
+            self.app.tasks_did(act);
+        }
+    }
+
     pub(super) fn handle_notification_show_api(
         &mut self,
         id: String,

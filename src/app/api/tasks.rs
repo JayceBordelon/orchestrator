@@ -1,0 +1,257 @@
+//! The calls about progress and tasks, and the waking of agents that stand still.
+
+use std::time::{Duration, Instant};
+
+use crate::api::schema::{
+    AgentProgressParams, AgentPromptParams, OrchestrationKind, ResponseResult, TaskChange,
+    TaskCloseParams, TaskOpenParams, TaskUpdateParams,
+};
+use crate::app::App;
+use crate::tasks::{Act, Refusal, Seen};
+
+use super::responses::{encode_error, encode_success};
+
+/// How often the book is looked at while a task is open.
+const LOOK_EVERY: Duration = Duration::from_secs(5);
+
+/// Who asks, as the kernel knows it.
+enum Caller {
+    Orchestrator,
+    Agent(String),
+    /// Not in a pane: the person's own shell.
+    Outside,
+}
+
+impl App {
+    fn task_caller(&self, pid: Option<u32>) -> Caller {
+        let Some(pane) = self.pane_of_process(pid) else {
+            return Caller::Outside;
+        };
+        if Some(&pane) == self.master_public_pane().as_ref() {
+            return Caller::Orchestrator;
+        }
+        Caller::Agent(self.agent_key(&pane))
+    }
+
+    /// An agent's name, or its pane while it has none.
+    fn agent_key(&self, public_pane: &str) -> String {
+        self.agent_name_for_public_pane(public_pane)
+            .unwrap_or_else(|| public_pane.to_owned())
+    }
+
+    fn live_agents(&self) -> Vec<Seen> {
+        let master = self.master_public_pane();
+        self.collect_agent_infos()
+            .into_iter()
+            .filter(|info| Some(&info.pane_id) != master.as_ref())
+            .map(|info| Seen {
+                agent: info.name.unwrap_or_else(|| info.pane_id.clone()),
+                pane_id: info.pane_id,
+                status: info.agent_status,
+            })
+            .collect()
+    }
+
+    fn live_agent(&self, agent: &str) -> Option<Seen> {
+        self.live_agents()
+            .into_iter()
+            .find(|live| live.agent == agent)
+    }
+
+    pub(super) fn handle_agent_progress(
+        &mut self,
+        id: String,
+        params: AgentProgressParams,
+    ) -> String {
+        let Some(pane) = self.pane_of_process(params.caller_pid) else {
+            return encode_error(
+                id,
+                "not_an_agent",
+                "progress is reported from inside an agent's pane",
+            );
+        };
+        let agent = self.agent_key(&pane);
+        match self.tasks.report(&agent, &pane, params, now_ms()) {
+            Ok(progress) => {
+                self.orchestration.record(
+                    OrchestrationKind::Progress,
+                    &pane,
+                    None,
+                    Some(agent.clone()),
+                    Some(&format!(
+                        "{}/{} {}",
+                        progress.done, progress.total, progress.now
+                    )),
+                );
+                if let Some((ws_idx, pane_id)) = self.parse_pane_id(&pane) {
+                    self.emit_pane_updated(ws_idx, pane_id);
+                }
+                encode_success(id, ResponseResult::AgentProgress { agent, progress })
+            }
+            Err(refusal) => refused(id, refusal),
+        }
+    }
+
+    pub(super) fn handle_task_list(&self, id: String) -> String {
+        encode_success(
+            id,
+            ResponseResult::TaskList {
+                tasks: self.tasks.tasks().to_vec(),
+            },
+        )
+    }
+
+    pub(super) fn handle_task_open(&mut self, id: String, params: TaskOpenParams) -> String {
+        let parent = match self.task_caller(params.caller_pid) {
+            Caller::Agent(agent) => Some(agent),
+            Caller::Orchestrator | Caller::Outside => None,
+        };
+        let pane = self.live_agent(&params.agent).map(|live| live.pane_id);
+        match self.tasks.open_task(params, parent, pane, now_ms()) {
+            Ok(task) => encode_success(id, ResponseResult::TaskInfo { task }),
+            Err(refusal) => refused(id, refusal),
+        }
+    }
+
+    pub(super) fn handle_task_update(&mut self, id: String, params: TaskUpdateParams) -> String {
+        let allowed = match self.task_caller(params.caller_pid) {
+            Caller::Orchestrator | Caller::Outside => true,
+            // An agent never says for itself that the user was asked.
+            Caller::Agent(agent) => {
+                let own = agent == params.agent;
+                let parent = self.is_parent(&agent, &params.agent);
+                parent || (own && !matches!(params.change, TaskChange::WaitUser { .. }))
+            }
+        };
+        if !allowed {
+            return not_yours(id, &params.agent);
+        }
+        match self.tasks.change(&params.agent, params.change, now_ms()) {
+            Ok(task) => encode_success(id, ResponseResult::TaskInfo { task }),
+            Err(refusal) => refused(id, refusal),
+        }
+    }
+
+    fn is_parent(&self, parent: &str, agent: &str) -> bool {
+        self.tasks
+            .get(agent)
+            .is_some_and(|task| task.parent.as_deref() == Some(parent))
+    }
+
+    pub(super) fn handle_task_close(&mut self, id: String, params: TaskCloseParams) -> String {
+        if let Caller::Agent(agent) = self.task_caller(params.caller_pid) {
+            if !self.is_parent(&agent, &params.agent) {
+                return not_yours(id, &params.agent);
+            }
+        }
+        let live = self.live_agent(&params.agent);
+        let status = live.as_ref().map(|live| live.status);
+        match self.tasks.close(
+            &params.agent,
+            &params.result,
+            !params.drop,
+            status,
+            now_ms(),
+        ) {
+            Ok(task) => {
+                // Only a finished agent's pane is closed, and only by its name.
+                if let (false, Some(live)) = (params.drop, live) {
+                    self.handle_pane_close(
+                        "server:task".into(),
+                        crate::api::schema::PaneTarget {
+                            pane_id: live.pane_id,
+                        },
+                    );
+                }
+                encode_success(id, ResponseResult::TaskInfo { task })
+            }
+            Err(refusal) => refused(id, refusal),
+        }
+    }
+
+    /// When the book must be looked at again. None while there is nothing in it.
+    pub(crate) fn next_task_look(&self) -> Option<Instant> {
+        (!self.tasks.tasks().is_empty()).then(|| {
+            self.last_task_look
+                .map_or_else(Instant::now, |last| last + LOOK_EVERY)
+        })
+    }
+
+    /// Wakes agents that stand still and tells the orchestrator what it must know.
+    /// Returns notifications, which only the server can show.
+    pub(crate) fn look_at_tasks(&mut self, now: Instant) -> Vec<Act> {
+        if self.next_task_look().is_none_or(|due| now < due) {
+            return Vec::new();
+        }
+        self.last_task_look = Some(now);
+        let seen = self.live_agents();
+        let mut notifications = Vec::new();
+        // The orchestrator gets one prompt at a time.
+        let mut told = false;
+        for act in self.tasks.due(&seen, now_ms()) {
+            let done = match &act {
+                Act::Wake { pane_id, text, .. } => self.prompt_pane(pane_id.clone(), text.clone()),
+                Act::Tell { text, .. } => {
+                    !told
+                        && self.master_public_pane().is_some_and(|master| {
+                            told = self.prompt_pane(master, text.clone());
+                            told
+                        })
+                }
+                Act::Notify { .. } => {
+                    notifications.push(act.clone());
+                    false
+                }
+            };
+            if done {
+                self.tasks.did(&act, now_ms());
+            }
+        }
+        notifications
+    }
+
+    pub(crate) fn tasks_did(&mut self, act: &Act) {
+        self.tasks.did(act, now_ms());
+    }
+
+    /// Not over a half typed message, because Enter would send it, and not into a
+    /// question, because Enter would answer it.
+    fn prompt_pane(&mut self, pane: String, text: String) -> bool {
+        let Some((ws_idx, pane_id)) = self.parse_pane_id(&pane) else {
+            return false;
+        };
+        if self
+            .lookup_runtime_sender(ws_idx, pane_id)
+            .is_none_or(|runtime| {
+                runtime.may_hold_draft() || runtime.typed_within(super::agents::QUIET)
+            })
+        {
+            return false;
+        }
+        let params = AgentPromptParams {
+            caller_pid: None,
+            target: pane,
+            text,
+            wait: None,
+        };
+        self.prompt_of_server(&params)
+    }
+}
+
+fn refused(id: String, Refusal(code, text): Refusal) -> String {
+    encode_error(id, code, text)
+}
+
+fn not_yours(id: String, agent: &str) -> String {
+    encode_error(
+        id,
+        "not_your_task",
+        format!("only {agent}, its parent and the orchestrator change this task"),
+    )
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
+}

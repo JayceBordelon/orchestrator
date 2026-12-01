@@ -49,7 +49,9 @@ pub(super) fn command() -> Command {
         .subcommand(integration_command())
         .subcommand(plugin_command())
         .subcommand(super::handoff::handoff_command())
-        .subcommand(super::handoff::skill_command());
+        .subcommand(super::handoff::skill_command())
+        .subcommand(super::tasks::progress_command())
+        .subcommand(super::tasks::task_command());
     configure_help(command, 0)
 }
 

@@ -519,6 +519,9 @@ impl HeadlessServer {
 
             self.poll_pending_alt_screen_reads(now);
             self.app.tell_master_of_needs();
+            for act in self.app.look_at_tasks(now) {
+                self.notify_of_standing_agent(&act);
+            }
             if self.process_deferred_alt_screen_reads() {
                 needs_render = true;
                 needs_full_render = true;

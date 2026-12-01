@@ -282,6 +282,16 @@ pub enum ResponseResult {
     OrchestrationHistory {
         entries: Vec<OrchestrationEntry>,
     },
+    AgentProgress {
+        agent: String,
+        progress: super::AgentProgress,
+    },
+    TaskList {
+        tasks: Vec<super::TaskInfo>,
+    },
+    TaskInfo {
+        task: super::TaskInfo,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

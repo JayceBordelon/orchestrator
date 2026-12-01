@@ -490,6 +490,10 @@ fn handle_connection_with_stop(
             match &mut method_body {
                 Method::AgentAnswer(params) => params.caller_pid = peer_pid(&stream),
                 Method::AgentRead(params) => params.caller_pid = peer_pid(&stream),
+                Method::AgentProgress(params) => params.caller_pid = peer_pid(&stream),
+                Method::TaskOpen(params) => params.caller_pid = peer_pid(&stream),
+                Method::TaskUpdate(params) => params.caller_pid = peer_pid(&stream),
+                Method::TaskClose(params) => params.caller_pid = peer_pid(&stream),
                 _ => {}
             }
             let (response_write_tx, response_write_rx) = std::sync::mpsc::channel();

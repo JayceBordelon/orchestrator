@@ -10,6 +10,7 @@ pub(crate) mod plugins;
 pub(super) mod responses;
 mod session;
 mod tabs;
+mod tasks;
 mod workspaces;
 mod worktrees;
 
@@ -826,7 +827,7 @@ impl App {
         }
     }
 
-    fn agent_name_for_public_pane(&self, pane_id: &str) -> Option<String> {
+    pub(super) fn agent_name_for_public_pane(&self, pane_id: &str) -> Option<String> {
         let (ws_idx, pane_id) = self.parse_pane_id(pane_id)?;
         self.agent_info(ws_idx, pane_id)?.name
     }
@@ -1110,6 +1111,11 @@ impl App {
             }
             Method::SessionSnapshot(_) => return self.handle_session_snapshot(request.id),
             Method::AgentAnswer(params) => return self.handle_agent_answer(request.id, params),
+            Method::AgentProgress(params) => return self.handle_agent_progress(request.id, params),
+            Method::TaskList(_) => return self.handle_task_list(request.id),
+            Method::TaskOpen(params) => return self.handle_task_open(request.id, params),
+            Method::TaskUpdate(params) => return self.handle_task_update(request.id, params),
+            Method::TaskClose(params) => return self.handle_task_close(request.id, params),
             Method::OrchestrationHistory(params) => {
                 return self.handle_orchestration_history(request.id, params);
             }

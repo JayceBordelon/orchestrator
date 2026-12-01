@@ -36,6 +36,19 @@ fn as_called_by<'a>(help: &'a str, program: Option<&Path>) -> std::borrow::Cow<'
     }
 }
 
+/// The tasks that the scripts of before kept, for the first start that has its own.
+/// Only the release of the default session, so no experiment takes them.
+pub(crate) fn tasks_to_import() -> Option<PathBuf> {
+    if cfg!(debug_assertions) || crate::session::active_name().is_some() {
+        return None;
+    }
+    let state = crate::config::state_dir().parent()?.to_owned();
+    ["orchestrator-work", "build-work"]
+        .iter()
+        .map(|name| state.join(name).join("tasks"))
+        .find(|dir| dir.is_dir())
+}
+
 /// Where handoffs are kept, as a shell from before may set it.
 pub(crate) const HANDOFF_DIR_ENV_VAR: &str = "BUILD_HANDOFF_DIR";
 

@@ -1,0 +1,451 @@
+use super::*;
+use crate::api::schema::{Assignment, AssignmentState};
+
+const MIN: u64 = 60_000;
+
+fn dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("orch-tasks-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn said(done: u32, total: u32, now: &str) -> AgentProgressParams {
+    AgentProgressParams {
+        done,
+        total,
+        now: now.into(),
+        assignments: Vec::new(),
+        caller_pid: None,
+    }
+}
+
+fn opened(agent: &str, goal: &str) -> TaskOpenParams {
+    TaskOpenParams {
+        agent: agent.into(),
+        goal: goal.into(),
+        done_when: None,
+        brief: None,
+        parent: None,
+        caller_pid: None,
+    }
+}
+
+fn live(agent: &str, status: AgentStatus) -> Seen {
+    Seen {
+        agent: agent.into(),
+        pane_id: "w1:p2".into(),
+        status,
+    }
+}
+
+/// Looks, and does everything that is due.
+fn look(book: &mut Book, seen: &[Seen], now: u64) -> Vec<Act> {
+    let acts = book.due(seen, now);
+    for act in &acts {
+        book.did(act, now);
+    }
+    acts
+}
+
+fn wakes(acts: &[Act]) -> usize {
+    acts.iter()
+        .filter(|act| matches!(act, Act::Wake { .. }))
+        .count()
+}
+
+fn told(acts: &[Act]) -> Vec<&str> {
+    acts.iter()
+        .filter_map(|act| match act {
+            Act::Tell { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn progress_is_checked_cut_and_kept() {
+    let dir = dir("progress");
+    let mut book = Book::open(&dir, None);
+    for (done, total) in [(2, 1), (0, 0), (1, 0)] {
+        assert_eq!(
+            book.report("a", "w1:p2", said(done, total, ""), 1)
+                .unwrap_err()
+                .0,
+            "invalid_progress"
+        );
+    }
+    let mut params = said(1, 3, "line\nwith \u{1b}[31mcolor");
+    params.assignments = vec![Assignment {
+        text: "x".repeat(MAX_TEXT_BYTES + 9),
+        state: AssignmentState::Done,
+    }];
+    let progress = book.report("a", "w1:p2", params, 5).unwrap();
+    assert_eq!(progress.now, "line with  [31mcolor");
+    assert_eq!(progress.assignments[0].text.len(), MAX_TEXT_BYTES);
+
+    let again = Book::open(&dir, None);
+    assert_eq!(again.progress("a"), Some(&progress));
+    assert_eq!(again.progress("b"), None, "never a guess");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(dir.join(FILE_NAME))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_file_that_can_not_be_read_is_kept_aside() {
+    let dir = dir("broken");
+    std::fs::write(dir.join(FILE_NAME), "{half").unwrap();
+    let mut book = Book::open(&dir, None);
+    assert!(book.tasks().is_empty());
+    book.report("a", "w1:p2", said(1, 2, ""), 1).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("tasks.json.unreadable")).unwrap(),
+        "{half"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_task_keeps_what_its_agent_already_said() {
+    let mut book = Book::default();
+    book.report("a", "w1:p2", said(1, 4, "reading"), 1).unwrap();
+    let task = book
+        .open_task(opened("a", "fix it"), Some("lead".into()), None, 2)
+        .unwrap();
+    assert_eq!(task.progress.unwrap().done, 1);
+    assert_eq!(task.parent.as_deref(), Some("lead"));
+    assert_eq!(book.tasks().len(), 1);
+    assert_eq!(
+        book.open_task(opened("a", "again"), None, None, 3)
+            .unwrap_err()
+            .0,
+        "task_is_open"
+    );
+    assert_eq!(
+        book.open_task(opened("../x", "y"), None, None, 3)
+            .unwrap_err()
+            .0,
+        "invalid_agent_name"
+    );
+    assert_eq!(
+        book.open_task(opened("b", " "), None, None, 3)
+            .unwrap_err()
+            .0,
+        "invalid_task"
+    );
+    let mut own = opened("b", "y");
+    own.parent = Some("b".into());
+    assert_eq!(
+        book.open_task(own, None, None, 3).unwrap_err().0,
+        "invalid_task"
+    );
+}
+
+#[test]
+fn an_agent_that_stands_is_woken_every_twenty_minutes_at_most_six_times_then_one_notification() {
+    let mut book = Book::default();
+    book.open_task(opened("a", "fix it"), None, None, 0)
+        .unwrap();
+    book.report("a", "w1:p2", said(2, 5, "tests"), 0).unwrap();
+    let idle = [live("a", AgentStatus::Idle)];
+    let mut at = Vec::new();
+    let mut notified = Vec::new();
+    let mut now = 0;
+    while now < 10 * 60 * MIN {
+        for act in look(&mut book, &idle, now) {
+            match act {
+                Act::Wake { text, pane_id, .. } => {
+                    assert!(text.contains("2/5") && pane_id == "w1:p2");
+                    at.push(now / MIN);
+                }
+                Act::Notify { .. } => notified.push(now / MIN),
+                Act::Tell { .. } => panic!("{act:?}"),
+            }
+        }
+        now += MIN / 12;
+    }
+    assert_eq!(at, [1, 21, 41, 61, 81, 101]);
+    assert_eq!(notified, [121]);
+    // Progress starts it anew, the same number again does not.
+    book.report("a", "w1:p2", said(2, 5, "tests"), now).unwrap();
+    assert!(look(&mut book, &idle, now + 2 * MIN).is_empty());
+    book.report("a", "w1:p2", said(3, 5, "tests"), now).unwrap();
+    assert!(
+        look(&mut book, &idle, now + 2 * MIN).is_empty(),
+        "it has a moment"
+    );
+    assert_eq!(wakes(&look(&mut book, &idle, now + 4 * MIN)), 1);
+}
+
+#[test]
+fn a_wake_that_was_not_delivered_does_not_count() {
+    let mut book = Book::default();
+    book.report("a", "w1:p2", said(1, 2, ""), 0).unwrap();
+    let idle = [live("a", AgentStatus::Done)];
+    book.due(&idle, 0);
+    for minute in 1..200 {
+        assert_eq!(wakes(&book.due(&idle, minute * MIN)), 1);
+    }
+    assert_eq!(book.get("a").unwrap().wakes, 0);
+}
+
+#[test]
+fn nobody_is_woken_who_works_waits_asks_is_blocked_or_done() {
+    let cases: [(&str, AgentStatus, Option<TaskChange>, u32); 6] = [
+        ("works", AgentStatus::Working, None, 1),
+        ("blocked", AgentStatus::Blocked, None, 1),
+        ("unknown", AgentStatus::Unknown, None, 1),
+        (
+            "waits",
+            AgentStatus::Idle,
+            Some(TaskChange::Wait {
+                minutes: 30,
+                what: "build".into(),
+            }),
+            1,
+        ),
+        (
+            "user",
+            AgentStatus::Idle,
+            Some(TaskChange::WaitUser {
+                question: "a or b".into(),
+            }),
+            1,
+        ),
+        ("finished", AgentStatus::Idle, None, 5),
+    ];
+    for (name, status, change, done) in cases {
+        let mut book = Book::default();
+        book.report(name, "w1:p2", said(done, 5, ""), 0).unwrap();
+        if let Some(change) = change {
+            book.change(name, change, 0).unwrap();
+        }
+        for minute in 0..29 {
+            assert!(
+                look(&mut book, &[live(name, status)], minute * MIN).is_empty(),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_wait_that_ran_out_wakes_and_says_so() {
+    let mut book = Book::default();
+    book.report("a", "w1:p2", said(1, 5, ""), 0).unwrap();
+    book.change(
+        "a",
+        TaskChange::Wait {
+            minutes: 10,
+            what: "the suite".into(),
+        },
+        0,
+    )
+    .unwrap();
+    let idle = [live("a", AgentStatus::Idle)];
+    assert!(look(&mut book, &idle, 9 * MIN).is_empty());
+    assert!(
+        look(&mut book, &idle, 10 * MIN).is_empty(),
+        "it has a moment"
+    );
+    let acts = look(&mut book, &idle, 11 * MIN);
+    assert!(
+        matches!(&acts[..], [Act::Wake { text, .. }] if text.contains("the suite ran out")),
+        "{acts:?}"
+    );
+    for minutes in [0, 24 * 60 + 1] {
+        let wait = TaskChange::Wait {
+            minutes,
+            what: String::new(),
+        };
+        assert_eq!(book.change("a", wait, 0).unwrap_err().0, "invalid_wait");
+    }
+}
+
+#[test]
+fn the_orchestrator_is_told_once_of_a_question_an_end_and_a_gone_session() {
+    let mut book = Book::default();
+    book.open_task(opened("a", "fix it"), None, None, 0)
+        .unwrap();
+    book.report("a", "w1:p2", said(1, 2, ""), 0).unwrap();
+    let idle = [live("a", AgentStatus::Idle)];
+    book.change(
+        "a",
+        TaskChange::Ask {
+            question: "a or b".into(),
+        },
+        0,
+    )
+    .unwrap();
+    assert_eq!(
+        told(&look(&mut book, &idle, MIN)),
+        ["[Orchestrator] a asks you: a or b"]
+    );
+    for minute in 2..60 {
+        assert!(look(&mut book, &idle, minute * MIN).is_empty());
+    }
+    // The same question again is a new one.
+    book.change("a", TaskChange::Resume, 60 * MIN).unwrap();
+    book.change(
+        "a",
+        TaskChange::Ask {
+            question: "a or b".into(),
+        },
+        60 * MIN,
+    )
+    .unwrap();
+    assert_eq!(told(&look(&mut book, &idle, 61 * MIN)).len(), 1);
+    book.change("a", TaskChange::Resume, 62 * MIN).unwrap();
+
+    book.report("a", "w1:p2", said(2, 2, "done"), 70 * MIN)
+        .unwrap();
+    look(&mut book, &idle, 70 * MIN);
+    assert_eq!(told(&look(&mut book, &idle, 72 * MIN)).len(), 1);
+    assert!(look(&mut book, &idle, 200 * MIN).is_empty());
+
+    assert!(
+        look(&mut book, &[], 201 * MIN).is_empty(),
+        "a restart is not an end"
+    );
+    assert!(told(&look(&mut book, &[], 203 * MIN))[0]
+        .contains("a is gone and its task is open: fix it"));
+    assert!(look(&mut book, &[], 900 * MIN).is_empty());
+}
+
+#[test]
+fn what_was_only_reported_goes_with_its_session() {
+    let mut book = Book::default();
+    book.report("w1:p2", "w1:p2", said(1, 2, ""), 0).unwrap();
+    assert!(look(&mut book, &[], 0).is_empty());
+    assert_eq!(book.tasks().len(), 1);
+    assert!(look(&mut book, &[], 2 * MIN).is_empty());
+    assert!(book.tasks().is_empty());
+}
+
+#[test]
+fn only_what_is_finished_is_closed_and_everything_can_be_dropped() {
+    let dir = dir("close");
+    let mut book = Book::open(&dir, None);
+    book.open_task(opened("lead", "all"), None, None, 0)
+        .unwrap();
+    book.open_task(opened("kid", "part"), Some("lead".into()), None, 0)
+        .unwrap();
+    let close = |book: &mut Book, agent: &str, status| book.close(agent, "ok", true, status, 9);
+    let why = close(&mut book, "lead", Some(AgentStatus::Working)).unwrap_err();
+    assert_eq!(why.0, "task_not_finished");
+    for part in [
+        "its own agents are open: kid",
+        "it never reported n/m",
+        "it is working",
+    ] {
+        assert!(why.1.contains(part), "{}", why.1);
+    }
+    book.report("kid", "w1:p3", said(1, 2, ""), 1).unwrap();
+    assert!(close(&mut book, "kid", None).unwrap_err().1.contains("1/2"));
+    book.report("kid", "w1:p3", said(2, 2, ""), 1).unwrap();
+    book.change(
+        "kid",
+        TaskChange::Ask {
+            question: "?".into(),
+        },
+        1,
+    )
+    .unwrap();
+    assert!(close(&mut book, "kid", None)
+        .unwrap_err()
+        .1
+        .contains("question"));
+    book.change("kid", TaskChange::Resume, 1).unwrap();
+    assert_eq!(
+        close(&mut book, "kid", Some(AgentStatus::Done))
+            .unwrap()
+            .result
+            .as_deref(),
+        Some("ok")
+    );
+    book.close("lead", "not needed", false, Some(AgentStatus::Working), 9)
+        .unwrap();
+    assert_eq!(
+        close(&mut book, "lead", None).unwrap_err().0,
+        "task_not_found"
+    );
+    let closed = std::fs::read_to_string(dir.join(CLOSED_FILE_NAME)).unwrap();
+    assert_eq!(closed.lines().count(), 2);
+    assert!(Book::open(&dir, None).tasks().is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_renamed_agent_keeps_its_task_and_its_children() {
+    let mut book = Book::default();
+    book.open_task(opened("a", "x"), None, None, 0).unwrap();
+    book.open_task(opened("kid", "y"), Some("a".into()), None, 0)
+        .unwrap();
+    book.renamed("a", "b");
+    assert!(book.get("a").is_none());
+    assert_eq!(book.get("kid").unwrap().parent.as_deref(), Some("b"));
+    // A name that is taken is left alone.
+    book.renamed("kid", "b");
+    assert_eq!(book.tasks().len(), 2);
+}
+
+#[test]
+fn the_scripts_tasks_are_taken_over_once() {
+    let root = dir("import");
+    let (tasks, progress) = (root.join("work/tasks"), root.join("work/progress"));
+    std::fs::create_dir_all(&tasks).unwrap();
+    std::fs::create_dir_all(&progress).unwrap();
+    std::fs::write(tasks.join("server.json"), r#"{"agent":"server","goal":"the rust","notes":["one","two"],"opened":1796103653.79,"done_when":"green","brief":"/b.md","pane":"w1:pY","parent":"lead","wait":{"until":1796103700.5,"what":"suite"},"updated":1.0}"#).unwrap();
+    std::fs::write(
+        tasks.join("late.json"),
+        r#"{"agent":"late","goal":"g","notes":[],"opened":1796103999.0}"#,
+    )
+    .unwrap();
+    std::fs::write(tasks.join("bad.json"), "{").unwrap();
+    std::fs::write(
+        tasks.join("evil.json"),
+        r#"{"agent":"../x","goal":"g","opened":1.0}"#,
+    )
+    .unwrap();
+    std::fs::write(tasks.join(".seen"), "{}").unwrap();
+    for (name, at) in [("server", 1796103660.0), ("late", 5.0)] {
+        std::fs::write(
+            progress.join(format!("{name}.json")),
+            format!(r#"{{"name":"{name}","pane":"w1:pY","done":3,"total":8,"now":"n","at":{at}}}"#),
+        )
+        .unwrap();
+    }
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut book = Book::open(&home, Some(&tasks));
+    let names: Vec<_> = book
+        .tasks()
+        .iter()
+        .map(|task| task.agent.as_str())
+        .collect();
+    assert_eq!(names, ["server", "late"]);
+    let task = book.get("server").unwrap();
+    assert_eq!(
+        task.progress.as_ref().map(|said| (said.done, said.total)),
+        Some((3, 8))
+    );
+    assert_eq!(task.notes.len(), 2);
+    assert_eq!(task.wait.as_ref().unwrap().until_ms, 1796103700500);
+    assert_eq!(task.parent.as_deref(), Some("lead"));
+    assert_eq!(book.progress("late"), None, "it was said before this task");
+    book.close("late", "x", false, None, 1).unwrap();
+    assert_eq!(
+        Book::open(&home, Some(&tasks)).tasks().len(),
+        1,
+        "never twice"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}

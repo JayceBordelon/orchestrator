@@ -11,7 +11,7 @@ use crate::app::App;
 use super::responses::{encode_error, encode_error_body, encode_success};
 
 /// How long nobody may have typed before master is told something.
-const QUIET: Duration = Duration::from_secs(2);
+pub(super) const QUIET: Duration = Duration::from_secs(2);
 const AGENT_PROMPT_SUBMIT_DELAY: Duration = Duration::from_millis(300);
 
 // Codex's Windows input reader does not surface bracketed paste. It detects the prompt as a
@@ -64,10 +64,21 @@ impl App {
     }
 
     pub(super) fn handle_agent_rename(&mut self, id: String, params: AgentRenameParams) -> String {
+        let before = match self.resolve_agent_target(&params.target) {
+            Ok(target) => self.agent_info(target.ws_idx, target.pane_id),
+            Err(_) => None,
+        };
         let agent = match self.rename_agent_target(&params.target, params.name) {
             Ok(agent) => agent,
             Err(err) => return encode_error_body(id, self.agent_rename_error_body(err)),
         };
+        // Its task goes with it.
+        if let Some(before) = before {
+            let key = |info: &crate::api::schema::AgentInfo| {
+                info.name.clone().unwrap_or_else(|| info.pane_id.clone())
+            };
+            self.tasks.renamed(&key(&before), &key(&agent));
+        }
 
         encode_success(id, ResponseResult::AgentInfo { agent })
     }
@@ -286,10 +297,23 @@ impl App {
         Ok((id, agent, completion))
     }
 
+    /// A prompt of the server's own. False when it was refused and nothing was sent.
+    pub(super) fn prompt_of_server(&mut self, params: &AgentPromptParams) -> bool {
+        let Ok(validated) = self.validate_agent_prompt("server:task".into(), params) else {
+            return false;
+        };
+        self.submit_agent_prompt(validated, params).is_ok()
+    }
+
     /// Master is the pane in the first tab of the first workspace.
     pub(super) fn master_pane(&self) -> Option<(usize, crate::layout::PaneId)> {
         let tab = self.state.workspaces.first()?.tabs.first()?;
         Some((0, *tab.layout.pane_ids().first()?))
+    }
+
+    pub(super) fn master_public_pane(&self) -> Option<String> {
+        let (ws_idx, pane) = self.master_pane()?;
+        self.public_pane_id(ws_idx, pane)
     }
 
     /// The screen is compared and the digit sent in one step of this thread,
@@ -428,7 +452,7 @@ impl App {
     /// The pane whose program the process `pid` descends from. The pid is from
     /// the kernel and the panes' programs are the server's own children, so
     /// this is nothing a caller can claim.
-    fn pane_of_process(&self, pid: Option<u32>) -> Option<String> {
+    pub(super) fn pane_of_process(&self, pid: Option<u32>) -> Option<String> {
         #[cfg(unix)]
         let ancestry = crate::platform::process_ancestry(pid?);
         #[cfg(not(unix))]

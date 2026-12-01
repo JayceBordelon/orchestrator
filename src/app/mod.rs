@@ -111,6 +111,8 @@ pub struct App {
     pub(crate) api_rx: tokio::sync::mpsc::UnboundedReceiver<crate::api::ApiRequestMessage>,
     pub(crate) event_hub: crate::api::EventHub,
     pub(crate) orchestration: crate::orchestration::Journal,
+    pub(crate) tasks: crate::tasks::Book,
+    pub(crate) last_task_look: Option<Instant>,
     pub(crate) last_focus: Option<(usize, crate::layout::PaneId)>,
     pub(crate) policy: AppPolicy,
     pub(crate) config_diagnostic_deadline: Option<Instant>,
@@ -701,6 +703,15 @@ impl App {
             } else {
                 Default::default()
             },
+            tasks: if policy.persist_session {
+                crate::tasks::Book::open(
+                    &crate::session::data_dir(),
+                    crate::old_name::tasks_to_import().as_deref(),
+                )
+            } else {
+                Default::default()
+            },
+            last_task_look: None,
             last_focus,
             policy,
             render_notify,

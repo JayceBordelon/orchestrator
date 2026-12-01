@@ -36,6 +36,7 @@ mod spec;
 mod status;
 pub(crate) mod tab;
 mod target;
+mod tasks;
 mod title;
 mod workspace;
 pub(crate) mod workspace_bindings;
@@ -136,6 +137,8 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         "integration" => integration::run_integration_command(&args[2..])?,
         "handoff" => handoff::run_handoff_command(&args[2..])?,
         "skill" => handoff::run_skill_command(&args[2..])?,
+        "progress" => tasks::run_progress_command(&args[2..])?,
+        "task" => tasks::run_task_command(&args[2..])?,
         "session" => run_session_command(&args[2..])?,
         _ => return Ok(CommandOutcome::NotCli),
     };

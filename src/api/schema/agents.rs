@@ -251,6 +251,9 @@ pub struct AgentInfo {
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     #[schemars(schema_with = "super::common::metadata_token_values_schema")]
     pub tokens: HashMap<String, String>,
+    /// How far the agent says it is. Since 0.9.6.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<super::AgentProgress>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_session: Option<AgentSessionInfo>,
     pub workspace_id: String,
