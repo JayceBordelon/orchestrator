@@ -42,6 +42,9 @@ private final class FlippedView: NSView {
 /// that opens and closes around it.
 private final class CardHost: NSView {
     let host: NSHostingView<Staged<AgentCard>>
+    /// Beside the host and not in it: each time SwiftUI adds a glass view,
+    /// AppKit keeps some of what it cost.
+    let glass = GlassView.make(radius: Theme.Radius.card)
     override var isFlipped: Bool { true }
 
     init(_ card: Staged<AgentCard>) {
@@ -49,19 +52,24 @@ private final class CardHost: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         host.sizingOptions = []
+        addSubview(glass)
         addSubview(host)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func show(_ place: RowMotion.Place) {
+    func show(_ place: RowMotion.Place, isSolid: Bool) {
+        if glass.isHidden != isSolid { glass.isHidden = isSolid }
         frame = place.frame
         // Its shadow may leave a card that stands, but not one that opens.
         layer?.masksToBounds = place.opacity < 1
         alphaValue = place.opacity
         let size = NSSize(width: place.contentWidth, height: place.frame.height)
-        if host.frame.size != size { host.setFrameSize(size) }
+        if host.frame.size != size {
+            host.setFrameSize(size)
+            glass.setFrameSize(size)
+        }
     }
 }
 
@@ -204,7 +212,7 @@ final class StageView: NSView {
         rowView.frame = row
         var ends: [String: CGRect] = [:]
         for place in motion.places(inner: stage.inner, full: full) {
-            cards[place.id]?.show(place)
+            cards[place.id]?.show(place, isSolid: settings.surfaces.isSolid)
             ends[place.id] = place.frame.offsetBy(dx: row.minX, dy: row.minY)
         }
         placePane(room)

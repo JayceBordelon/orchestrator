@@ -88,15 +88,14 @@ final class MainWindow: NSWindow {
     override func miniaturize(_ sender: Any?) { if !TestRun.isHidden { super.miniaturize(sender) } }
     override func toggleFullScreen(_ sender: Any?) { if !TestRun.isHidden { super.toggleFullScreen(sender) } }
 
-    /// Outside every display, in no list of windows.
+    /// Outside every display and not ordered in, in no list of windows.
     func park() {
         collectionBehavior = [.transient, .ignoresCycle, .fullScreenNone]
         isExcludedFromWindowsMenu = true
         ignoresMouseEvents = true
         setFrameOrigin(Self.farAway)
-        super.orderBack(nil)
-        setFrameOrigin(Self.farAway)
-        if NSScreen.screens.contains(where: { $0.frame.intersects(frame) }) { orderOut(nil) }
+        // Not even ordered in: what no one sees is not drawn anyway.
+        orderOut(nil)
     }
 }
 
@@ -122,6 +121,28 @@ extension EnvironmentValues {
 /// Clear glass over what is behind the window. Measured on the compositor,
 /// the clear style of the system's glass keeps 65 to 84 percent of the
 /// color of a wallpaper. Older systems get the material that keeps most.
+/// Clear glass for AppKit hosts that keep it in place for as long as they live.
+@MainActor
+enum GlassView {
+    static func make(radius: CGFloat) -> NSView {
+        if let glass = NSClassFromString("NSGlassEffectView") as? NSView.Type {
+            let view = glass.init(frame: .zero)
+            if view.responds(to: Selector(("setStyle:"))) { view.setValue(1, forKey: "style") }
+            if view.responds(to: Selector(("setCornerRadius:"))) { view.setValue(radius, forKey: "cornerRadius") }
+            return view
+        }
+        let view = NSVisualEffectView()
+        view.material = .hudWindow
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.wantsLayer = true
+        view.layer?.cornerRadius = radius
+        view.layer?.cornerCurve = .continuous
+        view.layer?.masksToBounds = true
+        return view
+    }
+}
+
 struct ClearGlass: NSViewRepresentable {
     var radius: CGFloat = 0
 

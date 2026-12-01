@@ -221,6 +221,8 @@ struct Card: ViewModifier {
 
     var kind = Kind.plain
     var selected = false
+    /// A card on the stage has its glass in the host around it.
+    var hasGlass = true
     @State private var hovered = false
     @Environment(\.surfaces) private var surfaces
     @Environment(\.colorScheme) private var scheme
@@ -251,7 +253,7 @@ struct Card: ViewModifier {
                     if surfaces.isSolid {
                         shape.fill(Theme.panel)
                     } else {
-                        ClearGlass(radius: Self.radius)
+                        if hasGlass { ClearGlass(radius: Self.radius) }
                         shape.fill(Theme.white.opacity(tint))
                     }
                     if kind == .needsYou {

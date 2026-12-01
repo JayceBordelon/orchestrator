@@ -47,7 +47,7 @@ struct AgentCard: View {
                 ScrollView(.vertical, showsIndicators: false) { text }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .modifier(Card(kind: kind, selected: model.open.contains(row.id)))
+            .modifier(Card(kind: kind, selected: model.open.contains(row.id), hasGlass: false))
         }
         .buttonStyle(.plain)
         .help(row.task)
