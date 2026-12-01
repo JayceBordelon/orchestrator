@@ -238,6 +238,8 @@ final class BreakerMatrixTests: XCTestCase {
                 for bar in all || part ? BreakerMatrix.Bar.allCases : [.empty, .asks] {
                     number += 1
                     if part, number % 10 != 0 { continue }
+                    let least = LayoutProposal.least(scale)
+                    let size = CGSize(width: max(size.width, least.width), height: max(size.height, least.height))
                     try autoreleasepool {
                         let found = try Self.app(size, agents, scale, bar)
                         count += 1
@@ -255,6 +257,28 @@ final class BreakerMatrixTests: XCTestCase {
         print(report)
         if let out { try report.write(toFile: out + "/matrix\(shardName).txt", atomically: true, encoding: .utf8) }
         XCTAssertTrue(faults.isEmpty, report)
+    }
+
+    /// All cells of a few sizes, `BREAKER_CELLS=1024x576,900x600`, with what a
+    /// window that was never another size would have.
+    func testSomeCells() throws {
+        guard let wanted = environment["BREAKER_CELLS"] else { throw XCTSkip("not asked to") }
+        for part in wanted.split(separator: ",") {
+            let numbers = part.split(separator: "x").compactMap { Double($0) }
+            for agents in BreakerMatrix.agents { for scale in BreakerMatrix.scales { for bar in BreakerMatrix.Bar.allCases {
+                let least = LayoutProposal.least(scale)
+                let size = CGSize(width: max(numbers[0], least.width), height: max(numbers[1], least.height))
+                for fault in try Self.app(size, agents, scale, bar) {
+                    let rig = try Self.rig(size, agents, scale, bar)
+                    defer { rig.close() }
+                    let now = rig.stage.settings.layout!
+                    let fresh = WindowLayout(size: size, agents: agents, asks: bar == .asks ? 1 : 0, scale: scale, bar: rig.stage.frames.bar.height) { row, width in
+                        row == .cards ? CGSize(width: 120, height: 180 * scale) : row == .small ? CGSize(width: 100, height: 90 * scale) : CGSize(width: 120, height: max(24, 18 * scale + 12))
+                    }
+                    print("cell: \(part) \(agents) agents text \(scale) \(bar): \(fault.kind): \(fault.detail) | row \(now.row), about \(fresh.row) when fresh, bar \(rig.stage.frames.bar.height), font \(now.fontSize)")
+                }
+            } } }
+        }
     }
 
     static func rig(_ size: CGSize, _ agents: Int, _ scale: CGFloat, _ bar: BreakerMatrix.Bar) throws -> BreakerRig {

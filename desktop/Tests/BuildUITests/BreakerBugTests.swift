@@ -529,4 +529,32 @@ final class BreakerBugTests: XCTestCase {
             }
         }
     }
+
+    /// B38. No way of AppKit leads to a window under its least size: not a person's
+    /// hand, not a frame kept from before, not a smaller screen.
+    func testB38TheWindowIsNeverUnderItsLeastSize() throws {
+        for scale in [0.8, 1, 1.3, 1.6, 2] as [CGFloat] {
+            let least = WindowLayout.least(scale)
+            let window = MainWindow(
+                contentRect: NSRect(x: 100, y: 100, width: 1200, height: 800), styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.fitText(scale)
+            XCTAssertEqual(window.minSize, least)
+            // A frame kept from a run with smaller text.
+            window.setFrame(from: "100 100 300 200 0 0 1728 1080 ")
+            XCTAssertGreaterThanOrEqual(window.frame.width, least.width - 0.5, "a kept frame, text \(scale): \(window.frame)")
+            XCTAssertGreaterThanOrEqual(window.frame.height, least.height - 0.5, "a kept frame, text \(scale): \(window.frame)")
+        }
+        // A display that is gone: the window was all on it. What is put back has to
+        // be a window, on the screen that is there.
+        let gone = NSRect(x: 4000, y: 200, width: 1200, height: 800), screen = NSRect(x: 0, y: 0, width: 1728, height: 1079)
+        let back = gone.intersection(screen)
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/BuildUI/AppDelegate.swift"), encoding: .utf8)
+        if source.contains("window.setFrame(window.frame.intersection(screen.visibleFrame)") {
+            XCTAssertFalse(back.isNull || back.width < 440, "windowDidChangeScreen puts the window at \(back)")
+        }
+    }
 }

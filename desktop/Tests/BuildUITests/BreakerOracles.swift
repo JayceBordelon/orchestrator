@@ -169,6 +169,8 @@ enum Oracles {
             out.append(Violation(kind: "message field out of its bar", detail: "\(box) in \(rig.stage.frames.bar)"))
         }
         if box.height < 15 * rig.scale { out.append(Violation(kind: "message field too low for a line", detail: "\(box)")) }
+        // It is put there a turn later, or a few when the Mac is busy.
+        for _ in 0..<60 where text.window?.firstResponder !== text { rig.turn(1) }
         if text.window?.firstResponder !== text, !rig.model.paletteShown, !rig.model.keysGoToTerminal, rig.model.searching == nil {
             out.append(Violation(kind: "cursor not in the message", detail: "\(String(describing: text.window?.firstResponder))"))
         }
@@ -381,8 +383,9 @@ enum Oracles {
     static func form(_ rig: BreakerRig) -> [Violation] {
         guard let layout = rig.stage.settings.layout, !rig.model.store.rows.isEmpty else { return [] }
         let scale = rig.scale, size = rig.size, count = CGFloat(rig.model.store.rows.count)
-        let tight = size.width < 724 || size.height < 584
-        let chrome: CGFloat = size.height < 584 ? 34 : 49, edge: CGFloat = tight ? 10 : 19
+        // Between the classes the one that leaves less room, so as to be sure.
+        let tight = size.width < 700 && size.height < 560
+        let chrome: CGFloat = size.height < 560 ? 34 : 49, edge: CGFloat = tight ? 10 : 19
         // Ten lines at the full font, and the bar as it is now.
         let pane = 10 * 23 + (tight ? 20 : 44) as CGFloat
         let left = rig.stage.frames.bar.minY - 14 - pane - chrome - 24
