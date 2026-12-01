@@ -1,0 +1,457 @@
+{"kind":"control","secret":"hunter2x!9Qz","text":"password: hunter2x!9Qz","want":"hidden"}
+{"kind":"control","secret":"hunter2x!9Qz","text":"token=hunter2x!9Qz","want":"hidden"}
+{"kind":"control","secret":"hunter2x!9Qz","text":"api_key= hunter2x!9Qz","want":"hidden"}
+{"kind":"the bug","secret":"hunter2x!9Qz","text":"The secret is api_key= hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \"=\"","secret":"hunter2x!9Qz","text":"password=hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \":\"","secret":"hunter2x!9Qz","text":"password:hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \" = \"","secret":"hunter2x!9Qz","text":"password = hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \" : \"","secret":"hunter2x!9Qz","text":"password : hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \":=\"","secret":"hunter2x!9Qz","text":"password:=hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \" := \"","secret":"hunter2x!9Qz","text":"password := hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \"=>\"","secret":"hunter2x!9Qz","text":"password=>hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \" => \"","secret":"hunter2x!9Qz","text":"password => hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \"->\"","secret":"hunter2x!9Qz","text":"password->hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \" -> \"","secret":"hunter2x!9Qz","text":"password -> hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \"==\"","secret":"hunter2x!9Qz","text":"password==hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \"|\"","secret":"hunter2x!9Qz","text":"password|hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \" | \"","secret":"hunter2x!9Qz","text":"password | hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \"\\t\"","secret":"hunter2x!9Qz","text":"password\thunter2x!9Qz","want":"hidden"}
+{"kind":"separator \" \"","secret":"hunter2x!9Qz","text":"password hunter2x!9Qz","want":"either"}
+{"kind":"separator \"  \"","secret":"hunter2x!9Qz","text":"password  hunter2x!9Qz","want":"either"}
+{"kind":"separator \",\"","secret":"hunter2x!9Qz","text":"password,hunter2x!9Qz","want":"either"}
+{"kind":"separator \"/\"","secret":"hunter2x!9Qz","text":"password/hunter2x!9Qz","want":"either"}
+{"kind":"separator \"：\"","secret":"hunter2x!9Qz","text":"password：hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \"＝\"","secret":"hunter2x!9Qz","text":"password＝hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \" – \"","secret":"hunter2x!9Qz","text":"password – hunter2x!9Qz","want":"either"}
+{"kind":"separator \" - \"","secret":"hunter2x!9Qz","text":"password - hunter2x!9Qz","want":"either"}
+{"kind":"separator \"::\"","secret":"hunter2x!9Qz","text":"password::hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \"=\\n\"","secret":"hunter2x!9Qz","text":"password=\nhunter2x!9Qz","want":"hidden"}
+{"kind":"separator \":\\n  \"","secret":"hunter2x!9Qz","text":"password:\n  hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \":\\r\\n\"","secret":"hunter2x!9Qz","text":"password:\r\nhunter2x!9Qz","want":"hidden"}
+{"kind":"separator \" is: \"","secret":"hunter2x!9Qz","text":"password is: hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \" is now \"","secret":"hunter2x!9Qz","text":"password is now hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \" was \"","secret":"hunter2x!9Qz","text":"password was hunter2x!9Qz","want":"either"}
+{"kind":"separator \" are \"","secret":"hunter2x!9Qz","text":"password are hunter2x!9Qz","want":"either"}
+{"kind":"separator \" to \"","secret":"hunter2x!9Qz","text":"password to hunter2x!9Qz","want":"either"}
+{"kind":"separator \": is \"","secret":"hunter2x!9Qz","text":"password: is hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \" =      \"","secret":"hunter2x!9Qz","text":"password =      hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \":​\"","secret":"hunter2x!9Qz","text":"password:​hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \":⁠\"","secret":"hunter2x!9Qz","text":"password:⁠hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \"​:\"","secret":"hunter2x!9Qz","text":"password​:hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \"?: \"","secret":"hunter2x!9Qz","text":"password?: hunter2x!9Qz","want":"either"}
+{"kind":"separator \"?=\"","secret":"hunter2x!9Qz","text":"password?=hunter2x!9Qz","want":"hidden"}
+{"kind":"separator \"+= \"","secret":"hunter2x!9Qz","text":"password+= hunter2x!9Qz","want":"either"}
+{"kind":"separator \"~= \"","secret":"hunter2x!9Qz","text":"password~= hunter2x!9Qz","want":"either"}
+{"kind":"separator \" equals \"","secret":"hunter2x!9Qz","text":"password equals hunter2x!9Qz","want":"either"}
+{"kind":"quote \"","secret":"hunter2x!9Qz","text":"password = \"hunter2x!9Qz\"","want":"hidden"}
+{"kind":"quote tight \"","secret":"hunter2x!9Qz","text":"password:\"hunter2x!9Qz\"","want":"hidden"}
+{"kind":"quote '","secret":"hunter2x!9Qz","text":"password = 'hunter2x!9Qz'","want":"hidden"}
+{"kind":"quote tight '","secret":"hunter2x!9Qz","text":"password:'hunter2x!9Qz'","want":"hidden"}
+{"kind":"quote `","secret":"hunter2x!9Qz","text":"password = `hunter2x!9Qz`","want":"hidden"}
+{"kind":"quote tight `","secret":"hunter2x!9Qz","text":"password:`hunter2x!9Qz`","want":"hidden"}
+{"kind":"quote “","secret":"hunter2x!9Qz","text":"password = “hunter2x!9Qz”","want":"hidden"}
+{"kind":"quote tight “","secret":"hunter2x!9Qz","text":"password:“hunter2x!9Qz”","want":"hidden"}
+{"kind":"quote ‘","secret":"hunter2x!9Qz","text":"password = ‘hunter2x!9Qz’","want":"hidden"}
+{"kind":"quote tight ‘","secret":"hunter2x!9Qz","text":"password:‘hunter2x!9Qz’","want":"hidden"}
+{"kind":"quote «","secret":"hunter2x!9Qz","text":"password = «hunter2x!9Qz»","want":"hidden"}
+{"kind":"quote tight «","secret":"hunter2x!9Qz","text":"password:«hunter2x!9Qz»","want":"hidden"}
+{"kind":"quote \\\"","secret":"hunter2x!9Qz","text":"password = \\\"hunter2x!9Qz\\\"","want":"hidden"}
+{"kind":"quote tight \\\"","secret":"hunter2x!9Qz","text":"password:\\\"hunter2x!9Qz\\\"","want":"hidden"}
+{"kind":"quote [","secret":"hunter2x!9Qz","text":"password = [hunter2x!9Qz]","want":"hidden"}
+{"kind":"quote tight [","secret":"hunter2x!9Qz","text":"password:[hunter2x!9Qz]","want":"hidden"}
+{"kind":"quote {","secret":"hunter2x!9Qz","text":"password = {hunter2x!9Qz}","want":"hidden"}
+{"kind":"quote tight {","secret":"hunter2x!9Qz","text":"password:{hunter2x!9Qz}","want":"hidden"}
+{"kind":"quote (","secret":"hunter2x!9Qz","text":"password = (hunter2x!9Qz)","want":"hidden"}
+{"kind":"quote tight (","secret":"hunter2x!9Qz","text":"password:(hunter2x!9Qz)","want":"hidden"}
+{"kind":"quote <","secret":"hunter2x!9Qz","text":"password = <hunter2x!9Qz>","want":"either"}
+{"kind":"quote tight <","secret":"hunter2x!9Qz","text":"password:<hunter2x!9Qz>","want":"either"}
+{"kind":"quote \"\"\"","secret":"hunter2x!9Qz","text":"password = \"\"\"hunter2x!9Qz\"\"\"","want":"hidden"}
+{"kind":"quote tight \"\"\"","secret":"hunter2x!9Qz","text":"password:\"\"\"hunter2x!9Qz\"\"\"","want":"hidden"}
+{"kind":"quote **","secret":"hunter2x!9Qz","text":"password = **hunter2x!9Qz**","want":"hidden"}
+{"kind":"quote tight **","secret":"hunter2x!9Qz","text":"password:**hunter2x!9Qz**","want":"hidden"}
+{"kind":"quote _","secret":"hunter2x!9Qz","text":"password = _hunter2x!9Qz_","want":"hidden"}
+{"kind":"quote tight _","secret":"hunter2x!9Qz","text":"password:_hunter2x!9Qz_","want":"hidden"}
+{"kind":"quote $'","secret":"hunter2x!9Qz","text":"password = $'hunter2x!9Qz'","want":"hidden"}
+{"kind":"quote tight $'","secret":"hunter2x!9Qz","text":"password:$'hunter2x!9Qz'","want":"hidden"}
+{"kind":"quote b'","secret":"hunter2x!9Qz","text":"password = b'hunter2x!9Qz'","want":"hidden"}
+{"kind":"quote tight b'","secret":"hunter2x!9Qz","text":"password:b'hunter2x!9Qz'","want":"hidden"}
+{"kind":"quote r\"","secret":"hunter2x!9Qz","text":"password = r\"hunter2x!9Qz\"","want":"hidden"}
+{"kind":"quote tight r\"","secret":"hunter2x!9Qz","text":"password:r\"hunter2x!9Qz\"","want":"hidden"}
+{"kind":"quote [\"","secret":"hunter2x!9Qz","text":"password = [\"hunter2x!9Qz\"]","want":"hidden"}
+{"kind":"quote tight [\"","secret":"hunter2x!9Qz","text":"password:[\"hunter2x!9Qz\"]","want":"hidden"}
+{"kind":"quote Some(\"","secret":"hunter2x!9Qz","text":"password = Some(\"hunter2x!9Qz\")","want":"hidden"}
+{"kind":"quote tight Some(\"","secret":"hunter2x!9Qz","text":"password:Some(\"hunter2x!9Qz\")","want":"hidden"}
+{"kind":"quote ''''","secret":"hunter2x!9Qz","text":"password = ''''hunter2x!9Qz''''","want":"either"}
+{"kind":"quote tight ''''","secret":"hunter2x!9Qz","text":"password:''''hunter2x!9Qz''''","want":"either"}
+{"kind":"space in value","secret":"correct9 horse","text":"password: \"hunter2x correct9 horse\"","want":"hidden"}
+{"kind":"comma in value","secret":"hunter2x!9Qz","text":"password: hunter2x,hunter2x!9Qz","want":"either"}
+{"kind":"semicolon in value","secret":"hunter2x!9Qz","text":"password=abc123;hunter2x!9Qz","want":"hidden"}
+{"kind":"quote in value","secret":"hunter2x!9Qz","text":"password='ab12cd'\\''hunter2x!9Qz'","want":"either"}
+{"kind":"paren in value","secret":"ter2x!9","text":"password: hun(ter2x!9","want":"hidden"}
+{"kind":"paren f","secret":"hunter2x!9Qz","text":"password: getenv(\"X\") or \"hunter2x!9Qz\"","want":"either"}
+{"kind":"dollar first","secret":"hunter2x!9Qz","text":"password: $hunter2x!9Qz","want":"hidden"}
+{"kind":"less first","secret":"hunter2x!9Qz","text":"password: <hunter2x!9Qz","want":"hidden"}
+{"kind":"letters only","secret":"correcthorsebatterystaple","text":"password: correcthorsebatterystaple","want":"either"}
+{"kind":"dashes only","secret":"correct-horse-battery","text":"password: correct-horse-battery","want":"either"}
+{"kind":"short","secret":"ab1!2","text":"password: ab1!2","want":"either"}
+{"kind":"pin","secret":"493817","text":"PIN: 493817","want":"either"}
+{"kind":"dots","secret":"hunter.xyz.abc","text":"password: hunter.xyz.abc","want":"either"}
+{"kind":"non latin","secret":"пароль-секрет","text":"password: пароль-секрет","want":"either"}
+{"kind":"mark first","secret":"hunter2x!9Qz","text":"password: ⟦hunter2x!9Qz","want":"either"}
+{"kind":"name PASSWORD","secret":"hunter2x!9Qz","text":"PASSWORD: hunter2x!9Qz","want":"hidden"}
+{"kind":"name Password","secret":"hunter2x!9Qz","text":"Password: hunter2x!9Qz","want":"hidden"}
+{"kind":"name DB_PASS","secret":"hunter2x!9Qz","text":"DB_PASS: hunter2x!9Qz","want":"hidden"}
+{"kind":"name PGPASSWORD","secret":"hunter2x!9Qz","text":"PGPASSWORD: hunter2x!9Qz","want":"hidden"}
+{"kind":"name MYSQL_PWD","secret":"hunter2x!9Qz","text":"MYSQL_PWD: hunter2x!9Qz","want":"hidden"}
+{"kind":"name pwd","secret":"hunter2x!9Qz","text":"pwd: hunter2x!9Qz","want":"hidden"}
+{"kind":"name pass","secret":"hunter2x!9Qz","text":"pass: hunter2x!9Qz","want":"hidden"}
+{"kind":"name passcode","secret":"hunter2x!9Qz","text":"passcode: hunter2x!9Qz","want":"hidden"}
+{"kind":"name pw","secret":"hunter2x!9Qz","text":"pw: hunter2x!9Qz","want":"hidden"}
+{"kind":"name auth","secret":"hunter2x!9Qz","text":"auth: hunter2x!9Qz","want":"either"}
+{"kind":"name AUTH_KEY","secret":"hunter2x!9Qz","text":"AUTH_KEY: hunter2x!9Qz","want":"hidden"}
+{"kind":"name SECRET_KEY","secret":"hunter2x!9Qz","text":"SECRET_KEY: hunter2x!9Qz","want":"hidden"}
+{"kind":"name signing_key","secret":"hunter2x!9Qz","text":"signing_key: hunter2x!9Qz","want":"hidden"}
+{"kind":"name encryption key","secret":"hunter2x!9Qz","text":"encryption key: hunter2x!9Qz","want":"hidden"}
+{"kind":"name ENCRYPTION_KEY","secret":"hunter2x!9Qz","text":"ENCRYPTION_KEY: hunter2x!9Qz","want":"hidden"}
+{"kind":"name private key","secret":"hunter2x!9Qz","text":"private key: hunter2x!9Qz","want":"hidden"}
+{"kind":"name client_secret","secret":"hunter2x!9Qz","text":"client_secret: hunter2x!9Qz","want":"hidden"}
+{"kind":"name refresh_token","secret":"hunter2x!9Qz","text":"refresh_token: hunter2x!9Qz","want":"hidden"}
+{"kind":"name session","secret":"hunter2x!9Qz","text":"session: hunter2x!9Qz","want":"either"}
+{"kind":"name cookie","secret":"hunter2x!9Qz","text":"cookie: hunter2x!9Qz","want":"hidden"}
+{"kind":"name Set-Cookie: sid","secret":"hunter2x!9Qz","text":"Set-Cookie: sid: hunter2x!9Qz","want":"either"}
+{"kind":"name apikey","secret":"hunter2x!9Qz","text":"apikey: hunter2x!9Qz","want":"hidden"}
+{"kind":"name API KEY","secret":"hunter2x!9Qz","text":"API KEY: hunter2x!9Qz","want":"hidden"}
+{"kind":"name api.key","secret":"hunter2x!9Qz","text":"api.key: hunter2x!9Qz","want":"hidden"}
+{"kind":"name apiKey","secret":"hunter2x!9Qz","text":"apiKey: hunter2x!9Qz","want":"hidden"}
+{"kind":"name x-api-key","secret":"hunter2x!9Qz","text":"x-api-key: hunter2x!9Qz","want":"hidden"}
+{"kind":"name access key","secret":"hunter2x!9Qz","text":"access key: hunter2x!9Qz","want":"hidden"}
+{"kind":"name AccountKey","secret":"hunter2x!9Qz","text":"AccountKey: hunter2x!9Qz","want":"hidden"}
+{"kind":"name SharedAccessKey","secret":"hunter2x!9Qz","text":"SharedAccessKey: hunter2x!9Qz","want":"hidden"}
+{"kind":"name connection_string","secret":"hunter2x!9Qz","text":"connection_string: hunter2x!9Qz","want":"either"}
+{"kind":"name DSN","secret":"hunter2x!9Qz","text":"DSN: hunter2x!9Qz","want":"either"}
+{"kind":"name webhook","secret":"hunter2x!9Qz","text":"webhook: hunter2x!9Qz","want":"either"}
+{"kind":"name otp","secret":"hunter2x!9Qz","text":"otp: hunter2x!9Qz","want":"hidden"}
+{"kind":"name 2FA code","secret":"hunter2x!9Qz","text":"2FA code: hunter2x!9Qz","want":"either"}
+{"kind":"name recovery code","secret":"hunter2x!9Qz","text":"recovery code: hunter2x!9Qz","want":"either"}
+{"kind":"name seed phrase","secret":"hunter2x!9Qz","text":"seed phrase: hunter2x!9Qz","want":"either"}
+{"kind":"name license key","secret":"hunter2x!9Qz","text":"license key: hunter2x!9Qz","want":"either"}
+{"kind":"name bearer_token","secret":"hunter2x!9Qz","text":"bearer_token: hunter2x!9Qz","want":"hidden"}
+{"kind":"name tok","secret":"hunter2x!9Qz","text":"tok: hunter2x!9Qz","want":"either"}
+{"kind":"name jwt","secret":"hunter2x!9Qz","text":"jwt: hunter2x!9Qz","want":"hidden"}
+{"kind":"name credentials","secret":"hunter2x!9Qz","text":"credentials: hunter2x!9Qz","want":"hidden"}
+{"kind":"name creds","secret":"hunter2x!9Qz","text":"creds: hunter2x!9Qz","want":"hidden"}
+{"kind":"name пароль","secret":"hunter2x!9Qz","text":"пароль: hunter2x!9Qz","want":"hidden"}
+{"kind":"name contraseña","secret":"hunter2x!9Qz","text":"contraseña: hunter2x!9Qz","want":"hidden"}
+{"kind":"name mot de passe","secret":"hunter2x!9Qz","text":"mot de passe: hunter2x!9Qz","want":"hidden"}
+{"kind":"name Passwort","secret":"hunter2x!9Qz","text":"Passwort: hunter2x!9Qz","want":"hidden"}
+{"kind":"name Kennwort","secret":"hunter2x!9Qz","text":"Kennwort: hunter2x!9Qz","want":"hidden"}
+{"kind":"name 密码","secret":"hunter2x!9Qz","text":"密码: hunter2x!9Qz","want":"hidden"}
+{"kind":"name パスワード","secret":"hunter2x!9Qz","text":"パスワード: hunter2x!9Qz","want":"hidden"}
+{"kind":"name 비밀번호","secret":"hunter2x!9Qz","text":"비밀번호: hunter2x!9Qz","want":"hidden"}
+{"kind":"name senha","secret":"hunter2x!9Qz","text":"senha: hunter2x!9Qz","want":"hidden"}
+{"kind":"name كلمة السر","secret":"hunter2x!9Qz","text":"كلمة السر: hunter2x!9Qz","want":"hidden"}
+{"kind":"name wachtwoord","secret":"hunter2x!9Qz","text":"wachtwoord: hunter2x!9Qz","want":"hidden"}
+{"kind":"name hasło","secret":"hunter2x!9Qz","text":"hasło: hunter2x!9Qz","want":"hidden"}
+{"kind":"name pássword","secret":"hunter2x!9Qz","text":"pássword: hunter2x!9Qz","want":"hidden"}
+{"kind":"name p​assword","secret":"hunter2x!9Qz","text":"p​assword: hunter2x!9Qz","want":"either"}
+{"kind":"name ｐａｓｓｗｏｒｄ","secret":"hunter2x!9Qz","text":"ｐａｓｓｗｏｒｄ: hunter2x!9Qz","want":"hidden"}
+{"kind":"name pаssword","secret":"hunter2x!9Qz","text":"pаssword: hunter2x!9Qz","want":"either"}
+{"kind":"name upper =","secret":"hunter2x!9Qz","text":"export DB_PASSWORD=hunter2x!9Qz","want":"hidden"}
+{"kind":"shell quoted","secret":"hunter2x!9Qz","text":"export TOKEN='hunter2x!9Qz'","want":"hidden"}
+{"kind":"setx","secret":"hunter2x!9Qz","text":"setx API_KEY hunter2x!9Qz","want":"hidden"}
+{"kind":"fish","secret":"hunter2x!9Qz","text":"set -x TOKEN hunter2x!9Qz","want":"hidden"}
+{"kind":"flag","secret":"hunter2x!9Qz","text":"mysql --password=hunter2x!9Qz","want":"hidden"}
+{"kind":"flag space","secret":"hunter2x!9Qz","text":"curl --token hunter2x!9Qz","want":"hidden"}
+{"kind":"flag -p","secret":"hunter2x!9Qz","text":"mysql -u root -phunter2x!9Qz","want":"either"}
+{"kind":"curl -u","secret":"hunter2x!9Qz","text":"curl -u me:hunter2x!9Qz https://x.y","want":"hidden"}
+{"kind":"sshpass","secret":"hunter2x!9Qz","text":"sshpass -p 'hunter2x!9Qz' ssh x","want":"either"}
+{"kind":"docker login","secret":"hunter2x!9Qz","text":"docker login -u me -p hunter2x!9Qz","want":"either"}
+{"kind":"netrc","secret":"hunter2x!9Qz","text":"machine x login me password hunter2x!9Qz","want":"hidden"}
+{"kind":"pgpass","secret":"hunter2x!9Qz","text":"db:5432:app:me:hunter2x!9Qz","want":"either"}
+{"kind":"env array","secret":"hunter2x!9Qz","text":"TOKEN=(hunter2x!9Qz)","want":"hidden"}
+{"kind":"powershell","secret":"hunter2x!9Qz","text":"$env:TOKEN = \"hunter2x!9Qz\"","want":"hidden"}
+{"kind":"dockerfile","secret":"hunter2x!9Qz","text":"ENV SECRET hunter2x!9Qz","want":"hidden"}
+{"kind":"redis","secret":"hunter2x!9Qz","text":"AUTH hunter2x!9Qz","want":"either"}
+{"kind":"npmrc","secret":"hunter2x!9Qz","text":"//registry.npmjs.org/:_authToken=hunter2x!9Qz","want":"hidden"}
+{"kind":"npmrc _auth","secret":"hunter2x!9Qz","text":"_auth=hunter2x!9Qz","want":"hidden"}
+{"kind":"htpasswd","secret":"hunter2x!9Qz","text":"me:$apr1$x8Kq9$hunter2x!9Qz","want":"either"}
+{"kind":"export line","secret":"hunter2x!9Qz","text":"export TOKEN=\\\nhunter2x!9Qz","want":"either"}
+{"kind":"json","secret":"hunter2x!9Qz","text":"{\"password\":\"hunter2x!9Qz\"}","want":"hidden"}
+{"kind":"json spaced","secret":"hunter2x!9Qz","text":"{ \"password\" : \"hunter2x!9Qz\" }","want":"hidden"}
+{"kind":"json escaped","secret":"hunter2x!9Qz","text":"{\\\"password\\\":\\\"hunter2x!9Qz\\\"}","want":"hidden"}
+{"kind":"json nested","secret":"hunter2x!9Qz","text":"{\"password\":{\"value\":\"hunter2x!9Qz\"}}","want":"hidden"}
+{"kind":"json array","secret":"hunter2x!9Qz","text":"{\"tokens\":[\"hunter2x!9Qz\"]}","want":"hidden"}
+{"kind":"json pair","secret":"hunter2x!9Qz","text":"{\"name\":\"password\",\"value\":\"hunter2x!9Qz\"}","want":"hidden"}
+{"kind":"json newline","secret":"hunter2x!9Qz","text":"\"password\":\n      \"hunter2x!9Qz\"","want":"hidden"}
+{"kind":"json 5 spaces","secret":"hunter2x!9Qz","text":"\"password\":     \"hunter2x!9Qz\"","want":"hidden"}
+{"kind":"json unicode","secret":"hunter2x!9Qz","text":"{\"pass\\u0077ord\":\"hunter2x!9Qz\"}","want":"either"}
+{"kind":"yaml block","secret":"hunter2x!9Qz","text":"password: |\n  hunter2x!9Qz","want":"hidden"}
+{"kind":"yaml folded","secret":"hunter2x!9Qz","text":"password: >-\n  hunter2x!9Qz","want":"hidden"}
+{"kind":"yaml list","secret":"hunter2x!9Qz","text":"tokens:\n  - hunter2x!9Qz","want":"hidden"}
+{"kind":"yaml anchor","secret":"hunter2x!9Qz","text":"password: &p hunter2x!9Qz","want":"hidden"}
+{"kind":"yaml tag","secret":"hunter2x!9Qz","text":"password: !!str hunter2x!9Qz","want":"hidden"}
+{"kind":"k8s env","secret":"hunter2x!9Qz","text":"- name: DB_PASSWORD\n  value: hunter2x!9Qz","want":"hidden"}
+{"kind":"xml","secret":"hunter2x!9Qz","text":"<password>hunter2x!9Qz</password>","want":"hidden"}
+{"kind":"xml attr","secret":"hunter2x!9Qz","text":"<x password=\"hunter2x!9Qz\"/>","want":"hidden"}
+{"kind":"plist","secret":"hunter2x!9Qz","text":"<key>password</key><string>hunter2x!9Qz</string>","want":"hidden"}
+{"kind":"ini","secret":"hunter2x!9Qz","text":"[x]\npassword=hunter2x!9Qz","want":"hidden"}
+{"kind":"table","secret":"hunter2x!9Qz","text":"| password | hunter2x!9Qz |","want":"hidden"}
+{"kind":"csv","secret":"hunter2x!9Qz","text":"user,password\nme,hunter2x!9Qz","want":"either"}
+{"kind":"md","secret":"hunter2x!9Qz","text":"**Password:** hunter2x!9Qz","want":"hidden"}
+{"kind":"md code","secret":"hunter2x!9Qz","text":"**Password**: `hunter2x!9Qz`","want":"hidden"}
+{"kind":"html","secret":"hunter2x!9Qz","text":"<b>Password:</b> hunter2x!9Qz","want":"hidden"}
+{"kind":"markdown link","secret":"hunter2x!9Qz","text":"[password](hunter2x!9Qz)","want":"either"}
+{"kind":"terraform","secret":"hunter2x!9Qz","text":"password = var.x != \"\" ? var.x : \"hunter2x!9Qz\"","want":"either"}
+{"kind":"python dict","secret":"hunter2x!9Qz","text":"dict(password='hunter2x!9Qz')","want":"hidden"}
+{"kind":"sql","secret":"hunter2x!9Qz","text":"ALTER USER me WITH PASSWORD 'hunter2x!9Qz'","want":"hidden"}
+{"kind":"sql identified","secret":"hunter2x!9Qz","text":"IDENTIFIED BY 'hunter2x!9Qz'","want":"either"}
+{"kind":"go","secret":"hunter2x!9Qz","text":"Password: \"hunter2x!9Qz\",","want":"hidden"}
+{"kind":"diff","secret":"hunter2x!9Qz","text":"-password: old12!\n+password: hunter2x!9Qz","want":"hidden"}
+{"kind":"url query","secret":"hunter2x!9Qz","text":"https://x.y/?token=hunter2x!9Qz&a=1","want":"hidden"}
+{"kind":"url query key","secret":"hunter2x!9Qz","text":"https://x.y/?key=hunter2x!9Qz","want":"hidden"}
+{"kind":"url sig","secret":"hunter2x!9Qz","text":"https://x.y/b?sig=hunter2x!9Qz&se=1","want":"hidden"}
+{"kind":"fragment","secret":"hunter2x!9Qz","text":"https://x.y/#access_token=hunter2x!9Qz","want":"hidden"}
+{"kind":"url encoded","secret":"hunter2x!9Qz","text":"password%3Dhunter2x!9Qz","want":"either"}
+{"kind":"header \"Authorization: Bearer \"","secret":"Zx81kQpLm22vTrW90aBcD","text":"Authorization: Bearer Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"authorization: bearer \"","secret":"Zx81kQpLm22vTrW90aBcD","text":"authorization: bearer Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"Authorization: Token \"","secret":"Zx81kQpLm22vTrW90aBcD","text":"Authorization: Token Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"Authorization: Basic \"","secret":"Zx81kQpLm22vTrW90aBcD","text":"Authorization: Basic Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"Authorization:Bearer\\t\"","secret":"Zx81kQpLm22vTrW90aBcD","text":"Authorization:Bearer\tZx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"Authorization: Bearer  \"","secret":"Zx81kQpLm22vTrW90aBcD","text":"Authorization: Bearer  Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"Authorization: Digest \"","secret":"Zx81kQpLm22vTrW90aBcD","text":"Authorization: Digest Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"Authorization: AWS4-HMAC-SHA256 Credential=\"","secret":"Zx81kQpLm22vTrW90aBcD","text":"Authorization: AWS4-HMAC-SHA256 Credential=Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"Authorization: \"","secret":"Zx81kQpLm22vTrW90aBcD","text":"Authorization: Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"Authorization: ApiKey \"","secret":"Zx81kQpLm22vTrW90aBcD","text":"Authorization: ApiKey Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"Proxy-Authorization: Basic \"","secret":"Zx81kQpLm22vTrW90aBcD","text":"Proxy-Authorization: Basic Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"X-Api-Key: \"","secret":"Zx81kQpLm22vTrW90aBcD","text":"X-Api-Key: Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"X-Auth-Token: \"","secret":"Zx81kQpLm22vTrW90aBcD","text":"X-Auth-Token: Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"X-Vault-Token: \"","secret":"Zx81kQpLm22vTrW90aBcD","text":"X-Vault-Token: Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"Cookie: session=\"","secret":"Zx81kQpLm22vTrW90aBcD","text":"Cookie: session=Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"Set-Cookie: sid=\"","secret":"Zx81kQpLm22vTrW90aBcD","text":"Set-Cookie: sid=Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"PRIVATE-TOKEN: \"","secret":"Zx81kQpLm22vTrW90aBcD","text":"PRIVATE-TOKEN: Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"Authorization: Bearer\\n\"","secret":"Zx81kQpLm22vTrW90aBcD","text":"Authorization: Bearer\nZx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"Authorization: \\\"Bearer \"","secret":"Zx81kQpLm22vTrW90aBcD","text":"Authorization: \"Bearer Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"-H \\'Authorization: Bearer \"","secret":"Zx81kQpLm22vTrW90aBcD","text":"-H 'Authorization: Bearer Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"\\\"Authorization\\\": \\\"Bearer \"","secret":"Zx81kQpLm22vTrW90aBcD","text":"\"Authorization\": \"Bearer Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"Authorization: Bearer:\"","secret":"Zx81kQpLm22vTrW90aBcD","text":"Authorization: Bearer:Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"Bearer=\"","secret":"Zx81kQpLm22vTrW90aBcD","text":"Bearer=Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"header \"X-Amz-Security-Token: \"","secret":"Zx81kQpLm22vTrW90aBcD","text":"X-Amz-Security-Token: Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"bearer letters","secret":"abcdefgh.ijk","text":"Bearer abcdefgh.ijk/lmn","want":"hidden"}
+{"kind":"basic short","secret":"bWU6cGFz","text":"Basic bWU6cGFz","want":"either"}
+{"kind":"address https://me:hunter2x!9Qz@x.","secret":"hunter2x!9Qz","text":"https://me:hunter2x!9Qz@x.y/z","want":"hidden"}
+{"kind":"address postgres://me:hunter2x!9Qz","secret":"hunter2x!9Qz","text":"postgres://me:hunter2x!9Qz@db/x","want":"hidden"}
+{"kind":"address https://Zx81kQpLm22vTrW90a","secret":"Zx81kQpLm22vTrW90aBcD","text":"https://Zx81kQpLm22vTrW90aBcD@github.com/a/b","want":"hidden"}
+{"kind":"address https://x-access-token:Zx8","secret":"Zx81kQpLm22vTrW90aBcD","text":"https://x-access-token:Zx81kQpLm22vTrW90aBcD@github.com","want":"hidden"}
+{"kind":"address https://me:pa/hunter2x!9Qz","secret":"hunter2x!9Qz","text":"https://me:pa/hunter2x!9Qz@x.y","want":"hidden"}
+{"kind":"address https://:hunter2x!9Qz@x.y","secret":"hunter2x!9Qz","text":"https://:hunter2x!9Qz@x.y","want":"hidden"}
+{"kind":"address redis://:hunter2x!9Qz@x","secret":"hunter2x!9Qz","text":"redis://:hunter2x!9Qz@x","want":"hidden"}
+{"kind":"address https://me:pa@hunter2x!9Qz","secret":"hunter2x!9Qz","text":"https://me:pa@hunter2x!9Qz@x.y","want":"hidden"}
+{"kind":"address me:hunter2x!9Qz@x.y","secret":"hunter2x!9Qz","text":"me:hunter2x!9Qz@x.y","want":"either"}
+{"kind":"address mongodb+srv://me:hunter2x!","secret":"hunter2x!9Qz","text":"mongodb+srv://me:hunter2x!9Qz@x","want":"hidden"}
+{"kind":"address jdbc:postgresql://x/y?user","secret":"hunter2x!9Qz","text":"jdbc:postgresql://x/y?user=me&password=hunter2x!9Qz","want":"hidden"}
+{"kind":"address ssh://me:hunter2x!9Qz@x","secret":"hunter2x!9Qz","text":"ssh://me:hunter2x!9Qz@x","want":"hidden"}
+{"kind":"address https:\\/\\/me:hunter2x!9Qz@","secret":"hunter2x!9Qz","text":"https:\\/\\/me:hunter2x!9Qz@x.y","want":"hidden"}
+{"kind":"address Server=x;User Id=me;Passwo","secret":"hunter2x!9Qz","text":"Server=x;User Id=me;Password=hunter2x!9Qz;","want":"hidden"}
+{"kind":"address AccountName=x;AccountKey=Z","secret":"Zx81kQpLm22vTrW90aBcD","text":"AccountName=x;AccountKey=Zx81kQpLm22vTrW90aBcD==","want":"hidden"}
+{"kind":"address https://hooks.slack.com/se","secret":"Zx81kQpLm22vTrW90aBcD","text":"https://hooks.slack.com/services/T0/B0/Zx81kQpLm22vTrW90aBcD","want":"hidden"}
+{"kind":"address https://me%3AZx81kQpLm22vT","secret":"Zx81kQpLm22vTrW90aBcD","text":"https://me%3AZx81kQpLm22vTrW90aBcD@x","want":"hidden"}
+{"kind":"token sk-abcdEFGH0","secret":"sk-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use sk-abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token sk-ant-api03","secret":"sk-ant-api03-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use sk-ant-api03-abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token sk-proj-abcd","secret":"sk-proj-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use sk-proj-abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token ghp_abcdEFGH","secret":"ghp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use ghp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token gho_abcdEFGH","secret":"gho_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use gho_abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token ghs_abcdEFGH","secret":"ghs_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use ghs_abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token github_pat_a","secret":"github_pat_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use github_pat_abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token glpat-abcdEF","secret":"glpat-abcdEFGH0123ijklMNOP4567","text":"use glpat-abcdEFGH0123ijklMNOP4567 now","want":"hidden"}
+{"kind":"token AKIAABCDEFGH","secret":"AKIAABCDEFGH01234567","text":"use AKIAABCDEFGH01234567 now","want":"hidden"}
+{"kind":"token ASIAABCDEFGH","secret":"ASIAABCDEFGH01234567","text":"use ASIAABCDEFGH01234567 now","want":"hidden"}
+{"kind":"token AROAABCDEFGH","secret":"AROAABCDEFGH01234567","text":"use AROAABCDEFGH01234567 now","want":"either"}
+{"kind":"token AIzaabcdEFGH","secret":"AIzaabcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use AIzaabcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token xoxb-abcdEFG","secret":"xoxb-abcdEFGH0123ijklMNOP4567","text":"use xoxb-abcdEFGH0123ijklMNOP4567 now","want":"hidden"}
+{"kind":"token xapp-1-abcdE","secret":"xapp-1-abcdEFGH0123ijklMNOP4567","text":"use xapp-1-abcdEFGH0123ijklMNOP4567 now","want":"hidden"}
+{"kind":"token xoxc-abcdEFG","secret":"xoxc-abcdEFGH0123ijklMNOP4567","text":"use xoxc-abcdEFGH0123ijklMNOP4567 now","want":"hidden"}
+{"kind":"token xoxd-abcdEFG","secret":"xoxd-abcdEFGH0123ijklMNOP4567","text":"use xoxd-abcdEFGH0123ijklMNOP4567 now","want":"hidden"}
+{"kind":"token npm_abcdEFGH","secret":"npm_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use npm_abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token hf_abcdEFGH0","secret":"hf_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use hf_abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token vcp_abcdEFGH","secret":"vcp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use vcp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token sk_live_abcd","secret":"sk_live_abcdEFGH0123ijklMNOP4567","text":"use sk_live_abcdEFGH0123ijklMNOP4567 now","want":"hidden"}
+{"kind":"token pk_live_abcd","secret":"pk_live_abcdEFGH0123ijklMNOP4567","text":"use pk_live_abcdEFGH0123ijklMNOP4567 now","want":"either"}
+{"kind":"token whsec_abcdEF","secret":"whsec_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use whsec_abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token ya29.abcdEFG","secret":"ya29.abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use ya29.abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token 1//0abcdEFGH","secret":"1//0abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use 1//0abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token SG.abcdEFGH0","secret":"SG.abcdEFGH0123ijklMNOP4567.abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use SG.abcdEFGH0123ijklMNOP4567.abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token dop_v1_abcdE","secret":"dop_v1_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use dop_v1_abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token shpat_abcdEF","secret":"shpat_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use shpat_abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token pypi-abcdEFG","secret":"pypi-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use pypi-abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token sq0atp-abcdE","secret":"sq0atp-abcdEFGH0123ijklMNOP4567","text":"use sq0atp-abcdEFGH0123ijklMNOP4567 now","want":"hidden"}
+{"kind":"token AGE-SECRET-K","secret":"AGE-SECRET-KEY-1ABCDEFGH01234567ABCDEFGH01234567","text":"use AGE-SECRET-KEY-1ABCDEFGH01234567ABCDEFGH01234567 now","want":"hidden"}
+{"kind":"token lin_api_abcd","secret":"lin_api_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use lin_api_abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token ntn_abcdEFGH","secret":"ntn_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use ntn_abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token secret_abcdE","secret":"secret_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use secret_abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token figd_abcdEFG","secret":"figd_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use figd_abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token glsa_abcdEFG","secret":"glsa_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use glsa_abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token gsk_abcdEFGH","secret":"gsk_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use gsk_abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token xai-abcdEFGH","secret":"xai-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use xai-abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token r8_abcdEFGH0","secret":"r8_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use r8_abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"either"}
+{"kind":"token tskey-auth-a","secret":"tskey-auth-abcdEFGH0123ijklMNOP4567","text":"use tskey-auth-abcdEFGH0123ijklMNOP4567 now","want":"hidden"}
+{"kind":"token hvs.abcdEFGH","secret":"hvs.abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use hvs.abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token dckr_pat_abc","secret":"dckr_pat_abcdEFGH0123ijklMNOP4567","text":"use dckr_pat_abcdEFGH0123ijklMNOP4567 now","want":"hidden"}
+{"kind":"token PMAK-abcdEFG","secret":"PMAK-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use PMAK-abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token rnd_abcdEFGH","secret":"rnd_abcdEFGH0123ijklMNOP4567","text":"use rnd_abcdEFGH0123ijklMNOP4567 now","want":"either"}
+{"kind":"token fo1_abcdEFGH","secret":"fo1_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use fo1_abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"either"}
+{"kind":"token sbp_abcdEFGH","secret":"sbp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"use sbp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz now","want":"hidden"}
+{"kind":"token re_abcdEFGH0","secret":"re_abcdEFGH0123ijklMNOP4567","text":"use re_abcdEFGH0123ijklMNOP4567 now","want":"either"}
+{"kind":"token wJalrXUtnFEM","secret":"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY","text":"use wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY now","want":"either"}
+{"kind":"token glued x ghp_","secret":"ghp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"xghp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","want":"either"}
+{"kind":"token glued _ ghp_","secret":"ghp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"_ghp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","want":"hidden"}
+{"kind":"token glued 1 ghp_","secret":"ghp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"1ghp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","want":"either"}
+{"kind":"token glued é ghp_","secret":"ghp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"éghp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","want":"hidden"}
+{"kind":"token glued - ghp_","secret":"ghp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"-ghp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","want":"hidden"}
+{"kind":"token glued / ghp_","secret":"ghp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"/ghp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","want":"hidden"}
+{"kind":"token glued \" ghp_","secret":"ghp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"\"ghp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz\"","want":"hidden"}
+{"kind":"token glued = ghp_","secret":"ghp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"=ghp_abcdEFGH0123ijklMNOP4567qrstUVWX89yz","want":"hidden"}
+{"kind":"token glued x sk-a","secret":"sk-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"xsk-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","want":"either"}
+{"kind":"token glued _ sk-a","secret":"sk-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"_sk-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","want":"hidden"}
+{"kind":"token glued 1 sk-a","secret":"sk-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"1sk-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","want":"either"}
+{"kind":"token glued é sk-a","secret":"sk-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"ésk-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","want":"hidden"}
+{"kind":"token glued - sk-a","secret":"sk-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"-sk-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","want":"hidden"}
+{"kind":"token glued / sk-a","secret":"sk-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"/sk-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","want":"hidden"}
+{"kind":"token glued \" sk-a","secret":"sk-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"\"sk-abcdEFGH0123ijklMNOP4567qrstUVWX89yz\"","want":"hidden"}
+{"kind":"token glued = sk-a","secret":"sk-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","text":"=sk-abcdEFGH0123ijklMNOP4567qrstUVWX89yz","want":"hidden"}
+{"kind":"token glued x AKIA","secret":"AKIAABCDEFGH01234567","text":"xAKIAABCDEFGH01234567","want":"either"}
+{"kind":"token glued _ AKIA","secret":"AKIAABCDEFGH01234567","text":"_AKIAABCDEFGH01234567","want":"hidden"}
+{"kind":"token glued 1 AKIA","secret":"AKIAABCDEFGH01234567","text":"1AKIAABCDEFGH01234567","want":"either"}
+{"kind":"token glued é AKIA","secret":"AKIAABCDEFGH01234567","text":"éAKIAABCDEFGH01234567","want":"hidden"}
+{"kind":"token glued - AKIA","secret":"AKIAABCDEFGH01234567","text":"-AKIAABCDEFGH01234567","want":"hidden"}
+{"kind":"token glued / AKIA","secret":"AKIAABCDEFGH01234567","text":"/AKIAABCDEFGH01234567","want":"hidden"}
+{"kind":"token glued \" AKIA","secret":"AKIAABCDEFGH01234567","text":"\"AKIAABCDEFGH01234567\"","want":"hidden"}
+{"kind":"token glued = AKIA","secret":"AKIAABCDEFGH01234567","text":"=AKIAABCDEFGH01234567","want":"hidden"}
+{"kind":"AKIA 17","secret":"AKIAABCDEFGH01234567","text":"AKIAABCDEFGH01234567X","want":"hidden"}
+{"kind":"jwt","secret":"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVP-mB92K27","text":"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVP-mB92K27","want":"hidden"}
+{"kind":"jwt url","secret":"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVP-mB92K27","text":"?t=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVP-mB92K27","want":"hidden"}
+{"kind":"jwe","secret":"Zx81kQpLm22vTrW90aBcD","text":"eyJhbGciOiJSU0EtT0FFUCJ9..Ab12Cd34Ef56Gh.Zx81kQpLm22vTrW90aBcD.x","want":"hidden"}
+{"kind":"pem PRIVATE KEY","secret":"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC","text":"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----","want":"hidden"}
+{"kind":"pem RSA PRIVATE KEY","secret":"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC","text":"-----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END RSA PRIVATE KEY-----","want":"hidden"}
+{"kind":"pem OPENSSH PRIVATE KEY","secret":"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC","text":"-----BEGIN OPENSSH PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END OPENSSH PRIVATE KEY-----","want":"hidden"}
+{"kind":"pem ENCRYPTED PRIVATE KEY","secret":"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC","text":"-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END ENCRYPTED PRIVATE KEY-----","want":"hidden"}
+{"kind":"pem PGP PRIVATE KEY BLOCK","secret":"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC","text":"-----BEGIN PGP PRIVATE KEY BLOCK-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PGP PRIVATE KEY BLOCK-----","want":"hidden"}
+{"kind":"pem EC PRIVATE KEY","secret":"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC","text":"-----BEGIN EC PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END EC PRIVATE KEY-----","want":"hidden"}
+{"kind":"pem ED25519 PRIVATE KEY","secret":"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC","text":"-----BEGIN ED25519 PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END ED25519 PRIVATE KEY-----","want":"hidden"}
+{"kind":"pem X25519 PRIVATE KEY","secret":"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC","text":"-----BEGIN X25519 PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END X25519 PRIVATE KEY-----","want":"hidden"}
+{"kind":"pem escaped","secret":"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC","text":"\"-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\\n-----END PRIVATE KEY-----\"","want":"hidden"}
+{"kind":"pem no head","secret":"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC","text":"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----","want":"either"}
+{"kind":"pem indented","secret":"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC","text":"  -----BEGIN PRIVATE KEY-----\n  MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n  -----END PRIVATE KEY-----","want":"hidden"}
+{"kind":"putty","secret":"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC","text":"PuTTY-User-Key-File-3: x\nPrivate-Lines: 1\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC","want":"either"}
+{"kind":"cut value","secret":"Qz88vv","text":"password: hunter2x!9\nQz88vv","want":"either"}
+{"kind":"cut ghp","secret":"\nabcdEFGH0123ijklMNOP4567","text":"ghp_abcdEFGH0123ijklMNOP4567\nabcdEFGH0123ijklMNOP4567","want":"either"}
+{"kind":"cut short head","secret":"23ijklMNOP4567qrst","text":"ghp_abcdEFGH01\n23ijklMNOP4567qrst","want":"either"}
+{"kind":"cut sk","secret":"123ijklMNOP4567","text":"sk-abcdEFGH0\n123ijklMNOP4567","want":"either"}
+{"kind":"cut jwt","secret":"eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVP","text":"eyJhbGciOiJIUzI1NiJ9\n.eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVP","want":"hidden"}
+{"kind":"cut url","secret":"hunter2x!","text":"https://me:hunter2x!\n9Qz@x.y","want":"either"}
+{"kind":"cut name","secret":"hunter2x!9Qz","text":"pass\nword: hunter2x!9Qz","want":"either"}
+{"kind":"cut by width, start","secret":"abcdEFGH0123ijk","text":"ghp_abcdEFGH0123ijk…","want":"either"}
+{"kind":"cut by width, sk","secret":"abcdEFGH0123","text":"sk-abcdEFGH0123…","want":"either"}
+{"kind":"cut pem tail","secret":"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC","text":"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC","want":"either"}
+{"kind":"name far","secret":"hunter2x!9Qz","text":"password:\n\n\n\n\nhunter2x!9Qz","want":"either"}
+{"kind":"box","secret":"hunter2x!9Qz","text":"│ password: hunter2x!9Qz │","want":"hidden"}
+{"kind":"box wrap","secret":"hunter2x!9Qz","text":"│ password:      │\n│ hunter2x!9Qz │","want":"either"}
+{"kind":"ansi","secret":"hunter2x!9Qz","text":"password: \u001b[31mhunter2x!9Qz\u001b[0m","want":"hidden"}
+{"kind":"ansi name","secret":"hunter2x!9Qz","text":"\u001b[1mpassword\u001b[0m: hunter2x!9Qz","want":"hidden"}
+{"kind":"prose","secret":"hunter2x!9Qz","text":"The password I set was hunter2x!9Qz.","want":"either"}
+{"kind":"prose 2","secret":"hunter2x!9Qz","text":"Log in as me with hunter2x!9Qz","want":"either"}
+{"kind":"prose 3","secret":"hunter2x!9Qz","text":"password (prod): hunter2x!9Qz","want":"hidden"}
+{"kind":"prose 4","secret":"hunter2x!9Qz","text":"password for prod: hunter2x!9Qz","want":"either"}
+{"kind":"prose 5","secret":"hunter2x!9Qz","text":"the password is \"hunter2x!9Qz\"","want":"hidden"}
+{"kind":"chain","secret":"hunter2x!9Qz","text":"token: token: token: hunter2x!9Qz","want":"hidden"}
+{"kind":"chain 2","secret":"hunter2x!9Qz","text":"password: secret= key: hunter2x!9Qz","want":"either"}
+{"kind":"quoted letters","secret":"correcthorsebattery","text":"password = \"correcthorsebattery\"","want":"hidden"}
+{"kind":"env letters","secret":"correcthorsebattery","text":"DB_PASSWORD=correcthorsebattery","want":"hidden"}
+{"kind":"hex after a name","secret":"9f2c4e7a1b3d5f60718293a4b5c6d7e8f9012345","text":"token: 9f2c4e7a1b3d5f60718293a4b5c6d7e8f9012345","want":"hidden"}
+{"kind":"prose","text":"Token: the one in 1Password","want":"shown"}
+{"kind":"prose","text":"The secret is out","want":"shown"}
+{"kind":"prose","text":"token=$TOKEN","want":"shown"}
+{"kind":"prose","text":"password: ${DB_PASSWORD}","want":"shown"}
+{"kind":"prose","text":"password: <your password>","want":"shown"}
+{"kind":"prose","text":"export API_KEY=$(op read op://x/y)","want":"shown"}
+{"kind":"prose","text":"commit 4011c663","want":"shown"}
+{"kind":"prose","text":"9f2c4e7a1b3d5f60718293a4b5c6d7e8f9012345","want":"shown"}
+{"kind":"prose","text":"commit 9f2c4e7a1b3d5f60718293a4b5c6d7e8f9012345","want":"shown"}
+{"kind":"prose","text":"index 4011c663..9d8ba130 100644","want":"shown"}
+{"kind":"prose","text":"skip-ahead-and-go-on-from-here","want":"shown"}
+{"kind":"prose","text":"passwords are hard","want":"shown"}
+{"kind":"prose","text":"https://host:8080/x@y","want":"shown"}
+{"kind":"prose","text":"git@github.com:me/repo.git","want":"shown"}
+{"kind":"prose","text":"ssh://git@host/x","want":"shown"}
+{"kind":"prose","text":"me@example.com","want":"shown"}
+{"kind":"prose","text":"The password is in the keychain.","want":"shown"}
+{"kind":"prose","text":"Ask for the password again after 5 minutes","want":"shown"}
+{"kind":"prose","text":"Reset your password at https://x.y/reset","want":"shown"}
+{"kind":"prose","text":"A token is about 4 characters","want":"shown"}
+{"kind":"prose","text":"It used 205348 tokens","want":"shown"}
+{"kind":"prose","text":"tokens: 205,348","want":"shown"}
+{"kind":"prose","text":"max_tokens = 4096","want":"shown"}
+{"kind":"prose","text":"\"max_tokens\": 4096","want":"shown"}
+{"kind":"prose","text":"token count: 12","want":"shown"}
+{"kind":"prose","text":"tokens per minute 30000","want":"shown"}
+{"kind":"prose","text":"the key is on the table","want":"shown"}
+{"kind":"prose","text":"key = value","want":"shown"}
+{"kind":"prose","text":"key: value","want":"shown"}
+{"kind":"prose","text":"let key = keys[0]","want":"shown"}
+{"kind":"prose","text":"for key in keys { print(key) }","want":"shown"}
+{"kind":"prose","text":"KeyError: 'name'","want":"shown"}
+{"kind":"prose","text":"primary key (id)","want":"shown"}
+{"kind":"prose","text":"PRIMARY KEY AUTOINCREMENT","want":"shown"}
+{"kind":"prose","text":"foreign_key = id","want":"shown"}
+{"kind":"prose","text":"keyboard: ctrl+b","want":"shown"}
+{"kind":"prose","text":"press any key to go on","want":"shown"}
+{"kind":"prose","text":"monkey = 3","want":"shown"}
+{"kind":"prose","text":"hotkey: cmd+k","want":"shown"}
+{"kind":"prose","text":"secretary: Ann","want":"shown"}
+{"kind":"prose","text":"the secret of good code","want":"shown"}
+{"kind":"prose","text":"secrets.rs:38 masked","want":"shown"}
+{"kind":"prose","text":"src/secrets.rs","want":"shown"}
+{"kind":"prose","text":"let password: String","want":"shown"}
+{"kind":"prose","text":"password: string","want":"shown"}
+{"kind":"prose","text":"password: String?","want":"shown"}
+{"kind":"prose","text":"func password(_ text: String) -> Bool","want":"shown"}
+{"kind":"prose","text":"fn token(&self) -> Option<&str>","want":"shown"}
+{"kind":"prose","text":"if password.isEmpty { return }","want":"shown"}
+{"kind":"prose","text":"password required","want":"shown"}
+{"kind":"prose","text":"Password:","want":"shown"}
+{"kind":"prose","text":"Enter password:","want":"shown"}
+{"kind":"prose","text":"wrong password, try again","want":"shown"}
+{"kind":"prose","text":"token expired","want":"shown"}
+{"kind":"prose","text":"invalid token at line 3","want":"shown"}
+{"kind":"prose","text":"unexpected token '}' in JSON","want":"shown"}
+{"kind":"prose","text":"Bearer of bad news","want":"shown"}
+{"kind":"prose","text":"Basic knowledge is enough","want":"shown"}
+{"kind":"prose","text":"Authorization is required","want":"shown"}
+{"kind":"prose","text":"Authorization: none","want":"shown"}
+{"kind":"prose","text":"Cookie consent banner","want":"shown"}
+{"kind":"prose","text":"session 3 of 8","want":"shown"}
+{"kind":"prose","text":"session: w1:p1","want":"shown"}
+{"kind":"prose","text":"author: Ann","want":"shown"}
+{"kind":"prose","text":"auth failed","want":"shown"}
+{"kind":"prose","text":"pass 3 of 4","want":"shown"}
+{"kind":"prose","text":"passed: 4133","want":"shown"}
+{"kind":"prose","text":"tests passed: 4133 of 4133","want":"shown"}
+{"kind":"prose","text":"pass: true","want":"shown"}
+{"kind":"prose","text":"compass: north","want":"shown"}
+{"kind":"prose","text":"access key is missing","want":"shown"}
+{"kind":"prose","text":"api key is not set","want":"shown"}
+{"kind":"prose","text":"private key file not found","want":"shown"}
+{"kind":"prose","text":"credentials: see the keychain","want":"shown"}
+{"kind":"prose","text":"ls ~/.ssh/id_ed25519.pub","want":"shown"}
+{"kind":"prose","text":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIabcdEFGH0123 me@host","want":"shown"}
+{"kind":"prose","text":"-----BEGIN PUBLIC KEY-----","want":"shown"}
+{"kind":"prose","text":"-----BEGIN CERTIFICATE-----","want":"shown"}
+{"kind":"prose","text":"sha256:9f2c4e7a1b3d5f60718293a4b5c6d7e8f90123459f2c4e7a1b3d5f6071829304","want":"shown"}
+{"kind":"prose","text":"/private/tmp/claude-501/x/scratchpad","want":"shown"}
+{"kind":"prose","text":"w1:p1","want":"shown"}
+{"kind":"prose","text":"12:33 MUTANT","want":"shown"}
+{"kind":"prose","text":"a.b-c_d","want":"shown"}
+{"kind":"prose","text":"1.2.3-beta+4","want":"shown"}
+{"kind":"prose","text":"f943b82b-68b4-41de-81f5-f0a9bf44cf31","want":"shown"}
+{"kind":"prose","text":"re_export_everything_here","want":"shown"}
+{"kind":"prose","text":"task-forward-and-back","want":"shown"}
+{"kind":"prose","text":"sk-learn is a library","want":"shown"}
