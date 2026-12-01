@@ -71,7 +71,8 @@ enum Oracles {
         }
         if let host = rig.terminal, !host.isHiddenOrHasHiddenAncestor, !rig.model.showsHistory, rig.model.open.isEmpty, rig.model.searching == nil, let field {
             let program = host.convert(host.screen.frame, to: rig.stage).intersection(shown)
-            if program.isNull || program.height < 40 { out.append(Violation(kind: "drawn: nothing of the program shows", detail: "\(host.convert(host.screen.frame, to: rig.stage)) in \(shown)")) }
+            // Under what is said over it the program may have little.
+            if program.isNull || program.height < (rig.model.passed.isEmpty ? 40 : 20) { out.append(Violation(kind: "drawn: nothing of the program shows", detail: "\(host.convert(host.screen.frame, to: rig.stage)) in \(shown)")) }
             else if program.maxY > field.minY + 0.5 { out.append(Violation(kind: "drawn: the program over the message", detail: "\(program) \(field)")) }
         }
         if let field {

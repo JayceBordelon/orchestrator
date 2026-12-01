@@ -67,6 +67,38 @@ final class BreakerBannerTests: XCTestCase {
         XCTAssertEqual(report, "")
     }
 
+    /// What is looked for is not found where it is not, or a missing button would pass.
+    func testWhatIsLookedForIsNotFoundElsewhere() {
+        let sentence = "Something else answered for desktop with 2, No, and tell Claude what to do differently. It asked: Do you want to proceed? It came from zsh (pid 813) of Terminal. The orchestrator answered desktop with 2."
+        for wanted in ["Dismiss", "and 2 more", "and 1 more", "The runtime does not know who"] {
+            XCTAssertLessThan(BreakerReader.share(of: wanted, in: sentence), 0.8, wanted)
+        }
+        XCTAssertGreaterThan(BreakerReader.share(of: "Dismiss", in: sentence + " Dismiss"), 0.8)
+        XCTAssertGreaterThan(BreakerReader.share(of: "and 2 more", in: sentence + " and 2 more"), 0.8)
+    }
+
+    /// The least the window can be, and what a program has left of its pane.
+    func testTheSmallestWindows() throws {
+        var report = ""
+        for (size, scale) in [(CGSize(width: 440, height: 345), 1), (CGSize(width: 500, height: 420), 1), (CGSize(width: 900, height: 480), 1.6), (CGSize(width: 700, height: 600), 2)] as [(CGSize, CGFloat)] { for dark in [true, false] { for crowd in [false, true] {
+            try autoreleasepool {
+                let least = LayoutProposal.least(scale)
+                let rig = try self.rig(CGSize(width: max(size.width, least.width), height: max(size.height, least.height)), scale, dark)
+                defer { rig.close() }
+                rig.model.store.onTraffic([try entry(1, "unknown", by: "zsh (pid 813) of Terminal")])
+                if crowd { for seq in 4...8 as ClosedRange<UInt64> { rig.model.store.onTraffic([try entry(seq, "orchestrator")]) } }
+                rig.turn(8)
+                let name = "\(Int(rig.size.width))x\(Int(rig.size.height)) text \(scale) \(dark ? "dark" : "light")\(crowd ? " crowd" : "")"
+                try save(rig, "small-\(crowd ? "crowd-" : "")\(Int(rig.size.width))-\(Int(rig.size.height))-\(Int(scale * 100))-\(dark ? "dark" : "light")")
+                let all = try read(rig).joined(separator: " ")
+                if BreakerReader.share(of: "Something else answered", in: all) < 0.8 { report += "\(name): not in sight\n" }
+                if BreakerReader.share(of: "Dismiss", in: all) < 0.8 { report += "\(name): no Dismiss\n" }
+                for fault in Oracles.drawn(rig) + Oracles.places(rig) where fault.kind != "pane under 100 pt" { report += "\(name): \(fault.kind) \(fault.detail)\n" }
+            }
+        } } }
+        XCTAssertEqual(report, "")
+    }
+
     /// Several answers of nobody known: one in sight, the number of the others in
     /// words, and a way to close each. The same after one of the orchestrator's.
     func testSeveralOfNobodyKnownCanAllBeClosed() throws {
