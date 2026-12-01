@@ -13,6 +13,7 @@ pub mod response;
 pub mod server;
 pub mod session;
 pub mod tabs;
+pub mod tasks;
 pub mod workspaces;
 pub mod worktrees;
 
@@ -28,6 +29,7 @@ pub use response::*;
 pub use server::*;
 pub use session::*;
 pub use tabs::*;
+pub use tasks::*;
 pub use workspaces::*;
 pub use worktrees::*;
 
@@ -149,6 +151,12 @@ operations::define_operations! {
     PluginPaneClose(PluginPaneCloseParams) => "plugin.pane.close", true, false;
     AgentAnswer(AgentAnswerParams) => "agent.answer", false, false;
     OrchestrationHistory(OrchestrationHistoryParams) => "orchestration.history", false, false;
+    AgentProgress(AgentProgressParams) => "agent.progress", false, false;
+    AgentRole(AgentRoleParams) => "agent.role", false, false;
+    TaskList(EmptyParams) => "task.list", false, false;
+    TaskOpen(TaskOpenParams) => "task.open", false, false;
+    TaskUpdate(TaskUpdateParams) => "task.update", false, false;
+    TaskClose(TaskCloseParams) => "task.close", true, false;
 }
 
 #[cfg(test)]

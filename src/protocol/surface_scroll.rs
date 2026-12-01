@@ -525,7 +525,7 @@ mod tests {
         }
     }
 
-    /// Distinct output lines, like a log or build scrolling past.
+    /// Distinct output lines, like a log or Orchestrator scrolling past.
     fn line(n: i32) -> String {
         let word = ["alpha", "bravo", "charlie", "delta", "echo"][n.rem_euclid(5) as usize];
         format!("{n:>3} {word} {}", word.to_uppercase())

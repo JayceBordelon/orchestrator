@@ -1,5 +1,5 @@
-# installed by build
-# managed by build; reinstalling or updating the integration overwrites this file.
+# installed by Orchestrator
+# managed by Orchestrator; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
 # ORCHESTRATOR_RT_INTEGRATION_ID=mastracode
 # ORCHESTRATOR_RT_INTEGRATION_VERSION=4
@@ -22,17 +22,17 @@ try {
 
 $sessionId = if ($null -ne $payload -and $payload.session_id -is [string]) { $payload.session_id } else { $null }
 $seq = [DateTime]::UtcNow.Ticks
-$build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "build" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
+$orchestrator = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "orchestrator" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
 try {
     if ($Action -eq "session") {
         if ([string]::IsNullOrWhiteSpace($sessionId)) { exit 0 }
-        & $build pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:mastracode --agent mastracode --seq $seq --session-start-source startup --agent-session-id $sessionId 2>$null | Out-Null
+        & $orchestrator pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:mastracode --agent mastracode --seq $seq --session-start-source startup --agent-session-id $sessionId 2>$null | Out-Null
     } else {
         $args = @("pane", "report-agent", $env:ORCHESTRATOR_RT_PANE_ID, "--source", "orchestrator:mastracode", "--agent", "mastracode", "--state", $Action, "--seq", "$seq")
         if (-not [string]::IsNullOrWhiteSpace($sessionId)) {
             $args += @("--agent-session-id", $sessionId)
         }
-        & $build @args 2>$null | Out-Null
+        & $orchestrator @args 2>$null | Out-Null
     }
 } catch {
 }

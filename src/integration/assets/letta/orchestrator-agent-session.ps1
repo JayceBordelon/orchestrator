@@ -1,4 +1,4 @@
-# managed by build; reinstalling the integration replaces this file.
+# managed by Orchestrator; reinstalling the integration replaces this file.
 # ORCHESTRATOR_RT_INTEGRATION_ID=letta
 # ORCHESTRATOR_RT_INTEGRATION_VERSION=3
 
@@ -26,7 +26,7 @@ if ($sessionId -eq "default") {
     $sessionId = "default:" + [string]$payload.agent_id
 }
 
-$build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "build" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
+$orchestrator = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "orchestrator" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
 $source = if ($payload.is_new_session -eq $true) { "new" } else { "resume" }
 $commandArgs = @(
     "pane", "report-agent-session", $env:ORCHESTRATOR_RT_PANE_ID,
@@ -40,7 +40,7 @@ try {
     $job = Start-Job -ScriptBlock {
         param($Executable, [object[]]$Arguments)
         & $Executable @Arguments *> $null
-    } -ArgumentList $build, (,$commandArgs)
+    } -ArgumentList $orchestrator, (,$commandArgs)
     if ($null -eq (Wait-Job -Job $job -Timeout 1)) {
         Stop-Job -Job $job
     }

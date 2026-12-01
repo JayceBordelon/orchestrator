@@ -1,5 +1,5 @@
-// installed by build
-// managed by build; reinstalling or updating the integration overwrites this file.
+// installed by Orchestrator
+// managed by Orchestrator; reinstalling or updating the integration overwrites this file.
 // add custom hooks/plugins beside this file instead of editing it.
 // ORCHESTRATOR_RT_INTEGRATION_ID=pi
 // ORCHESTRATOR_RT_INTEGRATION_VERSION=10
@@ -208,7 +208,8 @@ export default function (pi) {
     queueState(next.state, next.message);
   }
 
-  pi.events.on("build:blocked", (data) => {
+  // The second is its name of before the rename.
+  for (const name of ["orchestrator:blocked", "build:blocked"]) pi.events.on(name, (data) => {
     if (!rootSession) {
       return;
     }
@@ -227,7 +228,7 @@ export default function (pi) {
   });
 
   pi.on("session_start", async (event, ctx) => {
-    // TUI only: RPC/JSON/print modes are headless (no PTY build can display),
+    // TUI only: RPC/JSON/print modes are headless (no PTY Orchestrator can display),
     // and RPC still reports hasUI=true, so mode is the reliable gate.
     if (ctx?.mode !== "tui") {
       return;

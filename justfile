@@ -1,4 +1,4 @@
-# build task runner
+# Orchestrator task runner
 set windows-shell := ["cmd.exe", "/d", "/s", "/c"]
 
 python := if os() == "windows" { "python" } else { "python3" }

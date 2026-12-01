@@ -111,7 +111,7 @@ $webRoot = Join-Path $root "web"
 $buildHome = Join-Path $root "home"
 $installDir = Join-Path $root "bin"
 New-Item -ItemType Directory -Force -Path $webRoot | Out-Null
-Copy-Item -LiteralPath $archive -Destination (Join-Path $webRoot "build-windows-x86_64.zip")
+Copy-Item -LiteralPath $archive -Destination (Join-Path $webRoot "orchestrator-windows-x86_64.zip")
 Copy-Item -LiteralPath $installerPath -Destination (Join-Path $webRoot "install.ps1")
 $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
 
@@ -125,7 +125,7 @@ $previewManifest = @{
     build_id = "installer-test"
     assets = @{
         "windows-x86_64" = @{
-            url = "http://127.0.0.1:$port/build-windows-x86_64.zip"
+            url = "http://127.0.0.1:$port/orchestrator-windows-x86_64.zip"
             sha256 = $hash
             format = "zip"
         }
@@ -138,7 +138,7 @@ $legacyStableManifest = @{
 $stableManifest = @{
     version = "0.0.1"
     assets = @{
-        "windows-x86_64" = "http://127.0.0.1:$port/build-windows-x86_64.zip"
+        "windows-x86_64" = "http://127.0.0.1:$port/orchestrator-windows-x86_64.zip"
     }
     sha256 = @{
         "windows-x86_64" = $hash
@@ -263,13 +263,13 @@ try {
         -LocalPackageFormat "zip" `
         -LocalPackageIdentity "0.0.0-preview.local-package" `
         -LocalPackageSha256 $hash
-    if (-not (Test-Path -LiteralPath (Join-Path $localInstallDir "build.exe") -PathType Leaf)) {
+    if (-not (Test-Path -LiteralPath (Join-Path $localInstallDir "orchestrator.exe") -PathType Leaf)) {
         throw "installer did not activate the verified local package"
     }
     $env:ORCHESTRATOR_RT_HOME = $buildHome
 
     $required = @(
-        "build.exe",
+        "orchestrator.exe",
         "conpty\herdr-conpty.json",
         "conpty\conpty.dll",
         "conpty\x64\OpenConsole.exe",
@@ -294,12 +294,12 @@ try {
     $pathWithoutBuild = @(
         $env:Path.Split(";", [System.StringSplitOptions]::RemoveEmptyEntries) |
             Where-Object {
-                -not (Test-Path -LiteralPath (Join-Path $_ "build.exe") -PathType Leaf) -and
+                -not (Test-Path -LiteralPath (Join-Path $_ "orchestrator.exe") -PathType Leaf) -and
                 -not (Test-Path -LiteralPath (Join-Path $_ "build.cmd") -PathType Leaf)
             }
     ) -join ";"
     $env:Path = $pathWithoutBuild
-    if ($null -ne (Get-Command build -ErrorAction SilentlyContinue)) {
+    if ($null -ne (Get-Command orchestrator -ErrorAction SilentlyContinue)) {
         throw "test PATH still resolves build before current-junction migration discovery"
     }
     $oldConfigPath = $env:ORCHESTRATOR_RT_CONFIG_PATH
@@ -344,7 +344,7 @@ try {
     if (-not $downloadFailed) {
         throw "installer repair unexpectedly accepted a missing archive"
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $releaseDir.FullName "build.exe") -PathType Leaf)) {
+    if (-not (Test-Path -LiteralPath (Join-Path $releaseDir.FullName "orchestrator.exe") -PathType Leaf)) {
         throw "failed repair removed the existing release"
     }
 
@@ -438,14 +438,14 @@ try {
         if (-not $swapFailed) {
             throw "installer unexpectedly activated a release with a locked staged file"
         }
-        if (-not (Test-Path -LiteralPath (Join-Path $releaseDir.FullName "build.exe") -PathType Leaf)) {
+        if (-not (Test-Path -LiteralPath (Join-Path $releaseDir.FullName "orchestrator.exe") -PathType Leaf)) {
             throw "failed activation did not restore the prior release"
         }
         if (@(Get-ChildItem -LiteralPath $releasesDir -Force -Directory -Filter ".backup.$($releaseDir.Name).*").Count -ne 0) {
             throw "failed activation stranded a release backup"
         }
         foreach ($junction in @($installDir, (Join-Path $buildHome "packages\standalone\current"))) {
-            if (-not (Test-Path -LiteralPath (Join-Path $junction "build.exe") -PathType Leaf)) {
+            if (-not (Test-Path -LiteralPath (Join-Path $junction "orchestrator.exe") -PathType Leaf)) {
                 throw "failed activation left an invalid installer junction at $junction"
             }
         }
@@ -545,9 +545,9 @@ try {
         -not $pathDirectory.FullName.Equals($stableReleaseDir.FullName, [System.StringComparison]::OrdinalIgnoreCase)) {
         throw "installer PATH does not start with the active concrete release directory"
     }
-    $resolvedBuild = Get-Command build -CommandType Application -ErrorAction Stop
+    $resolvedBuild = Get-Command orchestrator -CommandType Application -ErrorAction Stop
     if (-not $resolvedBuild.Source.Equals(
-        (Join-Path $stableReleaseDir.FullName "build.exe"),
+        (Join-Path $stableReleaseDir.FullName "orchestrator.exe"),
         [System.StringComparison]::OrdinalIgnoreCase
     )) {
         throw "installed command does not resolve through the active concrete release"

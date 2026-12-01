@@ -243,8 +243,9 @@ unsafe impl Send for Registration {}
 impl Registration {
     fn new(prefix: &str, watcher: Arc<Watcher>) -> io::Result<Self> {
         // SAFETY: a NULL attribute creates a serial queue; the label is NUL-terminated.
-        let queue =
-            unsafe { dispatch_queue_create(c"build.host-shutdown".as_ptr(), std::ptr::null()) };
+        let queue = unsafe {
+            dispatch_queue_create(c"orchestrator.host-shutdown".as_ptr(), std::ptr::null())
+        };
         if queue.is_null() {
             return Err(io::Error::other("dispatch_queue_create failed"));
         }
@@ -388,7 +389,7 @@ mod tests {
 
     impl Harness {
         fn new(case: &str, intent: HostShutdownIntentCell) -> Self {
-            let prefix = format!("dev.build.test.{}.{case}.", std::process::id());
+            let prefix = format!("dev.orchestrator.test.{}.{case}.", std::process::id());
             let watcher = Arc::new(Watcher {
                 intent,
                 requested: Arc::new(AtomicBool::new(false)),

@@ -1,4 +1,4 @@
-//! The board, build's main screen. Master's live terminal takes most of it. A
+//! The board, Orchestrator's main screen. Master's live terminal takes most of it. A
 //! line, the trunk, runs down beside it, and every other agent hangs off the
 //! trunk on a wire of its own: what it is doing, for how long, how busy it has
 //! been, and any question it is waiting on, sorted by urgency. The wire is the

@@ -18,7 +18,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const LAUNCHCTL: &str = "/bin/launchctl";
-const LABEL_PREFIX: &str = "dev.build.server.";
+const LABEL_PREFIX: &str = "dev.orchestrator.server.";
 /// Tells the job process to fork the server and exit; never inherited by panes.
 const DETACH_ENV: &str = "ORCHESTRATOR_RT_LAUNCHD_DETACH";
 /// Finished jobs stay loaded until logout; older ones are removed on the next launch.
@@ -94,7 +94,7 @@ struct PrivateDir(PathBuf);
 
 impl PrivateDir {
     fn create() -> io::Result<Self> {
-        let template = std::env::temp_dir().join("build-launchd.XXXXXXXX");
+        let template = std::env::temp_dir().join("orchestrator-launchd.XXXXXXXX");
         let mut bytes = CString::new(template.as_os_str().as_bytes())
             .map_err(|_| io::Error::other("temporary path contains a NUL byte"))?
             .into_bytes_with_nul();
@@ -154,7 +154,7 @@ fn job_is_running(target: &str) -> bool {
     })
 }
 
-/// Removes finished build server jobs from earlier launches. Running jobs and
+/// Removes finished Orchestrator server jobs from earlier launches. Running jobs and
 /// recent ones (which may still be starting) are left alone.
 fn remove_stale_jobs(domain: &str, now: Duration) {
     let Ok(list) = launchctl(&["list"]) else {
@@ -179,7 +179,8 @@ fn stale_job_labels(list_output: &str, now: Duration) -> Vec<&str> {
             let pid = fields.next()?.trim();
             let label = fields.nth(1)?.trim();
             let started = label
-                .strip_prefix(LABEL_PREFIX)?
+                .strip_prefix(LABEL_PREFIX)
+                .or_else(|| label.strip_prefix(crate::old_name::LAUNCHD_LABEL_PREFIX))?
                 .rsplit_once('.')?
                 .1
                 .parse::<u128>()
@@ -314,14 +315,20 @@ mod tests {
         let recent = Duration::from_secs(990).as_nanos();
         let list = format!(
             "PID\tStatus\tLabel\n\
-             -\t0\tdev.build.server.12.{old}\n\
-             42\t0\tdev.build.server.13.{old}\n\
-             -\t0\tdev.build.server.14.{recent}\n\
+             -\t0\tdev.orchestrator.server.12.{old}\n\
+             42\t0\tdev.orchestrator.server.13.{old}\n\
+             -\t0\tdev.orchestrator.server.14.{recent}\n\
              -\t0\tcom.example.other.{old}\n"
         );
 
         assert_eq!(
             stale_job_labels(&list, now),
+            vec![format!("dev.orchestrator.server.12.{old}").as_str()]
+        );
+        // A finished job of before the rename is cleared too, a running one stays.
+        let before = list.replace("dev.orchestrator.", "dev.build.");
+        assert_eq!(
+            stale_job_labels(&before, now),
             vec![format!("dev.build.server.12.{old}").as_str()]
         );
     }
@@ -334,7 +341,7 @@ mod tests {
             .env("ORCHESTRATOR_RT_TEST_VALUE", "\"q\"\tx")
             .env_remove("HOME");
         let plist = job_plist(
-            "dev.build.server.1.2",
+            "dev.orchestrator.server.1.2",
             &command,
             Some(Path::new("/tmp")),
             0o077,
@@ -362,7 +369,7 @@ mod tests {
             let mut command = Command::new("/bin/true");
             command.env("ORCHESTRATOR_RT_TEST_VALUE", &value);
             assert!(
-                job_plist("dev.build.server.1.2", &command, None, 0o022).is_err(),
+                job_plist("dev.orchestrator.server.1.2", &command, None, 0o022).is_err(),
                 "{value:?}"
             );
         }

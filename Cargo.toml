@@ -5,14 +5,15 @@ edition = "2021"
 build = "build.rs"
 description = "terminal workspace manager for AI coding agents"
 license = "Apache-2.0"
-repository = "https://github.com/JayceBordelon/build"
+repository = "https://github.com/JayceBordelon/orchestrator"
 keywords = ["terminal", "tui", "ai", "agents", "multiplexer"]
 categories = ["command-line-utilities"]
 include = [
     "src/**/*",
     "assets/sounds/*",
-    "docs/api/build-api.schema.json",
+    "docs/api/orchestrator-api.schema.json",
     "skills/*/SKILL.md",
+    "skills/rules/*.md",
     "distribution/install.ps1",
     "README.md",
     "LICENSE",

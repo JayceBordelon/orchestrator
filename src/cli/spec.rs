@@ -6,14 +6,14 @@ mod completion;
 mod machine;
 
 pub(super) fn command() -> Command {
-    let command = Command::new("build")
+    let command = Command::new("orchestrator")
         .about("terminal workspace manager for AI coding agents")
         .disable_help_flag(true)
         .disable_version_flag(true)
         .arg(help_flag())
         .arg(option("session", "NAME").help("Use or create a named persistent session"))
         .arg(option("machine", "LABEL-OR-ID").help("Run an API command on a saved SSH machine"))
-        .arg(option("remote", "TARGET").help("Attach through SSH to a remote build server"))
+        .arg(option("remote", "TARGET").help("Attach through SSH to a remote Orchestrator server"))
         .arg(
             option("remote-keybindings", "MODE")
                 .value_parser(["local", "server"])
@@ -49,7 +49,11 @@ pub(super) fn command() -> Command {
         .subcommand(integration_command())
         .subcommand(plugin_command())
         .subcommand(super::handoff::handoff_command())
-        .subcommand(super::handoff::skill_command());
+        .subcommand(super::handoff::skill_command())
+        .subcommand(super::tasks::progress_command())
+        .subcommand(super::tasks::task_command())
+        .subcommand(super::tasks::rules_command())
+        .subcommand(super::ui::command());
     configure_help(command, 0)
 }
 
@@ -95,7 +99,7 @@ fn write_requested_help(
     let mut root = command();
     root.build();
     let mut selected = &mut root;
-    let mut path = vec!["build".to_string()];
+    let mut path = vec!["orchestrator".to_string()];
     for segment in &args[1..help_index] {
         if selected.find_subcommand(segment).is_none() {
             break;
@@ -448,19 +452,19 @@ mod tests {
 
         for path in paths {
             for flag in ["-h", "--help"] {
-                let mut args = vec!["build".to_string()];
+                let mut args = vec!["orchestrator".to_string()];
                 args.extend(path.iter().cloned());
                 args.push(flag.to_string());
                 let mut output = Vec::new();
                 assert!(
                     super::write_requested_help(&args, &mut output, || {}).unwrap(),
-                    "help was not handled for build {} {flag}",
+                    "help was not handled for orchestrator {} {flag}",
                     path.join(" ")
                 );
                 let output = String::from_utf8(output).unwrap();
                 assert!(
-                    output.contains(&format!("Usage: build {}", path.join(" "))),
-                    "unexpected help for build {}: {output}",
+                    output.contains(&format!("Usage: orchestrator {}", path.join(" "))),
+                    "unexpected help for orchestrator {}: {output}",
                     path.join(" ")
                 );
             }
@@ -530,7 +534,7 @@ mod tests {
             for option in options {
                 assert!(
                     option_arg(&cmd, option).is_required_set(),
-                    "build {} --{option} should be required",
+                    "orchestrator {} --{option} should be required",
                     path.join(" ")
                 );
             }
@@ -541,7 +545,13 @@ mod tests {
     fn agent_prompt_until_requires_wait() {
         let error = super::command()
             .try_get_matches_from([
-                "build", "agent", "prompt", "reviewer", "hello", "--until", "idle",
+                "orchestrator",
+                "agent",
+                "prompt",
+                "reviewer",
+                "hello",
+                "--until",
+                "idle",
             ])
             .unwrap_err();
         assert_eq!(
@@ -553,14 +563,21 @@ mod tests {
     #[test]
     fn agent_rename_requires_exactly_one_name_or_clear() {
         for valid in [
-            &["build", "agent", "rename", "reviewer", "worker"][..],
-            &["build", "agent", "rename", "reviewer", "--clear"][..],
+            &["orchestrator", "agent", "rename", "reviewer", "worker"][..],
+            &["orchestrator", "agent", "rename", "reviewer", "--clear"][..],
         ] {
             assert!(super::command().try_get_matches_from(valid).is_ok());
         }
         for invalid in [
-            &["build", "agent", "rename", "reviewer"][..],
-            &["build", "agent", "rename", "reviewer", "worker", "--clear"][..],
+            &["orchestrator", "agent", "rename", "reviewer"][..],
+            &[
+                "orchestrator",
+                "agent",
+                "rename",
+                "reviewer",
+                "worker",
+                "--clear",
+            ][..],
         ] {
             assert!(super::command().try_get_matches_from(invalid).is_err());
         }
@@ -568,7 +585,7 @@ mod tests {
         let mut help = Vec::new();
         super::write_requested_help(
             &[
-                "build".to_string(),
+                "orchestrator".to_string(),
                 "agent".to_string(),
                 "rename".to_string(),
                 "--help".to_string(),
@@ -579,7 +596,7 @@ mod tests {
         .unwrap();
         assert!(String::from_utf8(help)
             .unwrap()
-            .contains("Usage: build agent rename <TARGET> <NAME>|--clear"));
+            .contains("Usage: orchestrator agent rename <TARGET> <NAME>|--clear"));
     }
 
     #[test]
@@ -594,7 +611,7 @@ mod tests {
                     .render_long_help()
                     .to_string()
                     .contains("--json"),
-                "build worktree {subcommand} should not advertise --json"
+                "orchestrator worktree {subcommand} should not advertise --json"
             );
         }
     }
@@ -682,13 +699,13 @@ mod tests {
     }
 
     fn long_help(path: &[&str]) -> String {
-        let mut args = vec!["build".to_string()];
+        let mut args = vec!["orchestrator".to_string()];
         args.extend(path.iter().map(|segment| segment.to_string()));
         args.push("--help".to_string());
         let mut output = Vec::new();
         assert!(
             super::write_requested_help(&args, &mut output, || {}).unwrap(),
-            "help was not handled for build {}",
+            "help was not handled for orchestrator {}",
             path.join(" ")
         );
         String::from_utf8(output).unwrap()
@@ -700,7 +717,7 @@ mod tests {
             let help = long_help(&[group]);
             assert!(
                 help.contains(super::super::AGENT_HELP_FOOTER),
-                "build {group} is missing agent resources: {help}"
+                "orchestrator {group} is missing agent resources: {help}"
             );
         }
 
@@ -719,14 +736,14 @@ mod tests {
             "agent start dropped its existing after_help: {agent_start}"
         );
         assert!(
-            agent_start.contains("next: build agent prompt <TARGET> <TEXT> --wait"),
+            agent_start.contains("next: orchestrator agent prompt <TARGET> <TEXT> --wait"),
             "agent start is missing its next-step hint: {agent_start}"
         );
 
         let pane_send_text = long_help(&["pane", "send-text"]);
         assert!(
             pane_send_text.contains(
-                "next: build pane run <PANE_ID> <COMMAND> sends text and Enter in one call"
+                "next: orchestrator pane run <PANE_ID> <COMMAND> sends text and Enter in one call"
             ),
             "pane send-text is missing its next-step hint: {pane_send_text}"
         );
@@ -743,7 +760,7 @@ mod tests {
         ] {
             let mut cmd = super::command();
             let mut output = Vec::new();
-            clap_complete::generate(shell, &mut cmd, "build", &mut output);
+            clap_complete::generate(shell, &mut cmd, "orchestrator", &mut output);
             assert!(!output.is_empty(), "empty {shell:?} completion output");
         }
     }

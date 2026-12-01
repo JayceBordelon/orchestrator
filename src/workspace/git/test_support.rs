@@ -3,7 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(super) fn temp_test_dir(name: &str) -> PathBuf {
     let unique = format!(
-        "build-workspace-tests-{}-{}-{}",
+        "orchestrator-workspace-tests-{}-{}-{}",
         name,
         std::process::id(),
         SystemTime::now()
@@ -20,7 +20,7 @@ fn init_repo_with_commit(repo: &Path) {
     std::fs::create_dir_all(repo).unwrap();
     run_git(repo, &["init", "--quiet"]);
     run_git(repo, &["config", "user.email", "build@example.invalid"]);
-    run_git(repo, &["config", "user.name", "build Test"]);
+    run_git(repo, &["config", "user.name", "Orchestrator Test"]);
     run_git(
         repo,
         &["commit", "--quiet", "--allow-empty", "-m", "initial"],

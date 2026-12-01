@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture repeated build pane reads for agent screen detection fixtures."""
+"""Capture repeated orchestrator pane reads for agent screen detection fixtures."""
 
 from __future__ import annotations
 
@@ -62,12 +62,12 @@ def main() -> int:
 
     capture_index = 1
     while True:
-        pane = resolve_target(args.build, args.pane, args.agent)
+        pane = resolve_target(args.orchestrator, args.pane, args.agent)
         if pane is None:
             if args.agent:
-                print(f"agent '{args.agent}' was not found by `build agent get`")
+                print(f"agent '{args.agent}' was not found by `orchestrator agent get`")
             else:
-                print(f"pane '{args.pane}' was not found by `build pane list`")
+                print(f"pane '{args.pane}' was not found by `orchestrator pane list`")
                 print("pass a pane id with --pane, or rename the target pane to harness-test")
             return 1
 
@@ -112,7 +112,7 @@ def main() -> int:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Interactively capture build pane screen reads for agent detection fixture work."
+        description="Interactively capture orchestrator pane screen reads for agent detection fixture work."
     )
     parser.add_argument(
         "--pane",
@@ -121,7 +121,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--agent",
-        help="agent target to capture; resolved with `build agent get`",
+        help="agent target to capture; resolved with `orchestrator agent get`",
     )
     parser.add_argument(
         "--out",
@@ -148,9 +148,9 @@ def parse_args() -> argparse.Namespace:
         help="recent-buffer lines to save per sample (default: 120)",
     )
     parser.add_argument(
-        "--build",
-        default="build",
-        help="build CLI binary to call (default: build)",
+        "--orchestrator",
+        default="orchestrator",
+        help="orchestrator CLI binary to call (default: orchestrator)",
     )
     parser.add_argument(
         "--once",
@@ -174,22 +174,22 @@ def non_negative_float(value: str) -> float:
     return parsed
 
 
-def resolve_pane(build: str, pane_ref: str) -> PaneMatch | None:
-    result = run_command([build, "pane", "list"])
+def resolve_pane(orchestrator: str, pane_ref: str) -> PaneMatch | None:
+    result = run_command([orchestrator, "pane", "list"])
     if result.code != 0:
         pane = fallback_pane_id(pane_ref)
-        return enrich_pane_with_agent(build, pane) if pane else None
+        return enrich_pane_with_agent(orchestrator, pane) if pane else None
 
     try:
         response = json.loads(result.stdout.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         pane = fallback_pane_id(pane_ref)
-        return enrich_pane_with_agent(build, pane) if pane else None
+        return enrich_pane_with_agent(orchestrator, pane) if pane else None
 
     panes = response.get("result", {}).get("panes", [])
     if not isinstance(panes, list):
         pane = fallback_pane_id(pane_ref)
-        return enrich_pane_with_agent(build, pane) if pane else None
+        return enrich_pane_with_agent(orchestrator, pane) if pane else None
 
     exact_matches = []
     loose_matches = []
@@ -207,7 +207,7 @@ def resolve_pane(build: str, pane_ref: str) -> PaneMatch | None:
 
     matches = exact_matches or loose_matches
     if len(matches) == 1:
-        return enrich_pane_with_agent(build, pane_from_dict(matches[0]))
+        return enrich_pane_with_agent(orchestrator, pane_from_dict(matches[0]))
     if len(matches) > 1:
         print(f"pane ref '{pane_ref}' matched multiple panes:")
         for pane in matches:
@@ -215,21 +215,21 @@ def resolve_pane(build: str, pane_ref: str) -> PaneMatch | None:
         return None
 
     pane = fallback_pane_id(pane_ref)
-    return enrich_pane_with_agent(build, pane) if pane else None
+    return enrich_pane_with_agent(orchestrator, pane) if pane else None
 
 
-def resolve_target(build: str, pane_ref: str, agent_ref: str | None) -> PaneMatch | None:
+def resolve_target(orchestrator: str, pane_ref: str, agent_ref: str | None) -> PaneMatch | None:
     if agent_ref:
-        agent = get_agent(build, agent_ref)
+        agent = get_agent(orchestrator, agent_ref)
         if agent is None:
             return None
         pane = pane_from_agent_dict(agent)
-        return enrich_pane_with_pane_list(build, pane)
-    return resolve_pane(build, pane_ref)
+        return enrich_pane_with_pane_list(orchestrator, pane)
+    return resolve_pane(orchestrator, pane_ref)
 
 
-def get_agent(build: str, agent_ref: str) -> dict[str, Any] | None:
-    result = run_command([build, "agent", "get", agent_ref])
+def get_agent(orchestrator: str, agent_ref: str) -> dict[str, Any] | None:
+    result = run_command([orchestrator, "agent", "get", agent_ref])
     if result.code != 0:
         return None
     try:
@@ -240,8 +240,8 @@ def get_agent(build: str, agent_ref: str) -> dict[str, Any] | None:
     return agent if isinstance(agent, dict) else None
 
 
-def enrich_pane_with_agent(build: str, pane: PaneMatch) -> PaneMatch:
-    result = run_command([build, "agent", "list"])
+def enrich_pane_with_agent(orchestrator: str, pane: PaneMatch) -> PaneMatch:
+    result = run_command([orchestrator, "agent", "list"])
     if result.code != 0:
         return pane
     try:
@@ -257,8 +257,8 @@ def enrich_pane_with_agent(build: str, pane: PaneMatch) -> PaneMatch:
     return pane
 
 
-def enrich_pane_with_pane_list(build: str, pane: PaneMatch) -> PaneMatch:
-    result = run_command([build, "pane", "list"])
+def enrich_pane_with_pane_list(orchestrator: str, pane: PaneMatch) -> PaneMatch:
+    result = run_command([orchestrator, "pane", "list"])
     if result.code != 0:
         return pane
     try:
@@ -412,16 +412,16 @@ def capture_case(
         commands = [
             (
                 f"{prefix}.detection.txt",
-                [args.build, "pane", "read", pane.pane_id, "--source", "detection", "--format", "text"],
+                [args.orchestrator, "pane", "read", pane.pane_id, "--source", "detection", "--format", "text"],
             ),
             (
                 f"{prefix}.detection.ansi",
-                [args.build, "pane", "read", pane.pane_id, "--source", "detection", "--format", "ansi"],
+                [args.orchestrator, "pane", "read", pane.pane_id, "--source", "detection", "--format", "ansi"],
             ),
             (
                 f"{prefix}.recent.txt",
                 [
-                    args.build,
+                    args.orchestrator,
                     "pane",
                     "read",
                     pane.pane_id,
@@ -436,7 +436,7 @@ def capture_case(
             (
                 f"{prefix}.recent.ansi",
                 [
-                    args.build,
+                    args.orchestrator,
                     "pane",
                     "read",
                     pane.pane_id,
@@ -450,7 +450,7 @@ def capture_case(
             ),
             (
                 f"{prefix}.explain.json",
-                [args.build, "agent", "explain", pane.pane_id, "--json"],
+                [args.orchestrator, "agent", "explain", pane.pane_id, "--json"],
             ),
         ]
 
@@ -514,7 +514,7 @@ def write_metadata(
         f"samples = {args.samples}",
         f"interval_seconds = {args.interval}",
         f"recent_lines = {args.lines}",
-        f"build = {toml_string(args.build)}",
+        f"orchestrator = {toml_string(args.orchestrator)}",
         f"pane_label = {toml_optional_string(pane.label)}",
         f"agent_name = {toml_optional_string(pane.name)}",
         f"pane_agent = {toml_optional_string(pane.agent)}",
@@ -522,11 +522,11 @@ def write_metadata(
         f"pane_title = {toml_optional_string(pane.title)}",
         "",
         "[commands]",
-        'detection_text = "build pane read <pane> --source detection --format text"',
-        'detection_ansi = "build pane read <pane> --source detection --format ansi"',
-        'recent_text = "build pane read <pane> --source recent --lines <n> --format text"',
-        'recent_ansi = "build pane read <pane> --source recent --lines <n> --format ansi"',
-        'explain = "build agent explain <pane> --json"',
+        'detection_text = "orchestrator pane read <pane> --source detection --format text"',
+        'detection_ansi = "orchestrator pane read <pane> --source detection --format ansi"',
+        'recent_text = "orchestrator pane read <pane> --source recent --lines <n> --format text"',
+        'recent_ansi = "orchestrator pane read <pane> --source recent --lines <n> --format ansi"',
+        'explain = "orchestrator agent explain <pane> --json"',
     ]
     if failures:
         lines.append("")

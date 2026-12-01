@@ -136,7 +136,7 @@ fn split_control_frames(data: Vec<u8>) -> Vec<Vec<u8>> {
 pub(crate) struct ClientWriter {
     /// Reliable control messages such as shutdown, notifications, and clipboard writes.
     pub(crate) control: ClientControlWriter,
-    /// Droppable render messages. Capacity is one so slow clients cannot build lag.
+    /// Droppable render messages. Capacity is one so slow clients cannot Orchestrator lag.
     pub(crate) render: ClientRenderWriter,
 }
 
@@ -932,7 +932,7 @@ pub(crate) fn handle_client_handshake(
                 version: PROTOCOL_VERSION,
                 encoding: RenderEncoding::SemanticFrame,
                 error: Some(
-                    "this client predates the stable endpoint protocol; upgrade the build client"
+                    "this client predates the stable endpoint protocol; upgrade the Orchestrator client"
                         .to_owned(),
                 ),
             };
@@ -1005,7 +1005,7 @@ pub(crate) fn handle_client_handshake(
     // Spawn a writer thread that forwards messages from the channels to the stream.
     let write_stream = stream.try_clone()?;
     let writer_event_tx = server_event_tx.clone();
-    crate::thread_spawn::spawn_named("build-client-writer", move || {
+    crate::thread_spawn::spawn_named("orchestrator-client-writer", move || {
         client_writer_loop(write_stream, client_id, writer_queue, writer_event_tx);
     })?;
 
@@ -1592,7 +1592,7 @@ mod tests {
         }
         #[cfg(windows)]
         {
-            std::env::temp_dir().join(format!("build-{name}-{filename}"))
+            std::env::temp_dir().join(format!("orch-{name}-{filename}"))
         }
     }
 

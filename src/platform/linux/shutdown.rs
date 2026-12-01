@@ -52,7 +52,7 @@ async fn watch_connection(
             "Inhibit",
             &(
                 "shutdown",
-                "build",
+                crate::fork_identity::PRODUCT_NAME,
                 "Save terminal workspace layout",
                 "delay",
             ),

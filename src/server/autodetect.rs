@@ -1,6 +1,6 @@
-//! Auto-detect launch behavior for the `build` command.
+//! Auto-detect launch behavior for the `orchestrator` command.
 //!
-//! When the user runs `build` with no subcommand:
+//! When the user runs `orchestrator` with no subcommand:
 //! 1. Check if a server is already listening on the client socket
 //! 2. If no server → spawn one as a background daemon → wait for socket readiness (up to 15s)
 //! 3. Attach as a client to the server
@@ -26,14 +26,14 @@ const SOCKET_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const STATUS_REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Private daemon-start hint used to seed a fresh headless server from the
-/// directory where the user ran `build`.
+/// directory where the user ran `orchestrator`.
 pub(crate) const STARTUP_CWD_ENV_VAR: &str = "ORCHESTRATOR_RT_STARTUP_CWD";
 
 // ---------------------------------------------------------------------------
 // Server detection
 // ---------------------------------------------------------------------------
 
-/// Checks whether a build server is currently listening on the client socket.
+/// Checks whether an Orchestrator server is currently listening on the client socket.
 ///
 /// This works by attempting to connect to the client socket. If the connection
 /// succeeds, a server is running. If the socket file doesn't exist or the
@@ -45,7 +45,7 @@ pub fn is_server_listening() -> io::Result<bool> {
     is_server_listening_at(&client_socket_path())
 }
 
-/// Checks whether a build server is listening at a specific socket path.
+/// Checks whether an Orchestrator server is listening at a specific socket path.
 fn is_server_listening_at(socket_path: &Path) -> io::Result<bool> {
     #[cfg(windows)]
     {
@@ -155,7 +155,7 @@ fn client_protocol_accepts_hello(socket_path: &Path) -> io::Result<bool> {
 fn validate_running_server_compatibility(saved_federation: bool) -> io::Result<()> {
     let Some(status) = read_server_status()? else {
         return Err(io::Error::other(format!(
-            "a build server is listening, but its status API is unavailable.\n\n{}\nIf that fails, stop the old server process manually.",
+            "an Orchestrator server is listening, but its status API is unavailable.\n\n{}\nIf that fails, stop the old server process manually.",
             crate::session::active_restart_after_update_guidance()
         )));
     };
@@ -176,7 +176,7 @@ fn validate_running_server_compatibility(saved_federation: bool) -> io::Result<(
         "the stable endpoint generation is incompatible"
     };
     Err(io::Error::other(format!(
-        "This session needs one final server update before build can attach ({requirement}).\n\nserver: v{} endpoint generation {}\nclient: v{} endpoint generation {}\n\n{}",
+        "This session needs one final server update before Orchestrator can attach ({requirement}).\n\nserver: v{} endpoint generation {}\nclient: v{} endpoint generation {}\n\n{}",
         status.version.as_deref().unwrap_or("unknown"),
         endpoint_generation
             .map(|value| value.to_string())
@@ -191,7 +191,7 @@ fn validate_running_server_compatibility(saved_federation: bool) -> io::Result<(
 // Server spawning
 // ---------------------------------------------------------------------------
 
-/// Spawns the build server as a background daemon process.
+/// Spawns the Orchestrator server as a background daemon process.
 ///
 /// The server process is fully detached:
 /// - Runs in its own session (setsid) so it survives the client exiting
@@ -205,7 +205,7 @@ pub fn spawn_server_daemon() -> io::Result<u32> {
     let exe = std::env::current_exe().map_err(|err| {
         io::Error::new(
             err.kind(),
-            format!("failed to determine build executable path: {err}"),
+            format!("failed to determine Orchestrator executable path: {err}"),
         )
     })?;
 
@@ -215,7 +215,10 @@ pub fn spawn_server_daemon() -> io::Result<u32> {
 
     let pid =
         crate::platform::launch_server_daemon_command(&mut command).map_err(|err: io::Error| {
-            io::Error::new(err.kind(), format!("failed to spawn build server: {err}"))
+            io::Error::new(
+                err.kind(),
+                format!("failed to spawn Orchestrator server: {err}"),
+            )
         })?;
     info!(pid, "server daemon spawned");
 
@@ -280,7 +283,7 @@ pub fn wait_for_server_socket(socket_path: &Path, timeout: Duration) -> io::Resu
     Err(io::Error::new(
         io::ErrorKind::TimedOut,
         format!(
-            "server did not become ready within {}s (socket: {}). The background server may still be starting. Try `build attach`, or check {}",
+            "server did not become ready within {}s (socket: {}). The background server may still be starting. Try `orchestrator attach`, or check {}",
             timeout.as_secs(),
             socket_path.display(),
             crate::session::data_dir().join("orchestrator-server.log").display()
@@ -295,7 +298,7 @@ pub fn wait_for_server_socket(socket_path: &Path, timeout: Duration) -> io::Resu
 /// Performs auto-detect launch: check for server, spawn if needed, then
 /// attach as a thin client.
 ///
-/// This is the entry point called from `main.rs` when the user runs `build`
+/// This is the entry point called from `main.rs` when the user runs `orchestrator`
 /// without a subcommand.
 ///
 /// Flow:
@@ -351,8 +354,9 @@ pub fn attach_running(saved_federation: bool) -> io::Result<()> {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             format!(
-                "no {0} runtime is running, run `{0}` to start one",
-                crate::fork_identity::PRODUCT_NAME
+                "no {} runtime is running, run `{}` to start one",
+                crate::fork_identity::PRODUCT_NAME,
+                crate::fork_identity::COMMAND_NAME
             ),
         ));
     }
@@ -479,7 +483,7 @@ mod tests {
         std::env::remove_var(crate::session::SESSION_ENV_VAR);
         crate::session::clear_explicit_session_for_test();
         let args = vec![
-            "build".to_string(),
+            "orchestrator".to_string(),
             "--session".to_string(),
             "work".to_string(),
         ];
@@ -703,11 +707,11 @@ test "$sid" = "$$"
             "unexpected error: {message}"
         );
         assert!(
-            message.contains("Run `build session stop work`"),
+            message.contains("Run `orchestrator session stop work`"),
             "unexpected error: {message}"
         );
         assert!(
-            message.contains("then run `build session attach work` again"),
+            message.contains("then run `orchestrator session attach work` again"),
             "unexpected error: {message}"
         );
         std::env::remove_var("XDG_CONFIG_HOME");

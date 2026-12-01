@@ -309,7 +309,7 @@ jobs:
               $rejected = $true
             }
             if (-not $rejected) {
-              throw "build accepted a tampered app-local ConPTY bundle"
+              throw "Orchestrator accepted a tampered app-local ConPTY bundle"
             }
 
             $env:HERDR_WINDOWS_CONPTY = "system"
@@ -326,20 +326,20 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $package = Join-Path $env:RUNNER_TEMP "Microsoft.Windows.Console.ConPTY.nupkg"
-          $stage = Join-Path $env:RUNNER_TEMP "build-windows-x86_64"
+          $stage = Join-Path $env:RUNNER_TEMP "orchestrator-windows-x86_64"
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
           .\scripts\package_windows_conpty.ps1 `
             -BuildExe target\x86_64-pc-windows-msvc\debug\orchestrator.exe `
             -PackagePath $package `
             -StageDir $stage `
-            -OutputPath artifacts\build-windows-x86_64.zip
+            -OutputPath artifacts\orchestrator-windows-x86_64.zip
           "ORCHESTRATOR_RT_CONPTY_PACKAGE_DIR=$stage" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Probe enhanced pane input with bundled ConPTY
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $exe = Join-Path $env:ORCHESTRATOR_RT_CONPTY_PACKAGE_DIR "build.exe"
+          $exe = Join-Path $env:ORCHESTRATOR_RT_CONPTY_PACKAGE_DIR "orchestrator.exe"
           $consoleHost = Join-Path $env:ORCHESTRATOR_RT_CONPTY_PACKAGE_DIR "conpty\x64\OpenConsole.exe"
           .\scripts\windows_conpty_enhanced_input_probe.ps1 `
             -ExePath $exe `
@@ -351,7 +351,7 @@ jobs:
         run: |
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File `
             .\scripts\windows_install_conpty_package_test.ps1 `
-            -ArchivePath artifacts\build-windows-x86_64.zip
+            -ArchivePath artifacts\orchestrator-windows-x86_64.zip
           if ($LASTEXITCODE -ne 0) {
             throw "Windows PowerShell installer test failed with exit code $LASTEXITCODE"
           }

@@ -1,5 +1,5 @@
-// installed by build
-// managed by build; reinstalling or updating the integration overwrites this file.
+// installed by Orchestrator
+// managed by Orchestrator; reinstalling or updating the integration overwrites this file.
 // ORCHESTRATOR_RT_INTEGRATION_ID=opencode-tui
 // ORCHESTRATOR_RT_INTEGRATION_VERSION=14
 
@@ -63,7 +63,7 @@ function requestOnce(sessionID, state, seq, isCurrent = () => true) {
 }
 
 export default {
-  id: "build.opencode.session-selection",
+  id: "orchestrator.opencode.session-selection",
   // Keep this plain object dependency-free: V1 and V2 expose different SDK
   // packages, but both loaders accept their own lifecycle entry on this object.
   setup,

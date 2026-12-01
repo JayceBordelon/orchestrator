@@ -58,7 +58,7 @@ impl App {
     pub(crate) fn expire_metadata_at(&mut self, deadline: Instant, now: Instant) {
         let previous_toast = self.state.toast.clone();
         for update in self.state.expire_agent_metadata_at(deadline, now) {
-            self.refresh_new_build_toast_context_for_update(&update, &previous_toast);
+            self.refresh_new_orchestrator_toast_context_for_update(&update, &previous_toast);
             self.emit_pane_state_update(&update);
         }
         let (panes, workspaces) = self.state.expire_metadata_tokens(now);
@@ -114,7 +114,7 @@ impl App {
         }
 
         let update_tx = self.event_tx.clone();
-        if let Err(err) = crate::thread_spawn::spawn_named("build-update-check", move || {
+        if let Err(err) = crate::thread_spawn::spawn_named("orchestrator-update-check", move || {
             crate::update::auto_update(update_tx)
         }) {
             tracing::warn!(err = %err, "failed to spawn update check thread");
@@ -133,9 +133,11 @@ impl App {
         self.next_agent_manifest_update_check = Some(Instant::now() + AUTO_UPDATE_CHECK_INTERVAL);
 
         let manifest_update_tx = self.event_tx.clone();
-        if let Err(err) = crate::thread_spawn::spawn_named("build-manifest-check", move || {
-            crate::detect::manifest_update::auto_update(manifest_update_tx)
-        }) {
+        if let Err(err) =
+            crate::thread_spawn::spawn_named("orchestrator-manifest-check", move || {
+                crate::detect::manifest_update::auto_update(manifest_update_tx)
+            })
+        {
             tracing::warn!(err = %err, "failed to spawn agent manifest check thread");
         }
     }
@@ -170,6 +172,7 @@ impl App {
             self.pending_host_appearance_deadline,
             self.session_save_deadline,
             self.next_tab_bar_status_deadline(),
+            self.next_task_look(now),
             render_deadline,
         ]
         .into_iter()

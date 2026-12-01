@@ -74,7 +74,7 @@ class WindowsInputGauntletTests(unittest.TestCase):
 
     def test_build_native_page_keys_must_be_consumed_before_the_pane(self):
         case = self.cases["page-up"]
-        evidence = {**self.evidence, "path": "build", "scans": [73]}
+        evidence = {**self.evidence, "path": "orchestrator", "scans": [73]}
         records = [[1, 1, 1, 33, 73, 0, 0], [1, 0, 1, 33, 73, 0, 0]]
         self.assertEqual(verdict(case, "native", {**evidence, "records": []})[0], "inconclusive")
         self.assertEqual(verdict(case, "native", {**evidence, "records": [[4, 0, 0, 0, 0, 0, 0]]})[0], "inconclusive")
@@ -99,13 +99,13 @@ class WindowsInputGauntletTests(unittest.TestCase):
         empty_paste = b"\x1b[200~\x1b[201~"
         staged = b"\x1b[200~C:\\Temp\\build-clipboard-images-user\\image.png\x1b[201~"
         self.assertEqual(verdict(case, "legacy", {**self.evidence, "path": "direct", "hex": empty_paste.hex()})[0], "pass")
-        remote = {**self.evidence, "path": "build-remote", "hex": staged.hex(),
+        remote = {**self.evidence, "path": "orchestrator-remote", "hex": staged.hex(),
                   "paste_origin": "empty-paste",
                   "staged_image_sha256": case["expected"]["legacy"]["sha256"]}
         self.assertEqual(verdict(case, "legacy", remote)[0], "pass")
         self.assertEqual(verdict(case, "legacy", {**remote, "staged_image_sha256": "0" * 64})[0], "fail")
-        self.assertEqual(verdict(case, "legacy", {**self.evidence, "path": "build-remote", "hex": empty_paste.hex()})[0], "fail")
-        self.assertEqual(verdict(case, "legacy", {**self.evidence, "path": "build", "hex": empty_paste.hex()})[0], "not_run")
+        self.assertEqual(verdict(case, "legacy", {**self.evidence, "path": "orchestrator-remote", "hex": empty_paste.hex()})[0], "fail")
+        self.assertEqual(verdict(case, "legacy", {**self.evidence, "path": "orchestrator", "hex": empty_paste.hex()})[0], "not_run")
 
     def test_remote_clipboard_image_rejects_a_paste_the_terminal_issued(self):
         # A staged PNG that came from a terminal-issued text paste proves nothing
@@ -113,7 +113,7 @@ class WindowsInputGauntletTests(unittest.TestCase):
         # evidence at all must not qualify the bridge either.
         case = self.cases["clipboard-image"]
         staged = b"\x1b[200~C:\\Temp\\build-clipboard-images-user\\image.png\x1b[201~"
-        remote = {**self.evidence, "path": "build-remote", "hex": staged.hex(),
+        remote = {**self.evidence, "path": "orchestrator-remote", "hex": staged.hex(),
                   "staged_image_sha256": case["expected"]["legacy"]["sha256"]}
         self.assertEqual(verdict(case, "legacy", {**remote, "paste_origin": "terminal-paste"})[0], "fail")
         for weak in ("none", "key-event", None):
@@ -172,7 +172,7 @@ class WindowsInputGauntletTests(unittest.TestCase):
 
     def test_qualification_matrix_uses_observed_results_only(self):
         observations = [
-            {"host": "stable", "case": "shift-enter", "path": "build", "mode": "mok2", "status": "pass"},
+            {"host": "stable", "case": "shift-enter", "path": "orchestrator", "mode": "mok2", "status": "pass"},
             {"host": "stable", "case": "shift-enter", "path": "direct", "mode": "legacy", "status": "unsupported"},
             {"host": "stable", "case": "shift-enter", "path": "direct", "mode": "kitty", "status": "pass"},
             {"host": "stable", "case": "shift-enter", "path": "direct", "mode": "kitty", "status": "inconclusive"},
@@ -180,12 +180,12 @@ class WindowsInputGauntletTests(unittest.TestCase):
         rows = {row[0]: row[1:] for row in qualification_matrix({"channels": ["stable"], "observations": observations})}
         self.assertEqual(rows["Shift+Enter"], ("PASS", "X - becomes Enter", "PASS**"))
         self.assertEqual(rows["Multiline paste"], ("NOT TESTED", "NOT TESTED", "NOT TESTED"))
-        observations.append({"host": "stable", "case": "dead-acute", "path": "build", "mode": "mok2", "status": "pass"})
+        observations.append({"host": "stable", "case": "dead-acute", "path": "orchestrator", "mode": "mok2", "status": "pass"})
         observations.extend([
             {"host": "stable", "case": "letter-a", "path": "direct", "mode": "legacy", "width": 80, "status": "pass"},
             {"host": "stable", "case": "shift-enter", "path": "direct", "mode": "legacy", "width": 80, "status": "unsupported"},
             {"host": "stable", "case": "paste-lf", "path": "direct", "mode": "legacy", "width": 80, "status": "pass"},
-            {"host": "stable", "case": "mouse-focus-refresh", "path": "build", "mode": "legacy", "width": 80, "status": "pass"},
+            {"host": "stable", "case": "mouse-focus-refresh", "path": "orchestrator", "mode": "legacy", "width": 80, "status": "pass"},
             {"host": "stable", "case": "mouse-focus-refresh", "path": "direct", "mode": "legacy", "width": 80, "status": "pass"},
             {"host": "stable", "case": "mouse-focus-refresh", "path": "direct", "mode": "kitty", "width": 80, "status": "pass"},
         ])
@@ -198,7 +198,7 @@ class WindowsInputGauntletTests(unittest.TestCase):
 
     def test_qualification_matrix_requires_every_selected_channel(self):
         observations = [
-            {"host": "stable", "case": "shift-enter", "path": "build", "mode": "mok2", "status": "pass"},
+            {"host": "stable", "case": "shift-enter", "path": "orchestrator", "mode": "mok2", "status": "pass"},
         ]
         for result in ({"channels": ["stable", "preview"], "observations": observations},
                        {"observations": observations}):
@@ -244,8 +244,8 @@ class WindowsInputGauntletTests(unittest.TestCase):
 
     def test_run_spec_planning_does_not_require_other_combinations(self):
         document = {"channels": ["stable"], "widths": [80], "heights": [24],
-                    "run_specs": [{"channel": "stable", "path": "build", "mode": "legacy", "cases": ["letter-a"]}],
-                    "observations": [{"host": "stable", "path": "build", "mode": "legacy", "phase": 1,
+                    "run_specs": [{"channel": "stable", "path": "orchestrator", "mode": "legacy", "cases": ["letter-a"]}],
+                    "observations": [{"host": "stable", "path": "orchestrator", "mode": "legacy", "phase": 1,
                                       "width": 120, "height": 30, "case": "letter-a", "status": "not_run"}]}
         self.assertEqual(summarize(document)["coverage_missing"], 2)
         document["observations"][0]["mode"] = "kitty"
@@ -259,9 +259,9 @@ class WindowsInputGauntletTests(unittest.TestCase):
         self.assertEqual(rows["Shift+Enter"][1], "PARTIAL")
 
     def test_qualification_matrix_keeps_proven_input_visible_when_geometry_is_unavailable(self):
-        observations = [{"host": host, "case": case, "path": "build", "mode": "legacy", "status": "pass", "width": 120}
+        observations = [{"host": host, "case": case, "path": "orchestrator", "mode": "legacy", "status": "pass", "width": 120}
                         for host in ("stable", "preview") for case in ("letter-a", "shift-letter")]
-        observations += [{"host": host, "case": "letter-a", "path": "build", "mode": "legacy", "status": "not_run", "width": 160}
+        observations += [{"host": host, "case": "letter-a", "path": "orchestrator", "mode": "legacy", "status": "not_run", "width": 160}
                          for host in ("stable", "preview")]
         observations += [{"host": host, "case": "shift-enter", "path": "direct", "mode": "legacy", "status": status}
                          for host in ("stable", "preview") for status in ("unsupported", "not_run")]
@@ -280,29 +280,29 @@ class WindowsInputGauntletTests(unittest.TestCase):
         self.assertEqual({row[0]: row[1] for row in qualification_matrix(result)}["Printable keys"], "FAIL")
 
     def test_build_protocol_label_requires_every_run_to_prove_transport(self):
-        result = {"hosts": [{"channel": "stable", "runs": [{"nonce": "one", "path": "build", "mode": "native"},
-                                                                  {"nonce": "two", "path": "build", "mode": "native"}]}],
-                  "observations": [{"host": "stable", "nonce": "one", "path": "build", "mode": "native",
+        result = {"hosts": [{"channel": "stable", "runs": [{"nonce": "one", "path": "orchestrator", "mode": "native"},
+                                                                  {"nonce": "two", "path": "orchestrator", "mode": "native"}]}],
+                  "observations": [{"host": "stable", "nonce": "one", "path": "orchestrator", "mode": "native",
                                     "input_reader": "windows-console",
                                     "input_transport": "win32-serialized"}]}
-        self.assertEqual(build_protocol_label(result), "build default (UNKNOWN)*")
-        result["observations"].append({"host": "stable", "nonce": "two", "path": "build", "mode": "native",
+        self.assertEqual(build_protocol_label(result), "Orchestrator default (UNKNOWN)*")
+        result["observations"].append({"host": "stable", "nonce": "two", "path": "orchestrator", "mode": "native",
                                        "input_reader": "windows-console",
                                        "input_transport": "win32-serialized"})
-        self.assertEqual(build_protocol_label(result), "Win32 (build)*")
-        result["hosts"].append({"channel": "preview", "runs": [{"nonce": "one", "path": "build", "mode": "native"}]})
-        self.assertEqual(build_protocol_label(result), "build default (UNKNOWN)*")
+        self.assertEqual(build_protocol_label(result), "Win32 (Orchestrator)*")
+        result["hosts"].append({"channel": "preview", "runs": [{"nonce": "one", "path": "orchestrator", "mode": "native"}]})
+        self.assertEqual(build_protocol_label(result), "Orchestrator default (UNKNOWN)*")
 
     def test_release_success_requires_stable_win32_runtime_evidence(self):
-        observations = [{**self.evidence, "case": "letter-a", "host": "stable", "path": "build", "mode": "legacy",
+        observations = [{**self.evidence, "case": "letter-a", "host": "stable", "path": "orchestrator", "mode": "legacy",
                          "hex": "61", "phase": phase, "width": width, "height": height,
                          "outer_geometry": [width, height], "final_outer_geometry": [width, height],
                          "nonce": "owned", "capture_id": str(phase)}
                         for phase, (width, height) in enumerate(((120, 30), (80, 24), (80, 30)), 1)]
-        run = {"nonce": "owned", "path": "build", "mode": "legacy", "pid": 123, "hwnd": 456,
+        run = {"nonce": "owned", "path": "orchestrator", "mode": "legacy", "pid": 123, "hwnd": 456,
                "elevated": False, "image_identity": "image-s", "installation_identity": "install-s"}
         document = {"campaign": "release", "channels": ["stable"], "widths": [80], "heights": [24],
-                    "run_specs": [{"channel": "stable", "path": "build", "mode": "legacy", "cases": ["letter-a"]}],
+                    "run_specs": [{"channel": "stable", "path": "orchestrator", "mode": "legacy", "cases": ["letter-a"]}],
                     "observations": observations, "hosts": [{"channel": "stable", "runs": [run]}],
                     "controller_elevated": False}
         incomplete = summarize(document)
@@ -314,13 +314,13 @@ class WindowsInputGauntletTests(unittest.TestCase):
 
     def test_empty_partial_and_duplicate_reports_never_become_green(self):
         self.assertFalse(summarize({})["observed_checks_passed"])
-        row = {**self.evidence, "case": "letter-a", "host": "stable", "path": "build", "mode": "legacy", "hex": "61", "phase": 1,
+        row = {**self.evidence, "case": "letter-a", "host": "stable", "path": "orchestrator", "mode": "legacy", "hex": "61", "phase": 1,
                "width": 120, "height": 30, "outer_geometry": [120, 30], "final_outer_geometry": [120, 30]}
         self.assertFalse(summarize({"observations": [row]})["observed_checks_passed"])
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             summarize({"observations": [row, row]})
         later = {**row, "phase": 2, "width": 80, "height": 24, "outer_geometry": [80, 24], "final_outer_geometry": [80, 24]}
-        host = {"channel": "stable", "runs": [{"nonce": "owned", "path": "build", "mode": "legacy", "pid": 123, "hwnd": 456,
+        host = {"channel": "stable", "runs": [{"nonce": "owned", "path": "orchestrator", "mode": "legacy", "pid": 123, "hwnd": 456,
                                                 "elevated": False, "image_identity": "image-s", "installation_identity": "install-s"}]}
         row.update(nonce="owned", capture_id="first")
         later.update(nonce="owned", capture_id="second")
@@ -347,7 +347,7 @@ class WindowsInputGauntletTests(unittest.TestCase):
         for path, version, raw, expected in [("direct", "1.24.11911.0", "0d", "unsupported"),
                                              ("direct", "1.25.1912.0", "0d", "unsupported"),
                                              ("direct", "1.26.1.0", "0d", "fail"),
-                                             ("build", "1.24.11911.0", "0d", "fail"),
+                                             ("orchestrator", "1.24.11911.0", "0d", "fail"),
                                              ("direct", "1.24.11911.0", "", "fail")]:
             observation = {**row, "path": path, "hex": raw}
             run = {"nonce": "owned", "path": path, "mode": "mok2", "pid": 123, "hwnd": 456, "terminal_version": version,
@@ -367,7 +367,7 @@ class WindowsInputGauntletTests(unittest.TestCase):
         direct = {**self.evidence, "path": "direct", "mode": "mok2", "hex": "1b5b5a"}
         self.assertTrue(known_host_gap(direct, case, "1.25.2607.10002"))
         self.assertFalse(known_host_gap(direct, case, "1.26.0.0"))
-        self.assertFalse(known_host_gap({**direct, "path": "build"}, case, "1.25.2607.10002"))
+        self.assertFalse(known_host_gap({**direct, "path": "orchestrator"}, case, "1.25.2607.10002"))
         self.assertFalse(known_host_gap({**direct, "hex": "1b5b32373b323b397e"}, case, "1.25.2607.10002"))
 
     def test_duplicate_channel_identity_is_rejected_at_both_stages(self):

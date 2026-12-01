@@ -38,7 +38,7 @@ fn resolves_the_directory_in_macos_and_linux_environments() {
     let default = |home: &str| {
         PathBuf::from(home)
             .join(".local/state")
-            .join(PRODUCT_NAME)
+            .join(APP_DIR_NAME)
             .join("handoffs")
     };
     for home in ["/Users/me", "/home/me", "/root", "/home/with space"] {
@@ -53,31 +53,41 @@ fn resolves_the_directory_in_macos_and_linux_environments() {
     }
     assert_eq!(
         resolve(&[("HOME", "/home/me"), ("XDG_STATE_HOME", "/xdg")]).unwrap(),
-        Path::new("/xdg").join(PRODUCT_NAME).join("handoffs")
+        Path::new("/xdg").join(APP_DIR_NAME).join("handoffs")
     );
     assert_eq!(
         resolve(&[
             ("HOME", "/home/me"),
             ("XDG_STATE_HOME", "/xdg"),
-            ("BUILD_HANDOFF_DIR", "/elsewhere")
+            (DIR_ENV_VAR, "/elsewhere")
         ])
         .unwrap(),
         Path::new("/elsewhere")
     );
     assert_eq!(
-        resolve(&[("HOME", "/home/me"), ("BUILD_HANDOFF_DIR", "~/notes")]).unwrap(),
+        resolve(&[("HOME", "/home/me"), (DIR_ENV_VAR, "~/notes")]).unwrap(),
         Path::new("/home/me/notes")
     );
     assert_eq!(
-        resolve(&[("HOME", "/home/me"), ("BUILD_HANDOFF_DIR", "")]).unwrap(),
+        resolve(&[("HOME", "/home/me"), (DIR_ENV_VAR, "")]).unwrap(),
         default("/home/me")
     );
     // An explicit directory needs no HOME, as in a bare container.
     assert_eq!(
-        resolve(&[("BUILD_HANDOFF_DIR", "/elsewhere")]).unwrap(),
+        resolve(&[(DIR_ENV_VAR, "/elsewhere")]).unwrap(),
         Path::new("/elsewhere")
     );
-    assert!(resolve(&[("HOME", "/home/me"), ("BUILD_HANDOFF_DIR", "rel")]).is_err());
+    // The variable's name of before the rename. Today's wins.
+    let old = crate::old_name::HANDOFF_DIR_ENV_VAR;
+    assert_eq!(
+        resolve(&[(old, "/elsewhere")]).unwrap(),
+        Path::new("/elsewhere")
+    );
+    assert_eq!(
+        resolve(&[(old, "/elsewhere"), (DIR_ENV_VAR, "/here")]).unwrap(),
+        Path::new("/here")
+    );
+    assert!(resolve(&[("HOME", "/home/me"), (DIR_ENV_VAR, "rel")]).is_err());
     assert!(resolve(&[]).is_err());
 }
 
@@ -274,16 +284,19 @@ fn skill_is_installed_then_left_alone_then_refreshed() {
         SkillInstall::Unchanged(target.clone())
     );
 
-    fs::write(
-        &target,
-        format!("---\nname: teardown\n---\n{SKILL_MARKER}\nold\n"),
-    )
-    .unwrap();
-    assert_eq!(
-        install_skill_in(&temp.0).unwrap(),
-        SkillInstall::Refreshed(target.clone())
-    );
-    assert_eq!(fs::read_to_string(&target).unwrap(), TEARDOWN_SKILL);
+    // One of before the rename is ours as well.
+    for marker in [SKILL_MARKER, crate::old_name::SKILL_MARKER] {
+        fs::write(
+            &target,
+            format!("---\nname: teardown\n---\n{marker}\nold\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            install_skill_in(&temp.0).unwrap(),
+            SkillInstall::Refreshed(target.clone())
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), TEARDOWN_SKILL);
+    }
     let files = fs::read_dir(target.parent().unwrap()).unwrap().count();
     assert_eq!(files, 1);
 }

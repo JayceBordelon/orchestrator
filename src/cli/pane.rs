@@ -323,7 +323,7 @@ mod tests {
             ),
             (
                 "input",
-                vec!["pane", "--right-click", "build"],
+                vec!["pane", "--right-click", "orchestrator"],
                 "cli:pane:input:set",
                 "pane.input.set",
                 json!({"pane_id": "pane", "right_click": "herdr"}),
@@ -500,7 +500,7 @@ mod tests {
         assert_eq!(params.target_pane_id, Some("issue-1".into()));
         assert_eq!(params.direction, SplitDirection::Right);
         assert_eq!(params.ratio, Some(0.333));
-        assert_eq!(params.right_click, PaneRightClickTarget::Build);
+        assert_eq!(params.right_click, PaneRightClickTarget::Orchestrator);
     }
 
     #[test]

@@ -1250,6 +1250,36 @@
           ],
           "type": "object"
         },
+        "AgentProgressParams": {
+          "description": "An agent says how far it is. It is the agent in whose pane the caller runs, so\nno agent speaks for another.",
+          "properties": {
+            "assignments": {
+              "items": {
+                "$ref": "#/schemas/request/$defs/Assignment"
+              },
+              "type": "array"
+            },
+            "done": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "now": {
+              "default": "",
+              "type": "string"
+            },
+            "total": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "done",
+            "total"
+          ],
+          "type": "object"
+        },
         "AgentPromptParams": {
           "properties": {
             "target": {
@@ -1340,6 +1370,25 @@
           "required": [
             "target"
           ],
+          "type": "object"
+        },
+        "AgentRoleParams": {
+          "description": "What the caller is in this runtime, by the pane it runs in. The app asks with the\n`pid` that the kernel gave it for a caller of its own.",
+          "properties": {
+            "pid": {
+              "description": "Another process than the caller. It only answers, rules are never given this way.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "rules": {
+              "description": "It is being given the rules for it.",
+              "type": "boolean"
+            }
+          },
           "type": "object"
         },
         "AgentSendKeysParams": {
@@ -1716,6 +1765,39 @@
             "target"
           ],
           "type": "object"
+        },
+        "Assignment": {
+          "properties": {
+            "state": {
+              "$ref": "#/schemas/request/$defs/AssignmentState"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "state"
+          ],
+          "type": "object"
+        },
+        "AssignmentState": {
+          "oneOf": [
+            {
+              "enum": [
+                "open",
+                "current",
+                "blocked",
+                "done"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "unknown",
+              "description": "A state from a newer version.",
+              "type": "string"
+            }
+          ]
         },
         "ClientShellSurfaceSetParams": {
           "description": "Updates whether the requesting client shell receives and controls pane presentation.",
@@ -2387,7 +2469,7 @@
             "position": {
               "anyOf": [
                 {
-                  "$ref": "#/schemas/request/$defs/ToastBuildPosition"
+                  "$ref": "#/schemas/request/$defs/ToastOrchestratorPosition"
                 },
                 {
                   "type": "null"
@@ -2953,7 +3035,7 @@
               "type": "string"
             },
             "resume_argv": {
-              "description": "Command that resumes this agent's session after a build restart. The\nfirst element must be a plain command name.",
+              "description": "Command that resumes this agent's session after an Orchestrator restart. The\nfirst element must be a plain command name.",
               "items": {
                 "type": "string"
               },
@@ -3006,7 +3088,7 @@
               "type": "string"
             },
             "resume_argv": {
-              "description": "Command that resumes this agent's session after a build restart. The\nfirst element must be a plain command name.",
+              "description": "Command that resumes this agent's session after an Orchestrator restart. The\nfirst element must be a plain command name.",
               "items": {
                 "type": "string"
               },
@@ -4400,7 +4482,162 @@
           ],
           "type": "object"
         },
-        "ToastBuildPosition": {
+        "TaskChange": {
+          "oneOf": [
+            {
+              "properties": {
+                "kind": {
+                  "const": "note",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "text"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "kind": {
+                  "const": "wait",
+                  "type": "string"
+                },
+                "minutes": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "what": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "minutes",
+                "what"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "kind": {
+                  "const": "ask",
+                  "type": "string"
+                },
+                "question": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "question"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "kind": {
+                  "const": "wait_user",
+                  "type": "string"
+                },
+                "question": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "question"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "kind": {
+                  "const": "resume",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "TaskCloseParams": {
+          "description": "Closes the agent's pane too when it is finished, and refuses when it is not.\n`drop` only files the task away.",
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "drop": {
+              "type": "boolean"
+            },
+            "result": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent",
+            "result"
+          ],
+          "type": "object"
+        },
+        "TaskOpenParams": {
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "brief": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "done_when": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "goal": {
+              "type": "string"
+            },
+            "parent": {
+              "description": "Without it, the agent that asks.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "agent",
+            "goal"
+          ],
+          "type": "object"
+        },
+        "TaskUpdateParams": {
+          "description": "An agent changes its own task, its parent and the orchestrator any of theirs.",
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "change": {
+              "$ref": "#/schemas/request/$defs/TaskChange"
+            }
+          },
+          "required": [
+            "agent",
+            "change"
+          ],
+          "type": "object"
+        },
+        "ToastOrchestratorPosition": {
           "enum": [
             "top-left",
             "top-right",
@@ -6387,6 +6624,102 @@
             "params"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "agent.progress",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AgentProgressParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "agent.role",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AgentRoleParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "task.list",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/EmptyParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "task.open",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/TaskOpenParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "task.update",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/TaskUpdateParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "task.close",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/TaskCloseParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -6681,6 +7014,17 @@
             "pane_id": {
               "type": "string"
             },
+            "progress": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/AgentProgress"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "How far the agent says it is. Since 0.9.6."
+            },
             "revision": {
               "format": "uint64",
               "minimum": 0,
@@ -6811,6 +7155,43 @@
           ],
           "type": "object"
         },
+        "AgentProgress": {
+          "description": "How far an agent says it is. Never a guess.",
+          "properties": {
+            "assignments": {
+              "items": {
+                "$ref": "#/schemas/success_response/$defs/Assignment"
+              },
+              "type": "array"
+            },
+            "at_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "done": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "now": {
+              "description": "What it does now, in its words.",
+              "type": "string"
+            },
+            "total": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "done",
+            "total",
+            "now",
+            "at_ms"
+          ],
+          "type": "object"
+        },
         "AgentSessionInfo": {
           "properties": {
             "agent": {
@@ -6850,6 +7231,39 @@
             "unknown"
           ],
           "type": "string"
+        },
+        "Assignment": {
+          "properties": {
+            "state": {
+              "$ref": "#/schemas/success_response/$defs/AssignmentState"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "state"
+          ],
+          "type": "object"
+        },
+        "AssignmentState": {
+          "oneOf": [
+            {
+              "enum": [
+                "open",
+                "current",
+                "blocked",
+                "done"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "unknown",
+              "description": "A state from a newer version.",
+              "type": "string"
+            }
+          ]
         },
         "ClientWindowTitleReason": {
           "enum": [
@@ -7600,6 +8014,7 @@
             },
             "min_build_version": {
               "default": "",
+              "description": "On the wire and in saved registries under its name of before.",
               "type": "string"
             },
             "name": {
@@ -7933,6 +8348,11 @@
             {
               "const": "read",
               "description": "One pane read the screen of another. Kept in memory only.",
+              "type": "string"
+            },
+            {
+              "const": "progress",
+              "description": "The agent said how far it is. Since 0.9.6.",
               "type": "string"
             },
             {
@@ -10592,6 +11012,99 @@
                 "entries"
               ],
               "type": "object"
+            },
+            {
+              "properties": {
+                "agent": {
+                  "type": "string"
+                },
+                "progress": {
+                  "$ref": "#/schemas/success_response/$defs/AgentProgress"
+                },
+                "type": {
+                  "const": "agent_progress",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "agent",
+                "progress"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "agent": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "role": {
+                  "$ref": "#/schemas/success_response/$defs/Role"
+                },
+                "type": {
+                  "const": "agent_role",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "role"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "tasks": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/TaskInfo"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "task_list",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "tasks"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "task": {
+                  "$ref": "#/schemas/success_response/$defs/TaskInfo"
+                },
+                "type": {
+                  "const": "task_info",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "task"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Role": {
+          "oneOf": [
+            {
+              "enum": [
+                "orchestrator",
+                "agent"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "outside",
+              "description": "In no pane of this runtime.",
+              "type": "string"
             }
           ]
         },
@@ -10747,6 +11260,159 @@
             "focused",
             "pane_count",
             "agent_status"
+          ],
+          "type": "object"
+        },
+        "TaskInfo": {
+          "description": "What an agent was asked to do, and where it stands. One without a goal was\nnever opened: its agent only said how far it is.",
+          "properties": {
+            "agent": {
+              "description": "The agent's name, or its pane while it has none.",
+              "type": "string"
+            },
+            "brief": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "closed_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "done_when": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "goal": {
+              "type": "string"
+            },
+            "last_wake_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "notes": {
+              "items": {
+                "$ref": "#/schemas/success_response/$defs/TaskNote"
+              },
+              "type": "array"
+            },
+            "notified": {
+              "type": "boolean"
+            },
+            "opened_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pane_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "parent": {
+              "description": "The agent that opened it. None is the orchestrator.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "progress": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/AgentProgress"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "question": {
+              "description": "What the agent needs from the orchestrator.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "result": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/TaskWait"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "waiting_for_user": {
+              "description": "What the orchestrator asked the user.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wakes": {
+              "description": "How often it was woken since its number last moved.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "agent",
+            "opened_ms"
+          ],
+          "type": "object"
+        },
+        "TaskNote": {
+          "properties": {
+            "at_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "at_ms",
+            "text"
+          ],
+          "type": "object"
+        },
+        "TaskWait": {
+          "description": "A wait for a job that runs by itself.",
+          "properties": {
+            "until_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "what": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "until_ms",
+            "what"
           ],
           "type": "object"
         },
@@ -10932,5 +11598,5 @@
       "type": "object"
     }
   },
-  "title": "build API"
+  "title": "Orchestrator API"
 }

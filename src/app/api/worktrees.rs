@@ -191,7 +191,7 @@ impl App {
             let space = crate::workspace::git_space_metadata(&path).ok_or_else(|| {
                 ApiFailure::new(
                     "not_git_worktree",
-                    "build worktree actions require a path inside a Git work tree",
+                    "orchestrator worktree actions require a path inside a Git work tree",
                 )
             })?;
             if space.is_linked_worktree {
@@ -256,7 +256,7 @@ impl App {
         let Some(space) = git_space else {
             return Err(ApiFailure::new(
                 "not_git_worktree",
-                "build worktree actions require a workspace inside a Git work tree",
+                "orchestrator worktree actions require a workspace inside a Git work tree",
             ));
         };
         if space.is_linked_worktree {
@@ -603,7 +603,10 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        std::env::temp_dir().join(format!("build-{name}-{}-{nanos}", std::process::id()))
+        std::env::temp_dir().join(format!(
+            "orchestrator-{name}-{}-{nanos}",
+            std::process::id()
+        ))
     }
 
     fn run_git(repo: &Path, args: &[&str]) {
@@ -626,7 +629,7 @@ mod tests {
         std::fs::create_dir_all(&repo).unwrap();
         run_git(&repo, &["init", "--quiet"]);
         run_git(&repo, &["config", "user.email", "build@example.invalid"]);
-        run_git(&repo, &["config", "user.name", "build Test"]);
+        run_git(&repo, &["config", "user.name", "Orchestrator Test"]);
         std::fs::write(repo.join("README.md"), "test\n").unwrap();
         run_git(&repo, &["add", "README.md"]);
         run_git(&repo, &["commit", "--quiet", "-m", "initial"]);
@@ -696,7 +699,7 @@ mod tests {
                 plugin_id: format!("example.{name}"),
                 name: name.into(),
                 version: "0.1.0".into(),
-                min_build_version: "0.7.0".into(),
+                min_orchestrator_version: "0.7.0".into(),
                 description: None,
                 manifest_path: manifest_path.display().to_string(),
                 plugin_root: plugin_root.display().to_string(),
@@ -1073,7 +1076,7 @@ mod tests {
             .event_tx
             .try_send(AppEvent::UpdateReady {
                 version: "9.9.9".into(),
-                install_command: "build update".into(),
+                install_command: "orchestrator update".into(),
             })
             .is_ok()
         {}

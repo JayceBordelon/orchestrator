@@ -30,7 +30,7 @@ impl Scene {
         const PERMIT: &str = "• Running cleanup step\n\n  Allow command rm -rf target/debug in the worktree?\n  1. Yes\n  2. Yes, and do not ask again\n  3. No\n";
         const DONE: &str = "❯ Count the lines in board.rs\n  Read 1 file\n● src/client/shell/board.rs has 841 lines.\n\n✻ Cogitated for 4s\n";
         const LINT: &str = "• cargo clippy finished\n• No warnings.\n";
-        const DOCS: &str = "⏺ Update(docs/board.md)\n  ⎿  Added 12 lines\n⏺ Reading skills/build/SKILL.md\n✻ Writing… (41s)\n";
+        const DOCS: &str = "⏺ Update(docs/board.md)\n  ⎿  Added 12 lines\n⏺ Reading skills/orchestrator/SKILL.md\n✻ Writing… (41s)\n";
         let all = [
             ("ui-redesign", "redesign the board", Working, 724, UI),
             ("asker", "summarize a file", Blocked, 67, ASK),

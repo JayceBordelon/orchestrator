@@ -138,7 +138,7 @@ fn assert_graphics_cover(state: &mut ClientShellState, covered: Rect, cols: u16,
 
 #[test]
 fn notifications_and_clipboard_feedback_only_cover_their_drawn_corners() {
-    use crate::config::{ToastBuildPosition as Toast, ToastClipboardPosition as Clipboard};
+    use crate::config::{ToastClipboardPosition as Clipboard, ToastOrchestratorPosition as Toast};
     for (cols, rows) in [(106, 40), (40, 24)] {
         for position in [
             Toast::TopLeft,

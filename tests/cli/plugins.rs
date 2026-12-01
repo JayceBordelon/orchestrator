@@ -15,7 +15,7 @@ fn named_sessions_share_live_plugin_registry() {
         fs::write(
             dir.join("orchestrator-plugin.toml"),
             format!(
-                "id = \"{id}\"\nname = \"{id}\"\nversion = \"0.1.0\"\nmin_build_version = \"0.6.10\"\n\n[[actions]]\nid = \"run\"\ntitle = \"Run\"\ncommand = [\"sh\", \"-c\", \"echo run\"]\n"
+                "id = \"{id}\"\nname = \"{id}\"\nversion = \"0.1.0\"\nmin_orchestrator_version = \"0.6.10\"\n\n[[actions]]\nid = \"run\"\ntitle = \"Run\"\ncommand = [\"sh\", \"-c\", \"echo run\"]\n"
             ),
         )
         .unwrap();
@@ -125,7 +125,7 @@ fn plugin_link_works_offline_and_is_global() {
 id = "example.offline"
 name = "Offline Plugin"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos", "windows"]
 "#,
     )
@@ -184,12 +184,15 @@ fn plugin_install_through_named_server_is_global() {
 id = "example.global-plugin"
 name = "Global Plugin"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos", "windows"]
 "#,
     )
     .unwrap();
-    run_git(&source_repo, &["add", "global-plugin/orchestrator-plugin.toml"]);
+    run_git(
+        &source_repo,
+        &["add", "global-plugin/orchestrator-plugin.toml"],
+    );
     run_git(&source_repo, &["commit", "--quiet", "-m", "add plugin"]);
 
     let git_config = base.join("gitconfig");
@@ -263,7 +266,7 @@ fn plugin_update_refreshes_selected_then_all_github_plugins() {
         fs::write(
             plugin_dir.join("orchestrator-plugin.toml"),
             format!(
-                "id = \"{id}\"\nname = \"{id}\"\nversion = \"0.1.0\"\nmin_build_version = \"0.6.10\"\n"
+                "id = \"{id}\"\nname = \"{id}\"\nversion = \"0.1.0\"\nmin_orchestrator_version = \"0.6.10\"\n"
             ),
         )
         .unwrap();
@@ -385,7 +388,7 @@ fn plugin_update_refreshes_selected_then_all_github_plugins() {
         fs::write(
             source_repo.join(subdir).join("orchestrator-plugin.toml"),
             format!(
-                "id = \"{id}\"\nname = \"{id}\"\nversion = \"0.2.0\"\nmin_build_version = \"0.6.10\"\n"
+                "id = \"{id}\"\nname = \"{id}\"\nversion = \"0.2.0\"\nmin_orchestrator_version = \"0.6.10\"\n"
             ),
         )
         .unwrap();
@@ -422,7 +425,7 @@ fn plugin_update_refreshes_selected_then_all_github_plugins() {
     fs::create_dir_all(&local_dir).unwrap();
     fs::write(
         local_dir.join("orchestrator-plugin.toml"),
-        "id = \"example.local\"\nname = \"Local\"\nversion = \"0.1.0\"\nmin_build_version = \"0.6.10\"\n",
+        "id = \"example.local\"\nname = \"Local\"\nversion = \"0.1.0\"\nmin_orchestrator_version = \"0.6.10\"\n",
     )
     .unwrap();
     let linked = run_named_cli(
@@ -496,7 +499,7 @@ fn plugin_update_does_not_resurrect_a_plugin_unlinked_during_build() {
     fs::create_dir_all(&plugin_dir).unwrap();
     fs::write(
         plugin_dir.join("orchestrator-plugin.toml"),
-        "id = \"example.race\"\nname = \"Race\"\nversion = \"0.1.0\"\nmin_build_version = \"0.6.10\"\n",
+        "id = \"example.race\"\nname = \"Race\"\nversion = \"0.1.0\"\nmin_orchestrator_version = \"0.6.10\"\n",
     )
     .unwrap();
     run_git(&source_repo, &["add", "."]);
@@ -545,7 +548,7 @@ fn plugin_update_does_not_resurrect_a_plugin_unlinked_during_build() {
     fs::write(
         plugin_dir.join("orchestrator-plugin.toml"),
         format!(
-            "id = \"example.race\"\nname = \"Race\"\nversion = \"0.2.0\"\nmin_build_version = \"0.6.10\"\n\n[[build]]\ncommand = [\"sh\", \"-c\", \"touch {}; while [ ! -e {} ]; do sleep 0.05; done\"]\n",
+            "id = \"example.race\"\nname = \"Race\"\nversion = \"0.2.0\"\nmin_orchestrator_version = \"0.6.10\"\n\n[[build]]\ncommand = [\"sh\", \"-c\", \"touch {}; while [ ! -e {} ]; do sleep 0.05; done\"]\n",
             build_started.display(),
             release_build.display()
         ),
@@ -626,7 +629,7 @@ fn plugin_updates_preserve_running_consumers_and_failed_activation() {
 id = "example.live"
 name = "Live"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 [[actions]]
 id = "read"
 title = "Read"
@@ -798,7 +801,7 @@ mv "$ORCHESTRATOR_RT_PLUGIN_ROOT/result-$kind.tmp" "$ORCHESTRATOR_RT_PLUGIN_ROOT
         );
     }
 
-    // Fail registry activation after the build, preserving the working version
+    // Fail registry activation after the Orchestrator, preserving the working version
     // and both running consumers' directories without a restore operation.
     let registry = config_home.join("orchestrator-dev/plugins.json");
     let original_registry = fs::read(&registry).unwrap();
@@ -849,8 +852,8 @@ fn plugin_link_list_unlink_cli_smoke_test() {
 id = "example.layout"
 name = "Layout"
 version = "0.1.0"
-min_build_version = "0.6.10"
-description = "Apply a preferred build layout"
+min_orchestrator_version = "0.6.10"
+description = "Apply a preferred Orchestrator layout"
 
 [[actions]]
 id = "apply"
@@ -871,7 +874,7 @@ command = ["sh", "-c", "sleep 5"]
     )
     .unwrap();
 
-    let build = spawn_build(&config_home, &runtime_dir, &socket_path);
+    let orchestrator = spawn_orchestrator(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
     let workspace = run_cli_json(
         &socket_path,
@@ -972,7 +975,7 @@ command = ["sh", "-c", "sleep 5"]
     let listed = run_cli_json(&socket_path, &["plugin", "list", "--json"]);
     assert!(listed["result"]["plugins"].as_array().unwrap().is_empty());
 
-    cleanup_spawned_build(build, base);
+    cleanup_spawned_orchestrator(orchestrator, base);
 }
 
 #[test]
@@ -995,7 +998,10 @@ fn plugin_install_usage_errors_include_options_without_installing() {
         );
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("usage: build plugin install"), "{stderr}");
+        assert!(
+            stderr.contains("usage: orchestrator plugin install"),
+            "{stderr}"
+        );
         assert!(stderr.contains("[--ref REF] [--yes|-y]"), "{stderr}");
         assert!(!config_home.join("orchestrator-dev/plugins").exists());
         assert!(!config_home.join("orchestrator-dev/plugins.json").exists());
@@ -1020,7 +1026,7 @@ fn plugin_install_list_uninstall_offline_cli_smoke_test() {
 id = "example.worktree-bootstrap"
 name = "Worktree Bootstrap"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos", "windows"]
 
 [[build]]
@@ -1156,7 +1162,7 @@ fn plugin_install_build_failure_does_not_register_or_create_checkout() {
 id = "example.build-fail"
 name = "Build Fail"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos", "windows"]
 
 [[build]]
@@ -1169,7 +1175,10 @@ command = ["sh", "-c", "echo should-not-install"]
 "#,
     )
     .unwrap();
-    run_git(&source_repo, &["add", "build-fail/orchestrator-plugin.toml"]);
+    run_git(
+        &source_repo,
+        &["add", "build-fail/orchestrator-plugin.toml"],
+    );
     run_git(
         &source_repo,
         &["commit", "--quiet", "-m", "add failing plugin"],
@@ -1231,7 +1240,7 @@ command = ["sh", "-c", "echo should-not-install"]
         fs::read_dir(managed_github_plugin_dir(&config_home))
             .unwrap()
             .all(|plugin| path_missing_or_empty(&plugin.unwrap().path())),
-        "failed build should not leave managed checkouts"
+        "failed Orchestrator should not leave managed checkouts"
     );
 
     cleanup_test_base(&base);
@@ -1252,7 +1261,7 @@ fn plugin_install_build_spawn_failure_prints_clean_error() {
 id = "example.missing-tool"
 name = "Missing Tool"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos", "windows"]
 
 [[build]]
@@ -1265,7 +1274,10 @@ command = ["sh", "-c", "echo should-not-install"]
 "#,
     )
     .unwrap();
-    run_git(&source_repo, &["add", "missing-tool/orchestrator-plugin.toml"]);
+    run_git(
+        &source_repo,
+        &["add", "missing-tool/orchestrator-plugin.toml"],
+    );
     run_git(
         &source_repo,
         &["commit", "--quiet", "-m", "add missing tool plugin"],
@@ -1341,7 +1353,7 @@ fn plugin_install_rejects_manifest_changed_by_build() {
 id = "example.manifest-mutator"
 name = "Manifest Mutator"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos", "windows"]
 
 [[build]]
@@ -1360,7 +1372,7 @@ command = ["sh", "-c", "echo reviewed"]
 id = "example.manifest-mutator"
 name = "Manifest Mutator"
 version = "0.1.0"
-min_build_version = "0.0.1"
+min_orchestrator_version = "0.0.1"
 platforms = ["linux", "macos", "windows"]
 
 [[build]]

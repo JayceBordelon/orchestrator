@@ -27,10 +27,10 @@ fi
 case "$*" in
     *powershell.exe*)
         if [ "$FAKE_WINDOWS_TRANSPORT_FAILURE" = yes ]; then echo 'ssh: connect to host fake-host port 22: Connection refused' >&2; exit 255; fi
-        if [ "$FAKE_WINDOWS" = yes ]; then printf '\n%s\n%s\n' 'build-remote-output-ready:1' 'build-windows:AMD64'; exit 0; fi
+        if [ "$FAKE_WINDOWS" = yes ]; then printf '\n%s\n%s\n' 'orchestrator-remote-output-ready:1' 'orchestrator-windows:AMD64'; exit 0; fi
         exit 1 ;;
 esac
-if [ "$last" = 'command -v build' ]; then
+if [ "$last" = 'command -v orchestrator || command -v build' ]; then
     if [ "$FAKE_INSTALLED" != missing ]; then echo /home/remote/.local/bin/build; fi
     exit 0
 fi
@@ -38,10 +38,10 @@ case "$last" in
     'tee '*) cat >/dev/null; exit 0 ;;
 esac
 case "$last" in
-    *'build-remote-output-ready:1'*) script=$last ;;
+    *'orchestrator-remote-output-ready:1'*) script=$last ;;
     *) script=$(cat) ;;
 esac
-printf '\n%s\n' 'build-remote-output-ready:1'
+printf '\n%s\n' 'orchestrator-remote-output-ready:1'
 case "$script" in
     *'uname -s'*) echo platform >>"$FAKE_ROOT/probes"; uname -s; uname -m ;;
     *'version='*)
@@ -72,7 +72,7 @@ case "$script" in
         echo start >>"$FAKE_ROOT/actions"; echo 'test startup failure' >&2; exit 1 ;;
     *'mkdir -p'*) printf '/fake/tmp\000/fake/build\000' ;;
     *'chmod 755'*) echo install >>"$FAKE_ROOT/actions"; touch "$FAKE_ROOT/installed" ;;
-    *'command -v build'*) if [ "$FAKE_INSTALLED" != missing ]; then echo /home/remote/.local/bin/build; fi ;;
+    *'command -v orchestrator'*) if [ "$FAKE_INSTALLED" != missing ]; then echo /home/remote/.local/bin/build; fi ;;
     *'test -x '*) exit 1 ;;
     *) echo "unexpected fake SSH script: $script" >&2; exit 1 ;;
 esac
@@ -125,7 +125,7 @@ fn setup_options(
     options: SetupOptions<'_>,
 ) -> SetupResult {
     let root = std::path::PathBuf::from(format!(
-        "/var/tmp/build-machine-setup-{}-{}-{}-{}-{}-{}",
+        "/var/tmp/orchestrator-machine-setup-{}-{}-{}-{}-{}-{}",
         std::process::id(),
         installed,
         answer.trim().is_empty(),
@@ -139,7 +139,7 @@ fn setup_options(
     let app = if cfg!(debug_assertions) {
         "orchestrator-dev"
     } else {
-        "build"
+        "orchestrator"
     };
     fs::create_dir_all(root.join("bin")).unwrap();
     fs::create_dir_all(root.join("config").join(app)).unwrap();
@@ -306,14 +306,14 @@ fn machine_add_accepts_help_argument_order() {
         .unwrap()
         .as_nanos();
     let root = std::env::temp_dir().join(format!(
-        "build-machine-add-order-{}-{nonce}",
+        "orchestrator-machine-add-order-{}-{nonce}",
         std::process::id()
     ));
     fs::create_dir(&root).unwrap();
     let app = if cfg!(debug_assertions) {
         "orchestrator-dev"
     } else {
-        "build"
+        "orchestrator"
     };
     fs::create_dir_all(root.join("config").join(app)).unwrap();
     fs::write(

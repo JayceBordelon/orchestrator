@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::targets::*;
 use super::env::integration_env_lock;
+use super::targets::*;
 use super::tests::unique_base;
 
 type Act = fn() -> std::io::Result<()>;
@@ -19,24 +19,104 @@ fn all() -> Vec<(&'static str, &'static [&'static str], Act, Act)> {
         };
     }
     vec![
-        ("pi", &[".pi/agent/extensions"], act!(install_pi), act!(uninstall_pi)),
-        ("omp", &[".omp/agent/extensions"], act!(install_omp), act!(uninstall_omp)),
-        ("claude", &[".claude"], act!(install_claude), act!(uninstall_claude)),
-        ("codex", &[".codex"], act!(install_codex), act!(uninstall_codex)),
-        ("kimi", &[".kimi-code"], act!(install_kimi), act!(uninstall_kimi)),
-        ("copilot", &[".copilot"], act!(install_copilot), act!(uninstall_copilot)),
-        ("devin", &[".config/devin"], act!(install_devin), act!(uninstall_devin)),
-        ("droid", &[".factory"], act!(install_droid), act!(uninstall_droid)),
-        ("opencode", &[".config/opencode"], act!(install_opencode), act!(uninstall_opencode)),
-        ("kilo", &[".config/kilo"], act!(install_kilo), act!(uninstall_kilo)),
-        ("hermes", &[".hermes"], act!(install_hermes), act!(uninstall_hermes)),
-        ("qodercli", &[".qoder"], act!(install_qodercli), act!(uninstall_qodercli)),
+        (
+            "pi",
+            &[".pi/agent/extensions"],
+            act!(install_pi),
+            act!(uninstall_pi),
+        ),
+        (
+            "omp",
+            &[".omp/agent/extensions"],
+            act!(install_omp),
+            act!(uninstall_omp),
+        ),
+        (
+            "claude",
+            &[".claude"],
+            act!(install_claude),
+            act!(uninstall_claude),
+        ),
+        (
+            "codex",
+            &[".codex"],
+            act!(install_codex),
+            act!(uninstall_codex),
+        ),
+        (
+            "kimi",
+            &[".kimi-code"],
+            act!(install_kimi),
+            act!(uninstall_kimi),
+        ),
+        (
+            "copilot",
+            &[".copilot"],
+            act!(install_copilot),
+            act!(uninstall_copilot),
+        ),
+        (
+            "devin",
+            &[".config/devin"],
+            act!(install_devin),
+            act!(uninstall_devin),
+        ),
+        (
+            "droid",
+            &[".factory"],
+            act!(install_droid),
+            act!(uninstall_droid),
+        ),
+        (
+            "opencode",
+            &[".config/opencode"],
+            act!(install_opencode),
+            act!(uninstall_opencode),
+        ),
+        (
+            "kilo",
+            &[".config/kilo"],
+            act!(install_kilo),
+            act!(uninstall_kilo),
+        ),
+        (
+            "hermes",
+            &[".hermes"],
+            act!(install_hermes),
+            act!(uninstall_hermes),
+        ),
+        (
+            "qodercli",
+            &[".qoder"],
+            act!(install_qodercli),
+            act!(uninstall_qodercli),
+        ),
         ("qwen", &[".qwen"], act!(install_qwen), act!(uninstall_qwen)),
-        ("cursor", &[".cursor"], act!(install_cursor), act!(uninstall_cursor)),
-        ("mastracode", &[".mastracode"], act!(install_mastracode), act!(uninstall_mastracode)),
-        ("antigravity", &[".gemini/config"], act!(install_antigravity_cli), act!(uninstall_antigravity_cli)),
+        (
+            "cursor",
+            &[".cursor"],
+            act!(install_cursor),
+            act!(uninstall_cursor),
+        ),
+        (
+            "mastracode",
+            &[".mastracode"],
+            act!(install_mastracode),
+            act!(uninstall_mastracode),
+        ),
+        (
+            "antigravity",
+            &[".gemini/config"],
+            act!(install_antigravity_cli),
+            act!(uninstall_antigravity_cli),
+        ),
         ("grok", &[".grok"], act!(install_grok), act!(uninstall_grok)),
-        ("letta", &[".letta"], act!(install_letta), act!(uninstall_letta)),
+        (
+            "letta",
+            &[".letta"],
+            act!(install_letta),
+            act!(uninstall_letta),
+        ),
     ]
 }
 
@@ -78,9 +158,15 @@ fn as_before(now: &BTreeMap<PathBuf, String>, root: &Path) {
 }
 
 fn mentions_before(text: &str) -> bool {
-    ["build-agent", "build-tui", "build-opencode", "build kimi", "\"build\":"]
-        .iter()
-        .any(|name| text.contains(name))
+    [
+        "build-agent",
+        "build-tui",
+        "build-opencode",
+        "build kimi",
+        "\"build\":",
+    ]
+    .iter()
+    .any(|name| text.contains(name))
 }
 
 #[cfg(unix)]
@@ -101,7 +187,9 @@ fn every_integration_of_before_is_replaced_and_removed() {
         as_before(&fresh, &home);
         let before = files(&home);
         assert!(
-            before.keys().any(|path| path.display().to_string().contains("build")),
+            before
+                .keys()
+                .any(|path| path.display().to_string().contains("build")),
             "{name} left nothing with the old name: {:?}",
             before.keys()
         );
@@ -113,14 +201,26 @@ fn every_integration_of_before_is_replaced_and_removed() {
         let after = files(&home);
         for (path, text) in &fresh {
             let backup = path.display().to_string().contains("backup");
-            assert!(backup || after.get(path) == Some(text), "{name}: {path:?}\n{:?}", after.get(path));
+            assert!(
+                backup || after.get(path) == Some(text),
+                "{name}: {path:?}\n{:?}",
+                after.get(path)
+            );
         }
         for (path, text) in &after {
             // A hook a running agent may still call stays as it was.
-            let stays = path.display().to_string().contains("build-agent") && before.get(path) == Some(text);
+            let stays = path.display().to_string().contains("build-agent")
+                && before.get(path) == Some(text);
             let backup = path.display().to_string().contains("backup");
-            assert!(stays || backup || !mentions_before(text), "{name}: {path:?}\n{text}");
-            if stays && path.extension().is_some_and(|kind| kind == "ts" || kind == "js") {
+            assert!(
+                stays || backup || !mentions_before(text),
+                "{name}: {path:?}\n{text}"
+            );
+            if stays
+                && path
+                    .extension()
+                    .is_some_and(|kind| kind == "ts" || kind == "js")
+            {
                 panic!("{name}: {path:?} would load beside the new one");
             }
         }
@@ -130,7 +230,10 @@ fn every_integration_of_before_is_replaced_and_removed() {
             let shown = path.display().to_string();
             let backup = shown.contains("backup");
             assert!(
-                backup || (!text.contains("_RT_INTEGRATION_ID=") && !mentions_before(&text) && !text.contains("orchestrator-")),
+                backup
+                    || (!text.contains("_RT_INTEGRATION_ID=")
+                        && !mentions_before(&text)
+                        && !text.contains("orchestrator-")),
                 "{name} left {shown}\n{text}"
             );
         }

@@ -12,9 +12,9 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::fork_identity::PRODUCT_NAME;
+use crate::fork_identity::APP_DIR_NAME;
 
-pub(crate) const DIR_ENV_VAR: &str = "BUILD_HANDOFF_DIR";
+pub(crate) const DIR_ENV_VAR: &str = "ORCHESTRATOR_HANDOFF_DIR";
 pub(crate) const MAX_BYTES: usize = 1024 * 1024;
 
 const FILE_PREFIX: &str = "handoff-";
@@ -44,7 +44,7 @@ const TEARDOWN_SKILL: &str = include_str!("../skills/teardown/SKILL.md");
 /// A file that contains this exact line was installed by us and may be
 /// refreshed. Deleting the line makes the file the user's own.
 const SKILL_MARKER: &str =
-    "<!-- managed by the build binary: refreshed on launch, delete this line to keep your own edits -->";
+    "<!-- managed by the orchestrator binary: refreshed on launch, delete this line to keep your own edits -->";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Consumed {
@@ -69,7 +69,8 @@ pub(crate) struct Entry {
 
 /// The handoff directory. Only resolves it, see [`write`] for creation.
 pub(crate) fn dir() -> io::Result<PathBuf> {
-    resolve_dir(&|name| std::env::var_os(name))
+    let dir = resolve_dir(&|name| std::env::var_os(name))?;
+    Ok(crate::old_name::unmoved_handoffs(&dir).unwrap_or(dir))
 }
 
 pub(crate) fn write(markdown: &str) -> io::Result<PathBuf> {
@@ -131,7 +132,9 @@ fn expand_tilde(env: EnvLookup, path: PathBuf) -> io::Result<PathBuf> {
 }
 
 fn resolve_dir(env: EnvLookup) -> io::Result<PathBuf> {
-    if let Some(dir) = non_empty(env, DIR_ENV_VAR) {
+    if let Some(dir) =
+        non_empty(env, DIR_ENV_VAR).or_else(|| non_empty(env, crate::old_name::HANDOFF_DIR_ENV_VAR))
+    {
         let dir = expand_tilde(env, dir)?;
         // The launcher and master run in different directories, so a relative
         // path would name two different places.
@@ -148,7 +151,9 @@ fn resolve_dir(env: EnvLookup) -> io::Result<PathBuf> {
         Some(state) => state,
         None => home(env)?.join(".local").join("state"),
     };
-    Ok(state.join(PRODUCT_NAME).join("handoffs"))
+    Ok(state
+        .join(crate::old_name::dir_name(APP_DIR_NAME))
+        .join("handoffs"))
 }
 
 fn resolve_claude_dir(env: EnvLookup) -> io::Result<PathBuf> {
@@ -417,8 +422,11 @@ fn consume_in(dir: &Path, path: &Path) -> io::Result<Consumed> {
 }
 
 fn is_ours(contents: &[u8]) -> bool {
-    std::str::from_utf8(contents)
-        .is_ok_and(|text| text.lines().any(|line| line.trim_end() == SKILL_MARKER))
+    std::str::from_utf8(contents).is_ok_and(|text| {
+        text.lines()
+            .map(str::trim_end)
+            .any(|line| line == SKILL_MARKER || line == crate::old_name::SKILL_MARKER)
+    })
 }
 
 fn install_skill_in(claude_dir: &Path) -> io::Result<SkillInstall> {

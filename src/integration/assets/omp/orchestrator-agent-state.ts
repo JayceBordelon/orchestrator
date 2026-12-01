@@ -1,5 +1,5 @@
-// installed by build
-// managed by build; reinstalling or updating the integration overwrites this file.
+// installed by Orchestrator
+// managed by Orchestrator; reinstalling or updating the integration overwrites this file.
 // add custom hooks/plugins beside this file instead of editing it.
 // ORCHESTRATOR_RT_INTEGRATION_ID=omp
 // ORCHESTRATOR_RT_INTEGRATION_VERSION=11
@@ -360,7 +360,8 @@ export default function (pi) {
     publishState();
   }
 
-  pi.events.on("build:blocked", (data) => {
+  // The second is its name of before the rename.
+  for (const name of ["orchestrator:blocked", "build:blocked"]) pi.events.on(name, (data) => {
     if (!rootSession) {
       return;
     }

@@ -1,7 +1,7 @@
 //! Outer terminal window title.
 //!
-//! build is a terminal emulator, so `OSC 0`/`OSC 2` written by a pane stops at
-//! build and never reaches the terminal build itself runs in. Without this the
+//! Orchestrator is a terminal emulator, so `OSC 0`/`OSC 2` written by a pane stops at
+//! Orchestrator and never reaches the terminal Orchestrator itself runs in. Without this the
 //! host window title keeps whatever the shell or `ssh` left behind, which is
 //! what window managers show in tab and group bars.
 //!
@@ -29,8 +29,8 @@ impl App {
                 });
     }
 
-    /// Whether `ui.window_title` asks build to own the outer terminal title at
-    /// all. When it does not, build leaves whatever the shell or `ssh` set.
+    /// Whether `ui.window_title` asks Orchestrator to own the outer terminal title at
+    /// all. When it does not, Orchestrator leaves whatever the shell or `ssh` set.
     pub(crate) fn window_title_configured(&self) -> bool {
         self.window_title_template.is_some()
     }

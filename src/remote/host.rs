@@ -28,7 +28,7 @@ pub(crate) fn run_remote_client_bridge(args: &[String]) -> io::Result<()> {
         io::Error::new(
             err.kind(),
             format!(
-                "failed to connect to remote build client socket {}: {err}",
+                "failed to connect to remote Orchestrator client socket {}: {err}",
                 socket_path.display()
             ),
         )
@@ -54,7 +54,7 @@ fn ensure_remote_server_running() -> io::Result<()> {
             return Ok(());
         }
         return Err(io::Error::other(
-            "remote build server needs one final update before this bridge can attach; rerun `build --remote` from an interactive terminal to approve it",
+            "remote Orchestrator server needs one final update before this bridge can attach; rerun `orchestrator --remote` from an interactive terminal to approve it",
         ));
     }
 

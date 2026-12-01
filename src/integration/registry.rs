@@ -370,7 +370,7 @@ pub(crate) fn integration_update_instructions(
         .iter()
         .map(|target| {
             format!(
-                "`build integration install {}`",
+                "`orchestrator integration install {}`",
                 integration_target_label(*target)
             )
         })
@@ -394,13 +394,13 @@ pub(crate) fn print_outdated_update_notice() -> bool {
         .map(|integration| integration.target)
         .collect::<Vec<_>>();
     eprintln!(
-        "installed build integrations need updating; {}.",
+        "installed Orchestrator integrations need updating; {}.",
         integration_update_instructions(&targets).replace('`', "")
     );
     true
 }
 
-/// Whether the build-owned Grok hook config exactly matches the installed
+/// Whether the Orchestrator-owned Grok hook config exactly matches the installed
 /// integration. JSON formatting and object key order do not affect validity.
 fn grok_hook_config_is_valid(hook_path: &Path) -> bool {
     let Some(hooks_dir) = hook_path.parent() else {
@@ -476,9 +476,9 @@ pub(crate) fn integration_status_at(
 ) -> super::IntegrationStatus {
     let (mut state, installed_version) = integration_state_for_path(&path, expected_version);
 
-    // Grok only invokes the hook when the build-owned `hooks/orchestrator.json`
+    // Grok only invokes the hook when the Orchestrator-owned `hooks/orchestrator.json`
     // registers it, so a current hook script with a missing or broken config
-    // is a nonfunctional install: report it as outdated so `build integration
+    // is a nonfunctional install: report it as outdated so `orchestrator integration
     // status` flags it and a reinstall rewrites both files.
     if target == crate::api::schema::IntegrationTarget::Grok
         && state == super::IntegrationStatusKind::Current

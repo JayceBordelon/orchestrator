@@ -1,5 +1,5 @@
-# installed by build
-# managed by build; reinstalling or updating the integration overwrites this file.
+# installed by Orchestrator
+# managed by Orchestrator; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
 # ORCHESTRATOR_RT_INTEGRATION_ID=droid
 # ORCHESTRATOR_RT_INTEGRATION_VERSION=5
@@ -23,8 +23,8 @@ try {
 if ($null -eq $payload -or [string]::IsNullOrWhiteSpace($payload.session_id)) { exit 0 }
 
 $seq = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-$build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "build" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
+$orchestrator = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "orchestrator" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
 try {
-    & $build pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:droid --agent droid --agent-session-id $payload.session_id --seq $seq 2>$null | Out-Null
+    & $orchestrator pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:droid --agent droid --agent-session-id $payload.session_id --seq $seq 2>$null | Out-Null
 } catch {
 }

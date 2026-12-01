@@ -17,7 +17,7 @@ $ProgressPreference = "SilentlyContinue"
 
 $channelWasExplicit = -not [string]::IsNullOrWhiteSpace($Channel)
 if ($channelWasExplicit -and $Channel -notin @("stable", "preview")) {
-    Write-Error "Invalid build channel '$Channel'. Use 'stable' or 'preview'."
+    Write-Error "Invalid Orchestrator channel '$Channel'. Use 'stable' or 'preview'."
     exit 1
 }
 
@@ -33,7 +33,7 @@ if ($localPackageValueCount -notin @(0, 4)) {
 }
 $useLocalPackage = $localPackageValueCount -eq 4
 if ($useLocalPackage -and $LocalPackageFormat -notin @("zip", "exe")) {
-    throw "Local build package has unsupported format '$LocalPackageFormat'."
+    throw "Local Orchestrator package has unsupported format '$LocalPackageFormat'."
 }
 
 function Write-Step {
@@ -47,7 +47,7 @@ function Write-WarningStep {
 }
 
 function Get-BuildCommandSource {
-    $existing = Get-Command build -ErrorAction SilentlyContinue
+    $existing = Get-Command orchestrator -ErrorAction SilentlyContinue
     if ($null -eq $existing) {
         return $null
     }
@@ -60,7 +60,7 @@ function Get-BuildMigrationFallback {
 
     if (Test-IsJunction -Path $CurrentDir) {
         $target = [string](Get-Item -LiteralPath $CurrentDir -Force).Target
-        $candidate = Join-Path $target "build.exe"
+        $candidate = Join-Path $target "orchestrator.exe"
         if (Test-RegularFile -Path $candidate) {
             return $candidate
         }
@@ -78,14 +78,14 @@ function Get-BuildExecutableKind {
     )
 
     if ([string]::IsNullOrWhiteSpace($Path) -or
-        -not [System.IO.Path]::GetFileName($Path).Equals("build.exe", [System.StringComparison]::OrdinalIgnoreCase)) {
+        -not [System.IO.Path]::GetFileName($Path).Equals("orchestrator.exe", [System.StringComparison]::OrdinalIgnoreCase)) {
         return $null
     }
 
     try {
         $fullPath = [System.IO.Path]::GetFullPath($Path)
         foreach ($alias in @($CurrentDir, $VisibleBinDir)) {
-            $aliasBuild = [System.IO.Path]::GetFullPath((Join-Path $alias "build.exe"))
+            $aliasBuild = [System.IO.Path]::GetFullPath((Join-Path $alias "orchestrator.exe"))
             if ($fullPath.Equals($aliasBuild, [System.StringComparison]::OrdinalIgnoreCase)) {
                 return "alias"
             }
@@ -261,13 +261,13 @@ function Invoke-CurlDownload {
     $parsedUri = $null
     if (-not [System.Uri]::TryCreate($Uri, [System.UriKind]::Absolute, [ref]$parsedUri) -or
         $parsedUri.Scheme -notin @("http", "https")) {
-        throw "build download URL must use HTTP or HTTPS: $Uri"
+        throw "Orchestrator download URL must use HTTP or HTTPS: $Uri"
     }
 
     $curl = Get-Command curl.exe -CommandType Application -ErrorAction SilentlyContinue |
         Select-Object -First 1
     if ($null -eq $curl) {
-        throw "build installation requires curl.exe, which is included with supported Windows versions."
+        throw "Orchestrator installation requires curl.exe, which is included with supported Windows versions."
     }
 
     $arguments = @(
@@ -315,7 +315,7 @@ function ConvertTo-ManifestObject {
 function Get-RemoteManifest {
     param([string]$Uri)
 
-    $manifestPath = Join-Path ([System.IO.Path]::GetTempPath()) ("build-manifest-" + [System.Guid]::NewGuid().ToString("N") + ".json")
+    $manifestPath = Join-Path ([System.IO.Path]::GetTempPath()) ("orchestrator-manifest-" + [System.Guid]::NewGuid().ToString("N") + ".json")
     try {
         Invoke-CurlDownload -Uri $Uri -Destination $manifestPath
         return ConvertTo-ManifestObject -Manifest ([System.IO.File]::ReadAllText($manifestPath))
@@ -345,7 +345,7 @@ function Test-FileDigest {
         $sha256.Dispose()
     }
     if ($actual -ne $ExpectedDigest.ToLowerInvariant()) {
-        throw "Downloaded build checksum did not match. Expected $ExpectedDigest but got $actual."
+        throw "Downloaded Orchestrator checksum did not match. Expected $ExpectedDigest but got $actual."
     }
 }
 
@@ -378,7 +378,7 @@ function Test-BuildReleaseComplete {
     if (-not (Test-RegularDirectory -Path $ReleaseDir)) {
         return $false
     }
-    $buildExe = Join-Path $ReleaseDir "build.exe"
+    $buildExe = Join-Path $ReleaseDir "orchestrator.exe"
     if (-not (Test-RegularFile -Path $buildExe)) {
         return $false
     }
@@ -514,7 +514,7 @@ function Remove-DirectoryWithRetry {
             return
         } catch {
             if ([DateTime]::UtcNow -ge $deadline) {
-                Write-WarningStep "build installed successfully but could not remove a temporary release backup at $Path."
+                Write-WarningStep "Orchestrator installed successfully but could not remove a temporary release backup at $Path."
                 return
             }
             Start-Sleep -Milliseconds 100
@@ -615,13 +615,13 @@ function Move-LegacyBuildBinDirectory {
         return $false
     }
 
-    if (($entries | Where-Object { $_.Name -ieq "build.exe" } | Select-Object -First 1) -eq $null) {
+    if (($entries | Where-Object { $_.Name -ieq "orchestrator.exe" } | Select-Object -First 1) -eq $null) {
         return $false
     }
 
     $legacyPath = "$Path.legacy.$([System.Guid]::NewGuid().ToString("N"))"
     Move-Item -LiteralPath $Path -Destination $legacyPath
-    Write-Step "Moved legacy build bin directory to $legacyPath."
+    Write-Step "Moved legacy Orchestrator bin directory to $legacyPath."
     return $true
 }
 
@@ -691,7 +691,7 @@ if ($env:OS -ne "Windows_NT") {
 }
 
 if (-not [Environment]::Is64BitOperatingSystem) {
-    Write-Error "build requires 64-bit Windows."
+    Write-Error "Orchestrator requires 64-bit Windows."
     exit 1
 }
 
@@ -713,7 +713,7 @@ switch ($architecture) {
 }
 
 $buildHome = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_HOME)) {
-    Join-Path $env:USERPROFILE ".build"
+    Join-Path $env:USERPROFILE ".orchestrator"
 } else {
     $env:ORCHESTRATOR_RT_HOME
 }
@@ -748,8 +748,8 @@ $existingBuildKind = Get-BuildExecutableKind `
     -CurrentDir $currentDir `
     -VisibleBinDir $visibleBinDir
 if (-not [string]::IsNullOrWhiteSpace($commandBuild) -and $null -eq $existingBuildKind) {
-    Write-Step "Detected existing build command at $commandBuild"
-    Write-WarningStep "PATH order decides which build runs. This installer will put the active versioned release first for future and current PowerShell sessions."
+    Write-Step "Detected existing Orchestrator command at $commandBuild"
+    Write-WarningStep "PATH order decides which Orchestrator runs. This installer will put the active versioned release first for future and current PowerShell sessions."
 }
 
 if ($useLocalPackage) {
@@ -761,16 +761,16 @@ if ($useLocalPackage) {
 } else {
     if (-not $channelWasExplicit) {
         if (-not [string]::IsNullOrWhiteSpace($channelBuild) -and $null -eq $existingBuildKind) {
-            throw "Refusing to run unrecognized build command at $channelBuild to detect its update channel. Rerun with -Channel stable or -Channel preview."
+            throw "Refusing to run unrecognized Orchestrator command at $channelBuild to detect its update channel. Rerun with -Channel stable or -Channel preview."
         }
         if (-not [string]::IsNullOrWhiteSpace($channelBuild)) {
             $detectedChannel = [string](& $channelBuild channel show 2>$null | Select-Object -Last 1)
             $detectedChannel = $detectedChannel.Trim()
             if ($LASTEXITCODE -ne 0 -or $detectedChannel -notin @("stable", "preview")) {
-                throw "Could not determine the existing build update channel. Rerun with -Channel stable or -Channel preview."
+                throw "Could not determine the existing Orchestrator update channel. Rerun with -Channel stable or -Channel preview."
             }
             $Channel = $detectedChannel
-            Write-Step "Preserving existing build $Channel channel"
+            Write-Step "Preserving existing Orchestrator $Channel channel"
         } elseif (-not [string]::IsNullOrWhiteSpace($ManifestUrl) -and $ManifestUrl -match "/preview\.json$") {
             $Channel = "preview"
         } else {
@@ -780,13 +780,13 @@ if ($useLocalPackage) {
 
     if ([string]::IsNullOrWhiteSpace($ManifestUrl)) {
         $ManifestUrl = if ($Channel -eq "preview") {
-            "https://build.invalid/preview.json"
+            "https://orchestrator.invalid/preview.json"
         } else {
-            "https://build.invalid/latest.json"
+            "https://orchestrator.invalid/latest.json"
         }
     }
 
-    Write-Step "Fetching build $Channel manifest"
+    Write-Step "Fetching Orchestrator $Channel manifest"
     $manifest = Get-RemoteManifest -Uri $ManifestUrl
     $manifestChannelProperty = $manifest.PSObject.Properties["channel"]
     if (-not $channelWasExplicit -and $null -ne $manifestChannelProperty -and [string]$manifestChannelProperty.Value -eq "preview") {
@@ -805,12 +805,12 @@ if ($useLocalPackage) {
         Write-WarningStep "The stable manifest does not include Windows yet; using preview during the stable-channel rollout."
         $Channel = "preview"
         $ManifestUrl = $ManifestUrl.Substring(0, $ManifestUrl.Length - "latest.json".Length) + "preview.json"
-        Write-Step "Fetching build preview manifest"
+        Write-Step "Fetching Orchestrator preview manifest"
         $manifest = Get-RemoteManifest -Uri $ManifestUrl
     }
     $asset = Get-ManifestAsset -Manifest $manifest -Target $target
     if (-not [string]::IsNullOrWhiteSpace($ExpectedBuildId) -and [string]$manifest.build_id -ne $ExpectedBuildId) {
-        throw "Preview manifest changed while updating. Expected build $ExpectedBuildId but found $($manifest.build_id). Run build update again."
+        throw "Preview manifest changed while updating. Expected Orchestrator $ExpectedBuildId but found $($manifest.build_id). Run orchestrator update again."
     }
     $versionIdentity = Resolve-BuildVersion -Manifest $manifest -SelectedChannel $Channel
 }
@@ -818,8 +818,8 @@ $safeVersionIdentity = $versionIdentity -replace '[^0-9A-Za-z._-]', '-'
 $releaseName = "$safeVersionIdentity-$targetTriple"
 $releaseDir = Join-Path $releasesDir $releaseName
 
-Write-Step "Installing build $versionIdentity for $targetTriple"
-$tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("build-install-" + [System.Guid]::NewGuid().ToString("N"))
+Write-Step "Installing Orchestrator $versionIdentity for $targetTriple"
+$tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("orchestrator-install-" + [System.Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
 
 $userPathChanged = $false
@@ -831,11 +831,11 @@ try {
             $downloadPath = if ($useLocalPackage) {
                 $LocalPackagePath
             } else {
-                Join-Path $tempDir "build-download.$($asset.Format)"
+                Join-Path $tempDir "orchestrator-download.$($asset.Format)"
             }
             $stagingDir = Join-Path $releasesDir ".staging.$releaseName.$PID"
             if (-not $useLocalPackage) {
-                Write-Step "Downloading build"
+                Write-Step "Downloading Orchestrator"
                 Invoke-CurlDownload -Uri $asset.Url -Destination $downloadPath
             }
             Test-FileDigest -Path $downloadPath -ExpectedDigest $asset.Sha256
@@ -844,15 +844,15 @@ try {
                 Expand-Archive -LiteralPath $downloadPath -DestinationPath $stagingDir
             } else {
                 New-Item -ItemType Directory -Force -Path $stagingDir | Out-Null
-                Copy-Item -LiteralPath $downloadPath -Destination (Join-Path $stagingDir "build.exe")
+                Copy-Item -LiteralPath $downloadPath -Destination (Join-Path $stagingDir "orchestrator.exe")
             }
             if (-not (Test-BuildReleaseComplete -ReleaseDir $stagingDir -Format $asset.Format)) {
-                throw "Downloaded build package is incomplete or failed ConPTY verification."
+                throw "Downloaded Orchestrator package is incomplete or failed ConPTY verification."
             }
-            $stagedBuild = Join-Path $stagingDir "build.exe"
+            $stagedBuild = Join-Path $stagingDir "orchestrator.exe"
             & $stagedBuild --version *> $null
             if ($LASTEXITCODE -ne 0) {
-                throw "Downloaded build command failed verification: $stagedBuild --version"
+                throw "Downloaded Orchestrator command failed verification: $stagedBuild --version"
             }
             $backupDir = $null
             if (Test-Path -LiteralPath $releaseDir) {
@@ -865,15 +865,15 @@ try {
                 if ($null -ne $backupDir -and -not (Test-Path -LiteralPath $releaseDir)) {
                     [System.IO.Directory]::Move($backupDir, $releaseDir)
                 }
-                Write-WarningStep "Windows could not activate the downloaded release. Another process may have a package file open, such as antivirus or indexing. No incomplete release was activated. Run build update again."
+                Write-WarningStep "Windows could not activate the downloaded release. Another process may have a package file open, such as antivirus or indexing. No incomplete release was activated. Run orchestrator update again."
                 throw
             }
         }
 
-        $releaseBuild = Join-Path $releaseDir "build.exe"
+        $releaseBuild = Join-Path $releaseDir "orchestrator.exe"
         & $releaseBuild --version *> $null
         if ($LASTEXITCODE -ne 0) {
-            throw "Installed build command failed verification: $releaseBuild --version"
+            throw "Installed Orchestrator command failed verification: $releaseBuild --version"
         }
         Get-ChildItem -LiteralPath $releasesDir -Force -Directory -Filter ".backup.$releaseName.*" -ErrorAction SilentlyContinue |
             ForEach-Object { Remove-DirectoryWithRetry -Path $_.FullName }
@@ -921,15 +921,15 @@ $resolvedBuildKind = Get-BuildExecutableKind `
     -ReleasesDir $releasesDir `
     -CurrentDir $currentDir `
     -VisibleBinDir $visibleBinDir
-$releaseBuild = Join-Path $releaseDir "build.exe"
+$releaseBuild = Join-Path $releaseDir "orchestrator.exe"
 if ($resolvedBuildKind -ne "release" -or
     -not [System.IO.Path]::GetFullPath($resolvedBuild).Equals(
         [System.IO.Path]::GetFullPath($releaseBuild),
         [System.StringComparison]::OrdinalIgnoreCase
     )) {
-    Write-WarningStep "PowerShell still resolves build to $resolvedBuild. Open a new PowerShell window or inspect PATH order manually."
+    Write-WarningStep "PowerShell still resolves orchestrator to $resolvedBuild. Open a new PowerShell window or inspect PATH order manually."
 }
 
-Write-Step "Current PowerShell session: build"
-Write-Step "Future PowerShell windows: open a new PowerShell window and run: build"
-Write-Host "build $versionIdentity installed successfully."
+Write-Step "Current PowerShell session: orchestrator"
+Write-Step "Future PowerShell windows: open a new PowerShell window and run: orchestrator"
+Write-Host "Orchestrator $versionIdentity installed successfully."

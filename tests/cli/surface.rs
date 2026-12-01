@@ -264,7 +264,7 @@ fn help_commands_exit_successfully() {
             .unwrap();
         assert!(
             output.status.success(),
-            "build {} failed: status={:?} stdout={} stderr={}",
+            "orchestrator {} failed: status={:?} stdout={} stderr={}",
             args.join(" "),
             output.status.code(),
             String::from_utf8_lossy(&output.stdout),
@@ -283,16 +283,20 @@ fn root_and_command_group_help_point_agents_to_plain_text_docs() {
             .env_remove("ORCHESTRATOR_RT_ENV")
             .output()
             .unwrap();
-        assert!(output.status.success(), "build {} failed", args.join(" "));
+        assert!(
+            output.status.success(),
+            "orchestrator {} failed",
+            args.join(" ")
+        );
         let stdout = String::from_utf8_lossy(&output.stdout);
         for expected in [
             "Are you an AI? Use these resources ONLY IF your task specifically asks you to:",
-            "build --skill",
-            "https://github.com/JayceBordelon/build",
+            "orchestrator --skill",
+            "https://github.com/JayceBordelon/orchestrator",
         ] {
             assert!(
                 stdout.contains(expected),
-                "build {} help did not contain {expected:?}: {stdout}",
+                "orchestrator {} help did not contain {expected:?}: {stdout}",
                 args.join(" ")
             );
         }
@@ -332,7 +336,7 @@ fn subcommand_help_explains_automation_semantics_without_a_server() {
             .unwrap();
         assert!(
             output.status.success(),
-            "build {} failed: status={:?} stdout={} stderr={}",
+            "orchestrator {} failed: status={:?} stdout={} stderr={}",
             args.join(" "),
             output.status.code(),
             String::from_utf8_lossy(&output.stdout),
@@ -341,7 +345,7 @@ fn subcommand_help_explains_automation_semantics_without_a_server() {
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
             stdout.contains(expected),
-            "build {} help did not contain {expected:?}: {stdout}",
+            "orchestrator {} help did not contain {expected:?}: {stdout}",
             args.join(" ")
         );
     }
@@ -359,7 +363,7 @@ fn removed_wait_and_agent_send_commands_are_rejected() {
         .arg("--help")
         .output()
         .unwrap();
-    assert!(!String::from_utf8_lossy(&help.stdout).contains("build wait <subcommand>"));
+    assert!(!String::from_utf8_lossy(&help.stdout).contains("orchestrator wait <subcommand>"));
 
     let send = Command::new(env!("CARGO_BIN_EXE_orchestrator"))
         .args(["agent", "send", "reviewer", "hello"])
@@ -368,7 +372,7 @@ fn removed_wait_and_agent_send_commands_are_rejected() {
     assert_eq!(send.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&send.stderr);
     assert!(stderr.contains("unrecognized subcommand 'send'"));
-    assert!(!stderr.contains("build agent send <"));
+    assert!(!stderr.contains("orchestrator agent send <"));
 }
 
 #[test]
@@ -413,7 +417,7 @@ fn agent_cli_rejects_invalid_wait_and_rename_grammar_locally() {
         assert_eq!(
             output.status.code(),
             Some(2),
-            "build {}: stdout={} stderr={}",
+            "orchestrator {}: stdout={} stderr={}",
             args.join(" "),
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
@@ -438,7 +442,7 @@ fn completion_command_prints_zsh_script_without_session_startup() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("#compdef build"), "stdout: {stdout}");
+    assert!(stdout.contains("#compdef Orchestrator"), "stdout: {stdout}");
     assert!(
         !stdout.contains("--cwd=[]"),
         "zsh completions should not suggest equals-style values unsupported by most manual parsers: {stdout}"
@@ -463,7 +467,7 @@ fn root_help_hides_explicit_client_command() {
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        !stdout.contains("build client"),
+        !stdout.contains("orchestrator client"),
         "root help should not advertise the internal client command: {stdout}"
     );
 }
@@ -478,7 +482,7 @@ fn root_help_advertises_api_schema_command_group() {
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.contains("build api <subcommand>"),
+        stdout.contains("orchestrator api <subcommand>"),
         "root help should advertise the api command group: {stdout}"
     );
 }
@@ -492,9 +496,12 @@ fn api_schema_default_output_is_a_short_summary() {
 
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("build API schema"), "stdout: {stdout}");
     assert!(
-        stdout.contains("Use `build api schema --json`"),
+        stdout.contains("Orchestrator API schema"),
+        "stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("Use `orchestrator api schema --json`"),
         "stdout: {stdout}"
     );
     assert!(
@@ -564,7 +571,7 @@ fn api_snapshot_prints_live_session_snapshot() {
 fn api_schema_output_writes_bundled_schema_to_file() {
     let base = unique_test_dir();
     fs::create_dir_all(&base).unwrap();
-    let schema_path = base.join("build-api.schema.json");
+    let schema_path = base.join("orchestrator-api.schema.json");
 
     let output = Command::new(env!("CARGO_BIN_EXE_orchestrator"))
         .args(["api", "schema", "--output"])
@@ -606,7 +613,7 @@ fn explicit_client_command_respects_nested_guard() {
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("nested build is disabled by default"),
+        stderr.contains("nested Orchestrator is disabled by default"),
         "client should fail at the nested guard before connecting: {stderr}"
     );
 }
@@ -626,7 +633,35 @@ fn removed_show_changelog_flag_fails_before_nested_guard() {
         "stderr: {stderr}"
     );
     assert!(
-        !stderr.contains("nested build"),
+        !stderr.contains("nested Orchestrator"),
         "unknown flag should be rejected before nested guard: {stderr}"
     );
+}
+
+/// Sessions, scripts and shells from before the rename call the same binary `build`.
+#[cfg(unix)]
+#[test]
+fn the_old_command_is_the_same_program_and_its_help_says_so() {
+    let folder = std::env::temp_dir().join(format!("old-command-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let old = folder.join("build");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_orchestrator"), &old).unwrap();
+    for (args, usage) in [
+        (&["--help"][..], "Usage: build [options]"),
+        (&["agent", "wait", "--help"], "Usage: build agent wait"),
+    ] {
+        let output = Command::new(&old)
+            .args(args)
+            .env("HOME", &folder)
+            .env("XDG_CONFIG_HOME", folder.join("config"))
+            .env("XDG_STATE_HOME", folder.join("state"))
+            .env_remove("ORCHESTRATOR_RT_SOCKET_PATH")
+            .env_remove("ORCHESTRATOR_RT_ENV")
+            .output()
+            .unwrap();
+        let help = String::from_utf8_lossy(&output.stdout);
+        assert!(help.contains(usage), "{args:?}: {help}");
+        assert!(output.stderr.is_empty(), "it works in silence");
+    }
+    std::fs::remove_dir_all(folder).unwrap();
 }

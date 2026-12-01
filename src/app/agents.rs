@@ -392,6 +392,10 @@ impl App {
             screen_detection_skipped: terminal.full_lifecycle_hook_authority_active(),
             state_labels: pane.state_labels,
             tokens: pane.tokens,
+            progress: self
+                .tasks
+                .progress(terminal.agent_name.as_deref().unwrap_or(&pane.pane_id))
+                .cloned(),
             agent_session: pane.agent_session,
             workspace_id: pane.workspace_id,
             tab_id: pane.tab_id,

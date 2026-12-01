@@ -705,7 +705,7 @@ pub fn open_url(url: &str) -> std::io::Result<Option<std::process::Child>> {
 
 pub fn read_clipboard_image() -> Option<ClipboardImage> {
     let path = std::env::temp_dir().join(format!(
-        "build-clipboard-image-{}-{}.png",
+        "orchestrator-clipboard-image-{}-{}.png",
         std::process::id(),
         unique_timestamp_nanos()
     ));
@@ -1009,7 +1009,7 @@ fn process_argv(pid: u32) -> Option<Vec<String>> {
     procargs2_argv(&buf)
 }
 
-/// Read a build agent identity hint from a process environment.
+/// Read an Orchestrator agent identity hint from a process environment.
 pub fn process_agent_hint(pid: u32) -> Option<crate::detect::Agent> {
     if pid == 0 {
         return None;
@@ -1364,7 +1364,7 @@ mod tests {
     #[test]
     fn terminal_notifier_success_skips_osascript() {
         let path = std::env::temp_dir().join(format!(
-            "build-terminal-notifier-args-{}",
+            "orchestrator-terminal-notifier-args-{}",
             std::process::id()
         ));
         let script = "printf '%s:%s\\n' \"$0\" \"$*\" >> \"$ORCHESTRATOR_RT_NOTIFY_ARGS\"";
@@ -1395,8 +1395,10 @@ mod tests {
 
     #[test]
     fn desktop_notification_falls_back_to_osascript_when_terminal_notifier_fails() {
-        let path =
-            std::env::temp_dir().join(format!("build-osascript-args-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "orchestrator-osascript-args-{}",
+            std::process::id()
+        ));
         let script = r#"
 if [ "$0" = "terminal-notifier" ]; then
   exit 1

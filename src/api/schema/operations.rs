@@ -169,6 +169,7 @@ mod tests {
             "tab.create",
             "tab.focus",
             "tab.rename",
+            "task.close",
             "tab.move",
             "tab.close",
             "layout.apply",

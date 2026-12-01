@@ -33,7 +33,7 @@ pub(super) fn run_server_command(args: &[String]) -> std::io::Result<Option<i32>
 
 fn server_stop(args: &[String]) -> std::io::Result<i32> {
     if !args.is_empty() {
-        eprintln!("usage: build server stop");
+        eprintln!("usage: orchestrator server stop");
         return Ok(2);
     }
 
@@ -61,7 +61,7 @@ pub(super) fn reload_quietly() {
 
 fn server_reload_config(args: &[String]) -> std::io::Result<i32> {
     if !args.is_empty() {
-        eprintln!("usage: build server reload-config");
+        eprintln!("usage: orchestrator server reload-config");
         return Ok(2);
     }
 
@@ -76,7 +76,7 @@ fn server_agent_manifests(args: &[String]) -> std::io::Result<i32> {
         [] => false,
         [flag] if flag == "--json" => true,
         _ => {
-            eprintln!("usage: build server agent-manifests [--json]");
+            eprintln!("usage: orchestrator server agent-manifests [--json]");
             return Ok(2);
         }
     };
@@ -95,7 +95,7 @@ fn server_agent_manifests(args: &[String]) -> std::io::Result<i32> {
 
 fn server_reload_agent_manifests(args: &[String]) -> std::io::Result<i32> {
     if !args.is_empty() {
-        eprintln!("usage: build server reload-agent-manifests");
+        eprintln!("usage: orchestrator server reload-agent-manifests");
         return Ok(2);
     }
 
@@ -110,7 +110,7 @@ fn server_update_agent_manifests(args: &[String]) -> std::io::Result<i32> {
         [] => false,
         [flag] if flag == "--json" => true,
         _ => {
-            eprintln!("usage: build server update-agent-manifests [--json]");
+            eprintln!("usage: orchestrator server update-agent-manifests [--json]");
             return Ok(2);
         }
     };
@@ -257,25 +257,27 @@ fn server_live_handoff(args: &[String]) -> std::io::Result<i32> {
 
 fn parse_live_handoff_params(args: &[String]) -> Result<ServerLiveHandoffParams, ParseError> {
     projection::parse(
-        live_handoff_command().bin_name("build server live-handoff"),
+        live_handoff_command().bin_name("orchestrator server live-handoff"),
         args,
         ServerLiveHandoffProjection::from_matches,
     )
 }
 
 fn print_server_help() {
-    eprintln!("build server commands:");
-    eprintln!("  build server                run as headless server");
+    eprintln!("orchestrator server commands:");
+    eprintln!("  orchestrator server                run as headless server");
     #[cfg(windows)]
-    eprintln!("  build server --allow-unelevated-clients  allow ordinary same-account clients to control an elevated server");
-    eprintln!("  build server stop           stop the running server via the API socket");
-    eprintln!("  build server live-handoff   hand off live panes to a new local server");
-    eprintln!("  build server reload-config  reload config.toml in the running server");
-    eprintln!("  build server agent-manifests [--json]  show agent detection manifest status");
+    eprintln!("  orchestrator server --allow-unelevated-clients  allow ordinary same-account clients to control an elevated server");
+    eprintln!("  orchestrator server stop           stop the running server via the API socket");
+    eprintln!("  orchestrator server live-handoff   hand off live panes to a new local server");
+    eprintln!("  orchestrator server reload-config  reload config.toml in the running server");
     eprintln!(
-        "  build server update-agent-manifests [--json]  fetch and reload agent detection manifests"
+        "  orchestrator server agent-manifests [--json]  show agent detection manifest status"
     );
-    eprintln!("  build server reload-agent-manifests  reload agent detection manifests in the running server");
+    eprintln!(
+        "  orchestrator server update-agent-manifests [--json]  fetch and reload agent detection manifests"
+    );
+    eprintln!("  orchestrator server reload-agent-manifests  reload agent detection manifests in the running server");
 }
 
 #[cfg(test)]
@@ -386,7 +388,7 @@ mod tests {
     fn live_handoff_params_parse_remote_update_fields() {
         let args = vec![
             "--import-exe".to_string(),
-            "/home/me/.local/bin/build".to_string(),
+            "/home/me/.local/bin/orchestrator".to_string(),
             "--expected-protocol=9".to_string(),
             "--expected-version".to_string(),
             "0.6.2".to_string(),
@@ -396,7 +398,7 @@ mod tests {
 
         assert_eq!(
             params.import_exe.as_deref(),
-            Some("/home/me/.local/bin/build")
+            Some("/home/me/.local/bin/orchestrator")
         );
         assert_eq!(params.expected_protocol, Some(9));
         assert_eq!(params.expected_version.as_deref(), Some("0.6.2"));

@@ -169,12 +169,12 @@ class WindowsConptyPackageTests(unittest.TestCase):
             package.stage_bundle(metadata_path, "x86_64", nupkg, build, stage)
             package.validate_stage(metadata_path, "x86_64", stage)
 
-            (stage / "build.exe").write_bytes(
+            (stage / "orchestrator.exe").write_bytes(
                 self._pe_with_imports(0x8664, ["MSVCP140D.dll"])
             )
             with self.assertRaisesRegex(ValueError, "dynamic Microsoft"):
                 package.validate_stage(metadata_path, "x86_64", stage)
-            (stage / "build.exe").write_bytes(
+            (stage / "orchestrator.exe").write_bytes(
                 self._pe_with_imports(0x8664, ["KERNEL32.dll"])
             )
 
@@ -190,7 +190,7 @@ class WindowsConptyPackageTests(unittest.TestCase):
 
             local = root / "local" / "release"
             local.mkdir(parents=True)
-            local_exe = local / "build.exe"
+            local_exe = local / "orchestrator.exe"
             local_exe.write_bytes(build.read_bytes())
             package.install_local_bundle(metadata_path, "x86_64", nupkg, local_exe)
             self.assertEqual((local / "conpty" / "conpty.dll").read_bytes(), dll)
@@ -225,7 +225,7 @@ class WindowsConptyPackageTests(unittest.TestCase):
 
             dangling_root = root / "dangling-root"
             dangling_root.mkdir()
-            dangling_exe = dangling_root / "build.exe"
+            dangling_exe = dangling_root / "orchestrator.exe"
             dangling_exe.write_bytes(build.read_bytes())
             try:
                 (dangling_root / "conpty").symlink_to("missing", target_is_directory=True)
@@ -269,7 +269,7 @@ class WindowsConptyPackageTests(unittest.TestCase):
             {"KERNEL32.dll", "MSVCP140.dll"},
         )
         with self.assertRaisesRegex(ValueError, "dynamic Microsoft"):
-            package.validate_static_msvc_runtime(data, "build.exe")
+            package.validate_static_msvc_runtime(data, "orchestrator.exe")
 
     def test_pe_imported_dlls_respects_declared_directory_size(self) -> None:
         # The second descriptor is outside the declared import-directory size,
@@ -281,11 +281,11 @@ class WindowsConptyPackageTests(unittest.TestCase):
             import_directory_size=20,
         )
         self.assertEqual(package.pe_imported_dlls(outside), ["KERNEL32.dll"])
-        package.validate_static_msvc_runtime(outside, "build.exe")
+        package.validate_static_msvc_runtime(outside, "orchestrator.exe")
 
         inside = self._pe_with_imports(0x8664, ["KERNEL32.dll", "VCRUNTIME140.dll"])
         with self.assertRaisesRegex(ValueError, "dynamic Microsoft"):
-            package.validate_static_msvc_runtime(inside, "build.exe")
+            package.validate_static_msvc_runtime(inside, "orchestrator.exe")
 
     def test_dynamic_msvc_runtime_imports_are_rejected(self) -> None:
         for dll in (
@@ -304,7 +304,7 @@ class WindowsConptyPackageTests(unittest.TestCase):
             with self.subTest(dll=dll):
                 with self.assertRaisesRegex(ValueError, "dynamic Microsoft"):
                     package.validate_static_msvc_runtime(
-                        self._pe_with_imports(0x8664, [dll]), "build.exe"
+                        self._pe_with_imports(0x8664, [dll]), "orchestrator.exe"
                     )
 
     def test_static_crt_imports_are_accepted(self) -> None:
@@ -318,7 +318,7 @@ class WindowsConptyPackageTests(unittest.TestCase):
             ],
             ["USER32.dll"],
         )
-        package.validate_static_msvc_runtime(data, "build.exe")
+        package.validate_static_msvc_runtime(data, "orchestrator.exe")
         self.assertFalse(package.is_dynamic_msvc_runtime("msvcrt.dll"))
 
     def test_stage_rejects_dynamic_crt_executable(self) -> None:
@@ -331,7 +331,7 @@ class WindowsConptyPackageTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            build = root / "build.exe"
+            build = root / "orchestrator.exe"
             build.write_bytes(self._pe_with_imports(0x8664, ["VCRUNTIME140.dll"]))
             with self.assertRaisesRegex(ValueError, "dynamic Microsoft"):
                 package.stage_bundle(

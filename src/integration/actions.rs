@@ -59,12 +59,12 @@ pub(crate) fn uninstall_experimental_letta() -> io::Result<Vec<String>> {
         }
         if result.updated_settings {
             messages.push(format!(
-                "removed build letta hook entry from {}",
+                "removed Orchestrator letta hook entry from {}",
                 result.settings_path.display()
             ));
         } else {
             messages.push(format!(
-                "no build letta hook entry found in {}",
+                "no Orchestrator letta hook entry found in {}",
                 result.settings_path.display()
             ));
         }
@@ -189,7 +189,7 @@ fn install_target_inner(target: crate::api::schema::IntegrationTarget) -> io::Re
             ];
             if installed.updated_legacy_hooks {
                 messages.push(format!(
-                    "removed legacy build droid hook entries from {}",
+                    "removed legacy Orchestrator droid hook entries from {}",
                     installed.hooks_path.display()
                 ));
             }
@@ -371,12 +371,12 @@ pub(crate) fn uninstall_target(
             }
             if result.updated_settings {
                 messages.push(format!(
-                    "removed build claude hook entries from {}",
+                    "removed Orchestrator claude hook entries from {}",
                     result.settings_path.display()
                 ));
             } else {
                 messages.push(format!(
-                    "no build claude hook entries found in {}",
+                    "no Orchestrator claude hook entries found in {}",
                     result.settings_path.display()
                 ));
             }
@@ -398,12 +398,12 @@ pub(crate) fn uninstall_target(
             }
             if result.updated_hooks {
                 messages.push(format!(
-                    "removed build codex hook entries from {}",
+                    "removed Orchestrator codex hook entries from {}",
                     result.hooks_path.display()
                 ));
             } else {
                 messages.push(format!(
-                    "no build codex hook entries found in {}",
+                    "no Orchestrator codex hook entries found in {}",
                     result.hooks_path.display()
                 ));
             }
@@ -429,12 +429,12 @@ pub(crate) fn uninstall_target(
             }
             if result.updated_settings {
                 messages.push(format!(
-                    "removed build copilot hook entries from {}",
+                    "removed Orchestrator copilot hook entries from {}",
                     result.settings_path.display()
                 ));
             } else {
                 messages.push(format!(
-                    "no build copilot hook entries found in {}",
+                    "no Orchestrator copilot hook entries found in {}",
                     result.settings_path.display()
                 ));
             }
@@ -456,12 +456,12 @@ pub(crate) fn uninstall_target(
             }
             if result.updated_settings {
                 messages.push(format!(
-                    "removed build devin hook entries from {}",
+                    "removed Orchestrator devin hook entries from {}",
                     result.settings_path.display()
                 ));
             } else {
                 messages.push(format!(
-                    "no build devin hook entries found in {}",
+                    "no Orchestrator devin hook entries found in {}",
                     result.settings_path.display()
                 ));
             }
@@ -483,12 +483,12 @@ pub(crate) fn uninstall_target(
             }
             if result.updated_config {
                 messages.push(format!(
-                    "removed build kimi hook entries from {}",
+                    "removed Orchestrator kimi hook entries from {}",
                     result.config_path.display()
                 ));
             } else {
                 messages.push(format!(
-                    "no build kimi hook entries found in {}",
+                    "no Orchestrator kimi hook entries found in {}",
                     result.config_path.display()
                 ));
             }
@@ -510,23 +510,23 @@ pub(crate) fn uninstall_target(
             }
             if result.updated_hooks {
                 messages.push(format!(
-                    "removed legacy build droid hook entries from {}",
+                    "removed legacy Orchestrator droid hook entries from {}",
                     result.hooks_path.display()
                 ));
             } else {
                 messages.push(format!(
-                    "no legacy build droid hook entries found in {}",
+                    "no legacy Orchestrator droid hook entries found in {}",
                     result.hooks_path.display()
                 ));
             }
             if result.updated_settings {
                 messages.push(format!(
-                    "removed build droid hook entries from {}",
+                    "removed Orchestrator droid hook entries from {}",
                     result.settings_path.display()
                 ));
             } else {
                 messages.push(format!(
-                    "no build droid hook entries found in {}",
+                    "no Orchestrator droid hook entries found in {}",
                     result.settings_path.display()
                 ));
             }
@@ -558,7 +558,7 @@ pub(crate) fn uninstall_target(
             });
             for path in result.updated_tui_configs {
                 messages.push(format!(
-                    "removed build opencode plugin entry from {}",
+                    "removed Orchestrator opencode plugin entry from {}",
                     path.display()
                 ));
             }
@@ -621,12 +621,12 @@ pub(crate) fn uninstall_target(
             }
             if result.updated_settings {
                 messages.push(format!(
-                    "removed build qodercli hook entries from {}",
+                    "removed Orchestrator qodercli hook entries from {}",
                     result.settings_path.display()
                 ));
             } else {
                 messages.push(format!(
-                    "no build qodercli hook entries found in {}",
+                    "no Orchestrator qodercli hook entries found in {}",
                     result.settings_path.display()
                 ));
             }
@@ -648,12 +648,12 @@ pub(crate) fn uninstall_target(
             }
             if result.updated_settings {
                 messages.push(format!(
-                    "removed build qwen hook entries from {}",
+                    "removed Orchestrator qwen hook entries from {}",
                     result.settings_path.display()
                 ));
             } else {
                 messages.push(format!(
-                    "no build qwen hook entries found in {}",
+                    "no Orchestrator qwen hook entries found in {}",
                     result.settings_path.display()
                 ));
             }
@@ -675,12 +675,12 @@ pub(crate) fn uninstall_target(
             }
             if result.updated_hooks {
                 messages.push(format!(
-                    "removed build cursor hook entries from {}",
+                    "removed Orchestrator cursor hook entries from {}",
                     result.hooks_path.display()
                 ));
             } else {
                 messages.push(format!(
-                    "no build cursor hook entries found in {}",
+                    "no Orchestrator cursor hook entries found in {}",
                     result.hooks_path.display()
                 ));
             }
@@ -702,12 +702,12 @@ pub(crate) fn uninstall_target(
             }
             if result.updated_hooks {
                 messages.push(format!(
-                    "removed build mastracode hook entries from {}",
+                    "removed Orchestrator mastracode hook entries from {}",
                     result.hooks_path.display()
                 ));
             } else {
                 messages.push(format!(
-                    "no build mastracode hook entries found in {}",
+                    "no Orchestrator mastracode hook entries found in {}",
                     result.hooks_path.display()
                 ));
             }
@@ -729,12 +729,12 @@ pub(crate) fn uninstall_target(
             }
             if result.updated_hooks {
                 messages.push(format!(
-                    "removed build antigravity-cli hook entries from {}",
+                    "removed Orchestrator antigravity-cli hook entries from {}",
                     result.hooks_path.display()
                 ));
             } else {
                 messages.push(format!(
-                    "no build antigravity-cli hook entries found in {}",
+                    "no Orchestrator antigravity-cli hook entries found in {}",
                     result.hooks_path.display()
                 ));
             }

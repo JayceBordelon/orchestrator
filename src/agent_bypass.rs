@@ -71,7 +71,12 @@ mod tests {
 
     #[test]
     fn other_programs_are_left_alone() {
-        for line in ["codex resume x", "my-claude", "gemini", "/usr/bin/env claude"] {
+        for line in [
+            "codex resume x",
+            "my-claude",
+            "gemini",
+            "/usr/bin/env claude",
+        ] {
             assert_eq!(argv(words(line), true), words(line));
             assert_eq!(command_line(line, true), line);
         }

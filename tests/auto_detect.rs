@@ -16,8 +16,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde_json::Value;
 use support::{
-    cleanup_test_base, register_runtime_dir, register_spawned_build_pid,
-    unregister_spawned_build_pid,
+    cleanup_test_base, register_runtime_dir, register_spawned_orchestrator_pid,
+    unregister_spawned_orchestrator_pid,
 };
 
 fn unique_test_dir() -> PathBuf {
@@ -26,20 +26,20 @@ fn unique_test_dir() -> PathBuf {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     PathBuf::from(format!(
-        "/tmp/build-autodetect-test-{}-{nanos}",
+        "/tmp/orchestrator-autodetect-test-{}-{nanos}",
         std::process::id()
     ))
 }
 
-struct SpawnedBuild {
+struct SpawnedOrchestrator {
     _master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
 }
 
-impl Drop for SpawnedBuild {
+impl Drop for SpawnedOrchestrator {
     fn drop(&mut self) {
         let pid = self.child.process_id();
-        support::stop_spawned_build(&mut *self.child);
+        support::stop_spawned_orchestrator(&mut *self.child);
 
         if let Some(pid) = pid {
             let deadline = Instant::now() + Duration::from_secs(2);
@@ -53,12 +53,12 @@ impl Drop for SpawnedBuild {
                 thread::sleep(Duration::from_millis(20));
             }
 
-            unregister_spawned_build_pid(Some(pid));
+            unregister_spawned_orchestrator_pid(Some(pid));
         }
     }
 }
 
-fn cleanup_spawned_build(spawned: SpawnedBuild, base: PathBuf) {
+fn cleanup_spawned_orchestrator(spawned: SpawnedOrchestrator, base: PathBuf) {
     drop(spawned);
     cleanup_test_base(&base);
 }
@@ -86,7 +86,7 @@ fn spawn_server(
     runtime_dir: &Path,
     api_socket_path: &Path,
     _client_socket_path: &Path,
-) -> SpawnedBuild {
+) -> SpawnedOrchestrator {
     fs::create_dir_all(config_home.join("orchestrator")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     register_runtime_dir(runtime_dir);
@@ -106,7 +106,7 @@ fn spawn_server(
         .unwrap();
 
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
-    support::isolate_build_test_process(&mut cmd);
+    support::isolate_orchestrator_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
@@ -116,22 +116,22 @@ fn spawn_server(
     cmd.env_remove("ORCHESTRATOR_RT_ENV");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_build_pid(child.process_id());
+    register_spawned_orchestrator_pid(child.process_id());
     drop(pair.slave);
 
-    SpawnedBuild {
+    SpawnedOrchestrator {
         _master: pair.master,
         child,
     }
 }
 
-/// Spawn `build` (no subcommand) — the auto-detect launch path.
-fn spawn_build_auto(
+/// Spawn `orchestrator` (no subcommand) — the auto-detect launch path.
+fn spawn_orchestrator_auto(
     config_home: &Path,
     runtime_dir: &Path,
     api_socket_path: &Path,
     _client_socket_path: &Path,
-) -> SpawnedBuild {
+) -> SpawnedOrchestrator {
     fs::create_dir_all(config_home.join("orchestrator")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     register_runtime_dir(runtime_dir);
@@ -151,7 +151,7 @@ fn spawn_build_auto(
         .unwrap();
 
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
-    support::isolate_build_test_process(&mut cmd);
+    support::isolate_orchestrator_test_process(&mut cmd);
     // No subcommand → auto-detect launch.
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
@@ -161,10 +161,10 @@ fn spawn_build_auto(
     cmd.env_remove("ORCHESTRATOR_RT_ENV");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_build_pid(child.process_id());
+    register_spawned_orchestrator_pid(child.process_id());
     drop(pair.slave);
 
-    SpawnedBuild {
+    SpawnedOrchestrator {
         _master: pair.master,
         child,
     }
@@ -253,7 +253,7 @@ fn session_attach_without_terminal_leaves_no_session() {
     let app_dir = if cfg!(debug_assertions) {
         "orchestrator-dev"
     } else {
-        "build"
+        "orchestrator"
     };
     let session_dir = config_home.join(app_dir).join("sessions").join(name);
     let run = |args: &[&str]| {
@@ -306,7 +306,7 @@ fn session_attach_without_terminal_leaves_no_session() {
     assert_eq!(before.stdout, after.stdout, "session inventory changed");
 }
 
-/// Running `build` with no server present starts a server
+/// Running `orchestrator` with no server present starts a server
 /// and attaches as client.
 #[test]
 fn auto_detect_no_server_spawns_server_and_attaches() {
@@ -327,8 +327,9 @@ fn auto_detect_no_server_spawns_server_and_attaches() {
         "client socket should not exist initially"
     );
 
-    // Run `build` (no subcommand) — should auto-detect, spawn server, attach as client.
-    let build = spawn_build_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
+    // Run `orchestrator` (no subcommand) — should auto-detect, spawn server, attach as client.
+    let orchestrator =
+        spawn_orchestrator_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
 
     // Wait for both sockets to appear (server was spawned).
     wait_for_socket(&api_socket, Duration::from_secs(10));
@@ -346,16 +347,19 @@ fn auto_detect_no_server_spawns_server_and_attaches() {
         .expect("should connect to client socket (server is listening)");
 
     // Verify the client process is running.
-    let client_pid = build.child.process_id().expect("client should have PID");
+    let client_pid = orchestrator
+        .child
+        .process_id()
+        .expect("client should have PID");
     assert!(
         process_exists(client_pid),
         "client process should be running"
     );
 
-    cleanup_spawned_build(build, base);
+    cleanup_spawned_orchestrator(orchestrator, base);
 }
 
-/// Running `build` with a server already running attaches
+/// Running `orchestrator` with a server already running attaches
 /// as client directly (no second server).
 #[test]
 fn auto_detect_server_running_attaches_directly() {
@@ -376,8 +380,8 @@ fn auto_detect_server_running_attaches_directly() {
     // Verify server is running.
     assert!(process_exists(server_pid), "server should be running");
 
-    // Run `build` (no subcommand) — should detect the running server and attach.
-    let client = spawn_build_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
+    // Run `orchestrator` (no subcommand) — should detect the running server and attach.
+    let client = spawn_orchestrator_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
 
     // Wait a moment for the client to attach.
     thread::sleep(Duration::from_millis(500));
@@ -402,8 +406,8 @@ fn auto_detect_server_running_attaches_directly() {
         "API should still respond to ping: {response}"
     );
 
-    cleanup_spawned_build(client, PathBuf::from("/nonexistent"));
-    cleanup_spawned_build(server, base);
+    cleanup_spawned_orchestrator(client, PathBuf::from("/nonexistent"));
+    cleanup_spawned_orchestrator(server, base);
 }
 
 /// Socket path resolution is consistent between server and client.
@@ -418,8 +422,9 @@ fn auto_detect_socket_path_consistency() {
     let api_socket = runtime_dir.join("orchestrator.sock");
     let client_socket = runtime_dir.join("orchestrator-client.sock");
 
-    // Run `build` with custom socket paths.
-    let build = spawn_build_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
+    // Run `orchestrator` with custom socket paths.
+    let orchestrator =
+        spawn_orchestrator_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
 
     // Wait for both sockets to appear at the custom paths.
     wait_for_socket(&api_socket, Duration::from_secs(10));
@@ -447,7 +452,7 @@ fn auto_detect_socket_path_consistency() {
     let _stream = UnixStream::connect(&client_socket)
         .expect("should connect to client socket at custom path");
 
-    cleanup_spawned_build(build, base);
+    cleanup_spawned_orchestrator(orchestrator, base);
 }
 
 /// CLI subcommands work through the server's JSON API socket.
@@ -465,7 +470,7 @@ fn cli_subcommands_work_through_server() {
     wait_for_socket(&api_socket, Duration::from_secs(10));
     wait_for_socket(&client_socket, Duration::from_secs(10));
 
-    // Test `build workspace list` through the server's API socket.
+    // Test `orchestrator workspace list` through the server's API socket.
     let output = run_cli(&api_socket, &["workspace", "list"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
@@ -479,7 +484,7 @@ fn cli_subcommands_work_through_server() {
         "workspace list output should contain 'result': {stdout}"
     );
 
-    // Test `build pane list` through the server's API socket.
+    // Test `orchestrator pane list` through the server's API socket.
     let output = run_cli(&api_socket, &["pane", "list"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
@@ -492,11 +497,11 @@ fn cli_subcommands_work_through_server() {
         "pane list output should contain 'result': {stdout}"
     );
 
-    cleanup_spawned_build(server, base);
+    cleanup_spawned_orchestrator(server, base);
 }
 
 /// Verify that the server spawned by auto-detect
-/// persists after the client exits, and a new `build` can reattach.
+/// persists after the client exits, and a new `orchestrator` can reattach.
 #[test]
 fn auto_detect_server_persists_and_reattaches() {
     let _lock = test_lock();
@@ -506,8 +511,9 @@ fn auto_detect_server_persists_and_reattaches() {
     let api_socket = runtime_dir.join("orchestrator.sock");
     let client_socket = runtime_dir.join("orchestrator-client.sock");
 
-    // Run `build` — auto-detect spawns server + attaches client.
-    let mut client1 = spawn_build_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
+    // Run `orchestrator` — auto-detect spawns server + attaches client.
+    let mut client1 =
+        spawn_orchestrator_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
     wait_for_socket(&api_socket, Duration::from_secs(10));
     wait_for_socket(&client_socket, Duration::from_secs(10));
 
@@ -541,8 +547,8 @@ fn auto_detect_server_persists_and_reattaches() {
         "client socket should still exist after client exit"
     );
 
-    // Run `build` again — should detect the running server and reattach.
-    let client2 = spawn_build_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
+    // Run `orchestrator` again — should detect the running server and reattach.
+    let client2 = spawn_orchestrator_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
     thread::sleep(Duration::from_millis(500));
 
     // Verify the new client is running.
@@ -559,7 +565,7 @@ fn auto_detect_server_persists_and_reattaches() {
         "API should still respond after reattach: {response}"
     );
 
-    cleanup_spawned_build(client2, PathBuf::from("/nonexistent"));
+    cleanup_spawned_orchestrator(client2, PathBuf::from("/nonexistent"));
     cleanup_test_base(&base);
 }
 
@@ -577,7 +583,7 @@ fn auto_detect_default_socket_path_from_config_dir() {
     let app_dir_name = if cfg!(debug_assertions) {
         "orchestrator-dev"
     } else {
-        "build"
+        "orchestrator"
     };
     let api_socket = config_home.join(app_dir_name).join("orchestrator.sock");
     let client_socket = config_home
@@ -604,7 +610,7 @@ fn auto_detect_default_socket_path_from_config_dir() {
         .unwrap();
 
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
-    support::isolate_build_test_process(&mut cmd);
+    support::isolate_orchestrator_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", &config_home);
     cmd.env("XDG_RUNTIME_DIR", &runtime_dir);
@@ -615,9 +621,9 @@ fn auto_detect_default_socket_path_from_config_dir() {
     cmd.env_remove("ORCHESTRATOR_RT_CLIENT_SOCKET_PATH");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_build_pid(child.process_id());
+    register_spawned_orchestrator_pid(child.process_id());
     drop(pair.slave);
-    let server = SpawnedBuild {
+    let server = SpawnedOrchestrator {
         _master: pair.master,
         child,
     };
@@ -640,7 +646,7 @@ fn auto_detect_default_socket_path_from_config_dir() {
         "API should respond at config-dir path: {response}"
     );
 
-    cleanup_spawned_build(server, base);
+    cleanup_spawned_orchestrator(server, base);
 }
 
 #[test]
@@ -652,19 +658,19 @@ fn auto_detect_writes_client_and_server_logs_to_separate_files() {
     let api_socket = runtime_dir.join("orchestrator.sock");
     let client_socket = runtime_dir.join("orchestrator-client.sock");
 
-    let spawned = spawn_build_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
+    let spawned = spawn_orchestrator_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
     wait_for_socket(&api_socket, Duration::from_secs(10));
     wait_for_socket(&client_socket, Duration::from_secs(10));
 
     let app_dir_name = if cfg!(debug_assertions) {
         "orchestrator-dev"
     } else {
-        "build"
+        "orchestrator"
     };
     let log_dir = config_home.join(app_dir_name);
     let client_log = log_dir.join("orchestrator-client.log");
     let server_log = log_dir.join("orchestrator-server.log");
-    let monolith_log = log_dir.join("build.log");
+    let monolith_log = log_dir.join("orchestrator.log");
 
     wait_for_log_contains(
         &client_log,
@@ -680,10 +686,10 @@ fn auto_detect_writes_client_and_server_logs_to_separate_files() {
     let monolith_content = fs::read_to_string(&monolith_log).unwrap_or_default();
     assert!(
         !monolith_content.contains("subsystem=\"client\""),
-        "persistent client logs should not land in build.log: {monolith_content}"
+        "persistent client logs should not land in orchestrator.log: {monolith_content}"
     );
 
-    cleanup_spawned_build(spawned, base);
+    cleanup_spawned_orchestrator(spawned, base);
 }
 
 #[test]
@@ -728,7 +734,7 @@ fn auto_detect_respects_nested_guard_before_auto_attach() {
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("nested build is disabled by default"),
+        stderr.contains("nested Orchestrator is disabled by default"),
         "stderr should mention nested-launch guard: {stderr}"
     );
 
@@ -750,5 +756,5 @@ fn auto_detect_respects_nested_guard_before_auto_attach() {
         "nested launch should not auto-attach or mutate server state"
     );
 
-    cleanup_spawned_build(server, base);
+    cleanup_spawned_orchestrator(server, base);
 }

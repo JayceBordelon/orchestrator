@@ -2,9 +2,9 @@
 name = "ghostty-vt"
 version = "0.0.0"
 edition = "2021"
-description = "build's binding to its vendored libghostty-vt"
+description = "Orchestrator's binding to its vendored libghostty-vt"
 license = "Apache-2.0"
-repository = "https://github.com/JayceBordelon/build"
+repository = "https://github.com/JayceBordelon/orchestrator"
 publish = false
 
 [dependencies]

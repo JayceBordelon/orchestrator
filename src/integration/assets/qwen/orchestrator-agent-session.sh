@@ -1,5 +1,5 @@
 #!/bin/sh
-# managed by build; reinstalling the integration replaces this file.
+# managed by Orchestrator; reinstalling the integration replaces this file.
 # ORCHESTRATOR_RT_INTEGRATION_ID=qwen
 # ORCHESTRATOR_RT_INTEGRATION_VERSION=3
 
@@ -10,7 +10,7 @@
 if [ -n "${ORCHESTRATOR_RT_BIN_PATH:-}" ]; then
     [ -x "$ORCHESTRATOR_RT_BIN_PATH" ] || exit 0
 else
-    command -v build >/dev/null 2>&1 || exit 0
+    command -v orchestrator >/dev/null 2>&1 || exit 0
 fi
 command -v python3 >/dev/null 2>&1 || exit 0
 
@@ -27,7 +27,7 @@ try:
     source = payload.get("source")
     if not isinstance(session_id, str) or not session_id:
         raise ValueError
-    command = os.environ.get("ORCHESTRATOR_RT_BIN_PATH") or "build"
+    command = os.environ.get("ORCHESTRATOR_RT_BIN_PATH") or "orchestrator"
     args = [
         command, "pane", "report-agent-session", os.environ["ORCHESTRATOR_RT_PANE_ID"],
         "--source", "orchestrator:qwen", "--agent", "qwen",

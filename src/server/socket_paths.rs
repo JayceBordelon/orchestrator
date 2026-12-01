@@ -51,7 +51,7 @@ pub(crate) fn derive_client_socket_from_api_socket(api_socket_path: &Path) -> Pa
     let stem = api_socket_path
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or("build");
+        .unwrap_or("orchestrator");
     let parent = api_socket_path.parent().unwrap_or_else(|| Path::new(""));
 
     parent.join(format!("{stem}-client.sock"))
@@ -63,7 +63,7 @@ pub(crate) fn derive_client_socket_from_api_socket(api_socket_path: &Path) -> Pa
 pub(crate) fn prepare_socket_path(path: &Path) -> io::Result<()> {
     crate::ipc::prepare_socket_path(path, |path| {
         format!(
-            "build server is already running (socket busy at {})",
+            "orchestrator server is already running (socket busy at {})",
             path.display()
         )
     })

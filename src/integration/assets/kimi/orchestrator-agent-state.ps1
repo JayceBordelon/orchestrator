@@ -1,5 +1,5 @@
-# installed by build
-# managed by build; reinstalling or updating the integration overwrites this file.
+# installed by Orchestrator
+# managed by Orchestrator; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
 # ORCHESTRATOR_RT_INTEGRATION_ID=kimi
 # ORCHESTRATOR_RT_INTEGRATION_VERSION=9
@@ -22,17 +22,17 @@ try {
 
 $seq = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 $sessionId = if ($null -ne $payload -and -not [string]::IsNullOrWhiteSpace($payload.session_id)) { $payload.session_id } else { $null }
-$build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "build" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
+$orchestrator = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "orchestrator" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
 
 try {
     if ($Action -eq "session") {
         if ([string]::IsNullOrWhiteSpace($sessionId)) { exit 0 }
-        & $build pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:kimi --agent kimi --agent-session-id $sessionId --session-start-source startup --seq $seq 2>$null | Out-Null
+        & $orchestrator pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:kimi --agent kimi --agent-session-id $sessionId --session-start-source startup --seq $seq 2>$null | Out-Null
     } else {
         if ([string]::IsNullOrWhiteSpace($sessionId)) {
-            & $build pane report-agent $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:kimi --agent kimi --state $Action --seq $seq 2>$null | Out-Null
+            & $orchestrator pane report-agent $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:kimi --agent kimi --state $Action --seq $seq 2>$null | Out-Null
         } else {
-            & $build pane report-agent $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:kimi --agent kimi --state $Action --agent-session-id $sessionId --seq $seq 2>$null | Out-Null
+            & $orchestrator pane report-agent $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:kimi --agent kimi --state $Action --agent-session-id $sessionId --seq $seq 2>$null | Out-Null
         }
     }
 } catch {

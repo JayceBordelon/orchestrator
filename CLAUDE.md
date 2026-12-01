@@ -1,14 +1,16 @@
-# build
+# Orchestrator
 
-build is Jayce's terminal runtime for coding agents: one master pane, a board
+Orchestrator is Jayce's terminal runtime for coding agents: one master pane, a board
 that shows every subagent, and a skill that teaches agents the model. It
 started as a fork of herdr and no longer merges from it. `AGENTS.md` holds the
 general engineering rules, and this file wins where they differ.
 
 ## Identity rules
 
-- The product, command and every user-visible name is `build`, lowercase.
-  `src/fork_identity.rs` holds `PRODUCT_NAME` and the other identity constants.
+- The product is Orchestrator in everything a person reads, and the command is
+  `orchestrator`. `build` stays a silent alias of the command (the same binary).
+  `src/fork_identity.rs` holds `PRODUCT_NAME`, `COMMAND_NAME` and the other identity
+  constants. What must still name the product of before is in `src/old_name.rs`.
   Use them, never a new literal.
 - The package is `orchestrator-cli` and its bin is `orchestrator`. Tracing
   targets follow the bin, so log filters use `orchestrator=`.
@@ -16,17 +18,17 @@ general engineering rules, and this file wins where they differ.
   own names such as `BUILD_ID`.
 - Config lives in `~/.config/orchestrator` (`orchestrator-dev` for debug builds), with
   `orchestrator.sock`, `orchestrator-client.sock`, `orchestrator-server.log` and
-  `orchestrator-handoff-*.sock`. The launchd label is `dev.build.*`.
+  `orchestrator-handoff-*.sock`. The launchd label is `dev.orchestrator.*`.
 - Source tags are `orchestrator:claude` and so on, plugins use `orchestrator-plugin.toml`,
   integration hooks are `orchestrator-agent-state.*`, and the agent skill is
-  `skills/build/SKILL.md`.
+  `skills/orchestrator/SKILL.md`.
 - Release URLs use the reserved `.invalid` domain and
   `DISTRIBUTION_ENABLED` is false. Never invent a real domain.
 
 Names that stay on purpose, do not rename them:
 
 - The frozen endpoint fixtures in `tests/fixtures`, and the `herdr` wire value
-  of `PaneRightClickTarget::Build` that they pin.
+  of `PaneRightClickTarget::Orchestrator` that they pin.
 - `HERDR_WINDOWS_CONPTY` and `herdr-conpty.json`, which the vendored
   portable-pty loader reads. Everything under `vendor/` stays as it is.
 - `LEGACY_*` names in `src/fork_identity.rs` and `src/legacy_migration.rs`,
@@ -77,10 +79,22 @@ and the number of agents. `board/draw.rs` is a pure function of the view.
 `ORCHESTRATOR_RT_UI_SHOTS=dir cargo nextest run --run-ignored only board_shots`
 renders real frames to look at.
 
-Agents running inside build learn this model from `skills/build/SKILL.md`
-(printed by `build --skill`, compiled into the binary). Update it whenever the
+Agents running inside Orchestrator learn this model from `skills/orchestrator/SKILL.md`
+(printed by `orchestrator --skill`, compiled into the binary). Update it whenever the
 layout model or a keybind it names changes, or agents report intended
 behavior as bugs.
+
+## Work
+
+`src/tasks.rs` is the book of progress and tasks (`tasks.json`, private). It is pure:
+`due` says what must happen and `did` what did, `src/app/api/tasks.rs` does it. Who
+asks is known from the kernel (`pane_of_process`), never from a parameter. The runtime
+wakes an agent that stands still (once, then every 20 minutes, at most 6 times, then one
+notification, and only progress resets it) and never prompts over a half typed message
+or into a question. The rules every session gets are `skills/rules/*.md`, printed by
+`orchestrator rules` for the caller's role, which the Claude hook runs at session start.
+Why the 30 known tests fail is in `KNOWN.md`, and every remaining use of the old name in
+`scripts/rename/remaining.tsv`, which `scripts/test_rename_gate.py` holds.
 
 Untrusted text (titles, pane screens) goes through `ui::sanitize_line` before
 it is drawn. The board's layout test renders a matrix of sizes, counts and text

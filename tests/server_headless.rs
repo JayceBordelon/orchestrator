@@ -15,8 +15,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use support::{
-    cleanup_test_base, client_handshake, register_runtime_dir, register_spawned_build_pid,
-    unregister_spawned_build_pid, CURRENT_PROTOCOL,
+    cleanup_test_base, client_handshake, register_runtime_dir, register_spawned_orchestrator_pid,
+    unregister_spawned_orchestrator_pid, CURRENT_PROTOCOL,
 };
 
 fn unique_test_dir() -> PathBuf {
@@ -30,21 +30,21 @@ fn unique_test_dir() -> PathBuf {
     ))
 }
 
-struct SpawnedBuild {
+struct SpawnedOrchestrator {
     _master: Option<Box<dyn MasterPty + Send>>,
     child: Box<dyn Child + Send + Sync>,
 }
 
-impl SpawnedBuild {
+impl SpawnedOrchestrator {
     fn close_master(&mut self) {
         drop(self._master.take());
     }
 }
 
-impl Drop for SpawnedBuild {
+impl Drop for SpawnedOrchestrator {
     fn drop(&mut self) {
         let pid = self.child.process_id();
-        support::stop_spawned_build(&mut *self.child);
+        support::stop_spawned_orchestrator(&mut *self.child);
         self.close_master();
 
         if let Some(pid) = pid {
@@ -59,12 +59,12 @@ impl Drop for SpawnedBuild {
                 thread::sleep(Duration::from_millis(20));
             }
 
-            unregister_spawned_build_pid(Some(pid));
+            unregister_spawned_orchestrator_pid(Some(pid));
         }
     }
 }
 
-fn cleanup_spawned_build(spawned: SpawnedBuild, base: PathBuf) {
+fn cleanup_spawned_orchestrator(spawned: SpawnedOrchestrator, base: PathBuf) {
     drop(spawned);
     cleanup_test_base(&base);
 }
@@ -103,7 +103,7 @@ fn spawn_server(
     runtime_dir: &Path,
     api_socket_path: &Path,
     _client_socket_path: &Path,
-) -> SpawnedBuild {
+) -> SpawnedOrchestrator {
     fs::create_dir_all(config_home.join("orchestrator")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     register_runtime_dir(runtime_dir);
@@ -123,7 +123,7 @@ fn spawn_server(
         .unwrap();
 
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
-    support::isolate_build_test_process(&mut cmd);
+    support::isolate_orchestrator_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
@@ -133,10 +133,10 @@ fn spawn_server(
     cmd.env_remove("ORCHESTRATOR_RT_ENV");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_build_pid(child.process_id());
+    register_spawned_orchestrator_pid(child.process_id());
     drop(pair.slave);
 
-    SpawnedBuild {
+    SpawnedOrchestrator {
         _master: Some(pair.master),
         child,
     }
@@ -188,7 +188,7 @@ fn server_creates_both_sockets() {
         "ping should return pong: {response}"
     );
 
-    cleanup_spawned_build(spawned, base);
+    cleanup_spawned_orchestrator(spawned, base);
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn server_starts_without_terminal() {
         assert_eq!(result, 0, "server process should be running");
     }
 
-    cleanup_spawned_build(spawned, base);
+    cleanup_spawned_orchestrator(spawned, base);
 }
 
 #[test]
@@ -233,7 +233,7 @@ fn server_api_responds_to_ping() {
         "API should respond to ping: {response}"
     );
 
-    cleanup_spawned_build(spawned, base);
+    cleanup_spawned_orchestrator(spawned, base);
 }
 
 #[test]
@@ -250,7 +250,7 @@ fn server_removes_client_socket_on_exit() {
     wait_for_file(&client_socket, Duration::from_secs(10));
 
     // Stop the server.
-    support::stop_spawned_build(&mut *spawned.child);
+    support::stop_spawned_orchestrator(&mut *spawned.child);
     spawned.close_master();
     let _ = spawned.child.wait();
 
@@ -298,7 +298,7 @@ fn server_cleans_up_stale_client_socket() {
         "API should respond to ping: {response}"
     );
 
-    cleanup_spawned_build(spawned, base);
+    cleanup_spawned_orchestrator(spawned, base);
 }
 
 #[test]
@@ -330,7 +330,7 @@ fn server_persists_after_client_disconnect() {
         "API should still respond after client disconnect: {response}"
     );
 
-    cleanup_spawned_build(spawned, base);
+    cleanup_spawned_orchestrator(spawned, base);
 }
 
 #[test]
@@ -357,7 +357,7 @@ fn duplicate_server_start_fails_gracefully() {
         .unwrap();
 
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
-    support::isolate_build_test_process(&mut cmd);
+    support::isolate_orchestrator_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", &config_home);
     cmd.env("XDG_RUNTIME_DIR", &runtime_dir);
@@ -367,17 +367,17 @@ fn duplicate_server_start_fails_gracefully() {
     cmd.env_remove("ORCHESTRATOR_RT_ENV");
 
     let mut child2 = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_build_pid(child2.process_id());
+    register_spawned_orchestrator_pid(child2.process_id());
     drop(pair.slave);
 
     // Wait for the second server to exit.
     let exit_status = child2.wait().unwrap();
-    unregister_spawned_build_pid(child2.process_id());
+    unregister_spawned_orchestrator_pid(child2.process_id());
 
     // The second server should exit with a non-zero code.
     assert!(!exit_status.success(), "duplicate server start should fail");
 
-    cleanup_spawned_build(spawned1, base);
+    cleanup_spawned_orchestrator(spawned1, base);
 }
 
 #[test]
@@ -410,7 +410,7 @@ fn client_handshake_succeeds() {
         error
     );
 
-    cleanup_spawned_build(spawned, base);
+    cleanup_spawned_orchestrator(spawned, base);
 }
 
 #[test]
@@ -441,7 +441,7 @@ fn client_handshake_rejects_incompatible_version() {
         "version 0 should be rejected with an error"
     );
 
-    cleanup_spawned_build(spawned, base);
+    cleanup_spawned_orchestrator(spawned, base);
 }
 
 #[test]
@@ -470,7 +470,7 @@ fn client_handshake_clamps_small_terminal_size() {
         error
     );
 
-    cleanup_spawned_build(spawned, base);
+    cleanup_spawned_orchestrator(spawned, base);
 }
 
 #[test]
@@ -535,14 +535,14 @@ fn no_hello_client_closed_within_five_seconds() {
         "server should still respond to ping: {response}"
     );
 
-    cleanup_spawned_build(spawned, base);
+    cleanup_spawned_orchestrator(spawned, base);
 }
 
 fn server_log_path(config_home: &Path) -> PathBuf {
     let app_dir_name = if cfg!(debug_assertions) {
         "orchestrator-dev"
     } else {
-        "build"
+        "orchestrator"
     };
     config_home
         .join(app_dir_name)
@@ -619,7 +619,7 @@ fn server_survives_hangup_and_logs_why_it_stops() {
     );
     assert!(line.contains("reason=SIGTERM"), "{line}");
 
-    cleanup_spawned_build(spawned, base);
+    cleanup_spawned_orchestrator(spawned, base);
 }
 
 #[test]
@@ -657,5 +657,5 @@ fn server_stop_request_logs_its_caller() {
     };
     assert!(line.contains(&expected), "{line}");
 
-    cleanup_spawned_build(spawned, base);
+    cleanup_spawned_orchestrator(spawned, base);
 }

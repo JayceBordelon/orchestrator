@@ -1,7 +1,7 @@
 //! Self-update mechanism.
 //!
 //! Checks the hosted update manifest for newer versions.
-//! Manual `build update` downloads and installs the binary.
+//! Manual `orchestrator update` downloads and installs the binary.
 //! Background checks only surface availability and release notes.
 //! Uses `curl` as a subprocess for HTTP — no additional Rust HTTP dependencies.
 //! JSON parsing uses serde_json (already in deps for persistence).
@@ -22,12 +22,12 @@ use std::time::{Duration, Instant};
 use interprocess::local_socket::traits::Stream as _;
 use serde::{Deserialize, Deserializer};
 
-const STABLE_UPDATE_MANIFEST_URL: &str = "https://build.invalid/latest.json";
-const PREVIEW_UPDATE_MANIFEST_URL: &str = "https://build.invalid/preview.json";
-const HOMEBREW_FORMULA_API_URL: &str = "https://formulae.brew.sh/api/formula/build.json";
-const ORCHESTRATOR_RT_UPDATE_COMMAND: &str = "build update";
-const HOMEBREW_UPDATE_COMMAND: &str = "brew update && brew upgrade build";
-const MISE_UPDATE_COMMAND: &str = "mise upgrade build";
+const STABLE_UPDATE_MANIFEST_URL: &str = "https://orchestrator.invalid/latest.json";
+const PREVIEW_UPDATE_MANIFEST_URL: &str = "https://orchestrator.invalid/preview.json";
+const HOMEBREW_FORMULA_API_URL: &str = "https://formulae.brew.sh/api/formula/orchestrator.json";
+const ORCHESTRATOR_RT_UPDATE_COMMAND: &str = "orchestrator update";
+const HOMEBREW_UPDATE_COMMAND: &str = "brew update && brew upgrade orchestrator";
+const MISE_UPDATE_COMMAND: &str = "mise upgrade orchestrator";
 const NIX_UPDATE_COMMAND: &str = "update through Nix";
 const MISE_INSTALLS_DIR_ENV: &str = "MISE_INSTALLS_DIR";
 const FAKE_UPDATE_VERSION_ENV: &str = "ORCHESTRATOR_RT_FAKE_UPDATE_VERSION";
@@ -686,7 +686,7 @@ fn download_update(release: &ReleaseInfo) -> Result<DownloadedUpdate, String> {
     let _ = fs::remove_file(&test_path);
 
     // Unique temp file (avoids races with concurrent instances)
-    let tmp_path = parent.join(format!(".build-update-{}.tmp", std::process::id()));
+    let tmp_path = parent.join(format!(".orchestrator-update-{}.tmp", std::process::id()));
 
     // Download the exact asset URL (pinned to the release we checked)
     let status = crate::noninteractive_process::curl_command()
@@ -767,7 +767,7 @@ fn download_windows_update(release: &ReleaseInfo) -> Result<DownloadedWindowsUpd
         .sha256
         .as_deref()
         .ok_or("Windows update asset is missing a SHA-256 checksum")?;
-    let stem = format!("build-update-{}", std::process::id());
+    let stem = format!("orchestrator-update-{}", std::process::id());
     let update = DownloadedWindowsUpdate {
         package_path: env::temp_dir().join(format!("{stem}.{}", release.package_format)),
         installer_path: env::temp_dir().join(format!("{stem}.ps1")),
@@ -814,7 +814,7 @@ fn install_windows_update_with_installer(
             "-LocalPackageSha256",
             expected_sha256,
         ])
-        // Drop any inherited PSModulePath. When build is launched from
+        // Drop any inherited PSModulePath. When Orchestrator is launched from
         // PowerShell 7, its Core module paths come first and Windows
         // PowerShell 5.1 (this `powershell`) fails to autoload cmdlets like
         // Get-FileHash. Removing it lets 5.1 compute its own default path.
@@ -832,32 +832,32 @@ fn install_windows_update_with_installer(
 }
 
 #[cfg(windows)]
-fn windows_installed_build_exe_path() -> Result<PathBuf, String> {
+fn windows_installed_orchestrator_exe_path() -> Result<PathBuf, String> {
     if let Some(install_dir) =
         env::var_os("ORCHESTRATOR_RT_INSTALL_DIR").filter(|value| !value.is_empty())
     {
-        return Ok(PathBuf::from(install_dir).join("build.exe"));
+        return Ok(PathBuf::from(install_dir).join("orchestrator.exe"));
     }
 
     let local_app_data = env::var_os("LOCALAPPDATA")
-        .ok_or("LOCALAPPDATA is not set; cannot locate build install")?;
+        .ok_or("LOCALAPPDATA is not set; cannot locate Orchestrator install")?;
     Ok(PathBuf::from(local_app_data)
         .join("Programs")
         .join("Build")
         .join("bin")
-        .join("build.exe"))
+        .join("orchestrator.exe"))
 }
 
 // ---------------------------------------------------------------------------
 // Upgrade flow helpers
 // ---------------------------------------------------------------------------
 
-fn running_inside_build_env(build_env: Option<&str>) -> bool {
+fn running_inside_orchestrator_env(build_env: Option<&str>) -> bool {
     build_env == Some(crate::ORCHESTRATOR_RT_ENV_VALUE)
 }
 
-fn running_inside_build() -> bool {
-    running_inside_build_env(env::var(crate::ORCHESTRATOR_RT_ENV_VAR).ok().as_deref())
+fn running_inside_orchestrator() -> bool {
+    running_inside_orchestrator_env(env::var(crate::ORCHESTRATOR_RT_ENV_VAR).ok().as_deref())
 }
 
 #[cfg(not(windows))]
@@ -1010,7 +1010,7 @@ fn plan_running_server_updates(
         )
         .map_err(|err| {
             format!(
-                "failed to read status for build target {} at {}: {err}. stop it with `{}` and run `build update` again",
+                "failed to read status for Orchestrator target {} at {}: {err}. stop it with `{}` and run `orchestrator update` again",
                 target.label,
                 target.socket_path.display(),
                 target.stop_command
@@ -1019,7 +1019,7 @@ fn plan_running_server_updates(
             Some(server) => server,
             None if target.must_be_running => {
                 return Err(format!(
-                        "build target {} looked running, but its status API did not respond at {}. stop it with `{}` and run `build update` again",
+                        "Orchestrator target {} looked running, but its status API did not respond at {}. stop it with `{}` and run `orchestrator update` again",
                     target.label,
                     target.socket_path.display(),
                     target.stop_command
@@ -1027,7 +1027,7 @@ fn plan_running_server_updates(
             }
             None if client_protocol_server_is_running_at(&target.client_socket_path) => {
                 return Err(format!(
-                    "build target {} has a client socket, but its status API did not respond at {}. stop it with `{}` and run `build update` again",
+                    "Orchestrator target {} has a client socket, but its status API did not respond at {}. stop it with `{}` and run `orchestrator update` again",
                     target.label,
                     target.socket_path.display(),
                     target.stop_command
@@ -1045,7 +1045,7 @@ fn plan_running_server_updates(
 
     if plans.is_empty() && target_client_protocol_server_is_running()? {
         return Err(format!(
-            "a build server is listening, but its status API is unavailable; try `{}`, or stop the old server process manually, then run `build update` again",
+            "an Orchestrator server is listening, but its status API is unavailable; try `{}`, or stop the old server process manually, then run `orchestrator update` again",
             crate::session::local_stop_command()
         ));
     }
@@ -1086,7 +1086,7 @@ fn running_update_targets() -> Result<Vec<RunningUpdateTarget>, String> {
             name: None,
             label: socket_path.display().to_string(),
             stop_command: format!(
-                "{}={} build server stop",
+                "{}={} orchestrator server stop",
                 crate::api::SOCKET_PATH_ENV_VAR,
                 socket_path.display()
             ),
@@ -1101,7 +1101,7 @@ fn running_update_targets() -> Result<Vec<RunningUpdateTarget>, String> {
     }
 
     let sessions = crate::session::list_sessions()
-        .map_err(|err| format!("failed to list build sessions: {err}"))?;
+        .map_err(|err| format!("failed to list Orchestrator sessions: {err}"))?;
     Ok(sessions
         .into_iter()
         .map(|session| RunningUpdateTarget {
@@ -1116,9 +1116,9 @@ fn running_update_targets() -> Result<Vec<RunningUpdateTarget>, String> {
                 Some(&session.name)
             }),
             attach_command: Some(if session.default {
-                "build attach".to_string()
+                "orchestrator attach".to_string()
             } else {
-                format!("build session attach {}", session.name)
+                format!("orchestrator session attach {}", session.name)
             }),
             label: session.name.clone(),
             client_socket_path: crate::session::client_socket_path_for(if session.default {
@@ -1141,7 +1141,7 @@ fn target_client_protocol_server_is_running() -> Result<bool, String> {
     }
 
     let sessions = crate::session::list_sessions()
-        .map_err(|err| format!("failed to list build sessions: {err}"))?;
+        .map_err(|err| format!("failed to list Orchestrator sessions: {err}"))?;
     Ok(sessions.into_iter().any(|session| {
         let client_socket = crate::session::client_socket_path_for(if session.default {
             None
@@ -1163,7 +1163,7 @@ pub(crate) fn parse_self_update_args(args: &[String]) -> Result<SelfUpdateOption
         match arg.as_str() {
             "--handoff" => options.live_handoff = true,
             "--help" | "-h" => {
-                return Err("usage: build update [--handoff]".to_string());
+                return Err("usage: orchestrator update [--handoff]".to_string());
             }
             _ => return Err(format!("unknown update option: {arg}")),
         }
@@ -1178,7 +1178,7 @@ fn prompt_to_stop_old_servers_before_update(
 ) -> Result<bool, String> {
     if !io::stdin().is_terminal() {
         return Err(
-            "one or more build sessions must stop for this update. Stop running build sessions when ready, then run `build update` again from an interactive terminal."
+            "one or more Orchestrator sessions must stop for this update. Stop running Orchestrator sessions when ready, then run `orchestrator update` again from an interactive terminal."
                 .to_string(),
         );
     }
@@ -1309,7 +1309,7 @@ fn prompt_to_complete_plain_update(
     let (singular, plural) = target_group_nouns(&plans);
     let noun = if plans.len() == 1 { singular } else { plural };
     eprintln!(
-        "To complete the update, build must stop {} running {}.",
+        "To complete the update, Orchestrator must stop {} running {}.",
         plans.len(),
         noun
     );
@@ -1369,7 +1369,7 @@ fn print_running_session_update_summary(
     release: &ReleaseInfo,
     options: SelfUpdateOptions,
 ) {
-    eprintln!("running build targets:");
+    eprintln!("running Orchestrator targets:");
     for plan in plans {
         if options.live_handoff {
             let capability = if server_supports_live_handoff(&plan.server) {
@@ -1454,7 +1454,7 @@ fn prompt_to_stop_old_server_after_failed_handoff(
     eprintln!("  server: v{}", version_label(status.version.as_deref()));
     eprintln!("  installed: {}", release.label());
     eprintln!(
-        "you can keep using the old server, or stop it now so the next `build` start uses {}.",
+        "you can keep using the old server, or stop it now so the next `orchestrator` start uses {}.",
         release.label()
     );
     eprintln!("stopping the old server will exit its pane processes.");
@@ -1521,13 +1521,13 @@ fn recover_failed_live_handoff_for_update(
         FailedHandoffServerState::NoServerResponding => {
             if let Some(command) = plan.attach_command() {
                 eprintln!(
-                    "no build server is responding for session {}. the binary was updated; run `{command}` to start {}.",
+                    "no Orchestrator server is responding for session {}. the binary was updated; run `{command}` to start {}.",
                     plan.label(),
                     release.label()
                 );
             } else {
                 eprintln!(
-                    "no build server is responding at {}. the binary was updated; restart with the same socket override to use {}.",
+                    "no Orchestrator server is responding at {}. the binary was updated; restart with the same socket override to use {}.",
                     plan.socket_path().display(),
                     release.label()
                 );
@@ -1536,7 +1536,7 @@ fn recover_failed_live_handoff_for_update(
         }
         FailedHandoffServerState::Unknown(status_error) => {
             eprintln!(
-                "build could not determine server state for {} {} after the failed handoff: {status_error}",
+                "Orchestrator could not determine server state for {} {} after the failed handoff: {status_error}",
                 plan.target_noun(),
                 plan.label()
             );
@@ -1726,7 +1726,11 @@ fn wait_for_server_shutdown_at(socket_path: &Path, timeout: Duration) -> Result<
 
 #[cfg(not(windows))]
 fn stop_running_server_for_update(plan: &RunningServerUpdatePlan) -> Result<(), String> {
-    eprintln!("stopping build {} {}...", plan.target_noun(), plan.label());
+    eprintln!(
+        "stopping Orchestrator {} {}...",
+        plan.target_noun(),
+        plan.label()
+    );
     stop_server_via_api_at(plan.socket_path(), SERVER_STOP_RESPONSE_TIMEOUT)?;
     wait_for_server_shutdown_at(plan.socket_path(), SERVER_HANDOFF_CONFIRM_TIMEOUT)?;
     Ok(())
@@ -1826,7 +1830,7 @@ fn print_running_session_update_outcomes(
     release: &ReleaseInfo,
 ) {
     if outcomes.is_empty() {
-        eprintln!("run build again.");
+        eprintln!("run orchestrator again.");
         return;
     }
 
@@ -1873,7 +1877,7 @@ fn print_running_session_update_outcomes(
                         release.label()
                     ),
                     None => eprintln!(
-                        "Run `{}`, then restart build with the same socket override when ready to use {}.",
+                        "Run `{}`, then restart Orchestrator with the same socket override when ready to use {}.",
                         outcome.stop_command,
                         release.label()
                     ),
@@ -1945,19 +1949,19 @@ pub(crate) fn update_install_command() -> &'static str {
 pub(crate) fn update_install_instruction(install_command: &str) -> String {
     match install_command {
         ORCHESTRATOR_RT_UPDATE_COMMAND => {
-            "detach, run `build update`, then run build again to reconnect".to_string()
+            "detach, run `orchestrator update`, then run orchestrator again to reconnect".to_string()
         }
         HOMEBREW_UPDATE_COMMAND => {
-            "detach, run `brew update && brew upgrade build`, then run build again to reconnect"
+            "detach, run `brew update && brew upgrade orchestrator`, then run orchestrator again to reconnect"
                 .to_string()
         }
         MISE_UPDATE_COMMAND => {
-            "detach, run `mise upgrade build`, then run build again to reconnect".to_string()
+            "detach, run `mise upgrade orchestrator`, then run orchestrator again to reconnect".to_string()
         }
         NIX_UPDATE_COMMAND => {
-            "detach, update through Nix, then run build again to reconnect".to_string()
+            "detach, update through Nix, then run orchestrator again to reconnect".to_string()
         }
-        command => format!("detach, run `{command}`, then run build again to reconnect"),
+        command => format!("detach, run `{command}`, then run orchestrator again to reconnect"),
     }
 }
 
@@ -1996,11 +2000,11 @@ pub(crate) fn preview_channel_rejection_for_current_install() -> Option<&'static
 pub(crate) fn package_manager_channel_update_guidance_for_current_install() -> Option<&'static str>
 {
     if is_homebrew_managed_install() {
-        Some("Use `brew update && brew upgrade build` to update Homebrew installs.")
+        Some("Use `brew update && brew upgrade orchestrator` to update Homebrew installs.")
     } else if is_mise_managed_install() {
-        Some("Use `mise upgrade build` to update mise installs.")
+        Some("Use `mise upgrade orchestrator` to update mise installs.")
     } else if is_nix_managed_install() {
-        Some("Update through Nix to update Nix-managed build installs.")
+        Some("Update through Nix to update Nix-managed Orchestrator installs.")
     } else {
         None
     }
@@ -2009,14 +2013,14 @@ pub(crate) fn package_manager_channel_update_guidance_for_current_install() -> O
 fn preview_channel_rejection_for_exe_path(path: &Path) -> Option<&'static str> {
     if is_homebrew_managed_exe_path_following_links(path) {
         Some(
-            "preview channel is only available for direct build installs; Homebrew installs update through `brew update && brew upgrade build`",
+            "preview channel is only available for direct Orchestrator installs; Homebrew installs update through `brew update && brew upgrade orchestrator`",
         )
     } else if is_mise_managed_exe_path_following_links(path) {
         Some(
-            "preview channel is only available for direct build installs; mise installs update through `mise upgrade build`",
+            "preview channel is only available for direct Orchestrator installs; mise installs update through `mise upgrade orchestrator`",
         )
     } else if is_nix_store_exe_path_following_links(path) {
-        Some("preview channel is only available for direct build installs; Nix installs update through Nix")
+        Some("preview channel is only available for direct Orchestrator installs; Nix installs update through Nix")
     } else {
         None
     }
@@ -2096,8 +2100,13 @@ fn mise_install_root_under_named_installs_dir(path: &Path) -> Option<PathBuf> {
     Some(version_dir.to_path_buf())
 }
 
+/// The command, or its name in an install from before the rename.
+fn is_our_name(name: &std::ffi::OsStr) -> bool {
+    name == crate::fork_identity::COMMAND_NAME || name == crate::old_name::COMMAND_NAME
+}
+
 fn mise_tool_version_dir(path: &Path) -> Option<&Path> {
-    if path.file_name()? != "build" {
+    if !is_our_name(path.file_name()?) {
         return None;
     }
     let bin_dir = path.parent()?;
@@ -2106,7 +2115,7 @@ fn mise_tool_version_dir(path: &Path) -> Option<&Path> {
     }
     let version_dir = bin_dir.parent()?;
     let tool_dir = version_dir.parent()?;
-    if tool_dir.file_name()? != "build" {
+    if !is_our_name(tool_dir.file_name()?) {
         return None;
     }
     Some(version_dir)
@@ -2131,7 +2140,7 @@ fn is_homebrew_managed_exe_path(path: &Path) -> bool {
 }
 
 fn homebrew_cellar_keg_root(path: &Path) -> Option<PathBuf> {
-    if path.file_name()? != "build" {
+    if !is_our_name(path.file_name()?) {
         return None;
     }
     let bin_dir = path.parent()?;
@@ -2140,7 +2149,7 @@ fn homebrew_cellar_keg_root(path: &Path) -> Option<PathBuf> {
     }
     let version_dir = bin_dir.parent()?;
     let formula_dir = version_dir.parent()?;
-    if formula_dir.file_name()? != "build" {
+    if !is_our_name(formula_dir.file_name()?) {
         return None;
     }
     let cellar_dir = formula_dir.parent()?;
@@ -2181,7 +2190,7 @@ fn preserve_preview_channel_for_install(
     Ok(())
 }
 
-/// Manual self-update command (`build update`).
+/// Manual self-update command (`orchestrator update`).
 pub fn self_update(options: SelfUpdateOptions) -> Result<Version, String> {
     if !crate::fork_identity::DISTRIBUTION_ENABLED {
         return Err(crate::fork_identity::UPDATES_DISABLED_MESSAGE.into());
@@ -2192,7 +2201,7 @@ pub fn self_update(options: SelfUpdateOptions) -> Result<Version, String> {
     if is_homebrew_managed_install() {
         if channel == UpdateChannel::Preview {
             return Err(
-                "self-update is disabled for Homebrew installs; preview is only available for direct build installs".into(),
+                "self-update is disabled for Homebrew installs; preview is only available for direct Orchestrator installs".into(),
             );
         }
         return Err(format!(
@@ -2203,7 +2212,7 @@ pub fn self_update(options: SelfUpdateOptions) -> Result<Version, String> {
     if is_mise_managed_install() {
         if channel == UpdateChannel::Preview {
             return Err(
-                "self-update is disabled for mise installs; preview is only available for direct build installs".into(),
+                "self-update is disabled for mise installs; preview is only available for direct Orchestrator installs".into(),
             );
         }
         return Err(format!(
@@ -2214,16 +2223,19 @@ pub fn self_update(options: SelfUpdateOptions) -> Result<Version, String> {
     if is_nix_managed_install() {
         if channel == UpdateChannel::Preview {
             return Err(
-                "self-update is disabled for Nix installs; preview is only available for direct build installs".into(),
+                "self-update is disabled for Nix installs; preview is only available for direct Orchestrator installs".into(),
             );
         }
         return Err(
-            "self-update is disabled for Nix installs; update with `nix profile upgrade` or update the flake input that provides build".into(),
+            "self-update is disabled for Nix installs; update with `nix profile upgrade` or update the flake input that provides Orchestrator".into(),
         );
     }
 
-    if running_inside_build() {
-        return Err("run `build update` outside build after detaching from the session".into());
+    if running_inside_orchestrator() {
+        return Err(
+            "run `orchestrator update` outside Orchestrator after detaching from the session"
+                .into(),
+        );
     }
 
     eprintln!("checking {} channel for updates...", channel.as_str());
@@ -2265,11 +2277,11 @@ pub fn self_update(options: SelfUpdateOptions) -> Result<Version, String> {
             release.channel,
         )?;
         install_windows_update_with_installer(&release, &downloaded_update)?;
-        let updated_exe = windows_installed_build_exe_path()?;
+        let updated_exe = windows_installed_orchestrator_exe_path()?;
         eprintln!("installed {}", release.label());
         print_outdated_integration_notice_with_updated_binary(&updated_exe);
         eprintln!(
-            "Open a new terminal, or reconnect SSH, then start build again to use the updated client. Running servers remain active; restart them later only if you need server-side changes from {}.",
+            "Open a new terminal, or reconnect SSH, then start Orchestrator again to use the updated client. Running servers remain active; restart them later only if you need server-side changes from {}.",
             release.label()
         );
         print_saved_machine_update_notice();
@@ -2288,8 +2300,10 @@ pub fn self_update(options: SelfUpdateOptions) -> Result<Version, String> {
         if !options.live_handoff
             && !prompt_to_complete_plain_update(&server_update_decisions, &release)?
         {
-            eprintln!("build was not updated.");
-            eprintln!("Stop running build sessions when ready, then run `build update` again.");
+            eprintln!("Orchestrator was not updated.");
+            eprintln!(
+                "Stop running Orchestrator sessions when ready, then run `orchestrator update` again."
+            );
             return Ok(current);
         }
         install_downloaded_update(downloaded_update)?;
@@ -2346,7 +2360,8 @@ fn saved_machine_update_notice_lines(
     ];
     lines.extend(labels.into_iter().map(|label| format!("  {label}")));
     lines.push(
-        "run `build update` on each one. it will tell you what to restart there.".to_string(),
+        "run `orchestrator update` on each one. it will tell you what to restart there."
+            .to_string(),
     );
     lines
 }
@@ -2364,7 +2379,7 @@ impl KeptServer<'_> {
     fn reconnect(&self) -> String {
         match self.attach_command {
             Some(attach) => format!("`{attach}`"),
-            None => "build with the same socket override".to_string(),
+            None => "orchestrator with the same socket override".to_string(),
         }
     }
 }
@@ -2487,7 +2502,7 @@ pub fn auto_update(events: tokio::sync::mpsc::Sender<crate::events::AppEvent>) {
 
     crate::logging::update_available(release.label());
     tracing::info!(
-        "new {} build available at {}",
+        "new {} Orchestrator available at {}",
         release.channel.as_str(),
         release.download_url
     );
@@ -2627,7 +2642,7 @@ mod channel_tests {
     fn preview_channel_reconciles_releases_without_downgrading_or_reinstalling() {
         use UpdateChannel::{Preview, Stable};
 
-        for (current, installed_build, stable_version, preview_base, expected) in [
+        for (current, installed_orchestrator, stable_version, preview_base, expected) in [
             (
                 "0.9.4",
                 Some("active-preview"),
@@ -2665,14 +2680,14 @@ mod channel_tests {
                 &stable,
                 Some(&preview),
                 &Version::parse(current).unwrap(),
-                installed_build.is_some(),
-                installed_build,
+                installed_orchestrator.is_some(),
+                installed_orchestrator,
             )
             .unwrap();
             assert_eq!(
                 release.as_ref().map(|release| release.channel),
                 expected,
-                "installed {current}/{installed_build:?}, stable {stable_version}, preview {preview_base}"
+                "installed {current}/{installed_orchestrator:?}, stable {stable_version}, preview {preview_base}"
             );
             if let Some(release) = release {
                 let source = release.channel.as_str();
@@ -2740,7 +2755,7 @@ mod channel_tests {
     #[test]
     fn stable_fallback_persists_an_implicit_preview_preference() {
         let dir = std::env::temp_dir().join(format!(
-            "build-preview-channel-install-{}",
+            "orchestrator-preview-channel-install-{}",
             std::process::id()
         ));
         let path = dir.join("config.toml");
@@ -2835,7 +2850,7 @@ mod tests {
                 "your SSH machines run their own build and may be older:",
                 "  rohan",
                 "  workbox",
-                "run `build update` on each one. it will tell you what to restart there.",
+                "run `orchestrator update` on each one. it will tell you what to restart there.",
             ]
         );
     }
@@ -2853,16 +2868,16 @@ mod tests {
         let default = KeptServer {
             label: "default",
             version: "0.9.1",
-            stop_command: "build server stop",
-            attach_command: Some("build"),
+            stop_command: "orchestrator server stop",
+            attach_command: Some("orchestrator"),
         };
         assert_eq!(
             kept_server_notice_lines(&[default], "0.10.0"),
             [
                 "",
-                "your running server is still v0.9.1. run `build` to reconnect; everything keeps working.",
+                "your running server is still v0.9.1. run `orchestrator` to reconnect; everything keeps working.",
                 "server fixes in v0.10.0 apply only after it restarts.",
-                "when your agents are idle, run `build server stop`, then `build`.",
+                "when your agents are idle, run `orchestrator server stop`, then `orchestrator`.",
                 "this closes running panes and their agents.",
             ]
         );
@@ -2870,14 +2885,14 @@ mod tests {
         let work = KeptServer {
             label: "work",
             version: "0.9.0",
-            stop_command: "build session stop work",
-            attach_command: Some("build session attach work"),
+            stop_command: "orchestrator session stop work",
+            attach_command: Some("orchestrator session attach work"),
         };
         let default = KeptServer {
             label: "default",
             version: "0.9.1",
-            stop_command: "build server stop",
-            attach_command: Some("build"),
+            stop_command: "orchestrator server stop",
+            attach_command: Some("orchestrator"),
         };
         assert_eq!(
             kept_server_notice_lines(&[default, work], "0.10.0"),
@@ -2885,8 +2900,8 @@ mod tests {
                 "",
                 "your running servers are still older. reconnect as usual; everything keeps working.",
                 "server fixes in v0.10.0 apply only after each one restarts:",
-                "  default  v0.9.1  `build server stop`, then `build`",
-                "  work     v0.9.0  `build session stop work`, then `build session attach work`",
+                "  default  v0.9.1  `orchestrator server stop`, then `orchestrator`",
+                "  work     v0.9.0  `orchestrator session stop work`, then `orchestrator session attach work`",
                 "restart one when its agents are idle. this closes its panes and their agents.",
             ]
         );
@@ -2895,13 +2910,13 @@ mod tests {
         let socket_override = KeptServer {
             label: "/tmp/orchestrator.sock",
             version: "0.9.1",
-            stop_command: "build server stop",
+            stop_command: "orchestrator server stop",
             attach_command: None,
         };
         let lines = kept_server_notice_lines(&[socket_override], "0.10.0");
         assert_eq!(
             lines[3],
-            "when your agents are idle, run `build server stop`, then build with the same socket override."
+            "when your agents are idle, run `orchestrator server stop`, then orchestrator with the same socket override."
         );
     }
 
@@ -3116,15 +3131,15 @@ mod tests {
         #[cfg(unix)]
         {
             let root = std::env::temp_dir().join(format!(
-                "build-homebrew-symlink-test-{}",
+                "orchestrator-homebrew-symlink-test-{}",
                 std::process::id()
             ));
             let cellar_bin = root.join("Cellar/build/0.6.2/bin");
             let opt_bin = root.join("opt/build/bin");
             fs::create_dir_all(&cellar_bin).unwrap();
             fs::create_dir_all(&opt_bin).unwrap();
-            let cellar_binary = cellar_bin.join("build");
-            let opt_binary = opt_bin.join("build");
+            let cellar_binary = cellar_bin.join("orchestrator");
+            let opt_binary = opt_bin.join("orchestrator");
             fs::write(&cellar_binary, b"").unwrap();
             std::os::unix::fs::symlink(&cellar_binary, &opt_binary).unwrap();
 
@@ -3138,14 +3153,16 @@ mod tests {
     fn package_manager_path_detection_follows_mise_symlink() {
         #[cfg(unix)]
         {
-            let root = std::env::temp_dir()
-                .join(format!("build-mise-symlink-test-{}", std::process::id()));
+            let root = std::env::temp_dir().join(format!(
+                "orchestrator-mise-symlink-test-{}",
+                std::process::id()
+            ));
             let version_bin = root.join("installs/build/0.6.2/bin");
             let latest_bin = root.join("installs/build/latest/bin");
             fs::create_dir_all(&version_bin).unwrap();
             fs::create_dir_all(&latest_bin).unwrap();
-            let version_binary = version_bin.join("build");
-            let latest_binary = latest_bin.join("build");
+            let version_binary = version_bin.join("orchestrator");
+            let latest_binary = latest_bin.join("orchestrator");
             fs::write(&version_binary, b"").unwrap();
             std::os::unix::fs::symlink(&version_binary, &latest_binary).unwrap();
 
@@ -3253,15 +3270,15 @@ mod tests {
     fn update_install_instruction_distinguishes_install_from_restart() {
         assert_eq!(
             update_install_instruction(ORCHESTRATOR_RT_UPDATE_COMMAND),
-            "detach, run `build update`, then run build again to reconnect"
+            "detach, run `orchestrator update`, then run orchestrator again to reconnect"
         );
         assert_eq!(
             update_install_instruction(HOMEBREW_UPDATE_COMMAND),
-            "detach, run `brew update && brew upgrade build`, then run build again to reconnect"
+            "detach, run `brew update && brew upgrade orchestrator`, then run orchestrator again to reconnect"
         );
         assert_eq!(
             update_install_instruction(MISE_UPDATE_COMMAND),
-            "detach, run `mise upgrade build`, then run build again to reconnect"
+            "detach, run `mise upgrade orchestrator`, then run orchestrator again to reconnect"
         );
     }
 
@@ -3280,11 +3297,11 @@ mod tests {
 
     #[test]
     fn running_inside_build_env_requires_marker() {
-        assert!(running_inside_build_env(Some(
+        assert!(running_inside_orchestrator_env(Some(
             crate::ORCHESTRATOR_RT_ENV_VALUE
         )));
-        assert!(!running_inside_build_env(None));
-        assert!(!running_inside_build_env(Some("0")));
+        assert!(!running_inside_orchestrator_env(None));
+        assert!(!running_inside_orchestrator_env(Some("0")));
     }
 
     #[test]
@@ -3400,8 +3417,8 @@ mod tests {
             target: RunningUpdateTarget {
                 name: Some("work".to_string()),
                 label: "work".to_string(),
-                stop_command: "build session stop work".to_string(),
-                attach_command: Some("build session attach work".to_string()),
+                stop_command: "orchestrator session stop work".to_string(),
+                attach_command: Some("orchestrator session attach work".to_string()),
                 socket_path: crate::session::api_socket_path_for(Some("work")),
                 client_socket_path: crate::session::client_socket_path_for(Some("work")),
                 must_be_running: true,
@@ -3478,7 +3495,7 @@ mod tests {
         std::env::remove_var(crate::session::SESSION_ENV_VAR);
         crate::session::clear_explicit_session_for_test();
         let args = vec![
-            "build".to_string(),
+            "orchestrator".to_string(),
             "--session".to_string(),
             "work".to_string(),
             "update".to_string(),
@@ -3550,7 +3567,7 @@ mod tests {
             "unexpected error: {err}"
         );
         assert!(
-            err.contains("build session stop work"),
+            err.contains("orchestrator session stop work"),
             "unexpected error: {err}"
         );
     }
@@ -3629,8 +3646,8 @@ mod tests {
             target: RunningUpdateTarget {
                 name: Some("work".to_string()),
                 label: "work".to_string(),
-                stop_command: "build session stop work".to_string(),
-                attach_command: Some("build session attach work".to_string()),
+                stop_command: "orchestrator session stop work".to_string(),
+                attach_command: Some("orchestrator session attach work".to_string()),
                 socket_path: crate::session::api_socket_path_for(Some("work")),
                 client_socket_path: crate::session::client_socket_path_for(Some("work")),
                 must_be_running: true,
@@ -3665,8 +3682,8 @@ mod tests {
             target: RunningUpdateTarget {
                 name: Some("work".to_string()),
                 label: "work".to_string(),
-                stop_command: "build session stop work".to_string(),
-                attach_command: Some("build session attach work".to_string()),
+                stop_command: "orchestrator session stop work".to_string(),
+                attach_command: Some("orchestrator session attach work".to_string()),
                 socket_path: crate::session::api_socket_path_for(Some("work")),
                 client_socket_path: crate::session::client_socket_path_for(Some("work")),
                 must_be_running: true,

@@ -374,7 +374,7 @@ mod tests {
 
     fn temp_test_dir(name: &str) -> PathBuf {
         let unique = format!(
-            "build-workspace-tests-{}-{}-{}",
+            "orchestrator-workspace-tests-{}-{}-{}",
             name,
             std::process::id(),
             SystemTime::now()
@@ -714,7 +714,7 @@ mod tests {
         std::fs::create_dir_all(&repo).unwrap();
         run_git(&seed, &["init", "--quiet"]);
         run_git(&seed, &["config", "user.email", "build@example.invalid"]);
-        run_git(&seed, &["config", "user.name", "build Test"]);
+        run_git(&seed, &["config", "user.name", "Orchestrator Test"]);
         run_git(
             &seed,
             &["commit", "--quiet", "--allow-empty", "-m", "initial"],
@@ -814,7 +814,7 @@ mod tests {
         }
 
         run_git(&root, &["config", "user.email", "build@example.invalid"]);
-        run_git(&root, &["config", "user.name", "build Test"]);
+        run_git(&root, &["config", "user.name", "Orchestrator Test"]);
         run_git(&root, &["commit", "--allow-empty", "-m", "initial"]);
 
         let head_oid = git_rev_parse_verify(&root, "HEAD").unwrap();

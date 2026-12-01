@@ -36,21 +36,23 @@ mod spec;
 mod status;
 pub(crate) mod tab;
 mod target;
+mod tasks;
 mod title;
+mod ui;
 mod workspace;
 pub(crate) mod workspace_bindings;
 pub(crate) mod worktree;
 
 const TERMINAL_SESSION_OBSERVE_USAGE: &str =
-    "usage: build terminal session observe <target> [--cols N] [--rows N]";
+    "usage: orchestrator terminal session observe <target> [--cols N] [--rows N]";
 const TERMINAL_SESSION_CONTROL_USAGE: &str =
-    "usage: build terminal session control <target> [--takeover] [--cols N] [--rows N]";
+    "usage: orchestrator terminal session control <target> [--takeover] [--cols N] [--rows N]";
 pub(crate) const AGENT_HELP_FOOTER: &str = concat!(
     "Are you an AI? Use these resources ONLY IF your task specifically asks you to:\n",
-    "  Control build panes, agents, or workspaces:\n",
-    "    SKIP if a build skill is already in your context. Otherwise run: build --skill\n",
-    "  Help a human understand or set up build, or debug a problem with it:\n",
-    "    read the source and docs: https://github.com/JayceBordelon/build",
+    "  Control Orchestrator panes, agents, or workspaces:\n",
+    "    SKIP if an orchestrator or Orchestrator skill is already in your context. Otherwise run: orchestrator --skill\n",
+    "  Help a human understand or set up Orchestrator, or debug a problem with it:\n",
+    "    read the source and docs: https://github.com/JayceBordelon/orchestrator",
 );
 
 pub(crate) fn parse_token_assignment(raw: &str) -> Result<(String, Option<String>), String> {
@@ -136,6 +138,10 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         "integration" => integration::run_integration_command(&args[2..])?,
         "handoff" => handoff::run_handoff_command(&args[2..])?,
         "skill" => handoff::run_skill_command(&args[2..])?,
+        "progress" => tasks::run_progress_command(&args[2..])?,
+        "task" => tasks::run_task_command(&args[2..])?,
+        "rules" => tasks::run_rules_command(&args[2..])?,
+        "ui" => ui::run_ui_command(&args[2..])?,
         "session" => run_session_command(&args[2..])?,
         _ => return Ok(CommandOutcome::NotCli),
     };
@@ -178,7 +184,7 @@ fn run_channel_command(args: &[String]) -> std::io::Result<i32> {
 
 fn channel_set(args: &[String]) -> std::io::Result<i32> {
     let Some(channel) = parse_channel_set_arg(args) else {
-        eprintln!("usage: build channel set <stable|preview>");
+        eprintln!("usage: orchestrator channel set <stable|preview>");
         return Ok(2);
     };
 
@@ -222,7 +228,7 @@ fn channel_set(args: &[String]) -> std::io::Result<i32> {
     }
     std::fs::write(&path, updated)?;
     println!(
-        "build update channel set to {channel} in {}.",
+        "orchestrator update channel set to {channel} in {}.",
         path.display()
     );
 
@@ -239,7 +245,7 @@ fn channel_set(args: &[String]) -> std::io::Result<i32> {
     crate::platform::end_cli_output();
     if let Err(err) = crate::update::self_update(crate::update::SelfUpdateOptions::default()) {
         eprintln!("update failed: {err}");
-        eprintln!("Run `build update` to retry.");
+        eprintln!("Run `orchestrator update` to retry.");
         return Ok(1);
     }
 
@@ -282,9 +288,9 @@ fn channel_set_install_action(
 }
 
 fn print_channel_help() {
-    eprintln!("build channel commands:");
-    eprintln!("  build channel show                  print the configured update channel");
-    eprintln!("  build channel set <stable|preview>  choose the update channel");
+    eprintln!("orchestrator channel commands:");
+    eprintln!("  orchestrator channel show                  print the configured update channel");
+    eprintln!("  orchestrator channel set <stable|preview>  choose the update channel");
 }
 
 fn run_config_command(args: &[String]) -> std::io::Result<i32> {
@@ -312,11 +318,11 @@ fn config_check(args: &[String]) -> std::io::Result<i32> {
     match args {
         [] => {}
         [flag] if matches!(flag.as_str(), "help" | "--help" | "-h") => {
-            eprintln!("usage: build config check");
+            eprintln!("usage: orchestrator config check");
             return Ok(0);
         }
         _ => {
-            eprintln!("usage: build config check");
+            eprintln!("usage: orchestrator config check");
             return Ok(2);
         }
     }
@@ -340,7 +346,10 @@ fn config_bypass_permissions(args: &[String]) -> std::io::Result<i32> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let on = match words.as_slice() {
         [] => {
-            let set = crate::config::Config::load().config.agents.bypass_permissions;
+            let set = crate::config::Config::load()
+                .config
+                .agents
+                .bypass_permissions;
             println!(
                 "{}",
                 match set {
@@ -354,7 +363,7 @@ fn config_bypass_permissions(args: &[String]) -> std::io::Result<i32> {
         ["on"] => true,
         ["off"] => false,
         _ => {
-            eprintln!("usage: build config bypass-permissions [on|off]");
+            eprintln!("usage: orchestrator config bypass-permissions [on|off]");
             return Ok(2);
         }
     };
@@ -364,8 +373,7 @@ fn config_bypass_permissions(args: &[String]) -> std::io::Result<i32> {
     } else {
         String::new()
     };
-    let updated =
-        crate::config::upsert_section_bool(&content, "agents", "bypass_permissions", on);
+    let updated = crate::config::upsert_section_bool(&content, "agents", "bypass_permissions", on);
     if content.parse::<toml::Value>().is_err() || updated.parse::<toml::Value>().is_err() {
         eprintln!(
             "config file at {} is invalid TOML. Fix it before changing this, nothing was written.",
@@ -384,7 +392,7 @@ fn config_bypass_permissions(args: &[String]) -> std::io::Result<i32> {
 
 fn config_reset_keys(args: &[String]) -> std::io::Result<i32> {
     if !args.is_empty() {
-        eprintln!("usage: build config reset-keys");
+        eprintln!("usage: orchestrator config reset-keys");
         return Ok(2);
     }
 
@@ -449,8 +457,10 @@ fn config_reset_keys(args: &[String]) -> std::io::Result<i32> {
         "Removed [keys], [keys.indexed], and [[keys.command]] from {}.",
         path.display()
     );
-    println!("Built-in v2 keybindings will apply after build restarts or reloads config.");
-    println!("If a build server is running, run `build server reload-config` to apply this now.");
+    println!("Built-in v2 keybindings will apply after Orchestrator restarts or reloads config.");
+    println!(
+        "If an Orchestrator server is running, run `orchestrator server reload-config` to apply this now."
+    );
     println!(
         "To restore: cp {} {}",
         backup_path.display(),
@@ -519,15 +529,15 @@ fn session_attach_help(args: &[String]) -> std::io::Result<i32> {
         args.first().map(String::as_str),
         Some("help" | "--help" | "-h")
     ) {
-        eprintln!("usage: build session attach <name>");
+        eprintln!("usage: orchestrator session attach <name>");
         return Ok(0);
     }
-    eprintln!("usage: build session attach <name>");
+    eprintln!("usage: orchestrator session attach <name>");
     Ok(2)
 }
 
 fn session_list(args: &[String]) -> std::io::Result<i32> {
-    let json = match parse_session_json_only(args, "usage: build session list [--json]") {
+    let json = match parse_session_json_only(args, "usage: orchestrator session list [--json]") {
         Ok(json) => json,
         Err(code) => return Ok(code),
     };
@@ -545,7 +555,8 @@ fn session_list(args: &[String]) -> std::io::Result<i32> {
 
 fn session_stop(args: &[String]) -> std::io::Result<i32> {
     let (name, json) =
-        match parse_session_name_and_json(args, "usage: build session stop <name> [--json]") {
+        match parse_session_name_and_json(args, "usage: orchestrator session stop <name> [--json]")
+        {
             Ok(parsed) => parsed,
             Err(code) => return Ok(code),
         };
@@ -577,11 +588,13 @@ fn session_stop(args: &[String]) -> std::io::Result<i32> {
 }
 
 fn session_delete(args: &[String]) -> std::io::Result<i32> {
-    let (name, json) =
-        match parse_session_name_and_json(args, "usage: build session delete <name> [--json]") {
-            Ok(parsed) => parsed,
-            Err(code) => return Ok(code),
-        };
+    let (name, json) = match parse_session_name_and_json(
+        args,
+        "usage: orchestrator session delete <name> [--json]",
+    ) {
+        Ok(parsed) => parsed,
+        Err(code) => return Ok(code),
+    };
 
     match crate::session::delete_session(&name) {
         Ok(session) => {
@@ -605,7 +618,7 @@ fn session_delete(args: &[String]) -> std::io::Result<i32> {
 fn terminal_attach(args: &[String]) -> std::io::Result<i32> {
     let (terminal_id, takeover) = match parse_attach_target(
         args,
-        "usage: build terminal attach <terminal_id> [--takeover]",
+        "usage: orchestrator terminal attach <terminal_id> [--takeover]",
     ) {
         Ok(parsed) => parsed,
         Err(code) => return Ok(code),
@@ -806,7 +819,13 @@ fn run_json_request(request: Result<Request, projection::ParseError>) -> std::io
 /// Prints a Clap diagnostic or help page and returns its exit code.
 pub(super) fn print_clap_error(error: &clap::Error) -> std::io::Result<i32> {
     crate::platform::begin_cli_output();
-    error.print()?;
+    let text = error.render().to_string();
+    match crate::old_name::as_called(&text) {
+        // Called by its name, Clap prints it with its colors.
+        std::borrow::Cow::Borrowed(_) => error.print()?,
+        std::borrow::Cow::Owned(text) if error.use_stderr() => eprint!("{text}"),
+        std::borrow::Cow::Owned(text) => print!("{text}"),
+    }
     Ok(error.exit_code())
 }
 
@@ -1029,30 +1048,34 @@ fn print_session_error(code: &str, message: &str) {
 }
 
 fn print_config_help() {
-    eprintln!("build config commands:");
-    eprintln!("  build config check  validate config.toml and print diagnostics");
+    eprintln!("orchestrator config commands:");
+    eprintln!("  orchestrator config check  validate config.toml and print diagnostics");
     eprintln!(
-        "  build config bypass-permissions [on|off]  agents run without permission questions"
+        "  orchestrator config bypass-permissions [on|off]  agents run without permission questions"
     );
-    eprintln!("  build config reset-keys  back up config.toml and remove custom keybindings");
+    eprintln!(
+        "  orchestrator config reset-keys  back up config.toml and remove custom keybindings"
+    );
 }
 
 fn print_terminal_help() {
-    eprintln!("build terminal commands:");
-    eprintln!("  build terminal attach <terminal_id> [--takeover]");
-    eprintln!("  build terminal session control <target> [--takeover] [--cols N] [--rows N]");
-    eprintln!("  build terminal session observe <target> [--cols N] [--rows N]");
-    eprintln!("  build terminal title set <title>");
-    eprintln!("  build terminal title clear");
+    eprintln!("orchestrator terminal commands:");
+    eprintln!("  orchestrator terminal attach <terminal_id> [--takeover]");
+    eprintln!(
+        "  orchestrator terminal session control <target> [--takeover] [--cols N] [--rows N]"
+    );
+    eprintln!("  orchestrator terminal session observe <target> [--cols N] [--rows N]");
+    eprintln!("  orchestrator terminal title set <title>");
+    eprintln!("  orchestrator terminal title clear");
     eprintln!("  detach from direct attach with ctrl+b q; send literal ctrl+b with ctrl+b ctrl+b");
 }
 
 fn print_session_help() {
-    eprintln!("build session commands:");
-    eprintln!("  build session list [--json]");
-    eprintln!("  build session attach <name>");
-    eprintln!("  build session stop <name> [--json]");
-    eprintln!("  build session delete <name> [--json]");
+    eprintln!("orchestrator session commands:");
+    eprintln!("  orchestrator session list [--json]");
+    eprintln!("  orchestrator session attach <name>");
+    eprintln!("  orchestrator session stop <name> [--json]");
+    eprintln!("  orchestrator session delete <name> [--json]");
     eprintln!("  use 'default' as <name> to target the default session for stop");
 }
 

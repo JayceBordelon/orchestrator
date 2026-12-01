@@ -2,12 +2,12 @@ use std::io;
 
 pub(crate) const ORCHESTRATOR_RT_ENV_VAR: &str = "ORCHESTRATOR_RT_ENV";
 pub(crate) const ORCHESTRATOR_RT_ENV_VALUE: &str = "1";
-const NESTED_BUILD_MESSAGES: [&str; 6] = [
+const NESTED_MESSAGES: [&str; 6] = [
     "inception detected. we need to go deeper... said no one ever.",
     "recursion is a pathway to many abilities some consider to be... unnatural.",
     "you were so preoccupied with whether you could, you didn't stop to think if you should. — dr. malcolm",
     "recursive building is disabled. somewhere, a call stack breathes a sigh of relief.",
-    "recursive descent denied. there is, in fact, such a thing as too much build.",
+    "recursive descent denied. there is, in fact, such a thing as too much Orchestrator.",
     "recursion detected. base case not found. aborting.",
 ];
 
@@ -63,6 +63,7 @@ mod selection;
 mod server;
 mod session;
 mod sound;
+mod tasks;
 mod terminal;
 mod terminal_effects;
 mod terminal_modes;
@@ -74,7 +75,7 @@ mod update;
 mod workspace;
 mod worktree;
 
-const DEFAULT_CONFIG: &str = r##"# build configuration
+const DEFAULT_CONFIG: &str = r##"# Orchestrator configuration
 # Place this file at ~/.config/orchestrator/config.toml
 
 # Show first-run notification setup on startup.
@@ -97,7 +98,7 @@ const DEFAULT_CONFIG: &str = r##"# build configuration
 #                  vesper
 # name = "catppuccin"
 
-# Follow host terminal light/dark appearance and switch build UI themes.
+# Follow host terminal light/dark appearance and switch Orchestrator UI themes.
 # Existing manual behavior is unchanged unless this is true.
 # auto_switch = false
 # dark_name = "catppuccin"
@@ -134,19 +135,19 @@ const DEFAULT_CONFIG: &str = r##"# build configuration
 
 # CWD policy for new panes, tabs, and workspaces when no explicit --cwd is provided.
 # Use "follow" to inherit the source pane/workspace, "home" for $HOME,
-# "current" for build's process directory, or a fixed path such as "~/Projects".
+# "current" for Orchestrator's process directory, or a fixed path such as "~/Projects".
 # new_cwd = "follow"
 
 # Render pane images in Kitty graphics-compatible outer terminals.
 # kitty_graphics = true
 
 [update]
-# Update channel used by background version checks and `build update`.
+# Update channel used by background version checks and `orchestrator update`.
 # Stable builds default to "stable". Windows preview builds default to "preview"
 # so existing preview installs stay there until explicitly switched.
 # channel = "stable"
 
-# Check for new build versions in the background.
+# Check for new Orchestrator versions in the background.
 # version_check = true
 
 # Check for remote agent-detection manifest updates in the background.
@@ -183,7 +184,7 @@ const DEFAULT_CONFIG: &str = r##"# build configuration
 # previous_agent = ""     # optional, unset by default
 # next_agent = ""         # optional, unset by default
 # focus_agent = ""        # optional indexed binding, e.g. "prefix+alt+1..9"
-# remote_image_paste = "ctrl+v" # only active in build --remote; empty disables raw-key image paste
+# remote_image_paste = "ctrl+v" # only active in orchestrator --remote; empty disables raw-key image paste
 # new_tab = "prefix+c"
 # rename_tab = "prefix+shift+t"
 # previous_tab = "prefix+p"
@@ -253,7 +254,7 @@ const DEFAULT_CONFIG: &str = r##"# build configuration
 # headless_rows = 40
 
 # [worktrees]
-# directory = "~/.build/worktrees"
+# directory = "~/.orchestrator/worktrees"
 
 [ui]
 # Sidebar width (auto-scaled based on workspace names, this sets the default)
@@ -271,11 +272,11 @@ const DEFAULT_CONFIG: &str = r##"# build configuration
 # Collapsed sidebar presentation: "compact" keeps the narrow status rail, "hidden" uses zero width.
 # sidebar_collapsed_mode = "compact"
 
-# Terminal width at or below which build uses the mobile single-column layout.
+# Terminal width at or below which orchestrator uses the mobile single-column layout.
 # Increase this for foldables, tablets, or wide phone terminals.
 # mobile_width_threshold = 64
 
-# Capture mouse input for build's mouse UI.
+# Capture mouse input for Orchestrator's mouse UI.
 # Set false to let the terminal handle normal clicks, such as Cmd-clicking URLs.
 # Pane apps like lazygit and btop can still receive mouse when they request it.
 # mouse_capture = true
@@ -286,16 +287,16 @@ const DEFAULT_CONFIG: &str = r##"# build configuration
 # copy_on_select = true
 
 # Host cursor policy: "auto", "native", or "drawn".
-# "auto" draws build's own cursor on native Windows builds and WSL to avoid ConPTY cursor flicker, and uses the native terminal cursor elsewhere.
-# "native" always uses the outer terminal cursor. "drawn" always draws build's cursor as terminal cell content.
+# "auto" draws Orchestrator's own cursor on native Windows builds and WSL to avoid ConPTY cursor flicker, and uses the native terminal cursor elsewhere.
+# "native" always uses the outer terminal cursor. "drawn" always draws Orchestrator's cursor as terminal cell content.
 # host_cursor = "auto"
 
-# Optional modifier that forwards right-click hold/drag gestures to pane apps instead of opening build's pane menu.
+# Optional modifier that forwards right-click hold/drag gestures to pane apps instead of opening Orchestrator's pane menu.
 # Empty/off disables this. Shift is intentionally unsupported because terminals commonly reserve Shift+mouse.
 # right_click_passthrough_modifier = ""
 
 # Force a full redraw when the outer terminal regains focus.
-# Set false to reduce visible flashing when switching back to build.
+# Set false to reduce visible flashing when switching back to Orchestrator.
 # Trade-off: rare host terminal surface corruption may persist until the next full redraw.
 # redraw_on_focus_gained = true
 
@@ -341,14 +342,14 @@ const DEFAULT_CONFIG: &str = r##"# build configuration
 
 # Ordered status entries at the right edge of the desktop tab bar.
 # Supported types: zoom, hostname, datetime, text, and command.
-# Hostname, datetime, and command entries resolve on the build server.
+# Hostname, datetime, and command entries resolve on the Orchestrator server.
 # tab_bar_right = []
 # tab_bar_right_separator = " "
 
-# Title build writes to the terminal it runs in, which is what window managers
+# Title Orchestrator writes to the terminal it runs in, which is what window managers
 # show in title, tab, and group bars. Tokens are {hostname}, {workspace}, {tab},
 # {pane}, and {terminal_title}; {{ and }} are literal braces.
-# The title renders on the build server, so {hostname} names the host the panes
+# The title renders on the Orchestrator server, so {hostname} names the host the panes
 # run on even when attaching from a remote client.
 # Set to "" to leave the outer terminal title alone.
 # window_title = "{hostname}: {workspace}"
@@ -389,13 +390,13 @@ const DEFAULT_CONFIG: &str = r##"# build configuration
 # Background notification popup delivery
 [ui.toast]
 # off = disable pop-up notifications
-# build = show in-app toasts
+# orchestrator = show in-app toasts
 # terminal = ask the outer terminal to show a desktop notification
 # system = ask the OS notification service directly
 # delivery = "off"
 # delay_seconds = 1
 
-[ui.toast.build]
+[ui.toast.orchestrator]
 # position = "bottom-right"
 
 [ui.toast.clipboard]
@@ -417,24 +418,24 @@ const DEFAULT_CONFIG: &str = r##"# build configuration
 
 [session]
 # Resume supported AI-agent panes into their native conversation sessions after
-# a build server restart. Requires official integrations that report session refs.
+# an Orchestrator server restart. Requires official integrations that report session refs.
 # resume_agents_on_restore = true
 # Milliseconds between automatic agent restores; 0 starts them without spacing.
 # startup_per_agent_delay_ms = 100
 
 [remote]
-# Whether build manages the ssh config used for `build --remote`.
-# When true (default), build runs remote ssh through a generated config that
+# Whether Orchestrator manages the ssh config used for `orchestrator --remote`.
+# When true (default), Orchestrator runs remote ssh through a generated config that
 # includes your ~/.ssh/config first and adds ServerAliveInterval/
 # ServerAliveCountMax as fallbacks (so any keepalive values you set yourself
-# still win) to survive idle network/NAT timeouts. build also uses a private
+# still win) to survive idle network/NAT timeouts. Orchestrator also uses a private
 # per-attach OpenSSH control socket to reuse the first authenticated connection.
 # Set false to run plain ssh against your ssh config unchanged — this does not
-# force keepalive or multiplexing off, it only stops build from adding its own.
+# force keepalive or multiplexing off, it only stops Orchestrator from adding its own.
 # manage_ssh_config = true
 
 [experimental]
-# Allow launching build from inside a build-managed pane.
+# Allow launching Orchestrator from inside an Orchestrator-managed pane.
 # allow_nested = false
 # Save recent pane screen history across full server restarts.
 pane_history = false
@@ -468,7 +469,7 @@ pane_history = false
 "##;
 
 // Bundled at build time so the printed skill always matches this binary's release.
-const SKILL: &str = include_str!("../skills/build/SKILL.md");
+const SKILL: &str = include_str!("../skills/orchestrator/SKILL.md");
 
 fn should_block_nested(config: &config::Config) -> bool {
     should_block_nested_for_env(
@@ -488,13 +489,13 @@ fn random_nested_message() -> &'static str {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.subsec_nanos() as usize)
         .unwrap_or(0);
-    let index = (nanos ^ (std::process::id() as usize)) % NESTED_BUILD_MESSAGES.len();
-    NESTED_BUILD_MESSAGES[index]
+    let index = (nanos ^ (std::process::id() as usize)) % NESTED_MESSAGES.len();
+    NESTED_MESSAGES[index]
 }
 
 fn exit_if_nested_disabled(config: &config::Config) {
     if should_block_nested(config) {
-        eprintln!("\x1b[1merror:\x1b[0m nested build is disabled by default.");
+        eprintln!("\x1b[1merror:\x1b[0m nested Orchestrator is disabled by default.");
         eprintln!("see configuration if you want to enable it.");
         eprintln!();
         eprintln!("\x1b[2m\"{}\"\x1b[0m", random_nested_message());
@@ -551,7 +552,7 @@ fn main() -> io::Result<()> {
         Ok(args) => args,
         Err(err) => {
             eprintln!("error: {err}");
-            eprintln!("run 'build --help' for usage");
+            eprintln!("run 'orchestrator --help' for usage");
             std::process::exit(2);
         }
     };
@@ -566,7 +567,7 @@ fn main() -> io::Result<()> {
         Ok(args) => args,
         Err(err) => {
             eprintln!("error: {err}");
-            eprintln!("run 'build --help' for usage");
+            eprintln!("run 'orchestrator --help' for usage");
             std::process::exit(2);
         }
     };
@@ -574,7 +575,7 @@ fn main() -> io::Result<()> {
         Ok(parsed) => parsed,
         Err(err) => {
             eprintln!("error: {err}");
-            eprintln!("run 'build --help' for usage");
+            eprintln!("run 'orchestrator --help' for usage");
             std::process::exit(2);
         }
     };
@@ -589,7 +590,7 @@ fn main() -> io::Result<()> {
         })
     {
         eprintln!("error: --remote can only be used with the default launch command");
-        eprintln!("run 'build --help' for usage");
+        eprintln!("run 'orchestrator --help' for usage");
         std::process::exit(2);
     }
 
@@ -629,7 +630,7 @@ fn main() -> io::Result<()> {
             }
             Err(err) => {
                 eprintln!("{err}");
-                eprintln!("usage: build update [--handoff]");
+                eprintln!("usage: orchestrator update [--handoff]");
                 std::process::exit(2);
             }
         };
@@ -648,100 +649,123 @@ fn main() -> io::Result<()> {
 
     if args.iter().any(|a| a == "--help" || a == "-h") {
         platform::begin_cli_output();
-        println!("build: terminal workspace manager for AI coding agents");
+        macro_rules! println {
+            () => { std::println!() };
+            ($($text:tt)*) => { std::println!("{}", old_name::as_called(&format!($($text)*))) };
+        }
+        println!("Orchestrator: terminal workspace manager for AI coding agents");
         println!();
-        println!("Usage: build [options]");
-        println!("       build attach");
-        println!("       build --session <name> [options]");
-        println!("       build --machine <label-or-id> <command>");
-        println!("       build --remote <ssh-target> [--session <name>]");
-        println!("       build session attach <name>");
-        println!("       build completion zsh");
-        println!("       build update [--handoff]");
-        println!("       build channel set <stable|preview>");
-        println!("       build machine <subcommand> ...");
-        println!("       build server stop");
-        println!("       build server reload-config");
-        println!("       build api <subcommand> ...");
-        println!("       build completion <shell>");
-        println!("       build config <subcommand> ...");
-        println!("       build channel <subcommand> ...");
-        println!("       build workspace <subcommand> ...");
-        println!("       build worktree <subcommand> ...");
-        println!("       build tab <subcommand> ...");
-        println!("       build notification <subcommand> ...");
-        println!("       build agent <subcommand> ...");
-        println!("       build pane <subcommand> ...");
-        println!("       build session <subcommand> ...");
-        println!("       build integration <subcommand> ...");
-        println!("       build handoff <subcommand> ...");
-        println!("       build skill <install|print> teardown");
+        println!("Usage: orchestrator [options]");
+        println!("       orchestrator attach");
+        println!("       orchestrator --session <name> [options]");
+        println!("       orchestrator --machine <label-or-id> <command>");
+        println!("       orchestrator --remote <ssh-target> [--session <name>]");
+        println!("       orchestrator session attach <name>");
+        println!("       orchestrator completion zsh");
+        println!("       orchestrator update [--handoff]");
+        println!("       orchestrator channel set <stable|preview>");
+        println!("       orchestrator machine <subcommand> ...");
+        println!("       orchestrator server stop");
+        println!("       orchestrator server reload-config");
+        println!("       orchestrator api <subcommand> ...");
+        println!("       orchestrator completion <shell>");
+        println!("       orchestrator config <subcommand> ...");
+        println!("       orchestrator channel <subcommand> ...");
+        println!("       orchestrator workspace <subcommand> ...");
+        println!("       orchestrator worktree <subcommand> ...");
+        println!("       orchestrator tab <subcommand> ...");
+        println!("       orchestrator notification <subcommand> ...");
+        println!("       orchestrator agent <subcommand> ...");
+        println!("       orchestrator pane <subcommand> ...");
+        println!("       orchestrator session <subcommand> ...");
+        println!("       orchestrator integration <subcommand> ...");
+        println!("       orchestrator handoff <subcommand> ...");
+        println!("       orchestrator progress [<done> <total> <now>]");
+        println!("       orchestrator task <subcommand> ...");
+        println!("       orchestrator rules [agent|orchestrator]");
+        println!("       orchestrator ui show settings [<page>]");
+        println!("       orchestrator skill <install|print> teardown");
         println!();
         println!("Common commands:");
         for (command, description) in [
-            ("build", "End every old runtime and start fresh with master"),
             (
-                "build attach",
+                "orchestrator",
+                "End every old runtime and start fresh with master",
+            ),
+            (
+                "orchestrator attach",
                 "Rejoin the running runtime without ending it",
             ),
             (
-                "build status [server|client]",
+                "orchestrator status [server|client]",
                 "Show local client and running server status",
             ),
-            ("build update", "Download and install the latest version"),
-            ("build completion zsh", "Generate shell completions for zsh"),
             (
-                "build server stop",
+                "orchestrator update",
+                "Download and install the latest version",
+            ),
+            (
+                "orchestrator completion zsh",
+                "Generate shell completions for zsh",
+            ),
+            (
+                "orchestrator server stop",
                 "Stop the running server via the API socket",
             ),
             (
-                "build channel set <stable|preview>",
+                "orchestrator channel set <stable|preview>",
                 "Choose the stable or preview update channel",
             ),
             (
-                "build server reload-config",
+                "orchestrator server reload-config",
                 "Reload config.toml in the running server",
             ),
             (
-                "build config reset-keys",
+                "orchestrator config reset-keys",
                 "Back up config.toml and remove custom keybindings",
             ),
             (
-                "build channel <subcommand>",
+                "orchestrator channel <subcommand>",
                 "Manage the stable or preview update channel",
             ),
-            ("build machine <subcommand>", "Manage saved SSH machines"),
             (
-                "build api <subcommand>",
+                "orchestrator machine <subcommand>",
+                "Manage saved SSH machines",
+            ),
+            (
+                "orchestrator api <subcommand>",
                 "Inspect socket API metadata and live runtime state",
             ),
             (
-                "build workspace <subcommand>",
+                "orchestrator workspace <subcommand>",
                 "Workspace helpers over the socket API",
             ),
             (
-                "build worktree <subcommand>",
+                "orchestrator worktree <subcommand>",
                 "Git worktree helpers over the socket API",
             ),
-            ("build tab <subcommand>", "Tab helpers over the socket API"),
             (
-                "build notification <subcommand>",
+                "orchestrator tab <subcommand>",
+                "Tab helpers over the socket API",
+            ),
+            (
+                "orchestrator notification <subcommand>",
                 "Notification helpers over the socket API",
             ),
             (
-                "build agent <subcommand>",
+                "orchestrator agent <subcommand>",
                 "Agent/terminal helpers over the socket API",
             ),
             (
-                "build pane <subcommand>",
+                "orchestrator pane <subcommand>",
                 "Pane control helpers over the socket API",
             ),
             (
-                "build session <subcommand>",
+                "orchestrator session <subcommand>",
                 "Manage named persistent sessions",
             ),
             (
-                "build integration <subcommand>",
+                "orchestrator integration <subcommand>",
                 "Manage built-in agent integrations",
             ),
         ] {
@@ -749,12 +773,12 @@ fn main() -> io::Result<()> {
         }
         println!();
         println!("Advanced commands:");
-        println!("  {:<32} Run as headless server", "build server");
+        println!("  {:<32} Run as headless server", "orchestrator server");
         println!();
         println!("Options:");
         println!("  --session <name>    Use or create a named persistent session");
         println!("  --machine <label-or-id>  Run an API command on a saved SSH machine");
-        println!("  --remote <target>   Attach through SSH to a remote build server");
+        println!("  --remote <target>   Attach through SSH to a remote Orchestrator server");
         println!("  --remote-keybindings <local|server>");
         println!("                      Keybindings for --remote app attach (default: local)");
         println!("  --handoff           Opt into live handoff for update or remote attach");
@@ -766,9 +790,9 @@ fn main() -> io::Result<()> {
         println!("Config: {}", config::config_path().display());
         println!("Logs:   {}", logging::help_log_paths_summary());
         println!("Env:    ORCHESTRATOR_RT_CONFIG_PATH overrides config file path");
-        println!("Home:   https://github.com/JayceBordelon/build");
+        println!("Home:   https://github.com/JayceBordelon/orchestrator");
         println!();
-        println!("{}", cli::AGENT_HELP_FOOTER);
+        std::println!("{}", cli::AGENT_HELP_FOOTER);
         return Ok(());
     }
 
@@ -811,7 +835,7 @@ fn main() -> io::Result<()> {
         let arg_name = arg.split_once('=').map(|(name, _)| name).unwrap_or(arg);
         if arg.starts_with('-') && !known_flags.contains(&arg_name) {
             eprintln!("unknown option: {arg}");
-            eprintln!("run 'build --help' for usage");
+            eprintln!("run 'orchestrator --help' for usage");
             std::process::exit(2);
         }
         if !arg.starts_with('-')
@@ -828,13 +852,17 @@ fn main() -> io::Result<()> {
                 "workspace",
                 "worktree",
                 "pane",
+                "progress",
+                "task",
+                "rules",
+                "ui",
                 "session",
                 "integration",
             ]
             .contains(&arg.as_str())
         {
             eprintln!("unknown command: {arg}");
-            eprintln!("run 'build --help' for usage");
+            eprintln!("run 'orchestrator --help' for usage");
             std::process::exit(2);
         }
     }
@@ -852,7 +880,7 @@ fn main() -> io::Result<()> {
     let loaded_config = config::Config::load();
     let attach = args.get(1).map(String::as_str) == Some("attach");
     if attach && args.len() > 2 {
-        eprintln!("usage: {} attach", fork_identity::PRODUCT_NAME);
+        eprintln!("usage: {} attach", fork_identity::COMMAND_NAME);
         std::process::exit(2);
     }
     #[cfg(unix)]
@@ -906,7 +934,7 @@ mod tests {
     }
 
     #[test]
-    fn nested_build_blocks_when_env_is_set() {
+    fn nested_orchestrator_blocks_when_env_is_set() {
         let config = config::Config::default();
         assert!(should_block_nested_for_env(
             &config,
@@ -915,7 +943,7 @@ mod tests {
     }
 
     #[test]
-    fn nested_build_does_not_block_when_allowed() {
+    fn nested_orchestrator_does_not_block_when_allowed() {
         let config: config::Config =
             toml::from_str("[experimental]\nallow_nested = true\n").unwrap();
         assert!(!should_block_nested_for_env(
@@ -925,7 +953,7 @@ mod tests {
     }
 
     #[test]
-    fn nested_build_does_not_block_without_env() {
+    fn nested_orchestrator_does_not_block_without_env() {
         let config = config::Config::default();
         assert!(!should_block_nested_for_env(&config, None));
     }
@@ -933,14 +961,14 @@ mod tests {
     #[test]
     fn random_nested_message_comes_from_known_set() {
         let message = random_nested_message();
-        assert!(NESTED_BUILD_MESSAGES.contains(&message));
+        assert!(NESTED_MESSAGES.contains(&message));
     }
 
     #[test]
-    fn nested_message_strings_no_longer_repeat_build_prefix() {
-        assert!(NESTED_BUILD_MESSAGES
+    fn nested_message_strings_no_longer_repeat_orchestrator_prefix() {
+        assert!(NESTED_MESSAGES
             .iter()
-            .all(|message| !message.starts_with("build:")));
+            .all(|message| !message.starts_with("Orchestrator:")));
     }
 
     #[cfg(unix)]
@@ -957,17 +985,17 @@ mod tests {
 
     #[test]
     fn args_as_utf8_passes_through_valid_arguments() {
-        let args = ["build", "pane", "get", "pane-1"].map(std::ffi::OsString::from);
+        let args = ["orchestrator", "pane", "get", "pane-1"].map(std::ffi::OsString::from);
         assert_eq!(
             args_as_utf8(args).unwrap(),
-            ["build", "pane", "get", "pane-1"]
+            ["orchestrator", "pane", "get", "pane-1"]
         );
     }
 
     #[test]
     fn args_as_utf8_reports_the_offending_argument_instead_of_panicking() {
         let args = vec![
-            std::ffi::OsString::from("build"),
+            std::ffi::OsString::from("orchestrator"),
             std::ffi::OsString::from("pane"),
             invalid_utf8_arg(),
         ];

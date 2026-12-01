@@ -336,7 +336,7 @@ pub struct CustomCommandKeybind {
     pub height: Option<PopupSize>,
 }
 
-/// Parsed keybinds for build actions.
+/// Parsed keybinds for Orchestrator actions.
 #[derive(Debug, Clone)]
 pub struct NavigateKeybinds {
     pub workspace_up: ActionKeybinds,
@@ -347,7 +347,7 @@ pub struct NavigateKeybinds {
     pub pane_right: ActionKeybinds,
 }
 
-/// Parsed keybinds for build actions.
+/// Parsed keybinds for Orchestrator actions.
 #[derive(Debug, Clone)]
 pub struct Keybinds {
     pub navigate: NavigateKeybinds,

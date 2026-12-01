@@ -42,7 +42,8 @@ fn windows_powershell_encoded_hook_command_preserves_script_invocation() {
 #[cfg(windows)]
 #[test]
 fn windows_antigravity_cli_hook_command_uses_encoded_powershell() {
-    let hook_path = Path::new(r"C:\Users\reporter\.gemini\config\hooks\orchestrator-agent-state.ps1");
+    let hook_path =
+        Path::new(r"C:\Users\reporter\.gemini\config\hooks\orchestrator-agent-state.ps1");
     assert_eq!(
         antigravity_cli_hook_command(hook_path, "session"),
         powershell_encoded_hook_command(hook_path, "session")
@@ -188,7 +189,7 @@ pub(super) fn unique_base() -> PathBuf {
 
 fn unique_base_without_clearing_env() -> PathBuf {
     std::env::temp_dir().join(format!(
-        "build-integration-install-test-{}-{}",
+        "orch-integration-install-test-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -660,7 +661,7 @@ fn install_omp_removes_legacy_pi_integration_from_omp_extensions_dir() {
 }
 
 #[test]
-fn install_omp_preserves_non_build_file_with_pi_install_name() {
+fn install_omp_preserves_non_orchestrator_file_with_pi_install_name() {
     let _lock = integration_env_lock();
     let base = unique_base();
     let home = base.join("home");
@@ -1137,7 +1138,7 @@ fn claude_v9_integration_status_is_outdated_until_reinstalled() {
 
     assert_eq!(claude.path, hook_path);
     assert_eq!(claude.installed_version, Some(9));
-    assert_eq!(claude.expected_version, 12);
+    assert_eq!(claude.expected_version, 13);
     assert_eq!(claude.state, IntegrationStatusKind::Outdated);
 
     install_claude().unwrap();
@@ -1146,7 +1147,7 @@ fn claude_v9_integration_status_is_outdated_until_reinstalled() {
         hook_path,
         CLAUDE_INTEGRATION_VERSION,
     );
-    assert_eq!(status.installed_version, Some(12));
+    assert_eq!(status.installed_version, Some(13));
     assert_eq!(status.state, IntegrationStatusKind::Current);
 
     std::env::remove_var("HOME");
@@ -1176,7 +1177,7 @@ fn claude_v2_integration_status_is_outdated() {
 
     assert_eq!(claude.path, hook_path);
     assert_eq!(claude.installed_version, Some(2));
-    assert_eq!(claude.expected_version, 12);
+    assert_eq!(claude.expected_version, 13);
     assert_eq!(claude.state, IntegrationStatusKind::Outdated);
 
     std::env::remove_var("HOME");
@@ -1199,7 +1200,10 @@ fn windows_hooks_decode_stdin_as_utf8() {
             "claude",
             include_str!("assets/claude/orchestrator-agent-state.ps1"),
         ),
-        ("codex", include_str!("assets/codex/orchestrator-agent-state.ps1")),
+        (
+            "codex",
+            include_str!("assets/codex/orchestrator-agent-state.ps1"),
+        ),
         (
             "copilot",
             include_str!("assets/copilot/orchestrator-agent-state.ps1"),
@@ -1208,10 +1212,22 @@ fn windows_hooks_decode_stdin_as_utf8() {
             "cursor",
             include_str!("assets/cursor/orchestrator-agent-state.ps1"),
         ),
-        ("devin", include_str!("assets/devin/orchestrator-agent-state.ps1")),
-        ("droid", include_str!("assets/droid/orchestrator-agent-state.ps1")),
-        ("grok", include_str!("assets/grok/orchestrator-agent-state.ps1")),
-        ("kimi", include_str!("assets/kimi/orchestrator-agent-state.ps1")),
+        (
+            "devin",
+            include_str!("assets/devin/orchestrator-agent-state.ps1"),
+        ),
+        (
+            "droid",
+            include_str!("assets/droid/orchestrator-agent-state.ps1"),
+        ),
+        (
+            "grok",
+            include_str!("assets/grok/orchestrator-agent-state.ps1"),
+        ),
+        (
+            "kimi",
+            include_str!("assets/kimi/orchestrator-agent-state.ps1"),
+        ),
         (
             "letta",
             include_str!("assets/letta/orchestrator-agent-session.ps1"),
@@ -1224,7 +1240,10 @@ fn windows_hooks_decode_stdin_as_utf8() {
             "qodercli",
             include_str!("assets/qodercli/orchestrator-agent-state.ps1"),
         ),
-        ("qwen", include_str!("assets/qwen/orchestrator-agent-session.ps1")),
+        (
+            "qwen",
+            include_str!("assets/qwen/orchestrator-agent-session.ps1"),
+        ),
     ] {
         assert!(
             !asset.contains("[Console]::In.ReadToEnd()"),
@@ -1253,9 +1272,9 @@ fn claude_windows_hook_reports_utf8_session_path() {
     let installed = install_claude().unwrap();
 
     let capture = base.join("args.txt");
-    let fake_build = base.join("build-capture.ps1");
+    let fake_orchestrator = base.join("build-capture.ps1");
     fs::write(
-        &fake_build,
+        &fake_orchestrator,
         "$capture = $env:ORCHESTRATOR_RT_TEST_CAPTURE\n[System.IO.File]::WriteAllText($capture, ($args -join \"`n\"), [System.Text.UTF8Encoding]::new($false))\n",
     )
     .unwrap();
@@ -1274,7 +1293,7 @@ fn claude_windows_hook_reports_utf8_session_path() {
         .arg("session")
         .env("ORCHESTRATOR_RT_ENV", "1")
         .env("ORCHESTRATOR_RT_PANE_ID", "w1:p2")
-        .env("ORCHESTRATOR_RT_BIN_PATH", &fake_build)
+        .env("ORCHESTRATOR_RT_BIN_PATH", &fake_orchestrator)
         .env("ORCHESTRATOR_RT_TEST_CAPTURE", &capture)
         .env_remove("CURSOR_VERSION")
         .stdin(Stdio::piped())
@@ -1310,7 +1329,7 @@ fn claude_windows_hook_reports_utf8_session_path() {
 }
 
 #[test]
-fn uninstall_claude_removes_build_hooks_and_preserves_others() {
+fn uninstall_claude_removes_orchestrator_hooks_and_preserves_others() {
     let _lock = integration_env_lock();
     let base = unique_base();
     let home = base.join("home");
@@ -1603,7 +1622,7 @@ fn install_codex_removes_turn_status_hooks_from_previous_integration() {
 }
 
 #[test]
-fn uninstall_codex_removes_build_hooks_and_leaves_config_alone() {
+fn uninstall_codex_removes_orchestrator_hooks_and_leaves_config_alone() {
     let _lock = integration_env_lock();
     let base = unique_base();
     let home = base.join("home");
@@ -1884,7 +1903,7 @@ fn install_copilot_writes_hook_and_updates_settings() {
         if let Some(entries) = settings["hooks"].get(event) {
             assert!(
                 !entries.to_string().contains(COPILOT_HOOK_INSTALL_NAME),
-                "expected build hooks.{event} entries to be removed"
+                "expected Orchestrator hooks.{event} entries to be removed"
             );
         }
     }
@@ -1960,7 +1979,7 @@ fn install_copilot_uses_copilot_home_env_and_is_idempotent() {
 }
 
 #[test]
-fn uninstall_copilot_removes_build_hooks_and_preserves_others() {
+fn uninstall_copilot_removes_orchestrator_hooks_and_preserves_others() {
     let _lock = integration_env_lock();
     let base = unique_base();
     let home = base.join("home");
@@ -2182,7 +2201,7 @@ fn install_devin_removes_legacy_lifecycle_hook_entries() {
 }
 
 #[test]
-fn uninstall_devin_removes_build_hooks_and_preserves_others() {
+fn uninstall_devin_removes_orchestrator_hooks_and_preserves_others() {
     let _lock = integration_env_lock();
     let base = unique_base();
     let xdg_config = base.join("xdg");
@@ -2384,7 +2403,7 @@ fn droid_v1_integration_status_is_outdated() {
 }
 
 #[test]
-fn uninstall_droid_removes_build_hooks_and_preserves_others() {
+fn uninstall_droid_removes_orchestrator_hooks_and_preserves_others() {
     let _lock = integration_env_lock();
     let base = unique_base();
     let home = base.join("home");
@@ -3378,16 +3397,18 @@ fn uninstall_hermes_preserves_empty_sequence_node_properties() {
             ("plugins:", "  ", "other: *selected\n"),
             ("plugins:\n  enabled:", "    ", "  disabled: *selected\n"),
         ] {
-            let input =
-                format!("{header} {properties} # keep\n{indent}- orchestrator-agent-state\n{alias}");
+            let input = format!(
+                "{header} {properties} # keep\n{indent}- orchestrator-agent-state\n{alias}"
+            );
             let expected = format!("{header} {properties} [] # keep\n{alias}");
             let uninstalled = update_hermes_enabled_plugin(&input, false);
             assert_eq!(uninstalled, expected);
             assert_eq!(update_hermes_enabled_plugin(&uninstalled, false), expected);
             assert_eq!(update_hermes_enabled_plugin(&uninstalled, true), input);
 
-            let flow =
-                format!("{header} {properties} [orchestrator-agent-state, other-plugin] # keep\n{alias}");
+            let flow = format!(
+                "{header} {properties} [orchestrator-agent-state, other-plugin] # keep\n{alias}"
+            );
             assert_eq!(
                 update_hermes_enabled_plugin(&flow, false),
                 format!("{header} {properties} # keep\n{indent}- other-plugin\n{alias}")
@@ -3681,7 +3702,8 @@ fn uninstall_hermes_preserves_quoted_inline_enabled_items() {
 
 #[test]
 fn uninstall_hermes_converts_single_inline_enabled_entry_to_empty_list() {
-    let config = update_hermes_enabled_plugin("plugins:\n  enabled: [orchestrator-agent-state]\n", false);
+    let config =
+        update_hermes_enabled_plugin("plugins:\n  enabled: [orchestrator-agent-state]\n", false);
     assert_eq!(config, "plugins:\n  enabled: []\n");
 }
 
@@ -4042,7 +4064,7 @@ fn install_qodercli_is_idempotent_for_hook_entries() {
 }
 
 #[test]
-fn uninstall_qodercli_removes_build_hooks_and_preserves_others() {
+fn uninstall_qodercli_removes_orchestrator_hooks_and_preserves_others() {
     let _lock = integration_env_lock();
     let base = unique_base();
     let qoder_dir = base.join(".qoder");
@@ -4151,7 +4173,7 @@ fn install_qwen_writes_session_hook_and_preserves_settings() {
 }
 
 #[test]
-fn uninstall_qwen_removes_only_build_hook() {
+fn uninstall_qwen_removes_only_orchestrator_hook() {
     let _lock = integration_env_lock();
     let base = unique_base();
     let qwen_dir = base.join(".qwen");
@@ -4276,18 +4298,18 @@ fn letta_session_hook_is_silent_and_encodes_default_conversation() {
     let installed = install_letta().unwrap();
 
     let capture = base.join("args.txt");
-    let fake_build = base.join("build");
+    let fake_orchestrator = base.join("orchestrator");
     fs::write(
-        &fake_build,
+        &fake_orchestrator,
         format!(
             "#!/bin/sh\nprintf '%s\\n' \"$*\" > '{}'\n",
             capture.display()
         ),
     )
     .unwrap();
-    let mut permissions = fs::metadata(&fake_build).unwrap().permissions();
+    let mut permissions = fs::metadata(&fake_orchestrator).unwrap().permissions();
     permissions.set_mode(0o755);
-    fs::set_permissions(&fake_build, permissions).unwrap();
+    fs::set_permissions(&fake_orchestrator, permissions).unwrap();
 
     let mut child = Command::new("sh")
         .arg(&installed.hook_path)
@@ -4295,7 +4317,7 @@ fn letta_session_hook_is_silent_and_encodes_default_conversation() {
         .env("ORCHESTRATOR_RT_ENV", "1")
         .env("ORCHESTRATOR_RT_PANE_ID", "w1:p2")
         .env("ORCHESTRATOR_RT_SOCKET_PATH", "/tmp/orchestrator.sock")
-        .env("ORCHESTRATOR_RT_BIN_PATH", &fake_build)
+        .env("ORCHESTRATOR_RT_BIN_PATH", &fake_orchestrator)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -4460,7 +4482,7 @@ fn install_cursor_is_idempotent_for_hook_entries() {
 }
 
 #[test]
-fn uninstall_cursor_removes_build_hooks_and_preserves_others() {
+fn uninstall_cursor_removes_orchestrator_hooks_and_preserves_others() {
     let _lock = integration_env_lock();
     let base = unique_base();
     let cursor_dir = base.join(".cursor");
@@ -4590,7 +4612,11 @@ fn install_mastracode_writes_hook_and_updates_hooks_json() {
     let hooks = hooks_file.as_object().unwrap();
     for (event, action) in MASTRACODE_HOOK_EVENTS {
         let entries = hooks.get(event).and_then(Value::as_array).unwrap();
-        assert_eq!(entries.len(), 1, "{event} should have one build hook");
+        assert_eq!(
+            entries.len(),
+            1,
+            "{event} should have one Orchestrator hook"
+        );
         let command = entries[0].get("command").and_then(Value::as_str).unwrap();
         assert_eq!(
             command,
@@ -4766,7 +4792,7 @@ fn install_grok_is_idempotent() {
 }
 
 #[test]
-fn uninstall_mastracode_removes_build_hooks_and_preserves_others() {
+fn uninstall_mastracode_removes_orchestrator_hooks_and_preserves_others() {
     let _lock = integration_env_lock();
     let base = unique_base();
     let original_home = std::env::var_os("HOME");
@@ -4966,7 +4992,7 @@ fn install_antigravity_cli_writes_hook_and_updates_hooks_json() {
         serde_json::from_str(&fs::read_to_string(agy_dir.join("hooks.json")).unwrap()).unwrap();
     let hooks = hooks_file.as_object().unwrap();
 
-    // build entries live under a named hook block; Antigravity CLI rejects a
+    // Orchestrator entries live under a named hook block; Antigravity CLI rejects a
     // file whose top level maps event names straight to arrays.
     let block = hooks
         .get(ANTIGRAVITY_CLI_HOOK_BLOCK_NAME)
@@ -4975,7 +5001,11 @@ fn install_antigravity_cli_writes_hook_and_updates_hooks_json() {
 
     for (event, action) in ANTIGRAVITY_CLI_HOOK_EVENTS {
         let entries = block.get(event).and_then(Value::as_array).unwrap();
-        assert_eq!(entries.len(), 1, "{event} should hold one build entry");
+        assert_eq!(
+            entries.len(),
+            1,
+            "{event} should hold one Orchestrator entry"
+        );
         let handler = &entries[0];
 
         // Handlers must be a flat list; the matcher/hooks wrapper is only
@@ -4999,7 +5029,7 @@ fn install_antigravity_cli_writes_hook_and_updates_hooks_json() {
 
     // The integration is session-only. Antigravity CLI cannot express blocked
     // state, skips PostInvocation on interruption, and fires Stop at end of
-    // turn rather than process exit, so build never claims lifecycle authority
+    // turn rather than process exit, so Orchestrator never claims lifecycle authority
     // here and screen detection owns agent state.
     for event in ["PreToolUse", "PostToolUse", "PostInvocation", "Stop"] {
         assert!(
@@ -5060,12 +5090,12 @@ fn antigravity_cli_v3_install_is_outdated_until_reinstalled() {
 }
 
 #[test]
-fn install_antigravity_cli_rewrites_stale_build_block() {
+fn install_antigravity_cli_rewrites_stale_orchestrator_block() {
     let _lock = integration_env_lock();
     let base = unique_base();
     let agy_dir = base.join(".gemini").join("config");
     fs::create_dir_all(&agy_dir).unwrap();
-    // An older build install claimed lifecycle authority, wrapped events in
+    // An older Orchestrator install claimed lifecycle authority, wrapped events in
     // matcher/hooks, and left entries Antigravity CLI now rejects.
     fs::write(
         agy_dir.join("hooks.json"),
@@ -5083,7 +5113,7 @@ fn install_antigravity_cli_rewrites_stale_build_block() {
         .and_then(Value::as_object)
         .unwrap();
 
-    // The block is build-owned and rewritten wholesale, so a stale lifecycle
+    // The block is Orchestrator-owned and rewritten wholesale, so a stale lifecycle
     // install is migrated to session-only rather than merged with.
     assert_eq!(
         block.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -5159,7 +5189,7 @@ fn grok_v2_integration_status_is_current() {
     let grok_dir = base.join(".grok");
     fs::create_dir_all(&grok_dir).unwrap();
     std::env::set_var(GROK_CONFIG_DIR_ENV_VAR, &grok_dir);
-    // A real install writes both the hook script and hooks/build.json.
+    // A real install writes both the hook script and hooks/orchestrator.json.
     install_grok().unwrap();
 
     let statuses = installed_integration_statuses();
@@ -5290,7 +5320,7 @@ fn uninstall_antigravity_cli_removes_hooks_json_entries_and_hook_file() {
         serde_json::from_str(&fs::read_to_string(agy_dir.join("hooks.json")).unwrap()).unwrap();
     let hooks = hooks_file.as_object().unwrap();
 
-    // The build block is gone and unrelated named hooks survive.
+    // The Orchestrator block is gone and unrelated named hooks survive.
     assert!(hooks.get(ANTIGRAVITY_CLI_HOOK_BLOCK_NAME).is_none());
     assert!(hooks.contains_key("lint-checker"));
 
@@ -5315,7 +5345,7 @@ fn grok_dir_honors_grok_home_after_config_dir_seam() {
         home_dir.join("hooks").join(GROK_HOOK_INSTALL_NAME)
     );
 
-    // The build-level test seam still wins over GROK_HOME when set.
+    // The Orchestrator-level test seam still wins over GROK_HOME when set.
     let seam_dir = base.join("seam");
     fs::create_dir_all(&seam_dir).unwrap();
     std::env::set_var(GROK_CONFIG_DIR_ENV_VAR, &seam_dir);

@@ -10,6 +10,7 @@ pub(crate) mod plugins;
 pub(super) mod responses;
 mod session;
 mod tabs;
+mod tasks;
 mod workspaces;
 mod worktrees;
 
@@ -253,7 +254,10 @@ impl App {
                     .publish_pane_process_exit_if_agent(*pane_id, false)
                 {
                     self.sync_full_lifecycle_authority_detection_pauses();
-                    self.refresh_new_build_toast_context_for_update(&update, &previous_toast);
+                    self.refresh_new_orchestrator_toast_context_for_update(
+                        &update,
+                        &previous_toast,
+                    );
                     self.emit_pane_state_update(&update);
                 }
                 if self.runtime_exit_action(*pane_id) == RuntimeExitAction::RespawnShell
@@ -384,7 +388,7 @@ impl App {
             self.render_notify.notify_one();
         }
         for update in &pane_updates {
-            self.refresh_new_build_toast_context_for_update(update, &previous_toast);
+            self.refresh_new_orchestrator_toast_context_for_update(update, &previous_toast);
             self.emit_pane_state_update(update);
         }
         self.sync_agent_metadata_deadline();
@@ -435,14 +439,14 @@ impl App {
         }
     }
 
-    pub(crate) fn refresh_new_build_toast_context_for_update(
+    pub(crate) fn refresh_new_orchestrator_toast_context_for_update(
         &mut self,
         update: &crate::app::actions::PaneStateUpdate,
         previous_toast: &Option<crate::app::state::ToastNotification>,
     ) {
         if !matches!(
             self.state.toast_config.delivery,
-            crate::config::ToastDelivery::Build
+            crate::config::ToastDelivery::Orchestrator
         ) || self.state.toast == *previous_toast
         {
             return;
@@ -668,7 +672,7 @@ impl App {
             .state
             .publish_pane_process_exit_if_agent(pane_id, true)?;
         self.sync_full_lifecycle_authority_detection_pauses();
-        self.refresh_new_build_toast_context_for_update(&update, &previous_toast);
+        self.refresh_new_orchestrator_toast_context_for_update(&update, &previous_toast);
         self.emit_pane_state_update(&update);
         Some(update)
     }
@@ -818,12 +822,13 @@ impl App {
             }
             EventData::PaneClosed { pane_id, .. } | EventData::PaneExited { pane_id, .. } => {
                 self.orchestration.record_closed(pane_id);
+                self.ruled_panes.remove(pane_id);
             }
             _ => {}
         }
     }
 
-    fn agent_name_for_public_pane(&self, pane_id: &str) -> Option<String> {
+    pub(super) fn agent_name_for_public_pane(&self, pane_id: &str) -> Option<String> {
         let (ws_idx, pane_id) = self.parse_pane_id(pane_id)?;
         self.agent_info(ws_idx, pane_id)?.name
     }
@@ -1107,6 +1112,12 @@ impl App {
             }
             Method::SessionSnapshot(_) => return self.handle_session_snapshot(request.id),
             Method::AgentAnswer(params) => return self.handle_agent_answer(request.id, params),
+            Method::AgentProgress(params) => return self.handle_agent_progress(request.id, params),
+            Method::AgentRole(params) => return self.handle_agent_role(request.id, params),
+            Method::TaskList(_) => return self.handle_task_list(request.id),
+            Method::TaskOpen(params) => return self.handle_task_open(request.id, params),
+            Method::TaskUpdate(params) => return self.handle_task_update(request.id, params),
+            Method::TaskClose(params) => return self.handle_task_close(request.id, params),
             Method::OrchestrationHistory(params) => {
                 return self.handle_orchestration_history(request.id, params);
             }
@@ -1336,7 +1347,7 @@ impl App {
 
         let reason = match self.state.toast_config.delivery {
             crate::config::ToastDelivery::Off => NotificationShowReason::Disabled,
-            crate::config::ToastDelivery::Build => {
+            crate::config::ToastDelivery::Orchestrator => {
                 if self.state.toast.is_some() {
                     NotificationShowReason::Busy
                 } else if self.api_notification_rate_limited(Instant::now()) {
@@ -1880,7 +1891,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn build_toast_context_uses_live_root_runtime_cwd_label() {
+    async fn orchestrator_toast_context_uses_live_root_runtime_cwd_label() {
         let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(
             &crate::config::Config::default(),
@@ -1895,7 +1906,7 @@ mod tests {
         let root = workspace.tabs[0].root_pane;
         let terminal_id = workspace.terminal_id(root).cloned().unwrap();
         let temp_root = std::env::temp_dir().join(format!(
-            "build-toast-context-{}-{}",
+            "orchestrator-toast-context-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1916,7 +1927,7 @@ mod tests {
         app.state.active = None;
         app.state.selected = 0;
         app.state.mode = Mode::Terminal;
-        app.state.toast_config.delivery = crate::config::ToastDelivery::Build;
+        app.state.toast_config.delivery = crate::config::ToastDelivery::Orchestrator;
         app.state.toast_config.delay_seconds = 0;
 
         let (events, _) = tokio::sync::mpsc::channel(4);
@@ -1973,7 +1984,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn delayed_build_toast_context_uses_live_root_runtime_cwd_label() {
+    async fn delayed_orchestrator_toast_context_uses_live_root_runtime_cwd_label() {
         let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(
             &crate::config::Config::default(),
@@ -1988,7 +1999,7 @@ mod tests {
         let root = workspace.tabs[0].root_pane;
         let terminal_id = workspace.terminal_id(root).cloned().unwrap();
         let temp_root = std::env::temp_dir().join(format!(
-            "build-delayed-toast-context-{}-{}",
+            "orchestrator-delayed-toast-context-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -2009,7 +2020,7 @@ mod tests {
         app.state.active = None;
         app.state.selected = 0;
         app.state.mode = Mode::Terminal;
-        app.state.toast_config.delivery = crate::config::ToastDelivery::Build;
+        app.state.toast_config.delivery = crate::config::ToastDelivery::Orchestrator;
         app.state.toast_config.delay_seconds = 1;
 
         let (events, _) = tokio::sync::mpsc::channel(4);

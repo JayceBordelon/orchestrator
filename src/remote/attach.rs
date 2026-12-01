@@ -43,13 +43,13 @@ const NONINTERACTIVE_SSH_STDERR_LIMIT: usize = 16 * 1024;
 const BRIDGE_FAILURE_REPORT_TIMEOUT: Duration = Duration::from_secs(1);
 const REMOTE_SERVER_SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const CURRENT_PROTOCOL: u32 = crate::protocol::PROTOCOL_VERSION;
-const STABLE_UPDATE_MANIFEST_URL: &str = "https://build.invalid/latest.json";
-const PREVIEW_UPDATE_MANIFEST_URL: &str = "https://build.invalid/preview.json";
+const STABLE_UPDATE_MANIFEST_URL: &str = "https://orchestrator.invalid/latest.json";
+const PREVIEW_UPDATE_MANIFEST_URL: &str = "https://orchestrator.invalid/preview.json";
 const REMOTE_BINARY_ENV_VAR: &str = "ORCHESTRATOR_RT_REMOTE_BINARY";
-const REMOTE_OUTPUT_READY_MARKER: &str = "build-remote-output-ready:1";
-const WINDOWS_REMOTE_PATH_MARKER: &str = "build-remote-path:1:";
-const WINDOWS_REMOTE_INSTALL_DIR_MARKER: &str = "build-remote-install-dir:1:";
-const WINDOWS_REMOTE_INSTALL_RESULT_MARKER: &str = "build-remote-install-result:1:";
+const REMOTE_OUTPUT_READY_MARKER: &str = "orchestrator-remote-output-ready:1";
+const WINDOWS_REMOTE_PATH_MARKER: &str = "orchestrator-remote-path:1:";
+const WINDOWS_REMOTE_INSTALL_DIR_MARKER: &str = "orchestrator-remote-install-dir:1:";
+const WINDOWS_REMOTE_INSTALL_RESULT_MARKER: &str = "orchestrator-remote-install-result:1:";
 const SSH_CONTROL_SOCKET_NAME: &str = "ctl";
 pub(crate) fn run_remote(remote: RemoteLaunch) -> io::Result<()> {
     let session_name = crate::session::active_name()
@@ -57,7 +57,7 @@ pub(crate) fn run_remote(remote: RemoteLaunch) -> io::Result<()> {
     let local_socket = local_forward_socket_path(&remote.target, &session_name);
     let program = std::env::args()
         .next()
-        .unwrap_or_else(|| "build".to_string());
+        .unwrap_or_else(|| crate::fork_identity::COMMAND_NAME.to_string());
     let reattach_command = reattach_command(
         &program,
         &remote.target,
@@ -78,10 +78,10 @@ pub(crate) fn run_remote(remote: RemoteLaunch) -> io::Result<()> {
         session_name.clone(),
     );
     let prepared_remote =
-        prepare_remote_build(&remote_ssh, remote.live_handoff, require_surface_interest)?;
+        prepare_remote_orchestrator(&remote_ssh, remote.live_handoff, require_surface_interest)?;
     ensure_remote_server_ready(
         &remote_ssh,
-        &prepared_remote.remote_build,
+        &prepared_remote.remote_orchestrator,
         prepared_remote.stop_after_install_approved,
         remote.live_handoff,
         require_surface_interest,
@@ -89,7 +89,7 @@ pub(crate) fn run_remote(remote: RemoteLaunch) -> io::Result<()> {
 
     let _bridge = SshStdioBridge::start(
         remote.target.clone(),
-        prepared_remote.remote_build,
+        prepared_remote.remote_orchestrator,
         local_socket.clone(),
         session_name.clone(),
         remote_ssh.options(),
@@ -114,7 +114,7 @@ pub(crate) fn check_saved_ssh(target: &str, session: &str) -> io::Result<()> {
     let mut ssh = RemoteSsh::new_noninteractive(target.to_owned());
     ssh.session_name = session.to_owned();
     let check = || {
-        let remote = find_installed_remote_build(&ssh)?;
+        let remote = find_installed_remote_orchestrator(&ssh)?;
         match remote_server_status(&ssh, &remote, false)? {
             RemoteServerStatus::Running {
                 endpoint_protocol_generation,
@@ -134,7 +134,7 @@ pub(crate) fn check_saved_ssh(target: &str, session: &str) -> io::Result<()> {
                 Ok(())
             }
             _ => Err(io::Error::other(format!(
-                "remote build server is stopped or incompatible; run `{}`",
+                "remote Orchestrator server is stopped or incompatible; run `{}`",
                 super::saved_ssh_bootstrap_command(target, session),
             ))),
         }
@@ -147,8 +147,8 @@ pub(crate) fn check_saved_ssh(target: &str, session: &str) -> io::Result<()> {
 
 pub(crate) struct SavedSshSetup {
     ssh: RemoteSsh,
-    remote_build: RemoteBuild,
-    candidates: Vec<RemoteBuild>,
+    remote_orchestrator: RemoteOrchestrator,
+    candidates: Vec<RemoteOrchestrator>,
 }
 
 impl SavedSshSetup {
@@ -164,12 +164,12 @@ impl SavedSshSetup {
             manage,
             crate::session::DEFAULT_SESSION_NAME.to_owned(),
         );
-        let remote_build =
-            RemoteBuild::for_platform(detect_remote_platform(&ssh)?.into_setup_platform());
-        let candidates = remote_binary_candidates(&ssh, &remote_build)?;
+        let remote_orchestrator =
+            RemoteOrchestrator::for_platform(detect_remote_platform(&ssh)?.into_setup_platform());
+        let candidates = remote_binary_candidates(&ssh, &remote_orchestrator)?;
         Ok(Self {
             ssh,
-            remote_build,
+            remote_orchestrator,
             candidates,
         })
     }
@@ -207,7 +207,7 @@ impl SavedSshSetup {
             }
         }
         Err(io::Error::other(format!(
-            "could not discover remote build sessions: {failure}; specify --remote-session to continue"
+            "could not discover remote Orchestrator sessions: {failure}; specify --remote-session to continue"
         )))
     }
 
@@ -220,14 +220,19 @@ impl SavedSshSetup {
         self.ssh.session_name = session_name.to_owned();
         let Self {
             ssh,
-            remote_build,
+            remote_orchestrator,
             candidates,
         } = self;
-        let prepared =
-            prepare_discovered_remote_build(&ssh, remote_build, &candidates, false, true)?;
+        let prepared = prepare_discovered_remote_orchestrator(
+            &ssh,
+            remote_orchestrator,
+            &candidates,
+            false,
+            true,
+        )?;
         ensure_remote_server_ready(
             &ssh,
-            &prepared.remote_build,
+            &prepared.remote_orchestrator,
             prepared.stop_after_install_approved,
             false,
             true,
@@ -236,14 +241,14 @@ impl SavedSshSetup {
         // The bridge already owns daemon startup. EOF closes only this temporary attachment,
         // leaving the named server running even when no local TUI is open yet.
         let command = prepared
-            .remote_build
+            .remote_orchestrator
             .executable
             .saved_bridge_command(session_name);
-        let output = ssh.shell_output(&prepared.remote_build.platform, &command)?;
+        let output = ssh.shell_output(&prepared.remote_orchestrator.platform, &command)?;
         if !output.status.success() {
             return Err(command_failed("remote server startup failed", &output));
         }
-        match remote_server_status(&ssh, &prepared.remote_build, true)? {
+        match remote_server_status(&ssh, &prepared.remote_orchestrator, true)? {
             RemoteServerStatus::Running {
                 endpoint_protocol_generation,
                 surface_interest,
@@ -259,7 +264,7 @@ impl SavedSshSetup {
             )
             .is_none() =>
             {
-                Ok(prepared.remote_build.machine_metadata().or_else(|| {
+                Ok(prepared.remote_orchestrator.machine_metadata().or_else(|| {
                     discover_remote_api_metadata(&ssh, session_name)
                         .inspect_err(
                             |error| tracing::debug!(%error, "could not capture SSH setup metadata"),
@@ -472,7 +477,7 @@ impl RemoteExecutable {
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct RemoteBuild {
+pub(super) struct RemoteOrchestrator {
     install_suffix: String,
     executable: RemoteExecutable,
     resolved_executable: Option<String>,
@@ -480,7 +485,7 @@ pub(super) struct RemoteBuild {
     bridge_idle_timeout: bool,
 }
 
-impl RemoteBuild {
+impl RemoteOrchestrator {
     pub(super) fn machine_metadata(&self) -> Option<crate::client::endpoint::SshMachineMetadata> {
         let executable = self.resolved_executable.clone()?;
         let metadata = crate::client::endpoint::SshMachineMetadata {
@@ -494,10 +499,10 @@ impl RemoteBuild {
         let (install_suffix, executable) = if platform.is_windows() {
             (
                 String::new(),
-                RemoteExecutable::WindowsPath("build.exe".to_string()),
+                RemoteExecutable::WindowsPath("orchestrator.exe".to_string()),
             )
         } else {
-            let install_suffix = ".local/bin/build".to_string();
+            let install_suffix = ".local/bin/orchestrator".to_string();
             let shell_path = format!("\"$HOME/{install_suffix}\"");
             (install_suffix, RemoteExecutable::PosixShellPath(shell_path))
         };
@@ -580,7 +585,7 @@ fn windows_powershell_encoded_script(script: &str) -> String {
     // `$ProgressPreference = 'SilentlyContinue'` stops PowerShell from
     // serializing progress records (for example module auto-loading's
     // "Preparing modules for first use.") into the stderr CLIXML stream that
-    // build forwards to the terminal.
+    // Orchestrator forwards to the terminal.
     let script = format!(
         "[Console]::Out.WriteLine(); [Console]::Out.WriteLine('{REMOTE_OUTPUT_READY_MARKER}'); [Console]::Out.Flush(); $ProgressPreference = 'SilentlyContinue'; {script}"
     );
@@ -716,8 +721,8 @@ struct RemoteReleaseAsset {
     sha256: Option<String>,
 }
 
-pub(super) struct PreparedRemoteBuild {
-    pub(super) remote_build: RemoteBuild,
+pub(super) struct PreparedRemoteOrchestrator {
+    pub(super) remote_orchestrator: RemoteOrchestrator,
     stop_after_install_approved: bool,
 }
 
@@ -774,7 +779,7 @@ pub(crate) fn ssh_authentication_command(target: &str) -> io::Result<SshAuthenti
         ));
     }
     if !crate::platform::remote_ssh_config_paths().multiplexing {
-        return Err(io::Error::new(io::ErrorKind::Unsupported, "interactive SSH recovery requires Unix OpenSSH multiplexing; authenticate outside build on this platform"));
+        return Err(io::Error::new(io::ErrorKind::Unsupported, "interactive SSH recovery requires Unix OpenSSH multiplexing; authenticate outside Orchestrator on this platform"));
     }
     if !crate::config::Config::load()
         .config
@@ -1095,8 +1100,12 @@ impl RemoteSsh {
         }
     }
 
-    fn install_build(&self, remote_build: &RemoteBuild, source_path: &Path) -> io::Result<()> {
-        let output = self.sh_output(&remote_install_prepare_script(remote_build))?;
+    fn install_build(
+        &self,
+        remote_orchestrator: &RemoteOrchestrator,
+        source_path: &Path,
+    ) -> io::Result<()> {
+        let output = self.sh_output(&remote_install_prepare_script(remote_orchestrator))?;
         if !output.status.success() {
             return Err(command_failed("remote install preparation failed", &output));
         }
@@ -1153,13 +1162,13 @@ impl RemoteSsh {
         }
     }
 
-    fn install_windows_build(
+    fn install_windows_orchestrator(
         &self,
-        remote_build: &RemoteBuild,
+        remote_orchestrator: &RemoteOrchestrator,
         source_path: &Path,
         identity: &str,
         sha256: &str,
-    ) -> io::Result<RemoteBuild> {
+    ) -> io::Result<RemoteOrchestrator> {
         let installer_dir = private_download_dir("windows-installer")?;
         let local_installer_path = installer_dir.join("install.ps1");
         if let Err(err) = fs::write(&local_installer_path, crate::update::WINDOWS_INSTALLER) {
@@ -1183,7 +1192,7 @@ impl RemoteSsh {
                 )?;
                 self.copy_windows_file(
                     source_path,
-                    &format!(r"{remote_dir}\build-windows-x86_64.zip"),
+                    &format!(r"{remote_dir}\orchestrator-windows-x86_64.zip"),
                 )?;
 
                 let output = self.framed_user_shell_output(&windows_remote_install_command(
@@ -1198,7 +1207,7 @@ impl RemoteSsh {
                     &String::from_utf8_lossy(&output.stdout),
                     WINDOWS_REMOTE_INSTALL_RESULT_MARKER,
                 )
-                .map(|path| remote_build.clone().with_windows_path(path))
+                .map(|path| remote_orchestrator.clone().with_windows_path(path))
             })();
 
             let cleanup =
@@ -1287,7 +1296,7 @@ fn normalize_remote_stdout(stdout: &mut Vec<u8>, command_succeeded: bool) -> io:
     Ok(())
 }
 
-fn remote_install_prepare_script(remote_build: &RemoteBuild) -> String {
+fn remote_install_prepare_script(remote_orchestrator: &RemoteOrchestrator) -> String {
     format!(
         r#"set -eu
 dest="$HOME/{install_suffix}"
@@ -1296,7 +1305,7 @@ mkdir -p "$dir"
 tmp="${{dest}}.tmp.$$"
 printf '%s\0%s\0' "$tmp" "$dest"
 "#,
-        install_suffix = remote_build.install_suffix
+        install_suffix = remote_orchestrator.install_suffix
     )
 }
 
@@ -1360,10 +1369,11 @@ fn windows_scp_target(target: &str, remote_path: &str) -> String {
 
 fn windows_remote_install_command(remote_dir: &str, identity: &str, sha256: &str) -> String {
     let installer = crate::platform::quote_powershell_arg(&format!(r"{remote_dir}\install.ps1"));
-    let package =
-        crate::platform::quote_powershell_arg(&format!(r"{remote_dir}\build-windows-x86_64.zip"));
+    let package = crate::platform::quote_powershell_arg(&format!(
+        r"{remote_dir}\orchestrator-windows-x86_64.zip"
+    ));
     windows_powershell_script_command(&format!(
-        r#"$buildInstaller = {installer}; $buildPackage = {package}; & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $buildInstaller -Channel {channel} -LocalPackagePath $buildPackage -LocalPackageFormat zip -LocalPackageIdentity {identity} -LocalPackageSha256 {sha256}; if ($LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}; $buildHome = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_HOME)) {{ Join-Path $env:USERPROFILE '.build' }} else {{ $env:ORCHESTRATOR_RT_HOME }}; $activeJunction = Join-Path $buildHome 'packages\standalone\current'; $activeTarget = [string](Get-Item -LiteralPath $activeJunction -Force -ErrorAction Stop).Target; if ([string]::IsNullOrWhiteSpace($activeTarget)) {{ throw 'build installer did not activate a concrete release.' }}; $installedBuild = Join-Path $activeTarget 'build.exe'; if (-not (Test-Path -LiteralPath $installedBuild -PathType Leaf)) {{ throw 'build installer result does not contain build.exe.' }}; $encodedResult = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes([System.IO.Path]::GetFullPath($installedBuild))); [Console]::Out.WriteLine('{WINDOWS_REMOTE_INSTALL_RESULT_MARKER}' + $encodedResult); exit 0"#,
+        r#"$buildInstaller = {installer}; $buildPackage = {package}; & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $buildInstaller -Channel {channel} -LocalPackagePath $buildPackage -LocalPackageFormat zip -LocalPackageIdentity {identity} -LocalPackageSha256 {sha256}; if ($LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}; $buildHome = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_HOME)) {{ Join-Path $env:USERPROFILE '.build' }} else {{ $env:ORCHESTRATOR_RT_HOME }}; $activeJunction = Join-Path $buildHome 'packages\standalone\current'; $activeTarget = [string](Get-Item -LiteralPath $activeJunction -Force -ErrorAction Stop).Target; if ([string]::IsNullOrWhiteSpace($activeTarget)) {{ throw 'Orchestrator installer did not activate a concrete release.' }}; $installedBuild = Join-Path $activeTarget 'orchestrator.exe'; if (-not (Test-Path -LiteralPath $installedBuild -PathType Leaf)) {{ throw 'Orchestrator installer result does not contain orchestrator.exe.' }}; $encodedResult = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes([System.IO.Path]::GetFullPath($installedBuild))); [Console]::Out.WriteLine('{WINDOWS_REMOTE_INSTALL_RESULT_MARKER}' + $encodedResult); exit 0"#,
         channel = crate::platform::quote_powershell_arg(current_channel()),
         identity = crate::platform::quote_powershell_arg(identity),
         sha256 = crate::platform::quote_powershell_arg(sha256),
@@ -1427,7 +1437,7 @@ fn apply_managed_ssh_options(command: &mut Command, options: Option<&ManagedSshO
 
     command.arg("-F").arg(&options.config_path);
     if let Some(control_path) = &options.control_path {
-        // User ControlPaths may be shared across isolated build configs (or
+        // User ControlPaths may be shared across isolated Orchestrator configs (or
         // explicitly disabled). Managed auth must use our scoped transport;
         // never stop or unlink a master belonging to the user's SSH setup.
         command
@@ -1483,34 +1493,34 @@ impl InstallSource {
     }
 }
 
-pub(super) fn prepare_remote_build(
+pub(super) fn prepare_remote_orchestrator(
     ssh: &RemoteSsh,
     live_handoff_enabled: bool,
     require_surface_interest: bool,
-) -> io::Result<PreparedRemoteBuild> {
+) -> io::Result<PreparedRemoteOrchestrator> {
     let platform = detect_remote_platform(ssh)?.into_setup_platform();
-    let remote_build = RemoteBuild::for_platform(platform);
-    let candidates = remote_binary_candidates(ssh, &remote_build)?;
-    prepare_discovered_remote_build(
+    let remote_orchestrator = RemoteOrchestrator::for_platform(platform);
+    let candidates = remote_binary_candidates(ssh, &remote_orchestrator)?;
+    prepare_discovered_remote_orchestrator(
         ssh,
-        remote_build,
+        remote_orchestrator,
         &candidates,
         live_handoff_enabled,
         require_surface_interest,
     )
 }
 
-fn prepare_discovered_remote_build(
+fn prepare_discovered_remote_orchestrator(
     ssh: &RemoteSsh,
-    remote_build: RemoteBuild,
-    candidates: &[RemoteBuild],
+    remote_orchestrator: RemoteOrchestrator,
+    candidates: &[RemoteOrchestrator],
     live_handoff_enabled: bool,
     require_surface_interest: bool,
-) -> io::Result<PreparedRemoteBuild> {
-    if remote_build.platform.is_windows() {
-        return prepare_windows_remote_build(
+) -> io::Result<PreparedRemoteOrchestrator> {
+    if remote_orchestrator.platform.is_windows() {
+        return prepare_windows_remote_orchestrator(
             ssh,
-            remote_build,
+            remote_orchestrator,
             candidates,
             live_handoff_enabled,
             require_surface_interest,
@@ -1523,33 +1533,33 @@ fn prepare_discovered_remote_build(
             if remote_binary_supports_endpoint_requirement(ssh, candidate, require_surface_interest)
                 .unwrap_or(false)
             {
-                return Ok(PreparedRemoteBuild {
-                    remote_build: candidate.clone(),
+                return Ok(PreparedRemoteOrchestrator {
+                    remote_orchestrator: candidate.clone(),
                     stop_after_install_approved: false,
                 });
             }
         }
         if remote_binary_supports_endpoint_requirement(
             ssh,
-            &remote_build,
+            &remote_orchestrator,
             require_surface_interest,
         )? {
-            return Ok(PreparedRemoteBuild {
-                remote_build,
+            return Ok(PreparedRemoteOrchestrator {
+                remote_orchestrator,
                 stop_after_install_approved: false,
             });
         }
     }
 
     let mut stop_after_install_approved = false;
-    if let Some(status_probe_build) = candidates.first().or_else(|| {
-        remote_binary_exists(ssh, &remote_build)
+    if let Some(status_probe_orchestrator) = candidates.first().or_else(|| {
+        remote_binary_exists(ssh, &remote_orchestrator)
             .ok()
-            .and_then(|exists| exists.then_some(&remote_build))
+            .and_then(|exists| exists.then_some(&remote_orchestrator))
     }) {
         stop_after_install_approved = confirm_remote_install_with_running_server(
             ssh,
-            status_probe_build,
+            status_probe_orchestrator,
             live_handoff_enabled,
             require_surface_interest,
         )?;
@@ -1557,33 +1567,39 @@ fn prepare_discovered_remote_build(
     if !stop_after_install_approved {
         confirm_remote_install(
             &ssh.destination(),
-            &remote_build,
-            &install_source_description(&remote_build.platform, override_binary.as_deref()),
+            &remote_orchestrator,
+            &install_source_description(&remote_orchestrator.platform, override_binary.as_deref()),
         )?;
     }
-    let source = resolve_install_source(&remote_build.platform, override_binary)?;
-    let install_result = ssh.install_build(&remote_build, &source.path);
+    let source = resolve_install_source(&remote_orchestrator.platform, override_binary)?;
+    let install_result = ssh.install_build(&remote_orchestrator, &source.path);
     source.cleanup();
     install_result?;
 
-    if !remote_binary_supports_endpoint_requirement(ssh, &remote_build, require_surface_interest)? {
+    if !remote_binary_supports_endpoint_requirement(
+        ssh,
+        &remote_orchestrator,
+        require_surface_interest,
+    )? {
         return Err(io::Error::other(format!(
-            "installed remote build at {}, but it does not support saved SSH endpoint federation",
-            remote_build.executable.display()
+            "installed remote Orchestrator at {}, but it does not support saved SSH endpoint federation",
+            remote_orchestrator.executable.display()
         )));
     }
     warn_if_remote_bin_not_on_path(ssh)?;
 
-    Ok(PreparedRemoteBuild {
-        remote_build,
+    Ok(PreparedRemoteOrchestrator {
+        remote_orchestrator,
         stop_after_install_approved,
     })
 }
 
-pub(super) fn find_installed_remote_build(ssh: &RemoteSsh) -> io::Result<RemoteBuild> {
+pub(super) fn find_installed_remote_orchestrator(
+    ssh: &RemoteSsh,
+) -> io::Result<RemoteOrchestrator> {
     let platform = detect_remote_platform(ssh)?.platform;
-    let remote_build = RemoteBuild::for_platform(platform);
-    let candidates = remote_binary_candidates(ssh, &remote_build)?;
+    let remote_orchestrator = RemoteOrchestrator::for_platform(platform);
+    let candidates = remote_binary_candidates(ssh, &remote_orchestrator)?;
     for mut candidate in candidates {
         if let Some(status) = remote_client_status(ssh, &candidate)? {
             if status.supports_endpoint_requirement(&candidate.platform, true) {
@@ -1595,20 +1611,20 @@ pub(super) fn find_installed_remote_build(ssh: &RemoteSsh) -> io::Result<RemoteB
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         format!(
-            "matching build is not ready on {}; run `build --remote {}` interactively to install or update it",
+            "matching Orchestrator is not ready on {}; run `orchestrator --remote {}` interactively to install or update it",
             ssh.target(),
             ssh.target()
         ),
     ))
 }
 
-fn prepare_windows_remote_build(
+fn prepare_windows_remote_orchestrator(
     ssh: &RemoteSsh,
-    remote_build: RemoteBuild,
-    candidates: &[RemoteBuild],
+    remote_orchestrator: RemoteOrchestrator,
+    candidates: &[RemoteOrchestrator],
     live_handoff_enabled: bool,
     require_surface_interest: bool,
-) -> io::Result<PreparedRemoteBuild> {
+) -> io::Result<PreparedRemoteOrchestrator> {
     let override_package = remote_binary_override_path()?;
     let custom_package = override_package.is_some();
     if !custom_package {
@@ -1618,8 +1634,8 @@ fn prepare_windows_remote_build(
                 candidate,
                 require_surface_interest,
             )? {
-                return Ok(PreparedRemoteBuild {
-                    remote_build: candidate.clone(),
+                return Ok(PreparedRemoteOrchestrator {
+                    remote_orchestrator: candidate.clone(),
                     stop_after_install_approved: false,
                 });
             }
@@ -1639,34 +1655,38 @@ fn prepare_windows_remote_build(
     if !stop_after_install_approved {
         confirm_remote_install(
             &ssh.destination(),
-            &remote_build,
-            &install_source_description(&remote_build.platform, override_package.as_deref()),
+            &remote_orchestrator,
+            &install_source_description(&remote_orchestrator.platform, override_package.as_deref()),
         )?;
     }
     // Windows needs the complete package, including its app-local ConPTY runtime.
     let source = match override_package {
         Some(path) => InstallSource::persistent(path),
-        None => download_release_asset(&remote_build.platform)?,
+        None => download_release_asset(&remote_orchestrator.platform)?,
     };
     let install_result = (|| {
         let sha256 = crate::checksum::file_sha256(&source.path)?;
-        ssh.install_windows_build(
-            &remote_build,
+        ssh.install_windows_orchestrator(
+            &remote_orchestrator,
             &source.path,
             &windows_package_identity(custom_package, &sha256),
             &sha256,
         )
     })();
     source.cleanup();
-    let remote_build = install_result?;
-    if !remote_binary_supports_endpoint_requirement(ssh, &remote_build, require_surface_interest)? {
+    let remote_orchestrator = install_result?;
+    if !remote_binary_supports_endpoint_requirement(
+        ssh,
+        &remote_orchestrator,
+        require_surface_interest,
+    )? {
         return Err(io::Error::other(format!(
-            "installed remote build at {}, but it does not support the required remote hosting capabilities",
-            remote_build.executable.display()
+            "installed remote Orchestrator at {}, but it does not support the required remote hosting capabilities",
+            remote_orchestrator.executable.display()
         )));
     }
-    Ok(PreparedRemoteBuild {
-        remote_build,
+    Ok(PreparedRemoteOrchestrator {
+        remote_orchestrator,
         stop_after_install_approved,
     })
 }
@@ -1693,13 +1713,13 @@ pub(super) fn discover_remote_api_metadata(
         if !metadata.is_valid() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "invalid remote build executable path",
+                "invalid remote Orchestrator executable path",
             ));
         }
         return Ok(metadata);
     }
-    let remote_build = RemoteBuild::for_platform(platform);
-    let candidates = remote_binary_candidates(ssh, &remote_build)?;
+    let remote_orchestrator = RemoteOrchestrator::for_platform(platform);
+    let candidates = remote_binary_candidates(ssh, &remote_orchestrator)?;
     for candidate in candidates {
         let probe =
             ssh.framed_user_shell_output(&remote_api_bridge_command(&candidate, session, true))?;
@@ -1717,7 +1737,7 @@ pub(super) fn discover_remote_api_metadata(
     }
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
-        "remote build does not support machine API forwarding; update build on this machine",
+        "remote Orchestrator does not support machine API forwarding; update Orchestrator on this machine",
     ))
 }
 
@@ -1811,7 +1831,7 @@ fn looks_like_windows_uname(os: &str) -> bool {
 }
 
 fn windows_platform_probe_command(native_shell_only: bool) -> String {
-    let script = "$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }; [Console]::Out.WriteLine('build-windows:' + $arch); exit 0";
+    let script = "$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }; [Console]::Out.WriteLine('orchestrator-windows:' + $arch); exit 0";
     if !native_shell_only {
         return windows_powershell_script_command(script);
     }
@@ -1827,7 +1847,7 @@ fn windows_platform_probe_command(native_shell_only: bool) -> String {
 fn parse_windows_platform_probe(stdout: &str) -> Result<Option<DetectedRemotePlatform>, String> {
     let Some(arch) = stdout
         .lines()
-        .find_map(|line| line.trim().strip_prefix("build-windows:"))
+        .find_map(|line| line.trim().strip_prefix("orchestrator-windows:"))
     else {
         return Ok(None);
     };
@@ -1849,33 +1869,33 @@ fn parse_windows_platform_probe(stdout: &str) -> Result<Option<DetectedRemotePla
 
 fn remote_binary_candidates(
     ssh: &RemoteSsh,
-    remote_build: &RemoteBuild,
-) -> io::Result<Vec<RemoteBuild>> {
-    if remote_build.platform.is_windows() {
+    remote_orchestrator: &RemoteOrchestrator,
+) -> io::Result<Vec<RemoteOrchestrator>> {
+    if remote_orchestrator.platform.is_windows() {
         let output = ssh.framed_user_shell_output(&windows_remote_binary_candidate_command())?;
         if !output.status.success() {
             return Err(command_failed("remote binary discovery failed", &output));
         }
         return Ok(windows_remote_binary_candidates(
-            remote_build,
+            remote_orchestrator,
             &String::from_utf8_lossy(&output.stdout),
         ));
     }
 
     let mut candidates = Vec::new();
 
-    if let Some(path_candidate) = remote_binary_on_path_any(ssh, remote_build)? {
+    if let Some(path_candidate) = remote_binary_on_path_any(ssh, remote_orchestrator)? {
         push_if_new_remote_binary_candidate(&mut candidates, path_candidate);
     }
 
     let output = ssh.sh_output(&known_remote_binary_candidate_script(
-        &remote_build.platform,
+        &remote_orchestrator.platform,
     ))?;
     if !output.status.success() {
         return Err(command_failed("remote binary discovery failed", &output));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    for candidate in remote_builds_from_path_discovery(remote_build, &stdout) {
+    for candidate in remote_orchestrators_from_path_discovery(remote_orchestrator, &stdout) {
         push_if_new_remote_binary_candidate(&mut candidates, candidate);
     }
 
@@ -1884,11 +1904,14 @@ fn remote_binary_candidates(
 
 fn windows_remote_binary_candidate_command() -> String {
     windows_powershell_script_command(&format!(
-        r#"function Emit-BuildPath([string]$CandidatePath) {{ if ([string]::IsNullOrWhiteSpace($CandidatePath) -or -not (Test-Path -LiteralPath $CandidatePath -PathType Leaf)) {{ return }}; $candidateFullPath = [System.IO.Path]::GetFullPath($CandidatePath); $encodedCandidate = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($candidateFullPath)); [Console]::Out.WriteLine('{WINDOWS_REMOTE_PATH_MARKER}' + $encodedCandidate) }}; $pathCommand = Get-Command build.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if ($null -ne $pathCommand) {{ Emit-BuildPath $pathCommand.Source }}; $userSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; Get-CimInstance Win32_Process -Filter "Name = 'build.exe' OR Name = 'orchestrator-dev.exe'" -ErrorAction SilentlyContinue | ForEach-Object {{ $owner = Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid -ErrorAction SilentlyContinue; if ($owner.ReturnValue -eq 0 -and $owner.Sid -eq $userSid) {{ Emit-BuildPath $_.ExecutablePath }} }}; $buildHome = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_HOME)) {{ Join-Path $env:USERPROFILE '.build' }} else {{ $env:ORCHESTRATOR_RT_HOME }}; $activeJunction = Get-Item -LiteralPath (Join-Path $buildHome 'packages\standalone\current') -Force -ErrorAction SilentlyContinue; if ($null -ne $activeJunction -and -not [string]::IsNullOrWhiteSpace([string]$activeJunction.Target)) {{ Emit-BuildPath (Join-Path ([string]$activeJunction.Target) 'build.exe') }}; exit 0"#
+        r#"function Emit-OrchestratorPath([string]$CandidatePath) {{ if ([string]::IsNullOrWhiteSpace($CandidatePath) -or -not (Test-Path -LiteralPath $CandidatePath -PathType Leaf)) {{ return }}; $candidateFullPath = [System.IO.Path]::GetFullPath($CandidatePath); $encodedCandidate = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($candidateFullPath)); [Console]::Out.WriteLine('{WINDOWS_REMOTE_PATH_MARKER}' + $encodedCandidate) }}; $pathCommand = Get-Command orchestrator.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if ($null -ne $pathCommand) {{ Emit-OrchestratorPath $pathCommand.Source }}; $userSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; Get-CimInstance Win32_Process -Filter "Name = 'orchestrator.exe' OR Name = 'orchestrator-dev.exe'" -ErrorAction SilentlyContinue | ForEach-Object {{ $owner = Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid -ErrorAction SilentlyContinue; if ($owner.ReturnValue -eq 0 -and $owner.Sid -eq $userSid) {{ Emit-OrchestratorPath $_.ExecutablePath }} }}; $buildHome = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_HOME)) {{ Join-Path $env:USERPROFILE '.build' }} else {{ $env:ORCHESTRATOR_RT_HOME }}; $activeJunction = Get-Item -LiteralPath (Join-Path $buildHome 'packages\standalone\current') -Force -ErrorAction SilentlyContinue; if ($null -ne $activeJunction -and -not [string]::IsNullOrWhiteSpace([string]$activeJunction.Target)) {{ Emit-OrchestratorPath (Join-Path ([string]$activeJunction.Target) 'orchestrator.exe') }}; exit 0"#
     ))
 }
 
-fn windows_remote_binary_candidates(remote_build: &RemoteBuild, stdout: &str) -> Vec<RemoteBuild> {
+fn windows_remote_binary_candidates(
+    remote_orchestrator: &RemoteOrchestrator,
+    stdout: &str,
+) -> Vec<RemoteOrchestrator> {
     let mut candidates = Vec::new();
     for path in stdout.lines().filter_map(|line| {
         line.trim()
@@ -1897,13 +1920,16 @@ fn windows_remote_binary_candidates(remote_build: &RemoteBuild, stdout: &str) ->
     }) {
         push_if_new_remote_binary_candidate(
             &mut candidates,
-            remote_build.clone().with_windows_path(path),
+            remote_orchestrator.clone().with_windows_path(path),
         );
     }
     candidates
 }
 
-fn push_if_new_remote_binary_candidate(candidates: &mut Vec<RemoteBuild>, candidate: RemoteBuild) {
+fn push_if_new_remote_binary_candidate(
+    candidates: &mut Vec<RemoteOrchestrator>,
+    candidate: RemoteOrchestrator,
+) {
     if !candidates
         .iter()
         .any(|existing| existing.executable == candidate.executable)
@@ -1912,6 +1938,8 @@ fn push_if_new_remote_binary_candidate(candidates: &mut Vec<RemoteBuild>, candid
     }
 }
 
+/// Where a remote binary may be, today's name first. A host that was not updated
+/// since the rename still has the one of before.
 fn known_remote_binary_candidate_script(platform: &RemotePlatform) -> String {
     let mut script = String::from(
         r#"home=${HOME:-}
@@ -1927,81 +1955,99 @@ emit() {
         printf '%s\n' "$path"
     fi
 }
-if [ -n "$home" ]; then
-    emit "$home/.local/bin/build"
-fi
 "#,
     );
-    if platform.os == "macos" {
-        script.push_str(
-            r#"    emit "/opt/homebrew/bin/build"
-    emit "/usr/local/bin/build"
-"#,
-        );
-    } else if platform.os == "linux" {
-        script.push_str(
-            r#"    emit "/home/linuxbrew/.linuxbrew/bin/build"
-"#,
-        );
+    for name in [
+        crate::fork_identity::COMMAND_NAME,
+        crate::old_name::COMMAND_NAME,
+    ] {
+        push_candidates(&mut script, platform, name);
     }
-    script.push_str(
-        r#"if [ -n "$home" ]; then
-    emit "$home/.local/share/mise/installs/build/$version/bin/build"
-    emit "$home/.local/share/mise/installs/build/$version/build"
-    emit "$home/.local/share/mise/installs/github-example-build/$version/build"
-    emit "$home/.nix-profile/bin/build"
-fi
-if [ -n "$user" ]; then
-    emit "/etc/profiles/per-user/$user/bin/build"
-fi
-emit "/nix/var/nix/profiles/default/bin/build"
-emit "/run/current-system/sw/bin/build"
-"#,
-    );
-
     script
 }
 
+fn push_candidates(script: &mut String, platform: &RemotePlatform, name: &str) {
+    script.push_str(&format!(
+        "if [ -n \"$home\" ]; then\n    emit \"$home/.local/bin/{name}\"\nfi\n"
+    ));
+    let homebrew: &[&str] = match platform.os {
+        "macos" => &["/opt/homebrew/bin", "/usr/local/bin"],
+        "linux" => &["/home/linuxbrew/.linuxbrew/bin"],
+        _ => &[],
+    };
+    for folder in homebrew {
+        script.push_str(&format!("emit \"{folder}/{name}\"\n"));
+    }
+    script.push_str(&format!(
+        r#"if [ -n "$home" ]; then
+    emit "$home/.local/share/mise/installs/{name}/$version/bin/{name}"
+    emit "$home/.local/share/mise/installs/{name}/$version/{name}"
+    emit "$home/.local/share/mise/installs/github-example-{name}/$version/{name}"
+    emit "$home/.nix-profile/bin/{name}"
+fi
+if [ -n "$user" ]; then
+    emit "/etc/profiles/per-user/$user/bin/{name}"
+fi
+emit "/nix/var/nix/profiles/default/bin/{name}"
+emit "/run/current-system/sw/bin/{name}"
+"#
+    ));
+}
+
+/// Today's name, or the one of a host that was not updated since the rename.
+const FIND_ON_PATH: &str = "command -v orchestrator || command -v build";
+
 fn remote_binary_on_path_any(
     ssh: &RemoteSsh,
-    remote_build: &RemoteBuild,
-) -> io::Result<Option<RemoteBuild>> {
-    let output = ssh.posix_user_shell_output("command -v build")?;
+    remote_orchestrator: &RemoteOrchestrator,
+) -> io::Result<Option<RemoteOrchestrator>> {
+    let output = ssh.posix_user_shell_output(FIND_ON_PATH)?;
     if output.status.success() {
         let stdout = String::from_utf8_lossy(&output.stdout);
-        if let Some(candidate) = remote_build_from_path_discovery(remote_build, &stdout) {
+        if let Some(candidate) =
+            remote_orchestrator_from_path_discovery(remote_orchestrator, &stdout)
+        {
             return Ok(Some(candidate));
         }
     }
 
     // Non-POSIX login shells such as xonsh reject `command -v`; retry through
     // /bin/sh while retaining the login-shell probe for shell-initialized PATHs.
-    let output = ssh.sh_output("command -v build\n")?;
+    let output = ssh.sh_output(&format!("{FIND_ON_PATH}\n"))?;
     if !output.status.success() {
         return Ok(None);
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    Ok(remote_build_from_path_discovery(remote_build, &stdout))
+    Ok(remote_orchestrator_from_path_discovery(
+        remote_orchestrator,
+        &stdout,
+    ))
 }
 
-fn remote_builds_from_path_discovery(remote_build: &RemoteBuild, stdout: &str) -> Vec<RemoteBuild> {
+fn remote_orchestrators_from_path_discovery(
+    remote_orchestrator: &RemoteOrchestrator,
+    stdout: &str,
+) -> Vec<RemoteOrchestrator> {
     stdout
         .lines()
-        .filter_map(|path| remote_build_from_path(remote_build, path))
+        .filter_map(|path| remote_orchestrator_from_path(remote_orchestrator, path))
         .collect()
 }
 
-fn remote_build_from_path_discovery(
-    remote_build: &RemoteBuild,
+fn remote_orchestrator_from_path_discovery(
+    remote_orchestrator: &RemoteOrchestrator,
     stdout: &str,
-) -> Option<RemoteBuild> {
+) -> Option<RemoteOrchestrator> {
     stdout
         .lines()
-        .find_map(|path| remote_build_from_path(remote_build, path))
+        .find_map(|path| remote_orchestrator_from_path(remote_orchestrator, path))
 }
 
-fn remote_build_from_path(remote_build: &RemoteBuild, path: &str) -> Option<RemoteBuild> {
+fn remote_orchestrator_from_path(
+    remote_orchestrator: &RemoteOrchestrator,
+    path: &str,
+) -> Option<RemoteOrchestrator> {
     let path = path.trim();
     if !path.starts_with('/') {
         return None;
@@ -2009,19 +2055,19 @@ fn remote_build_from_path(remote_build: &RemoteBuild, path: &str) -> Option<Remo
     if is_mise_shim_path(path) {
         return None;
     }
-    Some(remote_build.clone().with_posix_path(path))
+    Some(remote_orchestrator.clone().with_posix_path(path))
 }
 
 fn is_mise_shim_path(path: &str) -> bool {
-    path.ends_with("/mise/shims/build")
+    path.ends_with("/mise/shims/orchestrator") || path.ends_with("/mise/shims/build")
 }
 
 fn remote_client_status(
     ssh: &RemoteSsh,
-    remote_build: &RemoteBuild,
+    remote_orchestrator: &RemoteOrchestrator,
 ) -> io::Result<Option<RemoteClientStatusJson>> {
-    let command = remote_build.executable.status_client_command();
-    let output = ssh.shell_output(&remote_build.platform, &command)?;
+    let command = remote_orchestrator.executable.status_client_command();
+    let output = ssh.shell_output(&remote_orchestrator.platform, &command)?;
     if !output.status.success() {
         if output.status.code() == Some(255) {
             return Err(command_failed("remote SSH connection failed", &output));
@@ -2035,20 +2081,26 @@ fn remote_client_status(
 
 fn remote_binary_supports_endpoint_requirement(
     ssh: &RemoteSsh,
-    remote_build: &RemoteBuild,
+    remote_orchestrator: &RemoteOrchestrator,
     require_surface_interest: bool,
 ) -> io::Result<bool> {
     Ok(
-        remote_client_status(ssh, remote_build)?.is_some_and(|status| {
-            status.supports_endpoint_requirement(&remote_build.platform, require_surface_interest)
+        remote_client_status(ssh, remote_orchestrator)?.is_some_and(|status| {
+            status.supports_endpoint_requirement(
+                &remote_orchestrator.platform,
+                require_surface_interest,
+            )
         }),
     )
 }
 
-fn remote_binary_exists(ssh: &RemoteSsh, remote_build: &RemoteBuild) -> io::Result<bool> {
-    let command = remote_build.executable.exists_command();
+fn remote_binary_exists(
+    ssh: &RemoteSsh,
+    remote_orchestrator: &RemoteOrchestrator,
+) -> io::Result<bool> {
+    let command = remote_orchestrator.executable.exists_command();
     Ok(ssh
-        .shell_output(&remote_build.platform, &command)?
+        .shell_output(&remote_orchestrator.platform, &command)?
         .status
         .success())
 }
@@ -2105,7 +2157,7 @@ fn install_source_description_for(
     }
 
     if local_binary_can_seed_remote {
-        "the current local build binary".to_string()
+        "the current local Orchestrator binary".to_string()
     } else {
         format!(
             "the {} {} asset for {}",
@@ -2192,12 +2244,12 @@ impl RemoteServerStatus {
 
 fn ensure_remote_server_ready(
     ssh: &RemoteSsh,
-    remote_build: &RemoteBuild,
+    remote_orchestrator: &RemoteOrchestrator,
     stop_after_install_approved: bool,
     live_handoff_enabled: bool,
     require_surface_interest: bool,
 ) -> io::Result<()> {
-    let status = remote_server_status(ssh, remote_build, require_surface_interest)?;
+    let status = remote_server_status(ssh, remote_orchestrator, require_surface_interest)?;
     let RemoteServerStatus::Running {
         version,
         endpoint_protocol_generation,
@@ -2221,7 +2273,7 @@ fn ensure_remote_server_ready(
     };
 
     if live_handoff_enabled && live_handoff {
-        match live_handoff_remote_server(ssh, remote_build) {
+        match live_handoff_remote_server(ssh, remote_orchestrator) {
             Ok(()) => return Ok(()),
             Err(err) => {
                 eprintln!("remote live handoff failed: {err}");
@@ -2231,35 +2283,35 @@ fn ensure_remote_server_ready(
     }
 
     if stop_after_install_approved {
-        stop_remote_server(ssh, remote_build)?;
+        stop_remote_server(ssh, remote_orchestrator)?;
         return Ok(());
     }
 
     if confirm_remote_server_stop(&ssh.destination(), version.as_deref(), reason)? {
-        stop_remote_server(ssh, remote_build)?;
+        stop_remote_server(ssh, remote_orchestrator)?;
     }
     Ok(())
 }
 
 fn confirm_remote_install_with_running_server(
     ssh: &RemoteSsh,
-    remote_build: &RemoteBuild,
+    remote_orchestrator: &RemoteOrchestrator,
     live_handoff_enabled: bool,
     require_surface_interest: bool,
 ) -> io::Result<bool> {
     let target = ssh.destination();
-    let status = match remote_server_status(ssh, remote_build, require_surface_interest) {
+    let status = match remote_server_status(ssh, remote_orchestrator, require_surface_interest) {
         Ok(status) => status,
         Err(err) => {
             if !io::stdin().is_terminal() {
                 return Err(io::Error::other(format!(
-                    "could not inspect the running remote build server on {target} before installing: {err}; run from an interactive terminal to approve updating the remote binary"
+                    "could not inspect the running remote Orchestrator server on {target} before installing: {err}; run from an interactive terminal to approve updating the remote binary"
                 )));
             }
             eprintln!(
-                "could not inspect the running remote build server on {target} before installing: {err}"
+                "could not inspect the running remote Orchestrator server on {target} before installing: {err}"
             );
-            eprint!("continue installing the remote build binary? [y/N] ");
+            eprint!("continue installing the remote Orchestrator binary? [y/N] ");
             io::stderr().flush()?;
 
             let mut answer = String::new();
@@ -2268,7 +2320,7 @@ fn confirm_remote_install_with_running_server(
             if answer != "y" && answer != "yes" {
                 return Err(io::Error::new(
                     io::ErrorKind::Interrupted,
-                    "remote build install cancelled",
+                    "remote Orchestrator install cancelled",
                 ));
             }
             return Ok(false);
@@ -2297,10 +2349,10 @@ fn confirm_remote_install_with_running_server(
 
     if plan == RemoteInstallRunningServerPlan::KeepRunning {
         if io::stdin().is_terminal() {
-            eprintln!("remote build server on {target} is already compatible:");
+            eprintln!("remote Orchestrator server on {target} is already compatible:");
             eprintln!("  server: v{}", version_label(version.as_deref()));
             eprintln!(
-                "build will install {} without stopping the running remote server.",
+                "Orchestrator will install {} without stopping the running remote server.",
                 current_version()
             );
         }
@@ -2312,7 +2364,7 @@ fn confirm_remote_install_with_running_server(
             RemoteInstallRunningServerPlan::LiveHandoff => return Ok(false),
             RemoteInstallRunningServerPlan::StopRequired(_) => {
                 return Err(io::Error::other(format!(
-                    "remote build server on {target} is running v{}; run from an interactive terminal to approve stopping it for the update",
+                    "remote Orchestrator server on {target} is running v{}; run from an interactive terminal to approve stopping it for the update",
                     version_label(version.as_deref())
                 )));
             }
@@ -2321,19 +2373,19 @@ fn confirm_remote_install_with_running_server(
     }
 
     if plan == RemoteInstallRunningServerPlan::LiveHandoff {
-        eprintln!("remote build server on {target} is currently running:");
+        eprintln!("remote Orchestrator server on {target} is currently running:");
         eprintln!("  server: v{}", version_label(version.as_deref()));
         eprintln!(
-            "build will install {} and hand off live pane processes to the prepared server.",
+            "Orchestrator will install {} and hand off live pane processes to the prepared server.",
             current_version()
         );
         return Ok(false);
     }
 
-    eprintln!("remote build server on {target} is currently running:");
+    eprintln!("remote Orchestrator server on {target} is currently running:");
     eprintln!("  server: v{}", version_label(version.as_deref()));
     eprintln!(
-        "To complete the remote update, build must stop the running remote server after installing."
+        "To complete the remote update, Orchestrator must stop the running remote server after installing."
     );
     eprintln!("This stops active remote pane processes, including shells, agents, dev servers, and tests.");
     eprintln!();
@@ -2349,7 +2401,7 @@ fn confirm_remote_install_with_running_server(
     if answer != "y" && answer != "yes" {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
-            "remote build install cancelled",
+            "remote Orchestrator install cancelled",
         ));
     }
 
@@ -2358,13 +2410,13 @@ fn confirm_remote_install_with_running_server(
 
 fn remote_server_status(
     ssh: &RemoteSsh,
-    remote_build: &RemoteBuild,
+    remote_orchestrator: &RemoteOrchestrator,
     require_surface_interest: bool,
 ) -> io::Result<RemoteServerStatus> {
-    let command = remote_build
+    let command = remote_orchestrator
         .executable
         .session_command(&ssh.session_name, &["status", "server", "--json"]);
-    let output = ssh.shell_output(&remote_build.platform, &command)?;
+    let output = ssh.shell_output(&remote_orchestrator.platform, &command)?;
     if !output.status.success() {
         return Err(command_failed("remote server status failed", &output));
     }
@@ -2386,7 +2438,7 @@ fn remote_server_status(
     {
         // Older status helpers omit newer capabilities. Ask the live endpoint rather than
         // assuming that the installed binary and the running daemon support the same features.
-        let negotiation = probe_remote_endpoint(ssh, remote_build)?;
+        let negotiation = probe_remote_endpoint(ssh, remote_orchestrator)?;
         return Ok(status.with_endpoint_negotiation(&negotiation));
     }
     Ok(status)
@@ -2394,12 +2446,12 @@ fn remote_server_status(
 
 fn probe_remote_endpoint(
     ssh: &RemoteSsh,
-    remote_build: &RemoteBuild,
+    remote_orchestrator: &RemoteOrchestrator,
 ) -> io::Result<crate::client::endpoint::EndpointNegotiation> {
     let path = local_forward_socket_path(ssh.target(), &ssh.session_name);
     let bridge = SshStdioBridge::start(
         ssh.target.clone(),
-        remote_build.clone(),
+        remote_orchestrator.clone(),
         path.clone(),
         ssh.session_name.clone(),
         ssh.options(),
@@ -2535,19 +2587,19 @@ fn confirm_remote_server_stop(
     if !io::stdin().is_terminal() {
         if required_upgrade {
             return Err(io::Error::other(format!(
-                "remote build server on {target} needs one final update before this client can attach; run from an interactive terminal to approve updating it"
+                "remote Orchestrator server on {target} needs one final update before this client can attach; run from an interactive terminal to approve updating it"
             )));
         }
 
         eprintln!(
-            "remote build server on {target} is still running v{}; it will use {} after it restarts.",
+            "remote Orchestrator server on {target} is still running v{}; it will use {} after it restarts.",
             version_label(version),
             current_version()
         );
         return Ok(false);
     }
 
-    eprintln!("remote build server on {target} is currently running:");
+    eprintln!("remote Orchestrator server on {target} is currently running:");
     eprintln!("  server: v{}", version_label(version));
     eprintln!("  prepared binary: {}", current_version());
     eprintln!();
@@ -2555,7 +2607,7 @@ fn confirm_remote_server_stop(
     match reason {
         RemoteServerRestartReason::EndpointProtocol => {
             eprintln!(
-                "the remote server predates build's stable endpoint protocol and must update before this client can attach."
+                "the remote server predates Orchestrator's stable endpoint protocol and must update before this client can attach."
             );
         }
         RemoteServerRestartReason::SurfaceInterest => {
@@ -2568,7 +2620,7 @@ fn confirm_remote_server_stop(
         }
         RemoteServerRestartReason::DaemonDetach => {
             eprintln!(
-                "the remote server was started by a build build that may not survive SSH connection loss. restart it so network drops disconnect only this client."
+                "the remote server was started by an Orchestrator build that may not survive SSH connection loss. restart it so network drops disconnect only this client."
             );
         }
     }
@@ -2588,68 +2640,79 @@ fn confirm_remote_server_stop(
     if required_upgrade {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
-            "remote build server stop cancelled",
+            "remote Orchestrator server stop cancelled",
         ));
     }
 
     Ok(false)
 }
 
-fn live_handoff_remote_server(ssh: &RemoteSsh, remote_build: &RemoteBuild) -> io::Result<()> {
-    let status = remote_client_status(ssh, remote_build)?.ok_or_else(|| {
-        io::Error::other("could not inspect the prepared remote build binary before live handoff")
+fn live_handoff_remote_server(
+    ssh: &RemoteSsh,
+    remote_orchestrator: &RemoteOrchestrator,
+) -> io::Result<()> {
+    let status = remote_client_status(ssh, remote_orchestrator)?.ok_or_else(|| {
+        io::Error::other(
+            "could not inspect the prepared remote Orchestrator binary before live handoff",
+        )
     })?;
     let protocol = status.protocol.ok_or_else(|| {
-        io::Error::other("prepared remote build did not report its private protocol")
+        io::Error::other("prepared remote Orchestrator did not report its private protocol")
     })?;
     let version = status
         .version
         .filter(|version| !version.is_empty())
-        .ok_or_else(|| io::Error::other("prepared remote build did not report its version"))?;
+        .ok_or_else(|| {
+            io::Error::other("prepared remote Orchestrator did not report its version")
+        })?;
     let command =
-        remote_build
+        remote_orchestrator
             .executable
             .live_handoff_command(&ssh.session_name, protocol, &version);
-    let output = ssh.shell_output(&remote_build.platform, &command)?;
+    let output = ssh.shell_output(&remote_orchestrator.platform, &command)?;
     if !output.status.success() {
         return Err(command_failed("remote server live handoff failed", &output));
     }
 
     eprintln!(
-        "handed off the remote build server on {}; reconnecting to the prepared server.",
+        "handed off the remote Orchestrator server on {}; reconnecting to the prepared server.",
         ssh.target()
     );
     Ok(())
 }
 
-fn stop_remote_server(ssh: &RemoteSsh, remote_build: &RemoteBuild) -> io::Result<()> {
-    let command = remote_build
+fn stop_remote_server(ssh: &RemoteSsh, remote_orchestrator: &RemoteOrchestrator) -> io::Result<()> {
+    let command = remote_orchestrator
         .executable
         .session_command(&ssh.session_name, &["server", "stop"]);
-    let output = ssh.shell_output(&remote_build.platform, &command)?;
+    let output = ssh.shell_output(&remote_orchestrator.platform, &command)?;
     if !output.status.success() {
         return Err(command_failed("remote server stop failed", &output));
     }
 
-    wait_for_remote_server_shutdown(ssh, remote_build)?;
+    wait_for_remote_server_shutdown(ssh, remote_orchestrator)?;
     eprintln!(
-        "stopped the remote build server on {}; it will restart when the remote client bridge attaches.",
+        "stopped the remote Orchestrator server on {}; it will restart when the remote client bridge attaches.",
         ssh.target()
     );
     Ok(())
 }
 
-fn wait_for_remote_server_shutdown(ssh: &RemoteSsh, remote_build: &RemoteBuild) -> io::Result<()> {
+fn wait_for_remote_server_shutdown(
+    ssh: &RemoteSsh,
+    remote_orchestrator: &RemoteOrchestrator,
+) -> io::Result<()> {
     let deadline = Instant::now() + REMOTE_SERVER_SHUTDOWN_CONFIRM_TIMEOUT;
     loop {
-        if remote_server_status(ssh, remote_build, false)? == RemoteServerStatus::NotRunning {
+        if remote_server_status(ssh, remote_orchestrator, false)? == RemoteServerStatus::NotRunning
+        {
             return Ok(());
         }
         if Instant::now() >= deadline {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 format!(
-                    "shutdown was requested, but the old remote build server on {target} is still responding after {} seconds",
+                    "shutdown was requested, but the old remote Orchestrator server on {target} is still responding after {} seconds",
                     REMOTE_SERVER_SHUTDOWN_CONFIRM_TIMEOUT.as_secs(),
                     target = ssh.target()
                 ),
@@ -2664,7 +2727,7 @@ fn version_label(version: Option<&str>) -> &str {
 }
 
 fn warn_if_remote_bin_not_on_path(ssh: &RemoteSsh) -> io::Result<()> {
-    let output = ssh.posix_user_shell_output("command -v build")?;
+    let output = ssh.posix_user_shell_output(FIND_ON_PATH)?;
     if output.status.success()
         && remote_shell_resolves_managed_install(&String::from_utf8_lossy(&output.stdout))
     {
@@ -2672,7 +2735,7 @@ fn warn_if_remote_bin_not_on_path(ssh: &RemoteSsh) -> io::Result<()> {
     }
 
     eprintln!(
-        "build: installed remote binary to ~/.local/bin/build, but the remote shell does not resolve `build` to that path"
+        "Orchestrator: installed remote binary to ~/.local/bin/build, but the remote shell does not resolve `orchestrator` to that path"
     );
     Ok(())
 }
@@ -2682,7 +2745,7 @@ fn remote_shell_resolves_managed_install(stdout: &str) -> bool {
         .lines()
         .next()
         .map(str::trim)
-        .is_some_and(|path| path.ends_with("/.local/bin/build"))
+        .is_some_and(|path| path.ends_with("/.local/bin/orchestrator"))
 }
 
 fn download_release_asset(platform: &RemotePlatform) -> io::Result<InstallSource> {
@@ -2690,7 +2753,7 @@ fn download_release_asset(platform: &RemotePlatform) -> io::Result<InstallSource
     let asset = remote_release_asset(&asset_key)?;
 
     let dir = private_download_dir(&asset_key)?;
-    let path = dir.join("build.tmp");
+    let path = dir.join("Orchestrator.tmp");
     let status = crate::noninteractive_process::curl_command()
         .args(["-sfL", "--max-time", "120", "-o"])
         .arg(&path)
@@ -2750,7 +2813,7 @@ fn preview_assets_for_build<'a>(
     }
     let build = manifest.builds.get(build_id).ok_or_else(|| {
         io::Error::other(format!(
-            "preview manifest no longer includes build {build_id}; run `build update` locally or set {REMOTE_BINARY_ENV_VAR}=target/release/orchestrator"
+            "preview manifest no longer includes Orchestrator {build_id}; run `orchestrator update` locally or set {REMOTE_BINARY_ENV_VAR}=target/release/orchestrator"
         ))
     })?;
     Ok((build.protocol, &build.assets))
@@ -2759,7 +2822,7 @@ fn preview_assets_for_build<'a>(
 fn remote_release_asset(asset_key: &str) -> io::Result<RemoteReleaseAsset> {
     if crate::build_info::is_preview() {
         let build_id = crate::build_info::build_id().ok_or_else(|| {
-            io::Error::other("preview client has no build id; set ORCHESTRATOR_RT_REMOTE_BINARY or install build on the remote manually")
+            io::Error::other("preview client has no build id; set ORCHESTRATOR_RT_REMOTE_BINARY or install Orchestrator on the remote manually")
         })?;
         let manifest_bytes = fetch_remote_manifest(PREVIEW_UPDATE_MANIFEST_URL)?;
         let manifest: RemotePreviewManifest =
@@ -2769,12 +2832,12 @@ fn remote_release_asset(asset_key: &str) -> io::Result<RemoteReleaseAsset> {
         let (protocol, assets) = preview_assets_for_build(&manifest, build_id)?;
         if protocol != CURRENT_PROTOCOL {
             return Err(io::Error::other(format!(
-                "preview manifest has build {build_id} protocol {protocol}, but this client needs protocol {CURRENT_PROTOCOL}; set {REMOTE_BINARY_ENV_VAR}=target/release/orchestrator or install a matching build on the remote host manually"
+                "preview manifest has build {build_id} protocol {protocol}, but this client needs protocol {CURRENT_PROTOCOL}; set {REMOTE_BINARY_ENV_VAR}=target/release/orchestrator or install a matching Orchestrator on the remote host manually"
             )));
         }
         return assets.get(asset_key).map(remote_asset_info).ok_or_else(|| {
             io::Error::other(format!(
-                "no {asset_key} binary in the preview manifest for build {build_id}"
+                "no {asset_key} binary in the preview manifest for Orchestrator {build_id}"
             ))
         });
     }
@@ -2785,20 +2848,20 @@ fn remote_release_asset(asset_key: &str) -> io::Result<RemoteReleaseAsset> {
         .map_err(|err| io::Error::other(format!("failed to parse update manifest JSON: {err}")))?;
     let release = manifest.release_for_version(&current_version).ok_or_else(|| {
         io::Error::other(format!(
-            "release manifest does not include build {current_version}; build build for {} or install it there manually",
+            "release manifest does not include Orchestrator {current_version}; build Orchestrator for {} or install it there manually",
             asset_key
         ))
     })?;
     if let Some(protocol) = release.protocol {
         if protocol != CURRENT_PROTOCOL {
             return Err(io::Error::other(format!(
-                "release manifest has build {current_version} protocol {protocol}, but this client needs protocol {CURRENT_PROTOCOL}; set {REMOTE_BINARY_ENV_VAR}=target/release/orchestrator or install a matching build on the remote host manually"
+                "release manifest has build {current_version} protocol {protocol}, but this client needs protocol {CURRENT_PROTOCOL}; set {REMOTE_BINARY_ENV_VAR}=target/release/orchestrator or install a matching Orchestrator on the remote host manually"
             )));
         }
     }
     let asset = release.assets.get(asset_key).ok_or_else(|| {
         io::Error::other(format!(
-            "no {asset_key} binary in the release manifest for build {current_version}"
+            "no {asset_key} binary in the release manifest for Orchestrator {current_version}"
         ))
     })?;
     let mut asset = remote_asset_info(asset);
@@ -2818,7 +2881,7 @@ fn private_download_dir(asset_key: &str) -> io::Result<PathBuf> {
     fs::create_dir_all(&base)?;
     for attempt in 0..100 {
         let dir = base.join(format!(
-            "build-remote-{}-{}-{attempt}",
+            "orchestrator-remote-{}-{}-{attempt}",
             std::process::id(),
             asset_key
         ));
@@ -2831,7 +2894,7 @@ fn private_download_dir(asset_key: &str) -> io::Result<PathBuf> {
 
     Err(io::Error::new(
         io::ErrorKind::AlreadyExists,
-        "failed to create private build remote download directory",
+        "failed to create private Orchestrator remote download directory",
     ))
 }
 
@@ -2856,33 +2919,33 @@ fn read_remote_confirmation(reader: &mut impl io::BufRead, default: bool) -> io:
 
 fn confirm_remote_install(
     target: &str,
-    remote_build: &RemoteBuild,
+    remote_orchestrator: &RemoteOrchestrator,
     source_description: &str,
 ) -> io::Result<()> {
     if !io::stdin().is_terminal() {
         return Err(io::Error::other(format!(
-            "matching remote build {} is not installed at {}; run from an interactive terminal to approve installation",
+            "matching remote Orchestrator {} is not installed at {}; run from an interactive terminal to approve installation",
             current_version(),
-            remote_build.executable.display()
+            remote_orchestrator.executable.display()
         )));
     }
 
     eprintln!(
-        "matching build {} is not installed on {target} for {}.",
+        "matching Orchestrator {} is not installed on {target} for {}.",
         current_version(),
-        remote_build.platform.asset_key()
+        remote_orchestrator.platform.asset_key()
     );
     eprint!(
         "Install {} to {}? [Y/n] ",
         source_description,
-        remote_build.executable.display()
+        remote_orchestrator.executable.display()
     );
     io::stderr().flush()?;
 
     if !read_remote_confirmation(&mut io::stdin().lock(), true)? {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
-            "remote build installation cancelled",
+            "remote Orchestrator installation cancelled",
         ));
     }
 
@@ -2893,6 +2956,7 @@ fn posix_remote_api_discovery_script(platform: &RemotePlatform, session: &str) -
     format!(
         r#"set -f
 candidates=$(
+command -v orchestrator
 command -v build
 {discovery}
 )
@@ -2900,7 +2964,7 @@ IFS='
 '
 for candidate in $candidates; do
     case "$candidate" in
-        */mise/shims/build) continue ;;
+        */mise/shims/orchestrator|*/mise/shims/build) continue ;;
         /*) ;;
         *) continue ;;
     esac
@@ -2910,7 +2974,7 @@ for candidate in $candidates; do
         exit 0
     fi
 done
-printf '%s\n' 'remote build does not support machine API forwarding; update build on this machine' >&2
+printf '%s\n' 'remote Orchestrator does not support machine API forwarding; update Orchestrator on this machine' >&2
 exit 2"#,
         discovery = known_remote_binary_candidate_script(platform),
         session = shell_quote(session),
@@ -2949,7 +3013,7 @@ pub(super) fn cached_remote_api_command(
 }
 
 pub(super) fn remote_api_bridge_command(
-    remote_build: &RemoteBuild,
+    remote_orchestrator: &RemoteOrchestrator,
     session_name: &str,
     check: bool,
 ) -> String {
@@ -2957,10 +3021,11 @@ pub(super) fn remote_api_bridge_command(
     if check {
         args.push("--check");
     }
-    match &remote_build.executable {
-        RemoteExecutable::PosixShellPath(_) => {
-            posix_remote_output_command(&format!("exec {}", remote_build.executable.command(&args)))
-        }
+    match &remote_orchestrator.executable {
+        RemoteExecutable::PosixShellPath(_) => posix_remote_output_command(&format!(
+            "exec {}",
+            remote_orchestrator.executable.command(&args)
+        )),
         RemoteExecutable::WindowsPath(path) => {
             windows_powershell_streaming_application_command(path, &args)
         }
@@ -3011,7 +3076,7 @@ pub(super) struct SshStdioBridge {
 impl SshStdioBridge {
     pub(super) fn start(
         target: String,
-        remote_build: RemoteBuild,
+        remote_orchestrator: RemoteOrchestrator,
         local_socket: PathBuf,
         session_name: String,
         ssh_options: Option<&ManagedSshOptions>,
@@ -3020,12 +3085,12 @@ impl SshStdioBridge {
     ) -> io::Result<Self> {
         Self::start_command(
             target,
-            if noninteractive && remote_build.bridge_idle_timeout {
-                remote_build
+            if noninteractive && remote_orchestrator.bridge_idle_timeout {
+                remote_orchestrator
                     .executable
                     .bridge_command_with_idle_timeout(&session_name, true)
             } else {
-                remote_build.executable.bridge_command(&session_name)
+                remote_orchestrator.executable.bridge_command(&session_name)
             },
             local_socket,
             ssh_options,
@@ -3078,7 +3143,7 @@ impl SshStdioBridge {
                             if noninteractive {
                                 tracing::warn!(error = %err, "saved SSH endpoint bridge failed");
                             } else {
-                                eprintln!("build: remote bridge failed: {err}");
+                                eprintln!("Orchestrator: remote bridge failed: {err}");
                             }
                         }
                     }
@@ -3089,7 +3154,7 @@ impl SshStdioBridge {
                         if noninteractive {
                             tracing::warn!(error = %err, "saved SSH endpoint listener failed");
                         } else {
-                            eprintln!("build: remote bridge listener failed: {err}");
+                            eprintln!("Orchestrator: remote bridge listener failed: {err}");
                         }
                         break;
                     }
@@ -3144,7 +3209,7 @@ fn ssh_config_include_path(path: &Path) -> String {
 ///
 /// Git for Windows' OpenSSH (MSYS) does not resolve Windows drive-letter paths
 /// inside `Include`, so an absolute `C:/.../.ssh/config` path is silently
-/// ignored when build runs under Git Bash and host aliases stop resolving.
+/// ignored when Orchestrator runs under Git Bash and host aliases stop resolving.
 /// `~/.ssh/config` is expanded by both Windows OpenSSH (to the user profile)
 /// and MSYS OpenSSH (through `HOME`), so each shell's `ssh` reads the same user
 /// config it would read by default. A missing config is harmless because
@@ -3641,10 +3706,10 @@ fn local_forward_socket_path(target: &str, session_name: &str) -> PathBuf {
     let pid = std::process::id();
     let target_clean = sanitize_path_component(target);
     let session_clean = sanitize_path_component(session_name);
-    let readable_name = format!("build-remote-{pid}-{target_clean}-{session_clean}.sock");
+    let readable_name = format!("orch-remote-{pid}-{target_clean}-{session_clean}.sock");
     let target_prefix: String = target_clean.chars().take(8).collect();
     let hash = short_socket_hash(target, session_name);
-    let short_name = format!("build-r-{pid}-{target_prefix}-{hash}.sock");
+    let short_name = format!("orch-r-{pid}-{target_prefix}-{hash}.sock");
     crate::platform::remote_bridge_endpoint_path(&readable_name, &short_name)
 }
 
@@ -3807,8 +3872,10 @@ mod tests {
 
     #[test]
     fn remote_client_preferences_cross_process_handoff() {
-        let root =
-            std::env::temp_dir().join(format!("build-preference-handoff-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "orchestrator-preference-handoff-{}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&root);
         for bridge in ["bridge-100.sock", "bridge-200.sock"] {
             let mut command = Command::new(std::env::current_exe().unwrap());
@@ -3821,7 +3888,7 @@ mod tests {
             configure_remote_client_environment(
                 &mut command,
                 &root.join(bridge),
-                "build --remote dev",
+                "orchestrator --remote dev",
                 RemoteKeybindings::Local,
                 "dev",
                 "agents",
@@ -4010,16 +4077,16 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let socket = std::env::temp_dir().join(format!(
-            "build-bridge-permissions-test-{}.sock",
+            "orch-bridge-permissions-test-{}.sock",
             std::process::id()
         ));
-        let remote_build = RemoteBuild::for_platform(RemotePlatform {
+        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "linux",
             arch: "x86_64",
         });
         let bridge = SshStdioBridge::start(
             "example".to_string(),
-            remote_build,
+            remote_orchestrator,
             socket.clone(),
             "default".to_string(),
             None,
@@ -4077,7 +4144,7 @@ mod tests {
             .expect("system clock after epoch")
             .as_nanos();
         let socket = std::env::temp_dir().join(format!(
-            "build-bridge-large-frame-{}-{nonce}.sock",
+            "orch-bridge-large-frame-{}-{nonce}.sock",
             std::process::id()
         ));
         let listener = crate::ipc::bind_private_local_listener(&socket).expect("bind listener");
@@ -4116,13 +4183,13 @@ mod tests {
     #[test]
     fn bridge_drop_while_waiting_for_client_is_bounded() {
         let socket = local_forward_socket_path("drop-test", "default");
-        let remote_build = RemoteBuild::for_platform(RemotePlatform {
+        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "linux",
             arch: "x86_64",
         });
         let bridge = SshStdioBridge::start(
             "example".to_string(),
-            remote_build,
+            remote_orchestrator,
             socket.clone(),
             "default".to_string(),
             None,
@@ -4152,7 +4219,7 @@ mod tests {
             .expect("Unix managed config has a control path");
         let contents = std::fs::read_to_string(&path).expect("read keepalive config");
 
-        // build's fallback transport settings are present...
+        // Orchestrator's fallback transport settings are present...
         assert!(
             contents.contains("Host *"),
             "config should add a Host * fallback block: {contents}"
@@ -4181,7 +4248,7 @@ mod tests {
                 let fallback_at = contents.find("Host *").expect("fallback present");
                 assert!(
                     include_at < fallback_at,
-                    "user config must be Included before build's fallback: {contents}"
+                    "user config must be Included before Orchestrator's fallback: {contents}"
                 );
             }
         }
@@ -4386,7 +4453,7 @@ mod tests {
         let fallback_at = contents.find("Host *").expect("fallback present");
         assert!(
             include_at < fallback_at,
-            "user config must be Included before build's fallback: {contents}"
+            "user config must be Included before Orchestrator's fallback: {contents}"
         );
 
         let ssh = RemoteSsh {
@@ -4476,7 +4543,7 @@ mod tests {
             noninteractive: false,
             cancelled: Arc::new(AtomicBool::new(false)),
         };
-        let remote = RemoteBuild::for_platform(RemotePlatform {
+        let remote = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "linux",
             arch: "x86_64",
         });
@@ -4581,8 +4648,9 @@ mod tests {
 
     #[test]
     fn saved_machine_server_commands_are_scoped_to_the_explicit_session() {
-        let build =
-            RemoteBuild::for_platform(RemotePlatform::from_uname("Linux", "x86_64").unwrap());
+        let build = RemoteOrchestrator::for_platform(
+            RemotePlatform::from_uname("Linux", "x86_64").unwrap(),
+        );
         for (args, command) in [
             (&["status", "server", "--json"][..], "status server --json"),
             (&["server", "stop"][..], "server stop"),
@@ -4630,26 +4698,27 @@ mod tests {
 
     #[test]
     fn remote_install_stream_command_avoids_shell_c_wrapper() {
-        let command = remote_install_stream_command("/home/a b/.local/bin/build.tmp.123");
+        let command = remote_install_stream_command("/home/a b/.local/bin/orchestrator.tmp.123");
 
-        assert_eq!(command, "tee '/home/a b/.local/bin/build.tmp.123'");
+        assert_eq!(command, "tee '/home/a b/.local/bin/orchestrator.tmp.123'");
     }
 
     #[test]
     fn remote_install_prepare_and_commit_scripts_quote_paths() {
-        let remote_build = RemoteBuild::for_platform(RemotePlatform {
+        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "linux",
             arch: "x86_64",
         });
-        let prepare = remote_install_prepare_script(&remote_build);
+        let prepare = remote_install_prepare_script(&remote_orchestrator);
 
         assert!(prepare.contains("mkdir -p \"$dir\""));
         assert!(prepare.contains("printf '%s\\0%s\\0' \"$tmp\" \"$dest\""));
         assert_eq!(
-            parse_remote_install_paths(b"/home/a b/build.tmp.42\0/home/a b/build\0").unwrap(),
+            parse_remote_install_paths(b"/home/a b/orchestrator.tmp.42\0/home/a b/orchestrator\0")
+                .unwrap(),
             (
-                "/home/a b/build.tmp.42".to_string(),
-                "/home/a b/build".to_string()
+                "/home/a b/orchestrator.tmp.42".to_string(),
+                "/home/a b/orchestrator".to_string()
             )
         );
         assert_eq!(
@@ -4660,21 +4729,21 @@ mod tests {
             )
         );
         assert_eq!(
-            remote_install_commit_script("/home/a b/build.tmp.42", "/home/a b/build"),
-            "set -eu\nchmod 755 '/home/a b/build.tmp.42'\nmv '/home/a b/build.tmp.42' '/home/a b/build'\n"
+            remote_install_commit_script("/home/a b/orchestrator.tmp.42", "/home/a b/orchestrator"),
+            "set -eu\nchmod 755 '/home/a b/orchestrator.tmp.42'\nmv '/home/a b/orchestrator.tmp.42' '/home/a b/orchestrator'\n"
         );
     }
 
     #[test]
     fn extract_remote_args_removes_space_form() {
         let args = vec![
-            "build".into(),
+            "orchestrator".into(),
             "--remote".into(),
             "dev".into(),
             "--help".into(),
         ];
         let (cleaned, remote) = extract_remote_args(&args).unwrap();
-        assert_eq!(cleaned, vec!["build", "--help"]);
+        assert_eq!(cleaned, vec!["orchestrator", "--help"]);
         let remote = remote.unwrap();
         assert_eq!(remote.target, "dev");
         assert_eq!(remote.keybindings, RemoteKeybindings::Local);
@@ -4682,9 +4751,9 @@ mod tests {
 
     #[test]
     fn extract_remote_args_removes_equals_form() {
-        let args = vec!["build".into(), "--remote=user@host".into()];
+        let args = vec!["orchestrator".into(), "--remote=user@host".into()];
         let (cleaned, remote) = extract_remote_args(&args).unwrap();
-        assert_eq!(cleaned, vec!["build"]);
+        assert_eq!(cleaned, vec!["orchestrator"]);
         let remote = remote.unwrap();
         assert_eq!(remote.target, "user@host");
         assert_eq!(remote.keybindings, RemoteKeybindings::Local);
@@ -4693,13 +4762,13 @@ mod tests {
     #[test]
     fn extract_remote_args_accepts_remote_keybindings_server() {
         let args = vec![
-            "build".into(),
+            "orchestrator".into(),
             "--remote".into(),
             "dev".into(),
             "--remote-keybindings=server".into(),
         ];
         let (cleaned, remote) = extract_remote_args(&args).unwrap();
-        assert_eq!(cleaned, vec!["build"]);
+        assert_eq!(cleaned, vec!["orchestrator"]);
         let remote = remote.unwrap();
         assert_eq!(remote.target, "dev");
         assert_eq!(remote.keybindings, RemoteKeybindings::Server);
@@ -4708,23 +4777,27 @@ mod tests {
     #[test]
     fn extract_remote_args_accepts_remote_keybindings_space_form() {
         let args = vec![
-            "build".into(),
+            "orchestrator".into(),
             "--remote=dev".into(),
             "--remote-keybindings".into(),
             "server".into(),
         ];
         let (cleaned, remote) = extract_remote_args(&args).unwrap();
-        assert_eq!(cleaned, vec!["build"]);
+        assert_eq!(cleaned, vec!["orchestrator"]);
         assert_eq!(remote.unwrap().keybindings, RemoteKeybindings::Server);
     }
 
     #[test]
     fn extract_remote_args_accepts_explicit_handoff() {
-        let args = vec!["build".into(), "--remote=dev".into(), "--handoff".into()];
+        let args = vec![
+            "orchestrator".into(),
+            "--remote=dev".into(),
+            "--handoff".into(),
+        ];
 
         let (cleaned, remote) = extract_remote_args(&args).unwrap();
 
-        assert_eq!(cleaned, vec!["build"]);
+        assert_eq!(cleaned, vec!["orchestrator"]);
         let remote = remote.unwrap();
         assert_eq!(remote.target, "dev");
         assert!(remote.live_handoff);
@@ -4733,7 +4806,7 @@ mod tests {
     #[test]
     fn extract_remote_args_preserves_child_remote_options_after_separator() {
         let args = vec![
-            "build".into(),
+            "orchestrator".into(),
             "agent".into(),
             "start".into(),
             "repro".into(),
@@ -4753,7 +4826,7 @@ mod tests {
 
     #[test]
     fn extract_remote_args_preserves_handoff_without_remote() {
-        let args = vec!["build".into(), "update".into(), "--handoff".into()];
+        let args = vec!["orchestrator".into(), "update".into(), "--handoff".into()];
 
         let (cleaned, remote) = extract_remote_args(&args).unwrap();
 
@@ -4763,7 +4836,7 @@ mod tests {
 
     #[test]
     fn extract_remote_args_rejects_remote_keybindings_without_remote() {
-        let args = vec!["build".into(), "--remote-keybindings=server".into()];
+        let args = vec!["orchestrator".into(), "--remote-keybindings=server".into()];
         let err = extract_remote_args(&args).unwrap_err();
         assert_eq!(err, "--remote-keybindings requires --remote");
     }
@@ -4771,7 +4844,7 @@ mod tests {
     #[test]
     fn extract_remote_args_rejects_duplicate_remote_keybindings() {
         let args = vec![
-            "build".into(),
+            "orchestrator".into(),
             "--remote=dev".into(),
             "--remote-keybindings=local".into(),
             "--remote-keybindings=server".into(),
@@ -4782,14 +4855,14 @@ mod tests {
 
     #[test]
     fn extract_remote_args_requires_value() {
-        let args = vec!["build".into(), "--remote".into()];
+        let args = vec!["orchestrator".into(), "--remote".into()];
         let err = extract_remote_args(&args).unwrap_err();
         assert_eq!(err, "missing value for --remote");
     }
 
     #[test]
     fn extract_remote_args_rejects_empty_value() {
-        let args = vec!["build".into(), "--remote=".into()];
+        let args = vec!["orchestrator".into(), "--remote=".into()];
         let err = extract_remote_args(&args).unwrap_err();
         assert_eq!(err, "missing value for --remote");
     }
@@ -4797,7 +4870,7 @@ mod tests {
     #[test]
     fn extract_remote_args_rejects_duplicate_values() {
         let args = vec![
-            "build".into(),
+            "orchestrator".into(),
             "--remote=dev".into(),
             "--remote=prod".into(),
         ];
@@ -4807,7 +4880,11 @@ mod tests {
 
     #[test]
     fn extract_remote_args_rejects_option_like_target() {
-        let args = vec!["build".into(), "--remote".into(), "-oProxyCommand=x".into()];
+        let args = vec![
+            "orchestrator".into(),
+            "--remote".into(),
+            "-oProxyCommand=x".into(),
+        ];
         let err = extract_remote_args(&args).unwrap_err();
         assert_eq!(err, "--remote target must not start with '-'");
     }
@@ -4838,8 +4915,10 @@ mod tests {
     fn windows_platform_probe_preserves_native_and_unsupported_architectures() {
         for arch in ["AMD64", "x86_64"] {
             assert_eq!(
-                parse_windows_platform_probe(&format!("profile noise\r\nbuild-windows:{arch}\r\n"))
-                    .unwrap(),
+                parse_windows_platform_probe(&format!(
+                    "profile noise\r\norchestrator-windows:{arch}\r\n"
+                ))
+                .unwrap(),
                 Some(DetectedRemotePlatform {
                     platform: RemotePlatform {
                         os: "windows",
@@ -4851,14 +4930,14 @@ mod tests {
         }
         assert_eq!(parse_windows_platform_probe("other output").unwrap(), None);
         assert_eq!(
-            parse_windows_platform_probe("build-windows:x86").unwrap_err(),
+            parse_windows_platform_probe("orchestrator-windows:x86").unwrap_err(),
             "unsupported remote platform: Windows X86"
         );
     }
 
     #[test]
     fn windows_arm64_probe_selects_x64_package() {
-        let platform = parse_windows_platform_probe("build-windows:ARM64")
+        let platform = parse_windows_platform_probe("orchestrator-windows:ARM64")
             .expect("Windows ARM64 should use the x64 build on a best-effort basis")
             .expect("the Windows platform marker should be recognized");
         assert_eq!(platform.platform.asset_key(), "windows-x86_64");
@@ -4903,7 +4982,7 @@ mod tests {
     #[test]
     fn windows_bridge_returns_application_exit_while_descendant_is_running() {
         let pid_file = std::env::temp_dir().join(format!(
-            "build bridge descendant {}-{}.pid",
+            "Orchestrator bridge descendant {}-{}.pid",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -4969,21 +5048,21 @@ mod tests {
 
     #[test]
     fn machine_metadata_keeps_raw_resolved_paths_not_shell_expressions() {
-        let remote = RemoteBuild::for_platform(RemotePlatform {
+        let remote = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "linux",
             arch: "x86_64",
         });
         assert!(remote.machine_metadata().is_none());
-        let path = "/home/user's files/$literal/build";
+        let path = "/home/user's files/$literal/orchestrator";
         let resolved = remote.with_posix_path(path);
         assert_eq!(resolved.machine_metadata().unwrap().executable, path);
         assert_eq!(resolved.executable.display(), shell_quote(path));
-        let remote = RemoteBuild::for_platform(RemotePlatform {
+        let remote = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "windows",
             arch: "x86_64",
         });
         assert!(remote.machine_metadata().is_none());
-        let path = r"C:\Users\A B\build.exe";
+        let path = r"C:\Users\A B\orchestrator.exe";
         assert_eq!(
             remote
                 .with_windows_path(path.into())
@@ -4996,7 +5075,7 @@ mod tests {
 
     #[test]
     fn cached_windows_api_command_checks_before_starting_the_stream() {
-        let path = r"C:\Users\A'B\build.exe";
+        let path = r"C:\Users\A'B\orchestrator.exe";
         let command = cached_remote_api_command(
             &crate::client::endpoint::SshMachineMetadata {
                 os: "windows".into(),
@@ -5032,12 +5111,12 @@ mod tests {
         // can contain those characters, so the whole script travels base64
         // encoded and the command argument itself must stay free of them.
         for executable in [
-            "/opt/build",
-            "/home/a b/build",
+            "/opt/orchestrator",
+            "/home/a b/orchestrator",
             "/home/o'brien/build",
-            "/opt/build-$build/build",
-            "/opt/build`id`/build",
-            "/opt/build\"quote/build",
+            "/opt/orchestrator-$orchestrator/orchestrator",
+            "/opt/orchestrator`id`/build",
+            "/opt/orchestrator\"quote/build",
         ] {
             let command = cached_remote_api_command(
                 &crate::client::endpoint::SshMachineMetadata {
@@ -5076,7 +5155,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
 
         let directory =
-            std::env::temp_dir().join(format!("build-posix-bridge-{}", std::process::id()));
+            std::env::temp_dir().join(format!("orchestrator-posix-bridge-{}", std::process::id()));
         let _ = fs::remove_dir_all(&directory);
         fs::create_dir_all(&directory).unwrap();
         let executable = directory.join("build");
@@ -5157,52 +5236,52 @@ mod tests {
 
     #[test]
     fn windows_remote_commands_use_one_encoded_powershell_grammar() {
-        let executable = RemoteExecutable::WindowsPath("build.exe".to_string());
+        let executable = RemoteExecutable::WindowsPath("orchestrator.exe".to_string());
         let commands = [
             (
                 "platform probe",
                 windows_platform_probe_command(false),
-                "$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }; [Console]::Out.WriteLine('build-windows:' + $arch); exit 0",
+                "$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }; [Console]::Out.WriteLine('orchestrator-windows:' + $arch); exit 0",
             ),
             (
                 "PATH lookup",
                 executable.exists_command(),
-                "if ($null -ne (Get-Command build.exe -CommandType Application -ErrorAction SilentlyContinue)) { exit 0 }; exit 1",
+                "if ($null -ne (Get-Command orchestrator.exe -CommandType Application -ErrorAction SilentlyContinue)) { exit 0 }; exit 1",
             ),
             (
                 "client status",
                 executable.status_client_command(),
-                "& build.exe status client '--json'; exit $LASTEXITCODE",
+                "& orchestrator.exe status client '--json'; exit $LASTEXITCODE",
             ),
             (
                 "named server status",
                 executable.session_command("agents", &["status", "server", "--json"]),
-                "& build.exe '--session' agents status server '--json'; exit $LASTEXITCODE",
+                "& orchestrator.exe '--session' agents status server '--json'; exit $LASTEXITCODE",
             ),
             (
                 "server stop",
                 executable.session_command("agents", &["server", "stop"]),
-                "& build.exe '--session' agents server stop; exit $LASTEXITCODE",
+                "& orchestrator.exe '--session' agents server stop; exit $LASTEXITCODE",
             ),
             (
                 "direct bridge",
                 executable.bridge_command("agents"),
-                "$process = Start-Process -FilePath build.exe -ArgumentList '--session agents remote-client-bridge' -NoNewWindow -PassThru -ErrorAction Stop; $null = $process.Handle; $process.WaitForExit(); exit $process.ExitCode",
+                "$process = Start-Process -FilePath orchestrator.exe -ArgumentList '--session agents remote-client-bridge' -NoNewWindow -PassThru -ErrorAction Stop; $null = $process.Handle; $process.WaitForExit(); exit $process.ExitCode",
             ),
             (
                 "API bridge with explicit default session",
-                remote_api_bridge_command(&RemoteBuild::for_platform(RemotePlatform { os: "windows", arch: "x86_64" }), "default", false),
-                "$process = Start-Process -FilePath build.exe -ArgumentList '--session default remote-api-bridge' -NoNewWindow -PassThru -ErrorAction Stop; $null = $process.Handle; $process.WaitForExit(); exit $process.ExitCode",
+                remote_api_bridge_command(&RemoteOrchestrator::for_platform(RemotePlatform { os: "windows", arch: "x86_64" }), "default", false),
+                "$process = Start-Process -FilePath orchestrator.exe -ArgumentList '--session default remote-api-bridge' -NoNewWindow -PassThru -ErrorAction Stop; $null = $process.Handle; $process.WaitForExit(); exit $process.ExitCode",
             ),
             (
                 "API bridge capability probe",
-                remote_api_bridge_command(&RemoteBuild::for_platform(RemotePlatform { os: "windows", arch: "x86_64" }), "agents", true),
-                "$process = Start-Process -FilePath build.exe -ArgumentList '--session agents remote-api-bridge --check' -NoNewWindow -PassThru -ErrorAction Stop; $null = $process.Handle; $process.WaitForExit(); exit $process.ExitCode",
+                remote_api_bridge_command(&RemoteOrchestrator::for_platform(RemotePlatform { os: "windows", arch: "x86_64" }), "agents", true),
+                "$process = Start-Process -FilePath orchestrator.exe -ArgumentList '--session agents remote-api-bridge --check' -NoNewWindow -PassThru -ErrorAction Stop; $null = $process.Handle; $process.WaitForExit(); exit $process.ExitCode",
             ),
             (
                 "saved bridge with closed stdin",
                 executable.saved_bridge_command("agents"),
-                "$process = Start-Process -FilePath build.exe -ArgumentList '--session agents remote-client-bridge' -NoNewWindow -PassThru -ErrorAction Stop; $null = $process.Handle; $process.WaitForExit(); exit $process.ExitCode",
+                "$process = Start-Process -FilePath orchestrator.exe -ArgumentList '--session agents remote-client-bridge' -NoNewWindow -PassThru -ErrorAction Stop; $null = $process.Handle; $process.WaitForExit(); exit $process.ExitCode",
             ),
         ];
 
@@ -5265,7 +5344,7 @@ mod tests {
             assert_eq!(output.status.code(), Some(1), "{env}: {output:?}");
             assert!(output.stderr.is_empty(), "{env}: {output:?}");
             assert!(
-                !String::from_utf8_lossy(&output.stdout).contains("build-windows:"),
+                !String::from_utf8_lossy(&output.stdout).contains("orchestrator-windows:"),
                 "{env}: {output:?}"
             );
         }
@@ -5275,7 +5354,7 @@ mod tests {
     fn windows_remote_commands_suppress_powershell_progress_records() {
         // PowerShell serializes progress records (such as module auto-loading's
         // "Preparing modules for first use.") to the stderr CLIXML stream when
-        // stderr is redirected under `-EncodedCommand`. build forwards that
+        // stderr is redirected under `-EncodedCommand`. Orchestrator forwards that
         // stderr, so the shared preamble must silence progress.
         let script = decode_windows_command(&windows_powershell_script_command("exit 0"));
         let preference = "$ProgressPreference = 'SilentlyContinue'; ";
@@ -5300,9 +5379,9 @@ mod tests {
         assert_eq!(
             windows_scp_target(
                 "user@example",
-                &format!(r"{remote_dir}\build-windows-x86_64.zip")
+                &format!(r"{remote_dir}\orchestrator-windows-x86_64.zip")
             ),
-            "user@example:C:/Temp/build O'Brien/测试/build-windows-x86_64.zip"
+            "user@example:C:/Temp/build O'Brien/测试/orchestrator-windows-x86_64.zip"
         );
         assert_eq!(
             windows_scp_target("ssh://user@example:2222", r"C:\Temp\install.ps1"),
@@ -5319,7 +5398,8 @@ mod tests {
         assert!(command.contains(".Target"));
         assert!(command.contains(WINDOWS_REMOTE_INSTALL_RESULT_MARKER));
 
-        let installed = r"C:\Users\test\测试\.build\packages\standalone\releases\0.9.0\build.exe";
+        let installed =
+            r"C:\Users\test\测试\.build\packages\standalone\releases\0.9.0\orchestrator.exe";
         let encoded = base64::engine::general_purpose::STANDARD.encode(installed);
         assert_eq!(
             parse_windows_remote_path(
@@ -5338,19 +5418,19 @@ mod tests {
 
     #[test]
     fn windows_candidate_discovery_prefers_path_then_active_release() {
-        let remote_build = RemoteBuild::for_platform(RemotePlatform {
+        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "windows",
             arch: "x86_64",
         });
-        let path = r"C:\stale\build.exe";
-        let active = r"C:\Users\test\.build\packages\standalone\releases\current\build.exe";
+        let path = r"C:\stale\orchestrator.exe";
+        let active = r"C:\Users\test\.build\packages\standalone\releases\current\orchestrator.exe";
         let stdout = format!(
             "{WINDOWS_REMOTE_PATH_MARKER}{}\nnoise\n{WINDOWS_REMOTE_PATH_MARKER}{}\n{WINDOWS_REMOTE_PATH_MARKER}{}\n",
             base64::engine::general_purpose::STANDARD.encode(path),
             base64::engine::general_purpose::STANDARD.encode(active),
             base64::engine::general_purpose::STANDARD.encode(active),
         );
-        let candidates = windows_remote_binary_candidates(&remote_build, &stdout);
+        let candidates = windows_remote_binary_candidates(&remote_orchestrator, &stdout);
         assert_eq!(candidates.len(), 2);
         assert_eq!(
             candidates[0].executable,
@@ -5362,7 +5442,7 @@ mod tests {
         );
 
         let command = decode_windows_command(&windows_remote_binary_candidate_command());
-        assert!(command.contains("Get-Command build.exe"));
+        assert!(command.contains("Get-Command orchestrator.exe"));
         assert!(command.contains("$activeJunction.Target"));
     }
 
@@ -5419,7 +5499,7 @@ function Get-Process {
     fn remote_output_framing_discards_any_banner_and_preserves_binary() {
         let payload = [0, 1, 2, 0xff, b'\n'];
         let mut input = vec![b'x'; 4 * 1024 * 1024];
-        input.extend_from_slice(b"\r\nbuild-remote-output-ready:1\r\n");
+        input.extend_from_slice(b"\r\norchestrator-remote-output-ready:1\r\n");
         input.extend_from_slice(&payload);
         let mut reader = io::BufReader::with_capacity(17, io::Cursor::new(input));
 
@@ -5433,7 +5513,8 @@ function Get-Process {
         normalize_remote_stdout(&mut missing, false).unwrap();
         assert_eq!(missing, b"profile output without marker");
 
-        let mut platform = b"profile output\nbuild-remote-output-ready:1\nLinux\nx86_64\n".to_vec();
+        let mut platform =
+            b"profile output\norchestrator-remote-output-ready:1\nLinux\nx86_64\n".to_vec();
         normalize_remote_stdout(&mut platform, true).unwrap();
         let platform = String::from_utf8(platform).unwrap();
         let mut lines = platform.lines();
@@ -5461,33 +5542,33 @@ function Get-Process {
         );
         assert_eq!(
             reattach_command(
-                "build",
+                "orchestrator",
                 "host name",
                 crate::session::DEFAULT_SESSION_NAME,
                 RemoteKeybindings::Local,
                 false,
             ),
-            "build --remote 'host name'"
+            "orchestrator --remote 'host name'"
         );
         assert_eq!(
             reattach_command(
-                "build",
+                "orchestrator",
                 "host",
                 crate::session::DEFAULT_SESSION_NAME,
                 RemoteKeybindings::Server,
                 false,
             ),
-            "build --remote host --remote-keybindings server"
+            "orchestrator --remote host --remote-keybindings server"
         );
         assert_eq!(
             reattach_command(
-                "build",
+                "orchestrator",
                 "host",
                 crate::session::DEFAULT_SESSION_NAME,
                 RemoteKeybindings::Local,
                 true,
             ),
-            "build --remote host --handoff"
+            "orchestrator --remote host --handoff"
         );
     }
 
@@ -5497,7 +5578,7 @@ function Get-Process {
         let executable = std::env::current_exe().expect("current test executable");
         assert_eq!(
             reattach_command(
-                r"C:\Program Files\build\build.exe",
+                r"C:\Program Files\orchestrator\build.exe",
                 "host'name",
                 "work'name",
                 RemoteKeybindings::Local,
@@ -5512,15 +5593,15 @@ function Get-Process {
 
     #[test]
     fn remote_api_bridge_always_selects_the_saved_session() {
-        let remote_build = RemoteBuild::for_platform(RemotePlatform {
+        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "linux",
             arch: "x86_64",
         });
         for session in ["default", "agents"] {
             assert_eq!(
-                remote_api_bridge_command(&remote_build, session, false),
+                remote_api_bridge_command(&remote_orchestrator, session, false),
                 posix_remote_output_command(&format!(
-                    "exec \"$HOME/.local/bin/build\" --session {session} remote-api-bridge"
+                    "exec \"$HOME/.local/bin/orchestrator\" --session {session} remote-api-bridge"
                 ))
             );
         }
@@ -5535,7 +5616,7 @@ function Get-Process {
         )
         .unwrap();
         assert!(current.remote_bridge_idle_timeout);
-        let remote = RemoteBuild::for_platform(RemotePlatform {
+        let remote = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "linux",
             arch: "x86_64",
         });
@@ -5547,114 +5628,124 @@ function Get-Process {
 
     #[test]
     fn remote_bridge_command_uses_installed_binary() {
-        let remote_build = RemoteBuild::for_platform(RemotePlatform {
+        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "linux",
             arch: "x86_64",
         });
         assert_eq!(
-            remote_build
+            remote_orchestrator
                 .executable
                 .bridge_command(crate::session::DEFAULT_SESSION_NAME),
-            "printf '\\n%s\\n' 'build-remote-output-ready:1'\nexec \"$HOME/.local/bin/build\" remote-client-bridge"
+            "printf '\\n%s\\n' 'orchestrator-remote-output-ready:1'\nexec \"$HOME/.local/bin/orchestrator\" remote-client-bridge"
         );
         assert_eq!(
-            remote_build.executable.saved_bridge_command("agents"),
-            "exec \"$HOME/.local/bin/build\" --session agents remote-client-bridge </dev/null"
+            remote_orchestrator
+                .executable
+                .saved_bridge_command("agents"),
+            "exec \"$HOME/.local/bin/orchestrator\" --session agents remote-client-bridge </dev/null"
         );
     }
 
     #[test]
     fn remote_path_discovery_uses_path_binary() {
-        let remote_build = RemoteBuild::for_platform(RemotePlatform {
+        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "linux",
             arch: "x86_64",
         });
-        let remote_build = remote_build_from_path_discovery(&remote_build, "/usr/bin/build\n")
-            .expect("path binary");
+        let remote_orchestrator = remote_orchestrator_from_path_discovery(
+            &remote_orchestrator,
+            "/usr/bin/orchestrator\n",
+        )
+        .expect("path binary");
 
         assert_eq!(
-            remote_build
+            remote_orchestrator
                 .executable
                 .bridge_command(crate::session::DEFAULT_SESSION_NAME),
-            "printf '\\n%s\\n' 'build-remote-output-ready:1'\nexec /usr/bin/build remote-client-bridge"
+            "printf '\\n%s\\n' 'orchestrator-remote-output-ready:1'\nexec /usr/bin/orchestrator remote-client-bridge"
         );
     }
 
     #[test]
     fn remote_path_discovery_quotes_discovered_binary() {
-        let remote_build = RemoteBuild::for_platform(RemotePlatform {
+        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "linux",
             arch: "x86_64",
         });
-        let remote_build =
-            remote_build_from_path_discovery(&remote_build, "/opt/build bin/build\n")
-                .expect("path binary");
+        let remote_orchestrator = remote_orchestrator_from_path_discovery(
+            &remote_orchestrator,
+            "/opt/orchestrator bin/orchestrator\n",
+        )
+        .expect("path binary");
 
         assert_eq!(
-            remote_build
+            remote_orchestrator
                 .executable
                 .bridge_command(crate::session::DEFAULT_SESSION_NAME),
-            "printf '\\n%s\\n' 'build-remote-output-ready:1'\nexec '/opt/build bin/build' remote-client-bridge"
+            "printf '\\n%s\\n' 'orchestrator-remote-output-ready:1'\nexec '/opt/orchestrator bin/orchestrator' remote-client-bridge"
         );
     }
 
     #[test]
     fn remote_path_discovery_uses_macos_path_binary() {
-        let remote_build = RemoteBuild::for_platform(RemotePlatform {
+        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "macos",
             arch: "aarch64",
         });
-        let remote_build =
-            remote_build_from_path_discovery(&remote_build, "/opt/homebrew/bin/build\n")
-                .expect("path binary");
+        let remote_orchestrator = remote_orchestrator_from_path_discovery(
+            &remote_orchestrator,
+            "/opt/homebrew/bin/orchestrator\n",
+        )
+        .expect("path binary");
 
         assert_eq!(
-            remote_build
+            remote_orchestrator
                 .executable
                 .bridge_command(crate::session::DEFAULT_SESSION_NAME),
-            "printf '\\n%s\\n' 'build-remote-output-ready:1'\nexec /opt/homebrew/bin/build remote-client-bridge"
+            "printf '\\n%s\\n' 'orchestrator-remote-output-ready:1'\nexec /opt/homebrew/bin/orchestrator remote-client-bridge"
         );
-        assert_eq!(remote_build.platform.asset_key(), "macos-aarch64");
+        assert_eq!(remote_orchestrator.platform.asset_key(), "macos-aarch64");
     }
 
     #[test]
     fn remote_path_discovery_reads_multiple_absolute_paths() {
-        let remote_build = RemoteBuild::for_platform(RemotePlatform {
+        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "linux",
             arch: "x86_64",
         });
-        let candidates = remote_builds_from_path_discovery(
-            &remote_build,
-            "/usr/bin/build\nbin/build\n /opt/build bin/build\n",
+        let candidates = remote_orchestrators_from_path_discovery(
+            &remote_orchestrator,
+            "/usr/bin/orchestrator\nbin/orchestrator\n /opt/orchestrator bin/orchestrator\n",
         );
 
         assert_eq!(candidates.len(), 2);
         assert_eq!(
             candidates[0].executable,
-            RemoteExecutable::PosixShellPath("/usr/bin/build".to_string())
+            RemoteExecutable::PosixShellPath("/usr/bin/orchestrator".to_string())
         );
         assert_eq!(
             candidates[1].executable,
-            RemoteExecutable::PosixShellPath("'/opt/build bin/build'".to_string())
+            RemoteExecutable::PosixShellPath("'/opt/orchestrator bin/orchestrator'".to_string())
         );
     }
 
     #[test]
     fn remote_path_discovery_ignores_mise_shims() {
-        let remote_build = RemoteBuild::for_platform(RemotePlatform {
+        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "linux",
             arch: "x86_64",
         });
-        let candidates = remote_builds_from_path_discovery(
-            &remote_build,
-            "/home/can/.local/share/mise/shims/build\n/home/can/.local/share/mise/installs/build/0.7.1/bin/build\n",
+        let candidates = remote_orchestrators_from_path_discovery(
+            &remote_orchestrator,
+            "/home/can/.local/share/mise/shims/orchestrator\n/home/can/.local/share/mise/installs/orchestrator/0.7.1/bin/orchestrator\n",
         );
 
         assert_eq!(candidates.len(), 1);
         assert_eq!(
             candidates[0].executable,
             RemoteExecutable::PosixShellPath(
-                "/home/can/.local/share/mise/installs/build/0.7.1/bin/build".to_string()
+                "/home/can/.local/share/mise/installs/orchestrator/0.7.1/bin/orchestrator"
+                    .to_string()
             )
         );
     }
@@ -5666,21 +5757,23 @@ function Get-Process {
             arch: "x86_64",
         });
 
-        assert!(script.contains("emit \"$home/.local/bin/build\""));
-        assert!(!script.contains("mise/shims/build"));
+        assert!(script.contains("emit \"$home/.local/bin/orchestrator\""));
+        assert!(!script.contains("mise/shims/orchestrator"));
         assert!(script.contains(&format!("version={}", shell_quote(&current_version()))));
-        assert!(
-            script.contains("emit \"$home/.local/share/mise/installs/build/$version/bin/build\"")
-        );
-        assert!(script.contains("emit \"$home/.local/share/mise/installs/build/$version/build\""));
         assert!(script.contains(
-            "emit \"$home/.local/share/mise/installs/github-example-build/$version/build\""
+            "emit \"$home/.local/share/mise/installs/orchestrator/$version/bin/orchestrator\""
         ));
-        assert!(script.contains("emit \"$home/.nix-profile/bin/build\""));
-        assert!(script.contains("emit \"/etc/profiles/per-user/$user/bin/build\""));
-        assert!(script.contains("emit \"/run/current-system/sw/bin/build\""));
-        assert!(script.contains("emit \"/home/linuxbrew/.linuxbrew/bin/build\""));
-        assert!(!script.contains("emit \"/opt/homebrew/bin/build\""));
+        assert!(script.contains(
+            "emit \"$home/.local/share/mise/installs/orchestrator/$version/orchestrator\""
+        ));
+        assert!(script.contains(
+            "emit \"$home/.local/share/mise/installs/github-example-orchestrator/$version/orchestrator\""
+        ));
+        assert!(script.contains("emit \"$home/.nix-profile/bin/orchestrator\""));
+        assert!(script.contains("emit \"/etc/profiles/per-user/$user/bin/orchestrator\""));
+        assert!(script.contains("emit \"/run/current-system/sw/bin/orchestrator\""));
+        assert!(script.contains("emit \"/home/linuxbrew/.linuxbrew/bin/orchestrator\""));
+        assert!(!script.contains("emit \"/opt/homebrew/bin/orchestrator\""));
     }
 
     #[test]
@@ -5690,61 +5783,65 @@ function Get-Process {
             arch: "aarch64",
         });
 
-        assert!(script.contains("emit \"/opt/homebrew/bin/build\""));
-        assert!(script.contains("emit \"/usr/local/bin/build\""));
-        assert!(!script.contains("emit \"/home/linuxbrew/.linuxbrew/bin/build\""));
+        assert!(script.contains("emit \"/opt/homebrew/bin/orchestrator\""));
+        assert!(script.contains("emit \"/usr/local/bin/orchestrator\""));
+        assert!(!script.contains("emit \"/home/linuxbrew/.linuxbrew/bin/orchestrator\""));
     }
 
     #[test]
     fn remote_path_discovery_quotes_single_quotes_in_discovered_binary() {
-        let remote_build = RemoteBuild::for_platform(RemotePlatform {
+        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "linux",
             arch: "x86_64",
         });
-        let remote_build =
-            remote_build_from_path_discovery(&remote_build, "/opt/build's/bin/build\n")
-                .expect("path binary");
+        let remote_orchestrator = remote_orchestrator_from_path_discovery(
+            &remote_orchestrator,
+            "/opt/orchestrator's/bin/orchestrator\n",
+        )
+        .expect("path binary");
 
         assert_eq!(
-            remote_build
+            remote_orchestrator
                 .executable
                 .bridge_command(crate::session::DEFAULT_SESSION_NAME),
-            "printf '\\n%s\\n' 'build-remote-output-ready:1'\nexec '/opt/build'\\''s/bin/build' remote-client-bridge"
+            "printf '\\n%s\\n' 'orchestrator-remote-output-ready:1'\nexec '/opt/orchestrator'\\''s/bin/orchestrator' remote-client-bridge"
         );
     }
 
     #[test]
     fn remote_path_discovery_ignores_relative_paths() {
-        let remote_build = RemoteBuild::for_platform(RemotePlatform {
+        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "linux",
             arch: "x86_64",
         });
-        let remote_build = remote_build_from_path_discovery(&remote_build, "bin/build\n");
+        let remote_orchestrator =
+            remote_orchestrator_from_path_discovery(&remote_orchestrator, "bin/orchestrator\n");
 
-        assert!(remote_build.is_none());
+        assert!(remote_orchestrator.is_none());
     }
 
     #[test]
     fn remote_path_discovery_ignores_empty_output() {
-        let remote_build = RemoteBuild::for_platform(RemotePlatform {
+        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "linux",
             arch: "x86_64",
         });
-        let remote_build = remote_build_from_path_discovery(&remote_build, "\n");
+        let remote_orchestrator =
+            remote_orchestrator_from_path_discovery(&remote_orchestrator, "\n");
 
-        assert!(remote_build.is_none());
+        assert!(remote_orchestrator.is_none());
     }
 
     #[test]
     fn remote_shell_path_warning_accepts_managed_install() {
         assert!(remote_shell_resolves_managed_install(
-            "/home/can/.local/bin/build\n"
+            "/home/can/.local/bin/orchestrator\n"
         ));
         assert!(remote_shell_resolves_managed_install(
-            "/Users/can/.local/bin/build\n"
+            "/Users/can/.local/bin/orchestrator\n"
         ));
         assert!(!remote_shell_resolves_managed_install(
-            "/usr/local/bin/build\n"
+            "/usr/local/bin/orchestrator\n"
         ));
         assert!(!remote_shell_resolves_managed_install(""));
     }
@@ -6066,11 +6163,11 @@ function Get-Process {
 
     #[test]
     fn remote_live_handoff_uses_prepared_binary_identity() {
-        let remote_build = RemoteBuild::for_platform(RemotePlatform {
+        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "linux",
             arch: "x86_64",
         });
-        let command = remote_build.executable.live_handoff_command(
+        let command = remote_orchestrator.executable.live_handoff_command(
             crate::session::DEFAULT_SESSION_NAME,
             19,
             "0.7.9",
@@ -6101,7 +6198,7 @@ function Get-Process {
 
         assert_eq!(
             install_source_description_for(&platform, None, true),
-            "the current local build binary"
+            "the current local Orchestrator binary"
         );
     }
 
@@ -6139,7 +6236,7 @@ function Get-Process {
         assert!(path.starts_with(crate::platform::remote_private_temp_base()));
         assert!(path
             .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with("build-r-")));
+            .is_some_and(|name| name.to_string_lossy().starts_with("orch-r-")));
     }
 
     #[cfg(unix)]
@@ -6167,7 +6264,7 @@ function Get-Process {
             .unwrap_or("")
             .to_string();
         assert!(
-            filename.starts_with("build-remote-"),
+            filename.starts_with("orch-remote-"),
             "expected readable name, got {filename}"
         );
         assert!(filename.contains("-dev-default."), "got {filename}");
@@ -6226,7 +6323,7 @@ function Get-Process {
         assert!(fits, "fallback path still overflows: {}", path.display());
         assert_eq!(parent.as_deref(), Some(Path::new("/tmp")));
         assert!(
-            filename.starts_with("build-r-"),
+            filename.starts_with("orch-r-"),
             "expected hashed fallback, got {filename}"
         );
     }
@@ -6234,12 +6331,12 @@ function Get-Process {
     #[test]
     fn install_source_cleanup_removes_temporary_directory() {
         let dir = std::env::temp_dir().join(format!(
-            "build-install-source-cleanup-test-{}",
+            "orchestrator-install-source-cleanup-test-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir(&dir).expect("create temp dir");
-        let path = dir.join("build.tmp");
+        let path = dir.join("Orchestrator.tmp");
         fs::write(&path, b"test").expect("write temp file");
 
         InstallSource::temporary(path, dir.clone()).cleanup();

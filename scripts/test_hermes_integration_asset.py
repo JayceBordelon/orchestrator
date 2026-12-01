@@ -54,7 +54,7 @@ class HermesIntegrationAssetTests(unittest.TestCase):
         environment = {
             "ORCHESTRATOR_RT_ENV": "1",
             "ORCHESTRATOR_RT_PANE_ID": "w1:p2",
-            "ORCHESTRATOR_RT_BIN_PATH": "C:/bin/build.exe",
+            "ORCHESTRATOR_RT_BIN_PATH": "C:/bin/orchestrator.exe",
         }
         with mock.patch.dict(module.os.environ, environment, clear=True):
             with mock.patch.object(module.subprocess, "run") as run:
@@ -63,7 +63,7 @@ class HermesIntegrationAssetTests(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertEqual(
             command[:4],
-            ["C:/bin/build.exe", "pane", "report-agent-session", "w1:p2"],
+            ["C:/bin/orchestrator.exe", "pane", "report-agent-session", "w1:p2"],
         )
         self.assertIn("session-1", command)
         self.assertIn("resume", command)

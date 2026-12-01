@@ -787,7 +787,7 @@ pub fn process_cwd(pid: u32) -> Option<PathBuf> {
     std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
 }
 
-/// Read a build agent identity hint from a process environment.
+/// Read an Orchestrator agent identity hint from a process environment.
 pub fn process_agent_hint(pid: u32) -> Option<crate::detect::Agent> {
     if pid == 0 {
         return None;
@@ -1006,7 +1006,10 @@ fn show_desktop_notification_with_command(
     }
 
     let mut cmd = command("notify-send");
-    cmd.arg("--app-name").arg("build").arg("--").arg(title);
+    cmd.arg("--app-name")
+        .arg(crate::fork_identity::PRODUCT_NAME)
+        .arg("--")
+        .arg(title);
     if let Some(body) = body.filter(|body| !body.is_empty()) {
         cmd.arg(body);
     }
@@ -1735,7 +1738,7 @@ mod tests {
             .expect("system time should follow unix epoch")
             .as_nanos();
         let temp_dir = std::env::temp_dir().join(format!(
-            "build-fake-wl-copy-{}-{unique}",
+            "orchestrator-fake-wl-copy-{}-{unique}",
             std::process::id()
         ));
         std::fs::create_dir_all(&temp_dir).expect("temp dir should be created");
@@ -2027,7 +2030,7 @@ mod tests {
     fn read_clipboard_image_rejects_xclip_text_served_for_image_target() {
         let _guard = env_lock().lock().unwrap();
         let temp_dir =
-            std::env::temp_dir().join(format!("build-fake-xclip-{}", std::process::id()));
+            std::env::temp_dir().join(format!("orchestrator-fake-xclip-{}", std::process::id()));
         std::fs::create_dir_all(&temp_dir).expect("temp dir should be created");
         let fake_xclip = temp_dir.join("xclip");
         std::fs::write(&fake_xclip, "#!/bin/sh\nprintf '# Tasks'\n")
@@ -2078,8 +2081,10 @@ mod tests {
     #[test]
     fn read_clipboard_image_rejects_wayland_xclip_fallback_text_for_image_target() {
         let _guard = env_lock().lock().unwrap();
-        let temp_dir =
-            std::env::temp_dir().join(format!("build-fake-wayland-xclip-{}", std::process::id()));
+        let temp_dir = std::env::temp_dir().join(format!(
+            "orchestrator-fake-wayland-xclip-{}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&temp_dir).expect("temp dir should be created");
         let fake_wl_paste = temp_dir.join("wl-paste");
         let fake_xclip = temp_dir.join("xclip");
@@ -2205,8 +2210,10 @@ mod tests {
             std::env::set_var("DISPLAY", ":0");
         }
 
-        let path =
-            std::env::temp_dir().join(format!("build-notify-send-args-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "orchestrator-notify-send-args-{}",
+            std::process::id()
+        ));
         let script = "printf '%s\\n' \"$@\" > \"$ORCHESTRATOR_RT_NOTIFY_ARGS\"";
         let shown = show_desktop_notification_with_command("-danger", Some("body"), |_| {
             let mut cmd = Command::new("sh");

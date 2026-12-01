@@ -192,7 +192,7 @@ pub struct Workspace {
     pub(crate) cached_git_ahead_behind: Option<(usize, usize)>,
     /// Cached derived Git repo metadata for worktree actions and status display.
     pub(crate) cached_git_space: Option<GitSpaceMetadata>,
-    /// Explicit build-managed worktree grouping provenance.
+    /// Explicit Orchestrator-managed worktree grouping provenance.
     pub worktree_space: Option<WorktreeSpaceMembership>,
     pub(crate) metadata_tokens: crate::metadata_tokens::MetadataTokens,
     pub(crate) metadata_token_sequences: HashMap<String, u64>,
@@ -685,7 +685,7 @@ impl Workspace {
     }
 
     // Workspace split routing carries pane identity, geometry, host context, and focus policy.
-    // Unused in build, which opens pane.split requests as tabs. Kept for upstream merges.
+    // Unused in Orchestrator, which opens pane.split requests as tabs. Kept for upstream merges.
     #[allow(dead_code)]
     #[allow(clippy::too_many_arguments)]
     pub fn split_pane(
@@ -1619,7 +1619,7 @@ mod tests {
             .expect("clock should be after unix epoch")
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "build-workspace-label-cache-{}-{stamp}",
+            "orchestrator-workspace-label-cache-{}-{stamp}",
             std::process::id()
         ));
         let cwd = root.join("deep/nested");

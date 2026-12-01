@@ -406,10 +406,22 @@ mod tests {
 
     #[test]
     fn native_state_reservation_excludes_full_lifecycle_sources() {
-        assert!(is_reserved_native_state_source("orchestrator:claude", "claude"));
-        assert!(is_reserved_native_state_source("orchestrator:codex", "codex"));
-        assert!(is_reserved_native_state_source("orchestrator:devin", "devin"));
-        assert!(!is_reserved_native_state_source("orchestrator:kimi", "kimi"));
+        assert!(is_reserved_native_state_source(
+            "orchestrator:claude",
+            "claude"
+        ));
+        assert!(is_reserved_native_state_source(
+            "orchestrator:codex",
+            "codex"
+        ));
+        assert!(is_reserved_native_state_source(
+            "orchestrator:devin",
+            "devin"
+        ));
+        assert!(!is_reserved_native_state_source(
+            "orchestrator:kimi",
+            "kimi"
+        ));
         assert!(!is_reserved_native_state_source(
             "orchestrator:opencode",
             "opencode"
@@ -693,11 +705,17 @@ mod tests {
         assert_eq!(session_ref.kind, AgentSessionRefKind::Path);
         assert_eq!(session_ref.value, pi_session);
 
-        assert!(session_ref_from_report("orchestrator:pi", "pi", Some("bad\nid".into()), None).is_none());
         assert!(
-            session_ref_from_report("orchestrator:pi", "pi", None, Some("relative.jsonl".into()))
+            session_ref_from_report("orchestrator:pi", "pi", Some("bad\nid".into()), None)
                 .is_none()
         );
+        assert!(session_ref_from_report(
+            "orchestrator:pi",
+            "pi",
+            None,
+            Some("relative.jsonl".into())
+        )
+        .is_none());
         assert!(session_ref_from_report("custom:pi", "pi", Some("pi-id".into()), None).is_none());
 
         let session_ref = session_ref_from_report(
@@ -711,7 +729,8 @@ mod tests {
         assert_eq!(session_ref.value, omp_session);
 
         let session_ref =
-            session_ref_from_report("orchestrator:omp", "omp", Some("omp-id".into()), None).unwrap();
+            session_ref_from_report("orchestrator:omp", "omp", Some("omp-id".into()), None)
+                .unwrap();
         assert_eq!(session_ref.kind, AgentSessionRefKind::Id);
         assert_eq!(session_ref.value, "omp-id");
         let session_ref = session_ref_from_report(
@@ -723,32 +742,48 @@ mod tests {
         .unwrap();
         assert_eq!(session_ref.kind, AgentSessionRefKind::Id);
         assert_eq!(session_ref.value, "omp-id");
-        assert!(
-            session_ref_from_report("orchestrator:omp", "omp", None, Some("relative.jsonl".into()))
-                .is_none()
-        );
+        assert!(session_ref_from_report(
+            "orchestrator:omp",
+            "omp",
+            None,
+            Some("relative.jsonl".into())
+        )
+        .is_none());
 
-        assert!(
-            session_ref_from_report("orchestrator:claude", "claude", None, Some(claude_session)).is_none()
-        );
+        assert!(session_ref_from_report(
+            "orchestrator:claude",
+            "claude",
+            None,
+            Some(claude_session)
+        )
+        .is_none());
 
-        let session_ref =
-            session_ref_from_report("orchestrator:copilot", "copilot", Some("copilot-id".into()), None)
-                .unwrap();
+        let session_ref = session_ref_from_report(
+            "orchestrator:copilot",
+            "copilot",
+            Some("copilot-id".into()),
+            None,
+        )
+        .unwrap();
         assert_eq!(session_ref.kind, AgentSessionRefKind::Id);
         assert_eq!(session_ref.value, "copilot-id");
-        assert!(
-            session_ref_from_report("orchestrator:copilot", "copilot", None, Some(copilot_session))
-                .is_none()
-        );
+        assert!(session_ref_from_report(
+            "orchestrator:copilot",
+            "copilot",
+            None,
+            Some(copilot_session)
+        )
+        .is_none());
 
         let session_ref =
-            session_ref_from_report("orchestrator:devin", "devin", Some("devin-id".into()), None).unwrap();
+            session_ref_from_report("orchestrator:devin", "devin", Some("devin-id".into()), None)
+                .unwrap();
         assert_eq!(session_ref.kind, AgentSessionRefKind::Id);
         assert_eq!(session_ref.value, "devin-id");
 
         let session_ref =
-            session_ref_from_report("orchestrator:droid", "droid", Some("droid-id".into()), None).unwrap();
+            session_ref_from_report("orchestrator:droid", "droid", Some("droid-id".into()), None)
+                .unwrap();
         assert_eq!(session_ref.kind, AgentSessionRefKind::Id);
         assert_eq!(session_ref.value, "droid-id");
         assert!(session_ref_from_report(
@@ -760,7 +795,8 @@ mod tests {
         .is_none());
 
         let session_ref =
-            session_ref_from_report("orchestrator:kimi", "kimi", Some("kimi-id".into()), None).unwrap();
+            session_ref_from_report("orchestrator:kimi", "kimi", Some("kimi-id".into()), None)
+                .unwrap();
         assert_eq!(session_ref.kind, AgentSessionRefKind::Id);
         assert_eq!(session_ref.value, "kimi-id");
 
@@ -775,24 +811,34 @@ mod tests {
         assert_eq!(session_ref.value, "mastracode-id");
 
         let session_ref =
-            session_ref_from_report("orchestrator:kilo", "kilo", Some("kilo-id".into()), None).unwrap();
+            session_ref_from_report("orchestrator:kilo", "kilo", Some("kilo-id".into()), None)
+                .unwrap();
         assert_eq!(session_ref.kind, AgentSessionRefKind::Id);
         assert_eq!(session_ref.value, "kilo-id");
 
-        let session_ref =
-            session_ref_from_report("orchestrator:qodercli", "qodercli", Some("qoder-id".into()), None)
-                .unwrap();
+        let session_ref = session_ref_from_report(
+            "orchestrator:qodercli",
+            "qodercli",
+            Some("qoder-id".into()),
+            None,
+        )
+        .unwrap();
         assert_eq!(session_ref.kind, AgentSessionRefKind::Id);
         assert_eq!(session_ref.value, "qoder-id");
 
         let session_ref =
-            session_ref_from_report("orchestrator:qwen", "qwen", Some("qwen-id".into()), None).unwrap();
+            session_ref_from_report("orchestrator:qwen", "qwen", Some("qwen-id".into()), None)
+                .unwrap();
         assert_eq!(session_ref.kind, AgentSessionRefKind::Id);
         assert_eq!(session_ref.value, "qwen-id");
 
-        let session_ref =
-            session_ref_from_report("orchestrator:antigravity_cli", "agy", Some("agy-id".into()), None)
-                .unwrap();
+        let session_ref = session_ref_from_report(
+            "orchestrator:antigravity_cli",
+            "agy",
+            Some("agy-id".into()),
+            None,
+        )
+        .unwrap();
         assert_eq!(session_ref.kind, AgentSessionRefKind::Id);
         assert_eq!(session_ref.value, "agy-id");
     }
@@ -842,7 +888,12 @@ mod tests {
     #[test]
     fn ids_are_data_not_shell_text() {
         let id = "abc; rm -rf /";
-        let codex_plan = plan("orchestrator:codex", "codex", &AgentSessionRef::id(id).unwrap()).unwrap();
+        let codex_plan = plan(
+            "orchestrator:codex",
+            "codex",
+            &AgentSessionRef::id(id).unwrap(),
+        )
+        .unwrap();
         assert_eq!(codex_plan.argv, vec!["codex", "resume", id]);
 
         let copilot_plan = plan(
@@ -853,7 +904,12 @@ mod tests {
         .unwrap();
         assert_eq!(copilot_plan.argv, vec!["copilot", "--resume=abc; rm -rf /"]);
 
-        let devin_plan = plan("orchestrator:devin", "devin", &AgentSessionRef::id(id).unwrap()).unwrap();
+        let devin_plan = plan(
+            "orchestrator:devin",
+            "devin",
+            &AgentSessionRef::id(id).unwrap(),
+        )
+        .unwrap();
         assert_eq!(devin_plan.argv, vec!["devin", "--resume", id]);
     }
 

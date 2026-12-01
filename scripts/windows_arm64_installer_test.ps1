@@ -11,7 +11,7 @@ if ($architecture -ne "Arm64") {
     throw "This test requires Windows ARM64, found $architecture."
 }
 
-$root = Join-Path $env:RUNNER_TEMP "build-windows-arm64-installer-test"
+$root = Join-Path $env:RUNNER_TEMP "orchestrator-windows-arm64-installer-test"
 $env:ORCHESTRATOR_RT_HOME = Join-Path $root "home"
 $env:ORCHESTRATOR_RT_INSTALL_DIR = Join-Path $root "bin"
 $env:ORCHESTRATOR_RT_CHANNEL = "preview"
@@ -32,13 +32,13 @@ if ($installerExitCode -ne 0) {
     throw "The installer failed on Windows ARM64 with exit code $installerExitCode."
 }
 
-$installedBuild = Join-Path $env:ORCHESTRATOR_RT_INSTALL_DIR "build.exe"
+$installedBuild = Join-Path $env:ORCHESTRATOR_RT_INSTALL_DIR "orchestrator.exe"
 if (-not (Test-Path -LiteralPath $installedBuild -PathType Leaf)) {
-    throw "The installer exited successfully without activating build.exe."
+    throw "The installer exited successfully without activating orchestrator.exe."
 }
 & $installedBuild --version
 if ($LASTEXITCODE -ne 0) {
-    throw "The installed x86_64 build executable failed with exit code $LASTEXITCODE."
+    throw "The installed x86_64 Orchestrator executable failed with exit code $LASTEXITCODE."
 }
 
 $releases = Join-Path $env:ORCHESTRATOR_RT_HOME "packages\standalone\releases"

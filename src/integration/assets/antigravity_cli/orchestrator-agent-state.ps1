@@ -1,11 +1,11 @@
-# installed by build
-# managed by build; reinstalling or updating the integration overwrites this file.
+# installed by Orchestrator
+# managed by Orchestrator; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
 # ORCHESTRATOR_RT_INTEGRATION_ID=antigravity_cli
 # ORCHESTRATOR_RT_INTEGRATION_VERSION=5
 
-# Session-only: this hook reports the Antigravity conversation so build can
-# resume the pane. Lifecycle state comes from build's screen detection.
+# Session-only: this hook reports the Antigravity conversation so Orchestrator can
+# resume the pane. Lifecycle state comes from Orchestrator's screen detection.
 
 param([string]$Action = "")
 
@@ -36,7 +36,7 @@ $conversationId = if ($payload.conversationId -is [string]) { $payload.conversat
 if ([string]::IsNullOrWhiteSpace($conversationId)) { Exit-Hook }
 
 $seq = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-$build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "build" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
+$orchestrator = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "orchestrator" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
 try {
     $sessionArgs = @(
         "pane",
@@ -54,7 +54,7 @@ try {
     if ($payload.transcriptPath -is [string] -and -not [string]::IsNullOrWhiteSpace($payload.transcriptPath)) {
         $sessionArgs += @("--agent-session-path", "$($payload.transcriptPath)")
     }
-    & $build @sessionArgs 2>$null | Out-Null
+    & $orchestrator @sessionArgs 2>$null | Out-Null
 } catch {
 }
 

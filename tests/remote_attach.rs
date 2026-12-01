@@ -24,7 +24,7 @@ impl Drop for TestCleanup {
     fn drop(&mut self) {
         if let Some(mut child) = self.child.take() {
             // The child leads a private process group and has not been reaped.
-            // Kill its fake SSH descendants too, not just the build launcher.
+            // Kill its fake SSH descendants too, not just the Orchestrator launcher.
             // SAFETY: the negative PID targets only this test's process group.
             unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
             let _ = child.wait();
@@ -56,7 +56,7 @@ fn check_authentication_output(framed_shell: bool) {
         .expect("system clock after Unix epoch")
         .as_nanos();
     let temp_dir = std::env::temp_dir().join(format!(
-        "build-remote-auth-test-{}-{nonce}",
+        "orchestrator-remote-auth-test-{}-{nonce}",
         std::process::id()
     ));
     let mut cleanup = TestCleanup {
@@ -89,7 +89,7 @@ if [ ! -e "$FAKE_SSH_FIRST_DONE" ]; then
     : > "$FAKE_SSH_FIRST_DONE"
     if [ "$FAKE_SSH_FRAMED" = 0 ]; then authenticate; fi
     /bin/cat >/dev/null
-    printf 'login banner\nbuild-remote-output-ready:1\nLinux\nx86_64\n'
+    printf 'login banner\norchestrator-remote-output-ready:1\nLinux\nx86_64\n'
     exit 0
 fi
 if [ "$FAKE_SSH_FRAMED" = 1 ] && [ ! -e "$FAKE_SSH_STARTED" ]; then

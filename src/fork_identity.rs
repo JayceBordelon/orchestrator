@@ -4,7 +4,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub(crate) const PRODUCT_NAME: &str = "build";
+/// The name a person reads.
+pub(crate) const PRODUCT_NAME: &str = "Orchestrator";
+
+/// The command.
+pub(crate) const COMMAND_NAME: &str = "orchestrator";
 
 /// Config and state directory name.
 pub(crate) const APP_DIR_NAME: &str = "orchestrator";
@@ -24,15 +28,15 @@ pub(crate) fn legacy_config_dir(config_dir: &Path) -> Option<PathBuf> {
     (legacy != config_dir).then_some(legacy)
 }
 
-/// build has no release channel yet. The release URLs in the updater use the
+/// Orchestrator has no release channel yet. The release URLs in the updater use the
 /// reserved `.invalid` domain so they can never reach another party.
 pub(crate) const DISTRIBUTION_ENABLED: bool = false;
 
 pub(crate) const UPDATES_DISABLED_MESSAGE: &str =
-    "build does not self-update yet: pull the repository and rebuild it from source";
+    "Orchestrator does not self-update yet: pull the repository and rebuild it from source";
 
 pub(crate) const REMOTE_INSTALL_DISABLED_MESSAGE: &str =
-    "build cannot install itself on remote hosts yet";
+    "Orchestrator cannot install itself on remote hosts yet";
 
 /// Runtime variables that panes of the previous product, and of the herdr
 /// project it came from, hand to every process they start.
@@ -53,7 +57,7 @@ const LEGACY_ENV_VAR: &str = "HERDR_ENV";
 static STARTED_INSIDE_LEGACY_RUNTIME: AtomicBool = AtomicBool::new(false);
 
 /// Drops the runtime variables of an older product's pane, so hooks inside
-/// build's own panes cannot report to that server. Must run at the start of
+/// Orchestrator's own panes cannot report to that server. Must run at the start of
 /// `main`, before any thread spawns.
 pub(crate) fn detach_from_legacy_runtime_env() {
     if std::env::var_os(LEGACY_ENV_VAR).is_some_and(|value| value == "1") {

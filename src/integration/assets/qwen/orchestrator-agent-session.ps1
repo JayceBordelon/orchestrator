@@ -1,5 +1,5 @@
-# installed by build
-# managed by build; reinstalling or updating the integration overwrites this file.
+# installed by Orchestrator
+# managed by Orchestrator; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
 # ORCHESTRATOR_RT_INTEGRATION_ID=qwen
 # ORCHESTRATOR_RT_INTEGRATION_VERSION=3
@@ -24,7 +24,7 @@ try {
 if ($null -eq $payload -or [string]::IsNullOrWhiteSpace($payload.session_id)) { exit 0 }
 
 $seq = [DateTime]::UtcNow.Ticks
-$build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "build" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
+$orchestrator = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "orchestrator" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
 $commandArgs = @(
     "pane", "report-agent-session", $env:ORCHESTRATOR_RT_PANE_ID,
     "--source", "orchestrator:qwen", "--agent", "qwen",
@@ -35,6 +35,6 @@ if ($payload.source -in @("startup", "resume", "clear", "compact", "branch")) {
     $commandArgs += @("--session-start-source", [string]$payload.source)
 }
 try {
-    & $build @commandArgs 2>$null | Out-Null
+    & $orchestrator @commandArgs 2>$null | Out-Null
 } catch {
 }

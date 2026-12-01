@@ -37,7 +37,7 @@ pub(crate) const EXPERIMENTAL_INTEGRATION_TARGET_LABELS: &[&str] = &["letta"];
 const PI_EXTENSION_INSTALL_NAME: &str = "orchestrator-agent-state.ts";
 const PI_EXTENSION_ASSET: &str = include_str!("assets/pi/orchestrator-agent-state.ts");
 const PI_INTEGRATION_VERSION: u32 = 10;
-const OMP_EXTENSION_INSTALL_NAME: &str = "build-omp-agent-state.ts";
+const OMP_EXTENSION_INSTALL_NAME: &str = "orchestrator-omp-agent-state.ts";
 const OMP_EXTENSION_ASSET: &str = include_str!("assets/omp/orchestrator-agent-state.ts");
 const OMP_INTEGRATION_VERSION: u32 = 11;
 const CLAUDE_HOOK_INSTALL_NAME: &str = if cfg!(windows) {
@@ -50,7 +50,7 @@ const CLAUDE_HOOK_ASSET: &str = if cfg!(windows) {
 } else {
     include_str!("assets/claude/orchestrator-agent-state.sh")
 };
-const CLAUDE_INTEGRATION_VERSION: u32 = 12;
+const CLAUDE_INTEGRATION_VERSION: u32 = 13;
 const CODEX_HOOK_INSTALL_NAME: &str = if cfg!(windows) {
     "orchestrator-agent-state.ps1"
 } else {
@@ -268,7 +268,7 @@ const ANTIGRAVITY_CLI_HOOK_ASSET: &str =
     include_str!("assets/antigravity_cli/orchestrator-agent-state.sh");
 const ANTIGRAVITY_CLI_INTEGRATION_VERSION: u32 = 5;
 /// Antigravity CLI keys `hooks.json` by hook name, so every build entry lives
-/// under one build-owned block that install rewrites and uninstall removes.
+/// under one Orchestrator-owned block that install rewrites and uninstall removes.
 const ANTIGRAVITY_CLI_HOOK_BLOCK_NAME: &str = "orchestrator";
 const ANTIGRAVITY_CLI_HOOK_TIMEOUT_SEC: u64 = 10;
 /// `(event, reported action)`. Session-only: `PreInvocation` is the only event
@@ -324,8 +324,8 @@ const GROK_INTEGRATION_VERSION: u32 = 4;
 pub(crate) const INSTALL_WARNING_PREFIX: &str = "warning:";
 
 #[cfg(test)]
-mod test_support;
-#[cfg(test)]
 mod rename_tests;
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests;

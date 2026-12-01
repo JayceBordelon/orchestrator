@@ -86,7 +86,7 @@ fn subagent(index: usize, headline: &str) -> crate::protocol::ClientShellAgent {
     }
 }
 
-/// Master plus `count` subagents, each in its own tab, as build lays out.
+/// Master plus `count` subagents, each in its own tab, as Orchestrator lays out.
 fn snapshot_with(count: usize, headline: &str) -> ClientShellSnapshot {
     let mut snapshot = crate::client::shell::tests::snapshot();
     for index in 0..count {
@@ -188,7 +188,7 @@ fn activity_and_questions_come_from_the_agent_screen() {
         "  2. Peek history",
         "     The peek history file or feature",
         "  3. Agent skill",
-        "     skills/build/SKILL.md, the skill agents read via build --skill",
+        "     skills/orchestrator/SKILL.md, the skill agents read via orchestrator --skill",
         "  4. Type something.",
         "────────────────────────",
         "  5. Chat about this",
@@ -1900,7 +1900,7 @@ fn one_machine_that_is_not_there_yet_gets_a_quiet_screen() {
         let frame = state.compose(cols, rows).expect("frame");
         let text = screen_text(&frame.to_ratatui_buffer().expect("buffer"));
         if cols == 120 {
-            assert!(text.contains("┣━━ build"), "{text}");
+            assert!(text.contains("┣━━ Orchestrator"), "{text}");
         }
     }
 }
