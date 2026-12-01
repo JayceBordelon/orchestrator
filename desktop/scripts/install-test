@@ -1,7 +1,7 @@
 #!/bin/bash
 # Install, update, rollback and uninstall in a home of its own, with a copy of the
 # person's runtime config in it that has to stay as it is.
-#   install-test <Orchestrator.app made with --preview> <scratch dir>
+#   install-test <Orchestrator.app, the preview or the real one> <scratch dir>
 set -euo pipefail
 app=${1:?app} work=${2:?scratch dir}
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -12,7 +12,10 @@ mkdir -p "$HOME/.config/build"
 [ ! -f "$real/.config/build/config.toml" ] || cp "$real/.config/build/config.toml" "$HOME/.config/build/"
 list() { (cd "$HOME" && find . -type f -not -path './Applications/*' | sort | while read -r f; do shasum "$f"; done); }
 apps() { (cd "$HOME/Applications" && find . -mindepth 1 -maxdepth 1 | sort); }
-run() { "$root/scripts/install-desktop" --preview --to "$HOME/Applications" "$@" 2>&1; }
+id=$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")
+# The real one is tested with the Dock and the Desktop left alone.
+if [ "$id" = dev.orchestrator.preview ]; then kind=(--preview); else kind=(--no-dock --no-alias); fi
+run() { "$root/scripts/install-desktop" "${kind[@]}" --to "$HOME/Applications" "$@" 2>&1; }
 version() { plutil -extract CFBundleVersion raw "$HOME/Applications/Orchestrator.app/Contents/Info.plist"; }
 check() { if eval "$2"; then echo "ok $1"; else echo "FAULT $1"; bad=1; fi; }
 bad=0
@@ -31,8 +34,8 @@ run --rollback >/dev/null; check "and forward again" '[ "$(version)" = 0.9.5.sec
 cp -R "$work/two.app" "$work/broken.app"; echo x >> "$work/broken.app/Contents/Helpers/orchestrator"
 run --app "$work/broken.app" >/dev/null && check "a broken app is refused" false || check "a broken app is refused" '[ "$(version)" = 0.9.5.second ]'
 # What the app writes.
-mkdir -p "$HOME/Library/Application Support/dev.orchestrator.preview" "$HOME/Library/Logs/dev.orchestrator.preview"
-touch "$HOME/Library/Application Support/dev.orchestrator.preview/message.json" "$HOME/Library/Logs/dev.orchestrator.preview/desktop.log"
+mkdir -p "$HOME/Library/Application Support/$id" "$HOME/Library/Logs/$id"
+touch "$HOME/Library/Application Support/$id/message.json" "$HOME/Library/Logs/$id/desktop.log"
 run --uninstall >/dev/null
 check "uninstall leaves no app" '[ -z "$(apps)" ]'
 check "uninstall leaves no file, the copied config is the same" '[ "$(list)" = "$before" ]'
