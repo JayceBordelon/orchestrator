@@ -1378,6 +1378,103 @@ fn an_agent_that_stands_is_woken_and_the_orchestrator_hears_of_questions() {
     assert_eq!(heard("one").matches("you stand still").count(), 1);
 }
 
+/// What gets into the orchestrator's pane without a draft is no reason to keep
+/// silent, and a draft is one until it is sent or the prompt is empty again.
+#[test]
+fn only_what_a_person_left_unsent_keeps_the_orchestrator_from_hearing() {
+    let mut home = Home::new();
+    home.start_server(None);
+    let panes = panes(&home, 1);
+    fs::write(
+        home.file("claude.pl"),
+        FAKE_CLAUDE
+            .replace("/master\"", "/pid-$ENV{WHO}\"")
+            .replace("/heard\"", "/heard-$ENV{WHO}\""),
+    )
+    .unwrap();
+    fake_claude_command(&home);
+    for (pane, who) in panes.iter().zip(["master", "one"]) {
+        start_agent(&home, pane, who);
+    }
+    home.api(
+        None,
+        "task.open",
+        json!({ "agent": "one", "goal": "fix it" }),
+    );
+    let master = panes[0].as_str();
+    let heard = || fs::read_to_string(home.file("heard-master")).unwrap_or_default();
+    let ask = |what: &str| {
+        for change in [
+            json!({ "kind": "resume" }),
+            json!({ "kind": "ask", "question": what }),
+        ] {
+            home.api(
+                None,
+                "task.update",
+                json!({ "agent": "one", "change": change }),
+            );
+        }
+    };
+    let keys = |keys: &[&str]| {
+        home.api(
+            None,
+            "pane.send_keys",
+            json!({ "pane_id": master, "keys": keys }),
+        );
+    };
+    let text = |text: &str| {
+        home.api(
+            None,
+            "pane.send_text",
+            json!({ "pane_id": master, "text": text }),
+        );
+    };
+    let hears = |what: &str| {
+        ask(what);
+        wait_until(what, || heard().contains(&format!("asks you: {what}")));
+    };
+    let silent = |what: &str| {
+        ask(what);
+        std::thread::sleep(Duration::from_secs(9));
+        assert!(!heard().contains(&format!("asks you: {what}")), "{what}");
+    };
+
+    for key in ["esc", "shift+tab", "backspace", "left", "ctrl+l"] {
+        keys(&[key]);
+        hears(&format!("after {key}"));
+    }
+    text("a line and its Enter\r");
+    hears("after a line");
+    // An answer to a question leaves nothing behind.
+    report(&home, master, "blocked");
+    text("1");
+    report(&home, master, "idle");
+    hears("after an answer");
+
+    text("half a message");
+    silent("over a draft");
+    keys(&["enter"]);
+    hears("after its Enter");
+
+    // Deleted again, so the program draws an empty prompt.
+    text("half");
+    silent("over another draft");
+    let rule = "─".repeat(20);
+    fs::write(
+        home.file("say-master"),
+        format!("printf '{rule}\\r\\n❯\\r\\n{rule}\\r\\n'"),
+    )
+    .unwrap();
+    hears("after an empty prompt");
+
+    // A turn that starts with nothing in the prompt.
+    text("half");
+    std::thread::sleep(Duration::from_secs(3));
+    report(&home, master, "working");
+    report(&home, master, "idle");
+    hears("after a turn");
+}
+
 #[test]
 fn a_page_is_asked_of_the_app_and_without_one_it_says_so() {
     let mut home = Home::new();
