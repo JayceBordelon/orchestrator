@@ -1,0 +1,119 @@
+import AppKit
+import Vision
+
+@testable import BuildCore
+@testable import BuildUI
+
+/// Reads what is drawn, with the system's text recognition on the pixels. It
+/// knows nothing of the app, so it can not agree with a card that is wrong.
+@MainActor
+enum BreakerReader {
+    static func lines(_ card: BreakerRig.Card, _ rig: BreakerRig) -> [String] { lines(card.host, rig) }
+
+    static func lines(_ view: NSView, _ rig: BreakerRig) -> [String] {
+        let box = view.bounds, scale: CGFloat = 3
+        guard let ink = rig.ink(view, scale), let image = ink.bitmap.cgImage, box.width > 20,
+            let context = CGContext(
+                data: nil, width: Int(box.width * scale), height: Int(box.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return [] }
+        // On an even ground, so only the letters count.
+        context.setFillColor(rig.dark ? CGColor(red: 0.05, green: 0.15, blue: 0.16, alpha: 1) : CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        let all = CGRect(x: 0, y: 0, width: context.width, height: context.height)
+        context.fill(all)
+        context.draw(image, in: all)
+        guard let flat = context.makeImage() else { return [] }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        request.recognitionLanguages = ["en-US"]
+        request.minimumTextHeight = 0.01
+        try? VNImageRequestHandler(cgImage: flat).perform([request])
+        return (request.results ?? []).sorted { $0.boundingBox.midY > $1.boundingBox.midY }.compactMap { $0.topCandidates(1).first?.string }
+    }
+
+    /// Letters and digits that are easy to tell apart, so a misread stroke is no fault.
+    static func core(_ text: String) -> String {
+        let folded = text.lowercased().map { character -> Character in
+            switch character {
+            case "l", "i", "|", "1", "!": "i"
+            case "o", "0", "q": "o"
+            case "s", "5": "s"
+            case "b", "8", "6": "b"
+            case "z", "2": "z"
+            case "g", "9": "g"
+            default: character
+            }
+        }
+        return String(folded.filter { $0.isASCII && ($0.isLetter || $0.isNumber) })
+    }
+
+    /// How near the nearest unbroken stretch of `read` is to `text`: 1 is the same,
+    /// each letter that is missing, wrong or too many takes its share away.
+    static func share(of text: String, in read: String) -> Double {
+        let a = Array(core(text)), b = Array(core(read))
+        guard !a.isEmpty else { return 1 }
+        // A stretch may begin and end anywhere.
+        var row = [Int](repeating: 0, count: b.count + 1)
+        for (i, x) in a.enumerated() {
+            var corner = row[0]
+            row[0] = i + 1
+            for (j, y) in b.enumerated() {
+                let next = min(corner + (x == y ? 0 : 1), row[j] + 1, row[j + 1] + 1)
+                corner = row[j + 1]
+                row[j + 1] = next
+            }
+        }
+        return 1 - Double(row.min() ?? a.count) / Double(a.count)
+    }
+
+    /// The name and the state are there whole, a note is whole or ends where a
+    /// sentence or clause does, and nothing has an ellipsis of the app's own.
+    static func check(_ rig: BreakerRig) -> [Violation] {
+        var out: [Violation] = []
+        for card in rig.cards where card.frame.minX >= rig.stage.frames.row.minX - 1 && card.frame.maxX <= rig.stage.frames.row.maxX + 1 {
+            let row = card.card.row
+            guard row.name.unicodeScalars.allSatisfy({ $0.isASCII }), (card.host.superview?.alphaValue ?? 0) > 0.9, rig.stage.counts == (0, 0) else { continue }
+            let note = row.state == .needsYou ? row.question?.gist ?? "" : row.activity
+            out += judge(
+                name: row.name, state: row.state.word, note: note, isChip: card.card.form == .chips, hasNote: card.card.form == .cards,
+                read: lines(card, rig).joined(separator: " "))
+        }
+        return out
+    }
+
+    static func judge(name: String, state: String, note: String, isChip: Bool, hasNote: Bool, read: String) -> [Violation] {
+        var out: [Violation] = []
+        let all = read
+            let isLong = name.count > 40
+            if !isLong, core(name).count > 2, share(of: name, in: all) < 0.88 {
+                out.append(Violation(kind: "read: a name is not whole", detail: "'\(name)' reads '\(all)'"))
+            }
+            if !isChip, share(of: state, in: all) < 0.75 {
+                out.append(Violation(kind: "read: no state", detail: "'\(state)' in '\(all)'"))
+            }
+            guard hasNote, note.unicodeScalars.allSatisfy({ $0.isASCII || $0 == "…" }), !note.contains("…"), core(note).count > 6 else { return out }
+            if !isLong, all.contains("…") || all.contains("..") {
+                out.append(Violation(kind: "read: an ellipsis", detail: "'\(all)' of '\(note)'"))
+            }
+            // The opening parts that a card may stop at.
+            var ends: [String] = [note], part = ""
+            for character in note {
+                if ".!?,;:".contains(character) { ends.append(part) }
+                part.append(character)
+            }
+            let best = ends.filter { core($0).count > 2 }.max { share(of: $0, in: all) * 1000 + Double(core($0).count) / 1000 < share(of: $1, in: all) * 1000 + Double(core($1).count) / 1000 }
+            if let best, share(of: best, in: all) < 0.85 {
+                out.append(Violation(kind: "read: a note is neither whole nor whole clauses", detail: "'\(all)' of '\(note)'"))
+            }
+            // What was read beyond the part it stops at would be half a clause.
+            if let best, best != note {
+                let rest = String(note.dropFirst(best.count)).prefix(14)
+                let after = core(String(rest))
+                if after.count > 6, core(all).contains(String(after.prefix(6))), !core(best).contains(String(after.prefix(6))) {
+                    out.append(Violation(kind: "read: a note goes on and stops inside a clause", detail: "'\(all)' of '\(note)'"))
+                }
+            }
+        return out
+    }
+}

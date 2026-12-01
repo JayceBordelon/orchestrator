@@ -289,11 +289,15 @@ final class BreakerBugTests: XCTestCase {
     func testB23NothingEndsInTheAppsOwnEllipsis() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/BuildUI")
+        // Only what shortens names may name one, the oracle sees to when it may.
+        var marks = 0
         for file in try FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil) where file.pathExtension == "swift" {
-            for line in try String(contentsOf: file, encoding: .utf8).split(separator: "\n") where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") && !line.hasSuffix("// names only") {
-                XCTAssertFalse(line.contains("\"…\"") || line.contains("\\u{2026}"), "\(file.lastPathComponent): \(line)")
+            for line in try String(contentsOf: file, encoding: .utf8).split(separator: "\n") where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                guard line.contains("\"…\"") || line.contains("\\u{2026}") else { continue }
+                if line.hasSuffix("// names only") { marks += 1 } else { XCTFail("\(file.lastPathComponent): \(line)") }
             }
         }
+        XCTAssertLessThanOrEqual(marks, 2, "more places shorten than the two for names")
         let long = "Both red tests are about glyphs wider than one cell, so I sent it the three files that decide the width and asked it to stop guessing."
         for size in [CGSize(width: 900, height: 600), CGSize(width: 1440, height: 900)] {
             let (rig, _) = try rig(BreakerSceneTests.day.map { .join($0.0, $0.1) } + BreakerSceneTests.said + [.say(3, long), .idle(3)], size: size)
@@ -357,5 +361,20 @@ final class BreakerBugTests: XCTestCase {
             XCTAssertLessThanOrEqual(abs(top - foot), 3, "text \(scale), \(size): \(top) over it, \(foot) under it")
             XCTAssertGreaterThanOrEqual(min(top, foot), 5, "text \(scale), \(size)")
         } }
+    }
+
+    /// B26. Where a name lost its middle, it is in full under the pointer and for
+    /// VoiceOver, in every form.
+    func testB26AShortNameIsInFullUnderThePointerAndSpoken() throws {
+        let name = BreakerSceneTests.longName
+        for size in [CGSize(width: 1440, height: 900), CGSize(width: 900, height: 480), CGSize(width: 440, height: 330)] {
+            let (rig, _) = try rig([.join(name, "Look"), .ask(0, ["Run it?"], ["Yes", "No"])] + BreakerSceneTests.day.dropFirst().map { .join($0.0, $0.1) }, size: size)
+            defer { rig.close() }
+            let form = rig.stage.settings.layout!.row
+            let view: NSView = try form == .strip ? XCTUnwrap(rig.strip) : XCTUnwrap(rig.cards.first { $0.card.row.name == name }).host
+            print("b26: \(form) spoken \(rig.spoken(view)) hover \(rig.hover(view))")
+            XCTAssertTrue(rig.spoken(view).contains { $0.contains(name) }, "spoken in \(form)")
+            XCTAssertTrue(rig.hover(view).contains { $0.contains(name) }, "under the pointer in \(form)")
+        }
     }
 }

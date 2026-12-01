@@ -20,7 +20,9 @@ final class BreakerRigTests: XCTestCase {
                 rig.resize(size)
                 print("rig: resize to \(size): stage \(rig.stage.bounds.size), \(Int(Date().timeIntervalSince(began) * 1000)) ms")
                 XCTAssertEqual(rig.stage.bounds.size, size)
-                XCTAssertEqual(rig.stage.frames.bar.maxX, size.width - (rig.stage.settings.layout?.edge ?? 0), accuracy: 9.5)
+                // By the approved classes, not by what the app says its edge is.
+                let edge: CGFloat = size.width < 700 || size.height < 560 ? 10 : 19
+                XCTAssertEqual(rig.stage.frames.bar.maxX, size.width - edge, accuracy: 0.5)
             }
         }
     }

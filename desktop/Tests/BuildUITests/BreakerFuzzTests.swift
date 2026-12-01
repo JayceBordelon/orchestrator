@@ -88,8 +88,7 @@ final class BreakerFuzzTests: XCTestCase {
                     for card in frames where card.frame.width > 1 && card.frame.maxX > 0 && card.frame.minX < rig.size.width {
                         guard let before = last[card.id] else { continue }
                         let jump = max(abs(before.minX - card.frame.minX), abs(before.width - card.frame.width), abs(before.minY - card.frame.minY))
-                        // Up to 2300 wide 7 pt, above that 0.3 percent of the width.
-                        if item.moves, jump > max(7, rig.size.width * 0.003) {
+                        if item.moves, jump > max(7, rig.size.width > 2300 ? rig.size.width * 0.003 : 7) {
                             if report([Violation(kind: "card jumps over 7 pt in a frame", detail: "\(card.id) \(before) to \(card.frame), frame \(step) after \(String(describing: event).prefix(60))")]) { return out }
                         }
                     }
@@ -116,6 +115,9 @@ final class BreakerFuzzTests: XCTestCase {
         if report(Oracles.words(rig)) { return out }
         if report(Oracles.inSight(rig)) { return out }
         if report(Oracles.shortened(rig)) { return out }
+        if report(Oracles.askedElsewhere(rig)) { return out }
+        if report(Oracles.form(rig)) { return out }
+        if item.seed % 10 == 0 || only?.hasPrefix("read:") == true, report(BreakerReader.check(rig)) { return out }
         if report(Oracles.field(rig)) { return out }
         if report(Oracles.pane(rig, hasContent: printed)) { return out }
         if report(Oracles.said(rig)) { return out }

@@ -195,11 +195,19 @@ final class BreakerMatrixTests: XCTestCase {
     /// The app as it is, by the same rules.
     func testTheAppOnEveryCell() throws {
         let out = environment["BREAKER_OUT"], all = environment["BREAKER_MATRIX"] == "all"
+        // `BREAKER_SHARD=3/56`: every 56th size, from the third.
+        let shard = (environment["BREAKER_SHARD"] ?? "0/1").split(separator: "/").compactMap { Int($0) }
+        let shardName = (environment["BREAKER_SHARD"] ?? "").replacingOccurrences(of: "/", with: "of")
         var faults: [String: (count: Int, cells: Int, first: String)] = [:], count = 0, failing = 0
-        for (cell, name) in BreakerMatrix.cells(least: LayoutProposal.least) {
+        for (index, (cell, name)) in BreakerMatrix.cells(least: LayoutProposal.least).enumerated() where index % shard[1] == shard[0] {
             let size = CGSize(width: cell.width, height: cell.height)
-            for agents in all ? BreakerMatrix.agents : [0, 10] { for scale in all ? BreakerMatrix.scales : [1] {
-                for bar in all ? BreakerMatrix.Bar.allCases : [.empty, .asks] {
+            // `turn` gives each size twelve of its 120 cells, others for the next size.
+            let part = environment["BREAKER_MATRIX"] == "turn"
+            var number = cell.width * 7 + cell.height * 3
+            for agents in all || part ? BreakerMatrix.agents : [0, 10] { for scale in all || part ? BreakerMatrix.scales : [1] {
+                for bar in all || part ? BreakerMatrix.Bar.allCases : [.empty, .asks] {
+                    number += 1
+                    if part, number % 10 != 0 { continue }
                     try autoreleasepool {
                         let found = try Self.app(size, agents, scale, bar)
                         count += 1
@@ -215,7 +223,7 @@ final class BreakerMatrixTests: XCTestCase {
         var report = "cells \(count), with a fault \(failing)\n"
         for (kind, fault) in faults.sorted(by: { $0.value.count > $1.value.count }) { report += "\(fault.count)\t\(kind)\t\(fault.first)\n" }
         print(report)
-        if let out { try report.write(toFile: out + "/matrix.txt", atomically: true, encoding: .utf8) }
+        if let out { try report.write(toFile: out + "/matrix\(shardName).txt", atomically: true, encoding: .utf8) }
         XCTAssertTrue(faults.isEmpty, report)
     }
 
@@ -238,6 +246,8 @@ final class BreakerMatrixTests: XCTestCase {
         let rig = try rig(size, agents, scale, bar)
         defer { rig.close() }
         var out = Oracles.places(rig).filter { $0.kind != "pane under 100 pt" } + Oracles.field(rig) + Oracles.words(rig) + Oracles.cardInk(rig)
+        out += Oracles.askedElsewhere(rig)
+        out += Oracles.form(rig)
         let frames = rig.stage.frames
         if let host = rig.terminal {
             let terminal = host.screen.getTerminal()
