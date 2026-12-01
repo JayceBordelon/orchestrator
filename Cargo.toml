@@ -11,7 +11,7 @@ categories = ["command-line-utilities"]
 include = [
     "src/**/*",
     "assets/sounds/*",
-    "docs/api/build-api.schema.json",
+    "docs/api/orchestrator-api.schema.json",
     "skills/*/SKILL.md",
     "distribution/install.ps1",
     "README.md",
