@@ -35,7 +35,7 @@ final class SendTests: XCTestCase {
                 "SessionStore.swift: _ = try await api.call(\"agent.prompt\", [\"target\": master.paneID, \"text\": text])",
                 // Escape and shift tab from the message bar, and nothing else. They are
                 // never kept for a connection that is away (review 15).
-                "TerminalHost.swift: func send(key: String) { stream?.input(Data(key.utf8), waits: false) }",
+                "TerminalHost.swift: stream?.input(Data(key.utf8), waits: false)",
                 // Behind mayInput: master, or the emergency switch.
                 "TerminalHost.swift: stream?.input(Self.bracketed(text))",
                 "TerminalHost.swift: stream?.input(data)",

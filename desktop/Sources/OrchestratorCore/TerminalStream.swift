@@ -154,6 +154,13 @@ public final class TerminalStream: @unchecked Sendable {
     public func send(_ message: ClientMessage) {
         // Its own size is all a watcher says. The program's stays as it is.
         if isWatched { guard case .resize = message else { return } }
+        // A picture does not wait, so it is said when it went nowhere.
+        if case .clipboardImage = message {
+            condition.lock()
+            let isAway = !live
+            condition.unlock()
+            if isAway { return onEvents([.notice(Self.dropped)]) }
+        }
         writer.async { [self] in
             condition.lock()
             let socket = live ? self.socket : nil

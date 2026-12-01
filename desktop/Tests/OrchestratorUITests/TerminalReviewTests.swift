@@ -235,4 +235,40 @@ final class TerminalReviewTests: XCTestCase {
         try Data("ref: refs/heads/main\n".utf8).write(to: repo.appendingPathComponent(".git/HEAD"))
         XCTAssertEqual(Place.read(cwd: repo.path)?.branch, "main")
     }
+
+    /// 47. Whatever is put into a terminal that ended, or is away, is said to be gone.
+    func testNothingPutIntoADeadTerminalIsSwallowed() {
+        let server = Server()
+        defer { server.stop() }
+        let host = TerminalHost(paneID: "w1:p1", location: server.location, isMaster: true, metal: false)
+        var notices: [String] = []
+        host.onNotice = { notices.append($0) }
+        host.writable = { true }
+        host.connect()
+        until("connected") { host.connected }
+        let puts: [(String, () -> Void)] = [
+            ("a key", { host.send(source: host.screen, data: ArraySlice("x".utf8)) }), ("a paste", { host.paste("text") }),
+            ("a picture", { host.paste(image: Data([1, 2, 3])) }), ("escape", { host.send(key: "\u{1b}") }),
+        ]
+        server.end("terminal attach taken over")
+        until("ended") { host.ended != nil }
+        for (what, put) in puts {
+            notices = []
+            put()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            XCTAssertEqual(notices, [TerminalStream.dropped], "\(what), ended")
+        }
+        host.takeBack()
+        until("back") { host.connected }
+        server.cut()
+        until("away") { !host.connected }
+        for (what, put) in puts {
+            notices = []
+            put()
+            RunLoop.main.run(until: Date().addingTimeInterval(1.3))
+            XCTAssertEqual(notices, [TerminalStream.dropped], "\(what), away")
+        }
+        XCTAssertEqual(server.input, Data())
+        host.disconnect()
+    }
 }

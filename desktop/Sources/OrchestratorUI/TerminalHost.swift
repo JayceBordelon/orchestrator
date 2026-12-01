@@ -367,7 +367,10 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     }
 
     /// A single key from the message bar, such as Escape.
-    func send(key: String) { stream?.input(Data(key.utf8), waits: false) }
+    func send(key: String) {
+        guard stream != nil else { return onNotice?(TerminalStream.dropped) ?? () }
+        stream?.input(Data(key.utf8), waits: false)
+    }
 
     /// Puts an image where the focus is, if that is master.
     func paste(image: Data) {
