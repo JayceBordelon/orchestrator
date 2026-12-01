@@ -61,6 +61,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         store.$master.compactMap { $0?.paneID }.removeDuplicates()
             .sink { [weak self] _ in self?.model.focusMessage() }
             .store(in: &bag)
+        // There while it looks at a runtime, gone when that is.
+        store.$phase.combineLatest(store.$location)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] phase, location in
+                if phase == .live { self?.model.listen(to: location) }
+            }
+            .store(in: &bag)
         store.start()
         Task { await model.readBypass() }
         if bundledTestDirectory != nil {
@@ -119,6 +126,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if case .upgrading = store.phase { store.skipUpgrade() }
         store.stop()
         pool.closeAll()
+        model.listen(to: nil)
         Log.shared.info("quit")
         Log.shared.flush()
     }

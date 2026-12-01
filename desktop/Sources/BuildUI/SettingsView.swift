@@ -863,11 +863,13 @@ enum SettingsWindow {
     }
 
     /// The orchestrator may lead here. It only navigates.
-    static func show(_ app: AppModel, page: SettingsPage? = nil, item: String? = nil) {
+    /// It takes the keyboard only when the person asked for it.
+    static func show(_ app: AppModel, page: SettingsPage? = nil, item: String? = nil, keyboard: Bool = true) {
         let model = model(app)
         let window = open ?? make(model)
         model.show(page ?? model.page, item: item)
-        if !TestRun.isHidden { window.makeKeyAndOrderFront(nil) }
+        guard !TestRun.isHidden else { return }
+        if keyboard { window.makeKeyAndOrderFront(nil) } else { window.orderFront(nil) }
     }
 
     private static func make(_ model: SettingsModel) -> SettingsPanelWindow {
@@ -898,12 +900,32 @@ enum SettingsWindow {
 }
 
 extension AppModel {
-    /// `ui show settings [page] [item]` of the orchestrator. False when there is no such page.
+    /// Opens Settings at a page. False when there is no such page.
     @discardableResult
     public func showSettings(page: String?, item: String? = nil) -> Bool {
         let found = page.map { SettingsPage.named($0) }
         if case .some(nil) = found { return false }
         SettingsWindow.show(self, page: found ?? nil, item: item)
         return true
+    }
+
+    /// `ui show settings [page] [name]` of the orchestrator. It leads there and
+    /// changes nothing, and what the person is writing is not taken from them.
+    public func show(_ ask: AppSocket.Ask) async -> AppSocket.Answer {
+        let settings = SettingsWindow.model(self)
+        var wanted = settings.page
+        if let page = ask.page {
+            guard let found = SettingsPage.named(page) else {
+                let all = SettingsPage.allCases.map(\.rawValue).joined(separator: ", ")
+                return .refused(code: "unknown_page", message: "There is no such page. There are: \(all).")
+            }
+            wanted = found
+        }
+        if settings.editor?.isChanged == true {
+            return .refused(code: "busy", message: "Something is being edited there and is not saved.")
+        }
+        SettingsWindow.show(self, page: wanted, keyboard: false)
+        guard let name = ask.name else { return .shown(page: wanted.rawValue, found: true) }
+        return .shown(page: wanted.rawValue, found: await settings.lead(to: name, on: wanted))
     }
 }

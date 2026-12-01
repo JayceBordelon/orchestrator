@@ -153,8 +153,16 @@ final class SettingsModel: ObservableObject {
         }
     }
 
+    /// Once what is on the page was read. False when it is not there.
+    func lead(to item: String, on page: SettingsPage) async -> Bool {
+        await readings[page]?.value
+        guard self.page == page else { return false }
+        return reveal(item)
+    }
+
     /// Leads to what is called so, or finds it.
-    func reveal(_ item: String) {
+    @discardableResult
+    func reveal(_ item: String) -> Bool {
         let wanted = item.lowercased()
         func fits(_ text: String) -> Bool { text.lowercased() == wanted }
         let found: String? = switch page {
@@ -174,6 +182,7 @@ final class SettingsModel: ObservableObject {
         } else if page.find != nil {
             query = item
         }
+        return found != nil
     }
 
     func turn(_ step: Int) {

@@ -94,6 +94,23 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    private var socket: (location: RuntimeLocation, socket: AppSocket)?
+
+    /// Is there for the orchestrator's `ui show`, beside the runtime it looks at.
+    func listen(to location: RuntimeLocation?) {
+        guard socket?.location != location else { return }
+        socket?.socket.stop()
+        socket = nil
+        guard let location, let path = AppSocket.path(for: location) else { return }
+        let api = ApiClient(location: location)
+        let made = AppSocket(
+            path: path, judge: { api.isOrchestrator($0) },
+            show: { [weak self] ask in await self?.show(ask) ?? .refused(code: "busy", message: "The app is closing.") },
+            refused: { Log.shared.info("a page was asked for by a process that is not the orchestrator's") })
+        guard made.start() else { return Log.shared.error("no socket of its own at \(path)") }
+        socket = (location, made)
+    }
+
     /// Whether something lies over the orchestrator's terminal.
     var hasSheet: Bool { searching != nil || showsHistory || openRows.last != nil }
 
