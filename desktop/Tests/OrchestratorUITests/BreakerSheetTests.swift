@@ -86,6 +86,69 @@ final class BreakerSheetTests: XCTestCase {
         XCTAssertEqual(report, "")
     }
 
+    /// B55. The field of the palette has the text size of the rest.
+    func testB55ThePalettesFieldIsAsLargeAsItsText() throws {
+        var widths: [CGFloat: CGFloat] = [:]
+        for scale in [1, 2] as [CGFloat] {
+            let rig = try self.rig(.palette, CGSize(width: 1180, height: 760), scale, true)
+            defer { rig.close() }
+            // The whole of its words, which no line of the glass makes wider.
+            widths[scale] = try XCTUnwrap(lines(rig).first { BreakerReader.share(of: "Find an agent, or write a message", in: $0.text) > 0.9 }).box.width
+        }
+        print("b55: the words of the field are \(widths[1]!) wide at 100 and \(widths[2]!) at 200 percent")
+        XCTAssertGreaterThan(widths[2]!, widths[1]! * 1.6)
+    }
+
+    /// B54. What scrolls goes out softly, at the foot of the palette and the top of the history.
+    func testB54SheetsAreNotSlicedWhereTheyScroll() throws {
+        var report = ""
+        report += try slices(.palette, CGSize(width: 1180, height: 760), 2)
+        report += try slices(.history, CGSize(width: 520, height: 800), 1.3)
+        XCTAssertEqual(report, "")
+    }
+
+    private func slices(_ sheet: Sheet, _ size: CGSize, _ scale: CGFloat) throws -> String {
+        var report = ""
+        for dark in [true, false] {
+            let rig = try self.rig(sheet, size, scale, dark)
+            defer { rig.close() }
+            let picture: NSBitmapImageRep = try rig.picture(2)
+            let place: CGRect = try XCTUnwrap(self.place(rig, sheet))
+            let left = Int(place.minX * 2), top = Int(place.minY * 2), wide = Int(place.width * 2), tall = Int(place.height * 2)
+            // Pixels that stand out from the row they are in, in each row of points.
+            var letters = [Int](repeating: 0, count: tall)
+            for y in 0..<tall {
+                var tones: [Double] = []
+                for x in stride(from: 0, to: wide, by: 2) {
+                    guard let c = picture.colorAt(x: left + x, y: top + y)?.usingColorSpace(.sRGB) else { continue }
+                    tones.append(Pixels.luminance((Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent), 1)))
+                }
+                let ground: Double = tones.sorted()[tones.count / 2]
+                for tone in tones where (max(tone, ground) + 0.05) / (min(tone, ground) + 0.05) > 2.5 { letters[y] += 1 }
+            }
+            let peak: Int = letters.max() ?? 0
+            let edges: [Int] = sheet == .palette ? Array(letters.suffix(8).reversed()) : Array(letters.prefix(8))
+            // Letters at the very end of what scrolls: the first of four points where they are.
+            let most: Int = edges.prefix(4).max() ?? 0
+            print("b54: \(sheet) \(dark ? "dark" : "light") \(edges) at the edge, \(peak) in the fullest row")
+            if most * 12 > peak { report += "\(sheet) \(dark ? "dark" : "light"): sliced, \(most) of \(peak) pixels of ink in the last four rows\n" }
+        }
+        return report
+    }
+
+    /// The part of a sheet that scrolls: of the palette what is under its field, of the
+    /// history what is under its head.
+    private func place(_ rig: BreakerRig, _ sheet: Sheet) -> CGRect? {
+        var best = CGRect.zero
+        for scroll in MockupGateTests.findAll(NSScrollView.self, in: rig.root) as [NSScrollView] {
+            if scroll.bounds.height < 60 || scroll.bounds.width < 100 || scroll.isHiddenOrHasHiddenAncestor { continue }
+            let box: CGRect = scroll.convert(scroll.bounds, to: rig.stage)
+            if sheet == .palette, box.width > rig.size.width * 0.9 { continue }
+            if box.height * box.width > best.height * best.width { best = box }
+        }
+        return best.isEmpty ? nil : best.intersection(CGRect(origin: .zero, size: rig.size))
+    }
+
     /// Each rule finds its plant, in each sheet.
     func testEachRuleFindsItsPlant() throws {
         var unseen = ""
