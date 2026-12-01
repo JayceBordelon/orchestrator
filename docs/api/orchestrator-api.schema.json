@@ -8404,6 +8404,11 @@
               "type": "string"
             },
             {
+              "const": "stands",
+              "description": "The agent did not go on after all wakes. The person is told of each once, so a\nclient that is an app shows it. Since 0.9.6.",
+              "type": "string"
+            },
+            {
               "const": "progress",
               "description": "The agent said how far it is. Since 0.9.6.",
               "type": "string"

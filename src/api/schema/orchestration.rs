@@ -15,6 +15,9 @@ pub enum OrchestrationKind {
     Closed,
     /// A client other than our app came to a terminal, or took it over. Since 0.9.6.
     Attached,
+    /// The agent did not go on after all wakes. The person is told of each once, so a
+    /// client that is an app shows it. Since 0.9.6.
+    Stands,
     /// The agent said how far it is. Since 0.9.6.
     Progress,
     /// A kind from a newer version.

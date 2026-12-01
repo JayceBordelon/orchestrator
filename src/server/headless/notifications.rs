@@ -219,15 +219,30 @@ impl HeadlessServer {
         self.send_notify_to_foreground_client(kind, title, body.map(str::to_string))
     }
 
-    /// Counts only when someone saw it, so it comes again otherwise.
+    /// Said once, whatever `ui.toast.delivery` is, because nothing else is done for
+    /// this agent any more: a step that the app shows, a toast for who is at the board,
+    /// and the Mac's own notification where neither does that.
     pub(super) fn notify_of_standing_agent(&mut self, act: &crate::tasks::Act) {
-        let crate::tasks::Act::Notify { agent, body } = act else {
+        let crate::tasks::Act::Notify {
+            agent,
+            pane_id,
+            body,
+        } = act
+        else {
             return;
         };
+        self.app.orchestration.record(
+            api::schema::OrchestrationKind::Stands,
+            pane_id,
+            None,
+            Some(agent.clone()),
+            Some(body),
+        );
+        let title = format!("{agent} stands still");
         let shown = self.handle_notification_show_api(
             "server:task".into(),
             api::schema::NotificationShowParams {
-                title: format!("{agent} stands still"),
+                title: title.clone(),
                 body: Some(body.clone()),
                 position: None,
                 sound: api::schema::NotificationShowSound::Request,
@@ -235,9 +250,15 @@ impl HeadlessServer {
         );
         let shown = serde_json::from_str::<serde_json::Value>(&shown)
             .is_ok_and(|shown| shown["result"]["shown"] == true);
-        if shown {
-            self.app.tasks_did(act);
+        let by_client =
+            shown && self.app.state.toast_config.delivery == config::ToastDelivery::System;
+        let by_app = self.clients.values().any(|client| {
+            client.peer.person && client.peer.pid.is_some_and(crate::platform::is_our_app)
+        });
+        if !by_client && !by_app {
+            notify_the_person(title, sanitize_notification_text(body, 240));
         }
+        self.app.tasks_did(act);
     }
 
     pub(super) fn handle_notification_show_api(
@@ -765,5 +786,26 @@ impl HeadlessServer {
             changed |= self.handle_internal_event_with_forwarding(ev);
         }
         (had_event, changed)
+    }
+}
+
+/// Not from a test, whose notification would be on the screen of who runs it.
+fn notify_the_person(title: String, body: Option<String>) {
+    if cfg!(test) {
+        return;
+    }
+    #[cfg(debug_assertions)]
+    if let Some(file) = std::env::var_os("ORCHESTRATOR_RT_TEST_NOTIFIED") {
+        let line = format!("{title}: {}\n", body.unwrap_or_default());
+        let mut said = std::fs::read_to_string(&file).unwrap_or_default();
+        said.push_str(&line);
+        let _ = std::fs::write(file, said);
+        return;
+    }
+    let shown = crate::thread_spawn::spawn_named("notify", move || {
+        let _ = crate::platform::show_desktop_notification(&title, body.as_deref());
+    });
+    if let Err(err) = shown {
+        tracing::warn!(%err, "notification not shown");
     }
 }
