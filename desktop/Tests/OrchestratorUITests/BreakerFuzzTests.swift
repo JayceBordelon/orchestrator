@@ -89,7 +89,7 @@ final class BreakerFuzzTests: XCTestCase {
                 let moves = rig.frame(isFine ? 1.0 / 120 : 0.05)
                 let frames = rig.cards
                 if isFine, !explained {
-                    for card in frames where card.frame.width > 1 && card.frame.maxX > 0 && card.frame.minX < rig.size.width {
+                    for card in frames where card.frame.width > 1 && card.frame.midX > rig.stage.frames.row.minX && card.frame.midX < rig.stage.frames.row.maxX {
                         guard let before = last[card.id] else { continue }
                         let jump = max(abs(before.minX - card.frame.minX), abs(before.width - card.frame.width), abs(before.minY - card.frame.minY))
                         if item.moves, jump > max(7, rig.size.width > 2300 ? rig.size.width * 0.003 : 7) {

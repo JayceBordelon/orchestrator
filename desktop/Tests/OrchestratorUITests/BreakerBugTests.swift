@@ -553,6 +553,16 @@ final class BreakerBugTests: XCTestCase {
         }
     }
 
+    /// B43. The pane comes to its place softly, at the end of a motion too.
+    func testB43ThePaneDoesNotSnapAtTheEnd() throws {
+        for seed in [10280, 10465, 10547, 10852, 10953, 11143, 11476] as [UInt64] {
+            try autoreleasepool {
+                let found = try BreakerFuzzTests.run(BreakerCase(seed: seed)).filter { $0.kind.contains("jumps") }
+                XCTAssertEqual(found, [], "seed \(seed)")
+            }
+        }
+    }
+
     /// The seeds that found something, whole, so that a test can not miss what they did.
     func testTheSeedsThatFoundSomething() throws {
         for seed in [1, 5, 31, 105, 106, 117, 160, 182, 189, 194, 249, 309, 335, 404, 412, 445, 469, 472] as [UInt64] {

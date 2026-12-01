@@ -67,6 +67,21 @@ enum BreakerReader {
         return 1 - Double(row.min() ?? a.count) / Double(a.count)
     }
 
+    /// The parts of a text up to each place where a sentence or a clause ends: a
+    /// mark with a space or nothing after it, so no dot in a file's name, or one
+    /// of Japanese.
+    static func clauses(_ text: String) -> [String] {
+        var ends: [String] = [], part = ""
+        let all = Array(text)
+        for (index, character) in all.enumerated() {
+            part.append(character)
+            let next = index + 1 < all.count ? all[index + 1] : " "
+            if ".!?,;:".contains(character), next == " " { ends.append(part) }
+            if "。、！？".contains(character) { ends.append(part) }
+        }
+        return ends
+    }
+
     // MARK: The rules, measured by their own means
 
     private static let separators = Set("/\\._-:?&=,;@+#")
@@ -93,7 +108,8 @@ enum BreakerReader {
             let wide = width(part, size, bold: bold)
             if used > 0, used + wide > room { lines += 1; used = 0 }
             // One that is wider than a line takes as many as it needs.
-            lines += Int(max(0, (wide / room).rounded(.up) - 1))
+            // Broken at characters a line is never quite full.
+            lines += Int(max(0, (wide / max(room - 0.8 * size, 1)).rounded(.up) - 1))
             used = wide > room ? wide.truncatingRemainder(dividingBy: room) : used + wide
         }
         return lines
@@ -183,17 +199,13 @@ enum BreakerReader {
         if !mayShorten, let part = broken(name, bold: true) { out.append(Violation(kind: "read: a name breaks inside a word", detail: "'\(part)' in \(read)")) }
         guard hasNote, note.unicodeScalars.allSatisfy({ $0.isASCII }), !note.contains(".."), core(note).count > 6 else { return out }
         // Where it may stop: after a sentence or clause, or without any after a word.
-        var ends: [String] = [note], part = ""
-        for character in note {
-            if ".!?,;:".contains(character) { ends.append(part) }
-            part.append(character)
-        }
+        var ends: [String] = [note] + clauses(note)
         let inner = note.trimmingCharacters(in: CharacterSet(charactersIn: ".!?,;: "))
-        let hasNoClause = !inner.contains(where: { ".!?,;:".contains($0) })
+        let hasNoClause = clauses(inner).isEmpty
         if hasNoClause || isFull {
             // On a card that is full a note whose first clause does not fit ends at
             // its last whole word. Not later than that clause.
-            let first = hasNoClause ? inner : String(inner.prefix { !".!?,;:".contains($0) })
+            let first = clauses(inner).first ?? inner
             let words = first.split(separator: " ")
             ends += (1..<max(words.count, 2)).map { words.prefix($0).joined(separator: " ") }
         }

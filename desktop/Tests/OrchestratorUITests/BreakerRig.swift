@@ -133,6 +133,11 @@ final class BreakerRig {
 
     var strip: NSView? { MockupGateTests.findAll(NSHostingView<Staged<StripView>>.self, in: view).first }
 
+    /// Whether the count at an edge is warm, for one that asks and is out of sight.
+    func countWaits(left: Bool) -> Bool {
+        MockupGateTests.findAll(NSHostingView<Staged<EdgeCount>>.self, in: view).first { $0.rootView.content.isLeft == left }?.rootView.content.waits ?? false
+    }
+
     /// What a click on a count at the row's edge does.
     func clickCount(left: Bool) {
         MockupGateTests.findAll(NSHostingView<Staged<EdgeCount>>.self, in: view).first { $0.rootView.content.isLeft == left }?.rootView.content.act()
