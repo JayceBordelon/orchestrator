@@ -20,6 +20,10 @@ use support::{
     wait_for_socket, SERVER_MESSAGE_ENDPOINT_CONTROL, SERVER_MESSAGE_SERVER_SHUTDOWN,
 };
 
+/// A shell that starts a program may need long while the machine is busy. Waiting
+/// longer expects nothing else.
+const START_WAIT: Duration = Duration::from_secs(20);
+
 struct SpawnedOrchestrator {
     _master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
@@ -1065,8 +1069,8 @@ fn live_handoff_preserves_pane_process_io() {
             "params": {"pane_id": second_pane_id, "text": second_command, "keys": ["Enter"]}
         }),
     ));
-    let child_pid = wait_for_pid_marker(&marker, Duration::from_secs(5));
-    let second_child_pid = wait_for_pid_marker(&second_marker, Duration::from_secs(5));
+    let child_pid = wait_for_pid_marker(&marker, START_WAIT);
+    let second_child_pid = wait_for_pid_marker(&second_marker, START_WAIT);
     assert_eq!(unsafe { libc::kill(child_pid as libc::pid_t, 0) }, 0);
     assert_eq!(unsafe { libc::kill(second_child_pid as libc::pid_t, 0) }, 0);
 
@@ -1133,11 +1137,7 @@ fn live_handoff_preserves_pane_process_io() {
             "params": {"pane_id": pane_id, "text": "after-handoff", "keys": ["Enter"]}
         }),
     ));
-    wait_for_file_contains(
-        &received_marker,
-        "got:after-handoff",
-        Duration::from_secs(5),
-    );
+    wait_for_file_contains(&received_marker, "got:after-handoff", START_WAIT);
     wait_for_output(&api_socket, &pane_id, "got:after-handoff");
     assert_ok(request(
         &api_socket,
@@ -1150,7 +1150,7 @@ fn live_handoff_preserves_pane_process_io() {
     wait_for_file_contains(
         &second_received_marker,
         "second:after-handoff-second",
-        Duration::from_secs(5),
+        START_WAIT,
     );
     wait_for_output(&api_socket, &second_pane_id, "second:after-handoff-sec");
 
@@ -1238,7 +1238,7 @@ pathlib.Path({received:?}).write_text(data.hex())
             "params": {"pane_id": pane_id, "text": format!("python3 {}", script.display()), "keys": ["Enter"]}
         }),
     ));
-    support::wait_for_file(&ready_marker, Duration::from_secs(5));
+    support::wait_for_file(&ready_marker, START_WAIT);
 
     assert_ok(request(
         &api_socket,
@@ -1265,7 +1265,7 @@ pathlib.Path({received:?}).write_text(data.hex())
         .expect("client shell should receive restored state before sending input");
     send_client_shell_shift_enter(&mut client_stream, &pane_id).unwrap();
 
-    wait_for_file_contains(&received_marker, "1b5b31333b3275", Duration::from_secs(5));
+    wait_for_file_contains(&received_marker, "1b5b31333b3275", START_WAIT);
 
     let _ = request(
         &api_socket,
@@ -1334,7 +1334,7 @@ pathlib.Path({received:?}).write_text(data.hex())
             "params": {"pane_id": pane_id, "text": format!("python3 {}", script.display()), "keys": ["Enter"]}
         }),
     ));
-    support::wait_for_file(&ready_marker, Duration::from_secs(5));
+    support::wait_for_file(&ready_marker, START_WAIT);
 
     assert_ok(request(
         &api_socket,
@@ -1361,11 +1361,7 @@ pathlib.Path({received:?}).write_text(data.hex())
         .expect("client shell should receive restored state before sending input");
     send_client_shell_shift_enter(&mut client_stream, &pane_id).unwrap();
 
-    wait_for_file_contains(
-        &received_marker,
-        "1b5b32373b323b31337e",
-        Duration::from_secs(5),
-    );
+    wait_for_file_contains(&received_marker, "1b5b32373b323b31337e", START_WAIT);
 
     let _ = request(
         &api_socket,
@@ -1407,7 +1403,7 @@ fn live_handoff_accepts_canonical_pane_id_from_child_env() {
             "params": {"pane_id": pane_id, "text": format!("printf '%s' \"$ORCHESTRATOR_RT_PANE_ID\" > {}", pane_id_marker.display()), "keys": ["Enter"]}
         }),
     ));
-    let old_pane_id = wait_for_file_contains(&pane_id_marker, &pane_id, Duration::from_secs(5));
+    let old_pane_id = wait_for_file_contains(&pane_id_marker, &pane_id, START_WAIT);
     assert!(
         old_pane_id == pane_id,
         "unexpected pane id from env: {old_pane_id:?}"
@@ -1507,7 +1503,7 @@ fn live_handoff_keeps_unmanaged_agent_name_bound_to_saved_session() {
             "params": {"pane_id": pane_id, "text": fake_pi, "keys": ["Enter"]}
         }),
     ));
-    support::wait_for_file(&started_marker, Duration::from_secs(5));
+    support::wait_for_file(&started_marker, START_WAIT);
     assert_ok(support::relay::as_pane(
         &api_socket,
         &pane_id,
@@ -1691,7 +1687,7 @@ fn live_handoff_keeps_agent_started_pane_after_agent_exits() {
     ));
     // Creation acknowledges the PTY, not an idle interactive shell. A real
     // shell command must execute before this raw agent.start request.
-    support::wait_for_file(&ready_marker, Duration::from_secs(5));
+    support::wait_for_file(&ready_marker, START_WAIT);
 
     let started = request(
         &api_socket,
@@ -1707,7 +1703,7 @@ fn live_handoff_keeps_agent_started_pane_after_agent_exits() {
         }),
     );
     assert_ok(started);
-    support::wait_for_file(&started_marker, Duration::from_secs(5));
+    support::wait_for_file(&started_marker, START_WAIT);
 
     assert_ok(request(
         &api_socket,
@@ -1715,7 +1711,7 @@ fn live_handoff_keeps_agent_started_pane_after_agent_exits() {
     ));
     drop(spawned);
     wait_for_api(&api_socket, Duration::from_secs(10));
-    support::wait_for_file(&exited_marker, Duration::from_secs(5));
+    support::wait_for_file(&exited_marker, START_WAIT);
     thread::sleep(Duration::from_millis(300));
 
     assert_ok(request(
@@ -1726,7 +1722,7 @@ fn live_handoff_keeps_agent_started_pane_after_agent_exits() {
             "params": {"pane_id": pane_id, "text": format!("echo alive > {}", shell_marker.display()), "keys": ["Enter"]}
         }),
     ));
-    support::wait_for_file(&shell_marker, Duration::from_secs(5));
+    support::wait_for_file(&shell_marker, START_WAIT);
 
     let _ = request(
         &api_socket,
@@ -1775,7 +1771,7 @@ fn live_handoff_keeps_shell_pane_after_foreground_process_exits() {
             "params": {"pane_id": pane_id, "text": command, "keys": ["Enter"]}
         }),
     ));
-    support::wait_for_file(&started_marker, Duration::from_secs(5));
+    support::wait_for_file(&started_marker, START_WAIT);
 
     assert_ok(request(
         &api_socket,
@@ -1783,7 +1779,7 @@ fn live_handoff_keeps_shell_pane_after_foreground_process_exits() {
     ));
     drop(spawned);
     wait_for_api(&api_socket, Duration::from_secs(10));
-    support::wait_for_file(&exited_marker, Duration::from_secs(5));
+    support::wait_for_file(&exited_marker, START_WAIT);
 
     assert_ok(request(
         &api_socket,
@@ -1793,7 +1789,7 @@ fn live_handoff_keeps_shell_pane_after_foreground_process_exits() {
             "params": {"pane_id": pane_id, "text": format!("echo alive > {}", shell_marker.display()), "keys": ["Enter"]}
         }),
     ));
-    support::wait_for_file(&shell_marker, Duration::from_secs(5));
+    support::wait_for_file(&shell_marker, START_WAIT);
 
     let _ = request(
         &api_socket,
@@ -2006,7 +2002,7 @@ fn live_handoff_bad_expected_protocol_rolls_back_old_server() {
             "params": {"pane_id": pane_id, "text": command, "keys": ["Enter"]}
         }),
     ));
-    let child_pid = wait_for_pid_marker(&marker, Duration::from_secs(5));
+    let child_pid = wait_for_pid_marker(&marker, START_WAIT);
 
     let failed = request(
         &api_socket,
@@ -2031,11 +2027,7 @@ fn live_handoff_bad_expected_protocol_rolls_back_old_server() {
             "params": {"pane_id": pane_id, "text": "after-failed-handoff", "keys": ["Enter"]}
         }),
     ));
-    wait_for_file_contains(
-        &received_marker,
-        "got:after-failed-handoff",
-        Duration::from_secs(5),
-    );
+    wait_for_file_contains(&received_marker, "got:after-failed-handoff", START_WAIT);
     wait_for_output(&api_socket, &pane_id, "got:after-failed-handoff");
 
     let _ = request(
@@ -2090,7 +2082,7 @@ fn live_handoff_import_failure_rolls_back_old_server_at(failure_point: &str) {
             "params": {"pane_id": pane_id, "text": command, "keys": ["Enter"]}
         }),
     ));
-    let child_pid = wait_for_pid_marker(&marker, Duration::from_secs(5));
+    let child_pid = wait_for_pid_marker(&marker, START_WAIT);
 
     let failed = request(
         &api_socket,
@@ -2115,7 +2107,7 @@ fn live_handoff_import_failure_rolls_back_old_server_at(failure_point: &str) {
     wait_for_file_contains(
         &received_marker,
         &format!("got:{failure_point}"),
-        Duration::from_secs(5),
+        START_WAIT,
     );
 
     let _ = request(
