@@ -74,7 +74,7 @@
 
       checks = forAllSystems (system: {
         orchestrator = self.packages.${system}.default;
-        default = self.checks.${system}.build;
+        default = self.checks.${system}.orchestrator;
       });
 
       devShells = forAllSystems (

@@ -15,8 +15,8 @@ use super::common::{AgentStatus, PaneAgentState, ReadFormat, ReadSource, SplitDi
 pub enum PaneRightClickTarget {
     // The published v1 endpoint shapes freeze this value.
     #[default]
-    #[serde(rename = "herdr", alias = "build")]
-    Build,
+    #[serde(rename = "herdr", alias = "orchestrator", alias = "build")]
+    Orchestrator,
     Pane,
 }
 
@@ -35,7 +35,7 @@ crate::cli::projection::cli_params! {
         #[serde(default)]
         pub focus: bool => Field::new(false).input(binding::boolean("focus", true)).input(binding::boolean("no-focus", false)),
         #[serde(default)]
-        pub right_click: PaneRightClickTarget => Field::new(PaneRightClickTarget::Build).input(binding::right_click()),
+        pub right_click: PaneRightClickTarget => Field::new(PaneRightClickTarget::Orchestrator).input(binding::right_click()),
         #[serde(default, skip_serializing_if = "HashMap::is_empty")]
         pub env: HashMap<String, String> => Field::new(HashMap::new()).input(binding::environment()),
     }
@@ -45,7 +45,7 @@ crate::cli::projection::cli_params! {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
     pub struct PaneInputSetParams => PaneInputProjection {
         pub pane_id: String => binding::input_target(),
-        pub right_click: PaneRightClickTarget => Field::new(PaneRightClickTarget::Build).input(binding::right_click().required()),
+        pub right_click: PaneRightClickTarget => Field::new(PaneRightClickTarget::Orchestrator).input(binding::right_click().required()),
     }
 }
 

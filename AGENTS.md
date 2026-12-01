@@ -83,7 +83,7 @@ Windows MSVC cross-compilation from Unix requires SDK/CRT headers and libraries.
 Install `xwin` with `cargo install xwin --locked`, then run
 `just setup-windows-cross` once and accept Microsoft's SDK license when prompted.
 This downloads the SDK directly from Microsoft. No Windows machine is required.
-The SDK and Zig libc configuration live at `~/.local/share/build/windows-cross/`,
+The SDK and Zig libc configuration live at `~/.local/share/orchestrator/windows-cross/`,
 shared by worktrees. `just windows-lint` and the Windows stage of `just check`
 use this configuration automatically. To use another SDK, set
 `LIBGHOSTTY_VT_WINDOWS_LIBC` to its Zig libc configuration file.

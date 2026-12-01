@@ -11,7 +11,7 @@ param(
     [ValidateSet('default', 'win32', 'vt')][string] $Profile = 'default',
     [ValidateSet('native', 'legacy', 'mok2', 'kitty')][string[]] $Modes = @('native', 'legacy', 'mok2', 'kitty'),
     [ValidateSet('stable', 'preview')][string[]] $Channels = @('stable', 'preview'),
-    [ValidateSet('direct', 'build', 'orchestrator-remote')][string[]] $Paths = @('direct', 'build'),
+    [ValidateSet('direct', 'orchestrator', 'orchestrator-remote')][string[]] $Paths = @('direct', 'orchestrator'),
     [string[]] $Cases,
     [int[]] $Widths = @(80, 119, 120, 121, 132, 160, 240),
     [int[]] $Heights = @(24, 50),
@@ -42,7 +42,7 @@ if ($release) {
     $runSpecs = @($matrix.release_plan)
     $releaseCaseIds = @($runSpecs | ForEach-Object { $_.cases } | Sort-Object -Unique)
     $selectedCases = @($matrix.cases | Where-Object id -in $releaseCaseIds)
-    $Channels = @('stable', 'preview'); $Paths = @('build'); $Modes = @('legacy', 'mok2', 'kitty')
+    $Channels = @('stable', 'preview'); $Paths = @('orchestrator'); $Modes = @('legacy', 'mok2', 'kitty')
     $Widths = @(80); $Heights = @(24)
 } else {
     $runSpecs = @(foreach ($channel in $Channels) { foreach ($path in $Paths) { foreach ($mode in $Modes) {
@@ -74,7 +74,7 @@ if ($needsClipboard -and -not $ClearClipboard -and $clipboardFormatsAtStart -ne 
     throw 'Clipboard is not empty; save its contents, then clear it or pass -ClearClipboard to discard it before running'
 }
 $clipboardFormatsCleared = if ($needsClipboard -and $ClearClipboard) { $clipboardFormatsAtStart } else { 0 }
-Write-Host "Clipboard formats before build: $clipboardFormatsAtStart; cleared for test: $clipboardFormatsCleared"
+Write-Host "Clipboard formats before Orchestrator: $clipboardFormatsAtStart; cleared for test: $clipboardFormatsCleared"
 $sourceCommit = $null
 $sourceDirty = $null
 if (-not $ExePath) {
@@ -98,11 +98,11 @@ if (-not $ExePath) {
 }
 $exe = (Resolve-Path -LiteralPath $ExePath).Path
 $conpty = Join-Path ([IO.Path]::GetDirectoryName($exe)) 'conpty/conpty.dll'
-if (-not (Test-Path -LiteralPath $conpty -PathType Leaf)) { throw "Selected build binary has no adjacent bundled ConPTY runtime: $exe. Pass -ExePath to a packaged orchestrator.exe" }
+if (-not (Test-Path -LiteralPath $conpty -PathType Leaf)) { throw "Selected Orchestrator binary has no adjacent bundled ConPTY runtime: $exe. Pass -ExePath to a packaged orchestrator.exe" }
 $pwsh = (Get-Process -Id $PID).Path
 $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
 if ($sourceCommit) { Write-Host "Source: $sourceCommit$(if ($sourceDirty) { ' + working tree changes' })" }
-Write-Host "build under test: $exe"
+Write-Host "Orchestrator under test: $exe"
 Write-Host "SHA-256: $exeHash"
 Write-Host "Pane observer modes: $($Modes -join ', '); widths: $($Widths -join ', '); heights: $($Heights -join ', ')"
 Write-Host "Campaign: $(if ($release) { 'release matrix' } else { 'diagnostic' }); channels: $($Channels -join ', '); paths: $($Paths -join ', ')"
@@ -215,7 +215,7 @@ try {
             $cursorPosition = $null; $mouseReporting = $false
             Update-GauntletLease $root
             try {
-                if ($path -in @('build', 'orchestrator-remote')) {
+                if ($path -in @('orchestrator', 'orchestrator-remote')) {
                     $server = New-GauntletProcess $exe @('--session', $nonce, 'server') $plan -Capture
                     # Drain pipes asynchronously; server output must never block readiness.
                     $serverOut = $server.StandardOutput.ReadToEndAsync(); $serverErr = $server.StandardError.ReadToEndAsync()
@@ -314,7 +314,7 @@ try {
                             $row.status = 'not_run'; $row.reason = 'Clipboard is not empty; refusing to replace user data'; continue
                         }
                         if ($case.kind -in @('mouse-interleave', 'mouse-focus-refresh')) { $null = Observer-Request $plan 'mouse-on'; $mouseReporting = $true }
-                        $traceLineCount = if ($path -in @('build', 'orchestrator-remote') -and (Test-Path -LiteralPath $plan.input_trace)) { @(Get-Content -LiteralPath $plan.input_trace).Count } else { 0 }
+                        $traceLineCount = if ($path -in @('orchestrator', 'orchestrator-remote') -and (Test-Path -LiteralPath $plan.input_trace)) { @(Get-Content -LiteralPath $plan.input_trace).Count } else { 0 }
                         $begin = Observer-Request $plan 'begin'
                         $row.ready = $true; $row.pane_geometry = $begin.geometry
                         [BuildInputGauntlet.Desktop]::Guard($window, $nonce, $windowPid)
@@ -387,14 +387,14 @@ try {
                         }
                         $row.final_outer_geometry = (Outer-State $plan).geometry
                         $row.status = 'observed'; $row.final_pane_geometry = $end.geometry
-                        if ($path -in @('build', 'orchestrator-remote') -and (Test-Path -LiteralPath $plan.input_trace)) {
+                        if ($path -in @('orchestrator', 'orchestrator-remote') -and (Test-Path -LiteralPath $plan.input_trace)) {
                             $traceLines = @(Get-Content -LiteralPath $plan.input_trace)
                             $trace = $traceLines -join "`n"
                             $captureTrace = ($traceLines | Select-Object -Skip $traceLineCount) -join "`n"
                             $row.input_reader = if ($trace.Contains('reader=windows-console')) { 'windows-console' } elseif ($trace.Contains('reader=crossterm')) { 'crossterm' } else { 'unknown' }
                             if ($captureTrace.Contains('transport=win32-serialized')) { $row.input_transport = 'win32-serialized' }
                         }
-                        if ($path -in @('build', 'orchestrator-remote')) {
+                        if ($path -in @('orchestrator', 'orchestrator-remote')) {
                             # The mapper's own client-event view disambiguates a paste the
                             # terminal issued from a remote-image-bridge reaction (#4314).
                             $clientEvents = Get-GauntletClientTrace $plan
@@ -432,7 +432,7 @@ try {
                     } catch { $document.cleanup_errors += $_.Exception.Message }
                 }
                 # Normal detach only while still owning foreground focus; never type into another window.
-                if ($injectionAuthorized -and $path -in @('build', 'orchestrator-remote') -and [BuildInputGauntlet.Desktop]::IsOwned($window, $nonce, $windowPid) -and [BuildInputGauntlet.Desktop]::GetForegroundWindow() -eq $window) {
+                if ($injectionAuthorized -and $path -in @('orchestrator', 'orchestrator-remote') -and [BuildInputGauntlet.Desktop]::IsOwned($window, $nonce, $windowPid) -and [BuildInputGauntlet.Desktop]::GetForegroundWindow() -eq $window) {
                     try {
                         $null = [BuildInputGauntlet.Desktop]::Chord($window, $nonce, $windowPid, [int[]]@(17, 66))
                         Start-Sleep -Milliseconds 100

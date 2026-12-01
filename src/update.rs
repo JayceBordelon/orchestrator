@@ -24,7 +24,7 @@ use serde::{Deserialize, Deserializer};
 
 const STABLE_UPDATE_MANIFEST_URL: &str = "https://orchestrator.invalid/latest.json";
 const PREVIEW_UPDATE_MANIFEST_URL: &str = "https://orchestrator.invalid/preview.json";
-const HOMEBREW_FORMULA_API_URL: &str = "https://formulae.brew.sh/api/formula/build.json";
+const HOMEBREW_FORMULA_API_URL: &str = "https://formulae.brew.sh/api/formula/orchestrator.json";
 const ORCHESTRATOR_RT_UPDATE_COMMAND: &str = "orchestrator update";
 const HOMEBREW_UPDATE_COMMAND: &str = "brew update && brew upgrade orchestrator";
 const MISE_UPDATE_COMMAND: &str = "mise upgrade orchestrator";
@@ -1010,7 +1010,7 @@ fn plan_running_server_updates(
         )
         .map_err(|err| {
             format!(
-                "failed to read status for build target {} at {}: {err}. stop it with `{}` and run `orchestrator update` again",
+                "failed to read status for Orchestrator target {} at {}: {err}. stop it with `{}` and run `orchestrator update` again",
                 target.label,
                 target.socket_path.display(),
                 target.stop_command
@@ -1019,7 +1019,7 @@ fn plan_running_server_updates(
             Some(server) => server,
             None if target.must_be_running => {
                 return Err(format!(
-                        "build target {} looked running, but its status API did not respond at {}. stop it with `{}` and run `orchestrator update` again",
+                        "Orchestrator target {} looked running, but its status API did not respond at {}. stop it with `{}` and run `orchestrator update` again",
                     target.label,
                     target.socket_path.display(),
                     target.stop_command
@@ -1027,7 +1027,7 @@ fn plan_running_server_updates(
             }
             None if client_protocol_server_is_running_at(&target.client_socket_path) => {
                 return Err(format!(
-                    "build target {} has a client socket, but its status API did not respond at {}. stop it with `{}` and run `orchestrator update` again",
+                    "Orchestrator target {} has a client socket, but its status API did not respond at {}. stop it with `{}` and run `orchestrator update` again",
                     target.label,
                     target.socket_path.display(),
                     target.stop_command

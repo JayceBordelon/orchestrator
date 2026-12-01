@@ -262,7 +262,7 @@ def stage_bundle(
     if output_dir.exists():
         raise ValueError(f"output directory already exists: {output_dir}")
     if not build_exe.is_file():
-        raise ValueError(f"build executable does not exist: {build_exe}")
+        raise ValueError(f"Orchestrator executable does not exist: {build_exe}")
 
     validate_static_msvc_runtime(build_exe.read_bytes(), build_exe.name)
 
@@ -352,7 +352,7 @@ def install_local_bundle(
             if not matches:
                 raise ValueError(
                     f"local ConPTY bundle at {destination} differs from the pinned version; "
-                    "stop build, remove that directory, then run just build again"
+                    "stop Orchestrator, remove that directory, then run just build again"
                 )
 
         for notice in load_metadata(metadata_path)["notices"]:

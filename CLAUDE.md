@@ -28,7 +28,7 @@ general engineering rules, and this file wins where they differ.
 Names that stay on purpose, do not rename them:
 
 - The frozen endpoint fixtures in `tests/fixtures`, and the `herdr` wire value
-  of `PaneRightClickTarget::Build` that they pin.
+  of `PaneRightClickTarget::Orchestrator` that they pin.
 - `HERDR_WINDOWS_CONPTY` and `herdr-conpty.json`, which the vendored
   portable-pty loader reads. Everything under `vendor/` stays as it is.
 - `LEGACY_*` names in `src/fork_identity.rs` and `src/legacy_migration.rs`,

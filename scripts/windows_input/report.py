@@ -131,9 +131,9 @@ def catalogue():
               "tab", "shift-tab", "paste-lf", "paste-crlf", "paste-cr", "paste-whitespace", "paste-unicode",
               "paste-escape-looking", "mouse-interleave", "mouse-focus-refresh", "mode-transitions"]
     mok2 = ["letter-a", "shift-enter", "ctrl-enter", "ctrl-shift-enter", "paste-lf", "dead-acute"]
-    release_plan = [dict(channel="stable", path="build", mode="legacy", cases=legacy),
-                    dict(channel="stable", path="build", mode="mok2", cases=mok2),
-                    dict(channel="preview", path="build", mode="kitty", cases=sorted(set(legacy + mok2)))]
+    release_plan = [dict(channel="stable", path="orchestrator", mode="legacy", cases=legacy),
+                    dict(channel="stable", path="orchestrator", mode="mok2", cases=mok2),
+                    dict(channel="preview", path="orchestrator", mode="kitty", cases=sorted(set(legacy + mok2)))]
     return dict(schema=1, widths=WIDTHS, heights=HEIGHTS, modes=MODES, cases=cases, release_plan=release_plan)
 
 
@@ -174,10 +174,10 @@ def verdict(case, mode, evidence):
         return "inconclusive", "Missing readiness, focus, or complete capture"
     if evidence.get("error"):
         return "inconclusive", evidence["error"]
-    if case["kind"] == "clipboard-image" and evidence.get("path") == "build":
+    if case["kind"] == "clipboard-image" and evidence.get("path") == "orchestrator":
         return "not_run", "Clipboard image bridging is active only for remote clients"
-    if evidence.get("path") == "build" and case["id"] in ("page-up", "page-down") and "vk" not in expected:
-        expected = {"hex": [""]}  # Plain page keys intentionally control build's host scrollback.
+    if evidence.get("path") == "orchestrator" and case["id"] in ("page-up", "page-down") and "vk" not in expected:
+        expected = {"hex": [""]}  # Plain page keys intentionally control Orchestrator's host scrollback.
     def geometry(name):
         value = evidence.get(name)
         return value[:2] if isinstance(value, list) and len(value) >= 2 and all(type(v) is int for v in value[:2]) else None
@@ -191,7 +191,7 @@ def verdict(case, mode, evidence):
         return "inconclusive", "Pane geometry changed during capture"
     if final_outer != outer:
         return "inconclusive", "Outer geometry changed during capture"
-    if evidence.get("path") == "build" and case["id"] in ("page-up", "page-down") and "vk" in expected:
+    if evidence.get("path") == "orchestrator" and case["id"] in ("page-up", "page-down") and "vk" in expected:
         records = evidence.get("records")
         if not isinstance(records, list) or any(not isinstance(record, list) or len(record) != 7
                                                 or not all(type(field) is int for field in record) for record in records):
@@ -199,7 +199,7 @@ def verdict(case, mode, evidence):
         return (("inconclusive", "No positive host-scrollback evidence for the consumed page key")
                 if all(record[0] in (4, 16) for record in records)
                 else ("fail", "Plain page key unexpectedly reached the pane"))
-    if (evidence.get("path") == "build" and case["id"] in ("page-up", "page-down")
+    if (evidence.get("path") == "orchestrator" and case["id"] in ("page-up", "page-down")
             and evidence.get("hex") == ""):
         return "inconclusive", "No positive host-scrollback evidence for the consumed page key"
     if "vk" in expected:
@@ -264,7 +264,7 @@ def verdict(case, mode, evidence):
             path = raw[6:-6].decode("utf-8")
         except UnicodeDecodeError:
             return "fail", "Staged clipboard image path is not UTF-8"
-        valid_path = re.fullmatch(r"[A-Za-z]:\\.*\\build-clipboard-images-[^\\]+\\[^\\]+\.png", path)
+        valid_path = re.fullmatch(r"[A-Za-z]:\\.*\\orchestrator-clipboard-images-[^\\]+\\[^\\]+\.png", path)
         if not valid_path:
             return "fail", "Pane did not receive a staged clipboard PNG path"
         # A staged image must come from the bridge reacting to an empty paste, not
@@ -375,7 +375,7 @@ def summarize(document):
     geometries = [(120, 30, True)] + [(w, h, False) for h in document.get("heights", HEIGHTS) for w in document.get("widths", WIDTHS)] + [(80, 30, False)]
     run_specs = document.get("run_specs") or [dict(channel=host, path=path, mode=mode, cases=document.get("cases") or list(cases))
                                                for host in document.get("channels") or ("stable", "preview")
-                                               for path in document.get("paths") or ("direct", "build")
+                                               for path in document.get("paths") or ("direct", "orchestrator")
                                                for mode in document.get("modes", MODES)]
     for spec in run_specs:
         for phase, (width, height, full) in enumerate(geometries, 1):
@@ -494,11 +494,11 @@ def qualification_matrix(result):
             table.append((name, "MANUAL", "MANUAL"))
             continue
         build_modes = {"legacy"} if name in {"Mouse after resize", "Runtime mode transitions"} else {"mok2"} if "Enter" in name or name in {"Resize 120 -> 80", "Dead-key composition", "AltGr", "IME composition"} else {"legacy"}
-        build_path = "orchestrator-remote" if name == "Remote clipboard image" else "build"
+        build_path = "orchestrator-remote" if name == "Remote clipboard image" else "orchestrator"
         if release:
             required_widths = {120, 80} if name == "Resize 120 -> 80" else None
-            table.append((name, cell(case_ids, width, "build", build_modes, {"stable"}, required_widths, {"legacy", "mok2"}),
-                          cell(case_ids, width, "build", {"kitty"}, {"preview"}, required_widths)))
+            table.append((name, cell(case_ids, width, "orchestrator", build_modes, {"stable"}, required_widths, {"legacy", "mok2"}),
+                          cell(case_ids, width, "orchestrator", {"kitty"}, {"preview"}, required_widths)))
         else:
             table.append((name, cell(case_ids, width, build_path, build_modes),
                           cell(case_ids, width, "direct", {"legacy"}), cell(case_ids, width, "direct", {"kitty"})))
@@ -508,17 +508,17 @@ def qualification_matrix(result):
 def build_protocol_proven(result, channels=None):
     runs = {(host.get("channel"), run.get("path"), run.get("mode"), run.get("nonce"))
             for host in result.get("hosts", []) for run in host.get("runs", [])
-            if run.get("path") in {"build", "orchestrator-remote"} and run.get("nonce")
+            if run.get("path") in {"orchestrator", "orchestrator-remote"} and run.get("nonce")
             and (channels is None or host.get("channel") in channels)}
     proven = {(row.get("host"), row.get("path"), row.get("mode"), row.get("nonce"))
               for row in result.get("observations", [])
-              if row.get("path") in {"build", "orchestrator-remote"} and row.get("input_reader") == "windows-console"
+              if row.get("path") in {"orchestrator", "orchestrator-remote"} and row.get("input_reader") == "windows-console"
               and row.get("input_transport") == "win32-serialized" and row.get("nonce")}
     return bool(runs) and runs <= proven
 
 
 def build_protocol_label(result, channels=None):
-    return "Win32 (build)*" if build_protocol_proven(result, channels) else "build default (UNKNOWN)*"
+    return "Win32 (Orchestrator)*" if build_protocol_proven(result, channels) else "Orchestrator default (UNKNOWN)*"
 
 
 def print_qualification_matrix(result):
@@ -532,7 +532,7 @@ def print_qualification_matrix(result):
     print("-+-".join("-" * width for width in widths))
     for row in table[1:]:
         print(line(row))
-    print("* build protocol label comes from runtime evidence; UNKNOWN is never treated as Win32.")
+    print("* Orchestrator protocol label comes from runtime evidence; UNKNOWN is never treated as Win32.")
     if result.get("campaign") == "release":
         print("MANUAL: physically verify PageUp/PageDown scrolling, AltGr, and IME before release.")
     else:
@@ -556,7 +556,7 @@ def main():
               f"{counts['inconclusive']} inconclusive, {counts['not_run']} not run; "
               f"{result['coverage_missing']} planned rows missing")
         if through_failures:
-            print(f"Assessment: {through_failures} through-build failures need attribution; inspect report.json before treating them as product regressions")
+            print(f"Assessment: {through_failures} through-Orchestrator failures need attribution; inspect report.json before treating them as product regressions")
         elif result.get("errors") or result.get("cleanup_errors"):
             print("Assessment: harness or cleanup failed; this run does not qualify input behavior")
         elif result.get("campaign") == "release" and not build_protocol_proven(result, {"stable"}):

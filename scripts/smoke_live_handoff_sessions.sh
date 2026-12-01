@@ -178,7 +178,7 @@ smoke_http_count() {
   printf '%s\n' "$count"
 }
 
-echo "using build: $ORCHESTRATOR_RT_BIN"
+echo "using orchestrator: $ORCHESTRATOR_RT_BIN"
 echo "smoke base: $BASE"
 
 cargo build --locked --manifest-path "$ROOT/Cargo.toml" >/dev/null

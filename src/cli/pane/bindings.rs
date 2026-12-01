@@ -21,7 +21,9 @@ pub(crate) const SPLITS: &[Choice<SplitDirection>] = &[
     Choice::new("down", SplitDirection::Down),
 ];
 const RIGHT_CLICK: &[Choice<PaneRightClickTarget>] = &[
-    Choice::new("build", PaneRightClickTarget::Build),
+    Choice::new("orchestrator", PaneRightClickTarget::Orchestrator),
+    // Its name of before.
+    Choice::new("build", PaneRightClickTarget::Orchestrator),
     Choice::new("pane", PaneRightClickTarget::Pane),
 ];
 const STATES: &[Choice<PaneAgentState>] = &[

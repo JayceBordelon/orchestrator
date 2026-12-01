@@ -38,7 +38,7 @@ if (-not (Test-Path -LiteralPath $installedBuild -PathType Leaf)) {
 }
 & $installedBuild --version
 if ($LASTEXITCODE -ne 0) {
-    throw "The installed x86_64 build executable failed with exit code $LASTEXITCODE."
+    throw "The installed x86_64 Orchestrator executable failed with exit code $LASTEXITCODE."
 }
 
 $releases = Join-Path $env:ORCHESTRATOR_RT_HOME "packages\standalone\releases"

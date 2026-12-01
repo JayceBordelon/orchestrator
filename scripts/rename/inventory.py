@@ -91,4 +91,5 @@ def main():
             print(f"- and {len(files[name]) - 12} more files")
 
 
-main()
+if __name__ == "__main__":
+    main()

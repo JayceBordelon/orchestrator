@@ -360,7 +360,8 @@ export default function (pi) {
     publishState();
   }
 
-  pi.events.on("build:blocked", (data) => {
+  // The second is its name of before the rename.
+  for (const name of ["orchestrator:blocked", "build:blocked"]) pi.events.on(name, (data) => {
     if (!rootSession) {
       return;
     }

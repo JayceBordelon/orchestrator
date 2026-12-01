@@ -309,7 +309,7 @@ jobs:
               $rejected = $true
             }
             if (-not $rejected) {
-              throw "build accepted a tampered app-local ConPTY bundle"
+              throw "Orchestrator accepted a tampered app-local ConPTY bundle"
             }
 
             $env:HERDR_WINDOWS_CONPTY = "system"

@@ -5,13 +5,13 @@ usage() {
   cat <<'USAGE'
 usage: scripts/seed_navigator_demo.sh [--allow-main]
 
-Seeds a running build server with navigator demo workspaces, tabs, panes,
+Seeds a running Orchestrator server with navigator demo workspaces, tabs, panes,
 and fake agent states for recording the session navigator.
 
 Environment:
   ORCHESTRATOR_RT_NAV_SOCKET_PATH  API socket to target. Defaults to $HOME/.config/orchestrator-dev/orchestrator.sock.
   ORCHESTRATOR_RT_NAV_CWD          Workspace cwd for created panes. Defaults to the repo root.
-  ORCHESTRATOR_RT_NAV_BIN          build binary to call. Defaults to cargo run from the repo.
+  ORCHESTRATOR_RT_NAV_BIN          Orchestrator binary to call. Defaults to cargo run from the repo.
 USAGE
 }
 
@@ -39,17 +39,17 @@ repo_dir="$(cd -- "$script_dir/.." && pwd)"
 workspace_cwd="${ORCHESTRATOR_RT_NAV_CWD:-$repo_dir}"
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 dev_socket="$config_home/orchestrator-dev/orchestrator.sock"
-main_socket="$config_home/build/orchestrator.sock"
+main_socket="$config_home/orchestrator/orchestrator.sock"
 export ORCHESTRATOR_RT_SOCKET_PATH="${ORCHESTRATOR_RT_NAV_SOCKET_PATH:-$dev_socket}"
 
 if [[ "$allow_main" != 1 && "$ORCHESTRATOR_RT_SOCKET_PATH" == "$main_socket" ]]; then
-  echo "refusing to seed main build session: $ORCHESTRATOR_RT_SOCKET_PATH" >&2
+  echo "refusing to seed main Orchestrator session: $ORCHESTRATOR_RT_SOCKET_PATH" >&2
   echo "use ORCHESTRATOR_RT_NAV_SOCKET_PATH for a dev socket, or pass --allow-main intentionally" >&2
   exit 1
 fi
 
 if [[ ! -S "$ORCHESTRATOR_RT_SOCKET_PATH" ]]; then
-  echo "build socket not found: $ORCHESTRATOR_RT_SOCKET_PATH" >&2
+  echo "Orchestrator socket not found: $ORCHESTRATOR_RT_SOCKET_PATH" >&2
   echo "start a dev server first, or set ORCHESTRATOR_RT_NAV_SOCKET_PATH" >&2
   exit 1
 fi

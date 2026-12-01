@@ -440,7 +440,7 @@ impl ClientShellState {
                 Method::PaneInputSet(PaneInputSetParams {
                     pane_id,
                     right_click: if right_click_passthrough {
-                        PaneRightClickTarget::Build
+                        PaneRightClickTarget::Orchestrator
                     } else {
                         PaneRightClickTarget::Pane
                     },

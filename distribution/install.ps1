@@ -713,7 +713,7 @@ switch ($architecture) {
 }
 
 $buildHome = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_HOME)) {
-    Join-Path $env:USERPROFILE ".build"
+    Join-Path $env:USERPROFILE ".orchestrator"
 } else {
     $env:ORCHESTRATOR_RT_HOME
 }
@@ -810,7 +810,7 @@ if ($useLocalPackage) {
     }
     $asset = Get-ManifestAsset -Manifest $manifest -Target $target
     if (-not [string]::IsNullOrWhiteSpace($ExpectedBuildId) -and [string]$manifest.build_id -ne $ExpectedBuildId) {
-        throw "Preview manifest changed while updating. Expected Orchestrator $ExpectedBuildId but found $($manifest.build_id). Run build update again."
+        throw "Preview manifest changed while updating. Expected Orchestrator $ExpectedBuildId but found $($manifest.build_id). Run orchestrator update again."
     }
     $versionIdentity = Resolve-BuildVersion -Manifest $manifest -SelectedChannel $Channel
 }
@@ -865,7 +865,7 @@ try {
                 if ($null -ne $backupDir -and -not (Test-Path -LiteralPath $releaseDir)) {
                     [System.IO.Directory]::Move($backupDir, $releaseDir)
                 }
-                Write-WarningStep "Windows could not activate the downloaded release. Another process may have a package file open, such as antivirus or indexing. No incomplete release was activated. Run build update again."
+                Write-WarningStep "Windows could not activate the downloaded release. Another process may have a package file open, such as antivirus or indexing. No incomplete release was activated. Run orchestrator update again."
                 throw
             }
         }

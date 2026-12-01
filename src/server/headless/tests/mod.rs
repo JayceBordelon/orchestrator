@@ -3457,7 +3457,7 @@ async fn deferred_worktree_open_disconnect_keeps_other_clients_focus() {
         "-C",
         repo.to_str().unwrap(),
         "-c",
-        "user.name=build Test",
+        "user.name=Orchestrator Test",
         "-c",
         "user.email=build@example.invalid",
         "commit",

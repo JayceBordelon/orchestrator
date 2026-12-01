@@ -14,7 +14,7 @@ Add-Type -Path "$PSScriptRoot/Native.cs"
 $before = [BuildInputGauntlet.ConsoleProbe]::Geometry()
 $child = $null
 try {
-    if ($plan.path -in @('build', 'orchestrator-remote')) {
+    if ($plan.path -in @('orchestrator', 'orchestrator-remote')) {
         $child = New-GauntletProcess $plan.exe @('--session', $plan.session) $plan
     } else {
         $child = New-GauntletProcess $plan.pwsh @('-NoProfile', '-File', "$PSScriptRoot/Probe.ps1", '-PlanPath', $PlanPath) $plan

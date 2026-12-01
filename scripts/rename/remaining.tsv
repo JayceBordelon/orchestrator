@@ -1,0 +1,142 @@
+# class, file, how many, why it stays
+command	scripts/seed_navigator_demo.sh	1	making software: the verb, a tool's file or a variable
+crate	src/old_name.rs	2	the compatibility layer, remove after the first month
+directory	src/old_name.rs	1	the compatibility layer, remove after the first month
+directory	src/persist/snapshot.rs	3	a saved file of before, still read
+directory	tests/runtime_launcher.rs	2	proves that what stands from before is recognized and replaced
+env	src/integration/rename_tests.rs	1	proves that what stands from before is recognized and replaced
+env	src/old_name.rs	6	the compatibility layer, remove after the first month
+env	tests/runtime_launcher.rs	2	proves that what stands from before is recognized and replaced
+hook	src/integration/rename_tests.rs	1	proves that what stands from before is recognized and replaced
+hook	src/old_name.rs	2	the compatibility layer, remove after the first month
+launchd	src/old_name.rs	1	the compatibility layer, remove after the first month
+launchd	src/platform/macos/launchd_spawn.rs	1	the name of before is still accepted here
+old product	.github/workflows/ci.yml	3	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
+old product	CLAUDE.md	5	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
+old product	README.md	2	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
+old product	distribution/install.ps1	2	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
+old product	docs/api/orchestrator-api.schema.json	2	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
+old product	scripts/package_windows_conpty.py	1	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
+old product	scripts/test_package_windows_conpty.py	1	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
+old product	scripts/test_vendor_portable_pty.py	1	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
+old product	scripts/windows_install_conpty_package_test.ps1	1	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
+old product	src/api/schema/panes.rs	1	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
+old product	src/cli/pane.rs	2	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
+old product	src/fork_identity.rs	10	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
+old product	src/legacy_migration.rs	3	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
+old product	tests/fixtures/endpoint-snapshot-v1.json	1	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
+old product	tests/runtime_launcher.rs	5	proves that what stands from before is recognized and replaced
+plugin	src/old_name.rs	2	the compatibility layer, remove after the first month
+product name	.agents/skills/orchestrator-throwaway-repro/SKILL.md	2	making software: the verb, a tool's file or a variable
+product name	.github/workflows/build-artifacts-manual.yml	4	making software: the verb, a tool's file or a variable
+product name	.github/workflows/ci.yml	1	making software: the verb, a tool's file or a variable
+product name	.github/workflows/nix.yml	1	making software: the verb, a tool's file or a variable
+product name	.pi/extensions/github-issues-autocomplete/package.json	1	making software: the verb, a tool's file or a variable
+product name	CLAUDE.md	1	the name of before is still accepted here
+product name	Cargo.toml	1	making software: the verb, a tool's file or a variable
+product name	crates/ghostty-vt/build.rs	2	making software: the verb, a tool's file or a variable
+product name	crates/ghostty-vt/src/bindings.rs	3	making software: the verb, a tool's file or a variable
+product name	crates/ghostty-vt/src/lib.rs	1	making software: the verb, a tool's file or a variable
+product name	distribution/agent-detection/grok.toml	1	another program: grok-build, letta's build.js, and the tag pi reports from before
+product name	distribution/install.ps1	1	making software: the verb, a tool's file or a variable
+product name	docs/api/orchestrator-api.schema.json	1	a plugin's build step, which makes software
+product name	justfile	2	making software: the verb, a tool's file or a variable
+product name	nix/package.nix	2	the name of before is still accepted here
+product name	scripts/build_vendored_libghostty_vt.sh	1	making software: the verb, a tool's file or a variable
+product name	scripts/package_windows_conpty.py	2	making software: the verb, a tool's file or a variable
+product name	scripts/seed_navigator_demo.sh	1	making software: the verb, a tool's file or a variable
+product name	scripts/test_package_windows_conpty.py	10	making software: the verb, a tool's file or a variable
+product name	scripts/test_vendor_libghostty_vt.py	2	making software: the verb, a tool's file or a variable
+product name	scripts/vendor_libghostty_vt.py	1	making software: the verb, a tool's file or a variable
+product name	scripts/windows_check.ps1	2	making software: the verb, a tool's file or a variable
+product name	scripts/windows_conpty_enhanced_input_probe.ps1	1	making software: the verb, a tool's file or a variable
+product name	scripts/windows_cross.py	1	making software: the verb, a tool's file or a variable
+product name	scripts/windows_input/report.py	1	making software: the verb, a tool's file or a variable
+product name	scripts/windows_install_conpty_package_test.ps1	7	making software: the verb, a tool's file or a variable
+product name	src/api/schema/panes.rs	1	the name of before is still accepted here
+product name	src/api/schema/plugins.rs	1	a plugin's build step, which makes software
+product name	src/api/schema/tests.rs	10	sample data of a test: a folder, host, label or user called build
+product name	src/app/actions.rs	15	sample data of a test: a folder, host, label or user called build
+product name	src/app/api/panes.rs	3	sample data of a test: a folder, host, label or user called build
+product name	src/app/api/plugins/manifest.rs	7	a plugin's build step, which makes software
+product name	src/app/api/plugins/mod.rs	14	a plugin's build step, which makes software
+product name	src/app/api/workspaces.rs	5	sample data of a test: a folder, host, label or user called build
+product name	src/app/api/worktrees.rs	9	sample data of a test: a folder, host, label or user called build
+product name	src/app/mod.rs	7	sample data of a test: a folder, host, label or user called build
+product name	src/app/window_title.rs	2	sample data of a test: a folder, host, label or user called build
+product name	src/checksum.rs	1	sample data of a test: a folder, host, label or user called build
+product name	src/cli/machine.rs	1	sample data of a test: a folder, host, label or user called build
+product name	src/cli/pane/bindings.rs	1	the name of before is still accepted here
+product name	src/cli/plugin.rs	13	a plugin's build step, which makes software
+product name	src/cli/target.rs	1	sample data of a test: a folder, host, label or user called build
+product name	src/cli/worktree.rs	2	sample data of a test: a folder, host, label or user called build
+product name	src/client/catalog_reload.rs	2	sample data of a test: a folder, host, label or user called build
+product name	src/client/endpoint/catalog.rs	14	sample data of a test: a folder, host, label or user called build
+product name	src/client/endpoint/ssh_metadata.rs	2	the name of before is still accepted here
+product name	src/client/endpoint/supervisor.rs	1	sample data of a test: a folder, host, label or user called build
+product name	src/client/shell/board/shots.rs	1	sample data of a test: a folder, host, label or user called build
+product name	src/client/shell/board/tests.rs	1	sample data of a test: a folder, host, label or user called build
+product name	src/client/shell/preferences.rs	4	sample data of a test: a folder, host, label or user called build
+product name	src/client/shell/tests/endpoint_requests.rs	1	sample data of a test: a folder, host, label or user called build
+product name	src/client/shell/tests/endpoints.rs	2	sample data of a test: a folder, host, label or user called build
+product name	src/client/shell/tests/input.rs	1	sample data of a test: a folder, host, label or user called build
+product name	src/client/shell/tests/keybindings_settings.rs	1	sample data of a test: a folder, host, label or user called build
+product name	src/client/shell/tests/mobile.rs	1	sample data of a test: a folder, host, label or user called build
+product name	src/config/model.rs	2	the name of before is still accepted here
+product name	src/detect/manifests/grok.toml	1	another program: grok-build, letta's build.js, and the tag pi reports from before
+product name	src/detect/mod.rs	5	another program: grok-build, letta's build.js, and the tag pi reports from before
+product name	src/integration/rename_tests.rs	6	proves that what stands from before is recognized and replaced
+product name	src/integration/targets.rs	2	the name of before is still accepted here
+product name	src/integration/tests.rs	1	the name of before is still accepted here
+product name	src/layout.rs	2	making software: the verb, a tool's file or a variable
+product name	src/old_name.rs	18	the compatibility layer, remove after the first month
+product name	src/pane.rs	1	making software: the verb, a tool's file or a variable
+product name	src/pane/osc.rs	3	sample data of a test: a folder, host, label or user called build
+product name	src/pane/terminal.rs	2	sample data of a test: a folder, host, label or user called build
+product name	src/persist/plugin_registry.rs	2	a plugin's build step, which makes software
+product name	src/persist/restore.rs	1	sample data of a test: a folder, host, label or user called build
+product name	src/persist/snapshot.rs	10	a saved file of before, still read
+product name	src/platform/linux.rs	2	sample data of a test: a folder, host, label or user called build
+product name	src/platform/macos.rs	2	sample data of a test: a folder, host, label or user called build
+product name	src/platform/macos/bootstrap.rs	3	sample data of a test: a folder, host, label or user called build
+product name	src/platform/macos/launchd_spawn.rs	1	the name of before is still accepted here
+product name	src/platform/windows.rs	3	sample data of a test: a folder, host, label or user called build
+product name	src/remote/attach.rs	32	remote hosts of before: the bridge marker on the wire, the command's old name, and sample paths
+product name	src/remote/saved.rs	2	sample data of a test: a folder, host, label or user called build
+product name	src/server/headless/tests/mod.rs	6	sample data of a test: a folder, host, label or user called build
+product name	src/server/render_scale_benchmark.rs	8	making software: the verb, a tool's file or a variable
+product name	src/ui/text.rs	2	sample data of a test: a folder, host, label or user called build
+product name	src/update.rs	23	making software: the verb, a tool's file or a variable
+product name	src/workspace/git/test_support.rs	1	sample data of a test: a folder, host, label or user called build
+product name	src/worktree.rs	23	sample data of a test: a folder, host, label or user called build
+product name	tests/cli/plugins.rs	9	a plugin's build step, which makes software
+product name	tests/cli/protocol.rs	1	sample data of a test: a folder, host, label or user called build
+product name	tests/cli/sessions.rs	3	sample data of a test: a folder, host, label or user called build
+product name	tests/cli/surface.rs	4	sample data of a test: a folder, host, label or user called build
+product name	tests/client_mode.rs	3	sample data of a test: a folder, host, label or user called build
+product name	tests/cross_area.rs	1	sample data of a test: a folder, host, label or user called build
+product name	tests/fixtures/plugin-smoke/build-plugin.toml	3	a saved file of before, still read
+product name	tests/fixtures/session/legacy-pre-tabs-v2.json	1	a saved file of before, still read
+product name	tests/machine_api.rs	6	remote hosts of before: the bridge marker on the wire, the command's old name, and sample paths
+product name	tests/machine_setup.rs	4	the name of before is still accepted here
+product name	tests/support/mod.rs	5	making software: the verb, a tool's file or a variable
+socket	src/old_name.rs	4	the compatibility layer, remove after the first month
+socket	tests/runtime_launcher.rs	2	proves that what stands from before is recognized and replaced
+source tag	distribution/agent-detection/pi.toml	1	another program: grok-build, letta's build.js, and the tag pi reports from before
+source tag	src/detect/manifests/pi.toml	1	another program: grok-build, letta's build.js, and the tag pi reports from before
+source tag	src/integration/assets/omp/orchestrator-agent-state.ts	1	the event other extensions send under its name of before
+source tag	src/integration/assets/orchestrator-agent-state.test.ts	1	the event other extensions send under its name of before
+source tag	src/integration/assets/pi/orchestrator-agent-state.ts	1	the event other extensions send under its name of before
+source tag	src/old_name.rs	2	the compatibility layer, remove after the first month
+source tag	src/persist/snapshot.rs	1	a saved file of before, still read
+swift module	src/protocol/wire.rs	1	a fixture of the desktop app, follows with the Swift module
+thread name	scripts/package_windows_conpty.py	1	making software: the verb, a tool's file or a variable
+thread name	scripts/windows_install_conpty_package_test.ps1	1	making software: the verb, a tool's file or a variable
+thread name	src/integration/config_file/tests.rs	1	sample data of a test: a folder, host, label or user called build
+thread name	src/integration/opencode_config.rs	1	sample data of a test: a folder, host, label or user called build
+thread name	src/integration/rename_tests.rs	4	proves that what stands from before is recognized and replaced
+thread name	src/integration/tests.rs	1	the name of before is still accepted here
+thread name	src/old_name.rs	2	the compatibility layer, remove after the first month
+thread name	src/platform/windows.rs	2	sample data of a test: a folder, host, label or user called build
+thread name	tests/cli/plugins.rs	2	a plugin's build step, which makes software
+thread name	tests/machine_api.rs	1	remote hosts of before: the bridge marker on the wire, the command's old name, and sample paths

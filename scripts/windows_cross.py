@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 
-SDK_ROOT = Path.home() / ".local/share/build/windows-cross"
+SDK_ROOT = Path.home() / ".local/share/orchestrator/windows-cross"
 LIBC_ENV = "LIBGHOSTTY_VT_WINDOWS_LIBC"
 TARGET = "x86_64-pc-windows-msvc"
 
