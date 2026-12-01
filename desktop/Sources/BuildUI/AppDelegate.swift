@@ -321,6 +321,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let last = model.open.last
         model.setEmergency(model.emergency == last ? nil : last)
     }
+    @objc func keysToTerminal(_ sender: Any?) {
+        model.wantsTerminal.toggle()
+        model.focusMessage()
+    }
     @objc func larger(_ sender: Any?) { model.changeFont(by: 1) }
     @objc func smaller(_ sender: Any?) { model.changeFont(by: -1) }
     @objc func actualSize(_ sender: Any?) { model.changeFont(by: 0) }
@@ -343,6 +347,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(nextWaiting(_:)): !store.waiting.isEmpty
+        case #selector(keysToTerminal(_:)): { item.state = model.wantsTerminal ? .on : .off; return true }()
         case #selector(hideDetail(_:)): !model.open.isEmpty || model.showsHistory
         // Only while master can not be talked to.
         case #selector(emergencyStop(_:)): model.masterIsOut && model.openRows.last?.state == .working
@@ -434,6 +439,7 @@ enum MenuBuilder {
             item("Find", #selector(AppDelegate.find(_:)), "f"),
         ])
         menu("View", [
+            item("Keys to the Terminal", #selector(AppDelegate.keysToTerminal(_:)), "t", [.command, .option]),
             item("Palette", #selector(AppDelegate.showPalette(_:)), "k"),
             item("History", #selector(AppDelegate.showHistory(_:)), "y"),
             .separator(),

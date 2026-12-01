@@ -52,7 +52,8 @@ struct MessageBar: View {
     }
 
     private var placeholder: String {
-        if model.keysGoToTerminal { return "Keys go to the terminal" }
+        if model.wantsTerminal { return "Keys go to the terminal, ⌥⌘T brings them back" }
+        if model.keysGoToTerminal { return "The orchestrator asks something, keys go to its terminal" }
         return store.waiting.isEmpty ? "Message" : "Answer"
     }
 }
