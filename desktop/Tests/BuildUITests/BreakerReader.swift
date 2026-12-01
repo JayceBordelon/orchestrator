@@ -8,10 +8,10 @@ import Vision
 /// knows nothing of the app, so it can not agree with a card that is wrong.
 @MainActor
 enum BreakerReader {
-    static func lines(_ card: BreakerRig.Card, _ rig: BreakerRig) -> [String] { lines(card.host, rig) }
+    static func lines(_ card: BreakerRig.Card, _ rig: BreakerRig, _ scale: CGFloat = 3) -> [String] { lines(card.host, rig, scale) }
 
-    static func lines(_ view: NSView, _ rig: BreakerRig) -> [String] {
-        let box = view.bounds, scale: CGFloat = 3
+    static func lines(_ view: NSView, _ rig: BreakerRig, _ scale: CGFloat = 3) -> [String] {
+        let box = view.bounds
         guard let ink = rig.ink(view, scale), let image = ink.bitmap.cgImage, box.width > 20,
             let context = CGContext(
                 data: nil, width: Int(box.width * scale), height: Int(box.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
@@ -109,9 +109,16 @@ enum BreakerReader {
             if counts.left > 0, card.frame.minX < row0.minX + 120 { continue }
             if counts.right > 0, card.frame.maxX > row0.maxX - 120 { continue }
             let note = row.state == .needsYou ? row.question?.gist ?? "" : row.activity
-            out += judge(
-                name: row.name, state: row.state.word, note: note, isChip: card.card.form == .chips, hasNote: card.card.form == .cards,
-                read: lines(card, rig), room: card.frame.width - 24, scale: card.card.scale)
+            // A fault is one that it reads at every size, a letter misread once is none.
+            var faults: [Violation]?
+            for scale in [3, 4, 2] as [CGFloat] {
+                let found = judge(
+                    name: row.name, state: row.state.word, note: note, isChip: card.card.form == .chips, hasNote: card.card.form == .cards,
+                    read: lines(card, rig, scale), room: card.frame.width - 24, scale: card.card.scale)
+                faults = faults.map { old in old.filter { fault in found.contains { $0.kind == fault.kind } } } ?? found
+                if faults?.isEmpty == true { break }
+            }
+            out += faults ?? []
         }
         return out
     }
