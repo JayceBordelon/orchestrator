@@ -104,7 +104,7 @@ struct MessageBar: View {
     private var lines: [String] {
         let waiting = store.waiting.map { row in
             let asked = row.question?.gist ?? ""
-            return asked.isEmpty ? "\(row.name) is waiting for you" : "\(row.name): \(Self.inside(asked))"
+            return asked.isEmpty ? "\(row.shownName) is waiting for you" : "\(row.shownName): \(Self.inside(asked))"
         }
         let more = waiting.count > 2 ? ["and \(waiting.count - 2) more"] : []
         return Array(waiting.prefix(2)) + more + [store.answerProblem ?? model.notice].compactMap { $0 }

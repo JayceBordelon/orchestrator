@@ -144,6 +144,7 @@ struct StateLabel: View {
         case .working: "circle.lefthalf.filled"
         case .done: "checkmark.circle.fill"
         case .idle: "circle"
+        case .ended: "circle.slash"
         }
     }
 
@@ -194,13 +195,14 @@ struct Card: ViewModifier {
     var needsYou = false
     /// Over the text of a terminal, which must not be read through it.
     var overText = false
+    var isHeld = false
     @Environment(\.surfaces) private var surfaces
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.card)
         content
             .clipShape(shape)
-            .background(shape.fill(surfaces.isSolid || overText ? Theme.panel : Theme.inset))
+            .background(shape.fill(surfaces.isSolid || overText ? Theme.panel : isHeld ? Theme.heldGround : Theme.inset))
             .overlay(shape.strokeBorder(
                 surfaces.moreContrast ? Theme.text : needsYou ? Theme.color(.needsYou) : Theme.line,
                 lineWidth: Theme.Stroke.rim))

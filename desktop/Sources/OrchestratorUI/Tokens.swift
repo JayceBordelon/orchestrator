@@ -253,7 +253,7 @@ enum Theme {
         case .failed: badNS
         case .working: workingNS
         case .done: okNS
-        case .idle: idleNS
+        case .idle, .ended: idleNS
         }
     }
 
@@ -310,6 +310,8 @@ enum Theme {
     // MARK: Cards on sheets
 
     static let inset = white.opacity(0.08)
+    /// Under warm words that stay, which are lost on a lighter card.
+    static let heldGround = Color(nsColor: dynamic(0xFFFFFF, 0x06161B)).opacity(0.5)
     static func shadow(_ lifted: Bool) -> Color { black.opacity(lifted ? 0.28 : 0.16) }
 
     // MARK: Terminal

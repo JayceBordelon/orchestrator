@@ -104,7 +104,7 @@ public final class SessionStore: ObservableObject {
     private var startAttempted = false
     private var startingSince = Date()
     /// Who has the socket. For tests.
-    var holder: @Sendable (String) -> Int32? = { UnixSocket.holder(of: $0) }
+    var holder: @Sendable (String) -> UnixSocket.Holder = { UnixSocket.holder(of: $0) }
     /// A start that takes longer than this without an answer says so.
     var patience: TimeInterval = 12
 
@@ -323,15 +323,21 @@ public final class SessionStore: ObservableObject {
     @discardableResult
     private func noAnswer() async -> Bool {
         let path = location.apiSocket, holder = holder
-        let pid = await Task.detached { holder(path) }.value
-        if let pid {
-            if case .live = phase { return true }
+        let found = await Task.detached { holder(path) }.value
+        if case .live = phase { return true }
+        let now: Phase
+        switch found {
+        case let .process(pid):
             if case .there = phase { return true }
-            if phase != .notAnswering(pid: pid) { phase = .notAnswering(pid: pid) }
-        } else if phase.isThere {
-            phase = .offline("It ended by itself.")
+            now = .notAnswering(pid: pid)
+        case .unknown:
+            now = .there("Whether it runs can not be told. Nothing was ended and nothing was started. Waiting.", waits: true)
+        case .nobody:
+            if phase.isThere { phase = .offline("It ended by itself.") }
+            return false
         }
-        return pid != nil
+        if phase != now { phase = now }
+        return true
     }
 
     /// Only for a runtime that is new. One that went away while the app was
@@ -455,7 +461,7 @@ public final class SessionStore: ObservableObject {
         announce(snapshot)
     }
 
-    private func announce(_ snapshot: SessionSnapshot) {
+    func announce(_ snapshot: SessionSnapshot) {
         let blocked = snapshot.agents.filter {
             $0.agentStatus == .blocked && $0.paneID != snapshot.masterPane?.paneID
         }

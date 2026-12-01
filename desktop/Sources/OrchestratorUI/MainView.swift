@@ -69,26 +69,34 @@ struct Banner: View {
     var most = CGFloat.infinity
     /// How many more stand behind it.
     var more = 0
+    /// With as little around it as can be.
+    var isLow = false
     @Environment(\.textScale) private var scale
     @Environment(\.isSeen) private var isSeen
+
+    /// Whole lines only, so none is cut and none needs a fade.
+    private var lines: CGFloat {
+        let font = TextStyle.small.nsFont(scale), line = (font.ascender - font.descender + font.leading).rounded(.up)
+        return max((most / line).rounded(.down), 1) * line
+    }
 
     var body: some View {
         // Its button stands at its top, so it is in sight wherever the text ends. A
         // long one scrolls by itself.
         HStack(alignment: .top, spacing: Theme.unit) {
-            Fit(text, color: stays ? Theme.color(.needsYou) : Theme.text)
-                .modifier(Tall(limit: min(90 * max(scale, 1), most), fades: true))
+            Fit(text, isLow ? .small : .body, color: stays ? Theme.color(.needsYou) : Theme.text)
+                .modifier(Tall(limit: isLow ? lines : min(90 * max(scale, 1), most), fades: !isLow))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 4)
+                .padding(.top, isLow ? 1 : 4)
             VStack(alignment: .trailing, spacing: 2) {
                 Button("Dismiss", action: dismiss).buttonStyle(GlassButton()).fixedSize()
                 if more > 0 { Fit("and \(more) more", .small, color: Theme.color(.needsYou), whole: true).fixedSize() }
             }
         }
         .padding(.horizontal, 2 * Theme.unit)
-        .padding(.vertical, Theme.unit)
-        .modifier(Card())
-        .padding(.horizontal, Theme.unit).padding(.bottom, Theme.unit)
+        .padding(.vertical, isLow ? Theme.unit / 2 : Theme.unit)
+        .modifier(Card(isHeld: stays))
+        .padding(.horizontal, Theme.unit).padding(.bottom, isLow ? Theme.unit / 2 : Theme.unit)
         .onHover { isRead = $0 }
         .task(id: isSeen && !isRead) {
             guard isSeen, !isRead, !stays else { return }
@@ -214,7 +222,7 @@ struct PaletteView: View {
         var items: [Item] = store.rows
             .filter { matches($0.name, $0.task, $0.activity, $0.place, $0.state.word) }
             .map { row in
-                Item(id: row.id, title: row.name, detail: "\(row.state.word). \(row.task)") {
+                Item(id: row.id, title: row.shownName, detail: "\(row.state.word). \(row.task)") {
                     model.select(row.id)
                 }
             }
@@ -223,7 +231,7 @@ struct PaletteView: View {
             for row in store.rows {
                 for (verb, fits) in [("Stop", row.state == .working), ("Close", true)]
                 where fits && matches("\(verb) \(row.name)") {
-                    items.append(Item(id: verb + row.id, title: "\(verb) \(row.name)", detail: "As a message") {
+                    items.append(Item(id: verb + row.id, title: "\(verb) \(row.shownName)", detail: "As a message") {
                         model.putInMessage("\(verb) \(row.name).")
                     })
                 }

@@ -74,6 +74,7 @@ public final class StrandField {
         case .needsYou: (Theme.signal(.question, dark: dark), Theme.Strand.waiting)
         case .failed: (Theme.signal(.failure, dark: dark), Theme.Strand.rest)
         case .done: (Theme.signal(.report, dark: dark), Theme.Strand.done)
+        case .ended: (Theme.strand(dark: dark), Theme.Strand.done)
         case .working, .idle: (Theme.strand(dark: dark), Theme.Strand.rest)
         }
         return SIMD4<Double>(

@@ -365,4 +365,57 @@ final class TerminalReviewTests: XCTestCase {
         }
         host.disconnect()
     }
+
+    private func stream(_ server: Server, _ notices: Notices) -> TerminalStream {
+        TerminalStream(
+            location: server.location, target: "w1:p1", size: TerminalSize(cols: 80, rows: 24, cellWidth: 8, cellHeight: 16), keepsInput: true
+        ) { events in
+            for event in events { if case let .notice(text) = event { notices.add(text) } }
+        }
+    }
+
+    /// 7. A stream whose terminal went to another is not live any more, so what is put
+    /// into it is said to be gone, also where the host does not stand in front of it.
+    func testAnEndedStreamTakesNoKeys() {
+        for waits in [true, false] {
+            let server = Server(), notices = Notices()
+            defer { server.stop() }
+            let stream = self.stream(server, notices)
+            stream.start()
+            until("accepted") { server.accepted == 1 && !server.tags.isEmpty }
+            Thread.sleep(forTimeInterval: 0.2)
+            stream.input(Data("before".utf8), waits: waits)
+            until("live") { server.input == Data("before".utf8) }
+            server.end("terminal attach taken over")
+            Thread.sleep(forTimeInterval: 0.3)
+            stream.input(Data("after".utf8), waits: waits)
+            until("said, waits \(waits)", 3) { notices.all == [TerminalStream.dropped] }
+            XCTAssertEqual(server.input, Data("before".utf8))
+            stream.close()
+        }
+    }
+
+    /// 68. Keys for a server nobody could name go to none that can not be named either.
+    func testKeysForAnUnknownServerGoNowhere() {
+        for isKnown in [false, true] {
+            let server = Server(), notices = Notices()
+            defer { server.stop() }
+            let stream = self.stream(server, notices)
+            let known = ServerIdentity.of(socket: server.location.clientSocket)
+            XCTAssertNotNil(known)
+            stream.identify = { _ in isKnown ? known : nil }
+            server.holds = true
+            stream.start()
+            until("asked") { server.accepted == 1 }
+            stream.input(Data("rm -rf x".utf8))
+            Thread.sleep(forTimeInterval: 0.1)
+            server.holds = false
+            if isKnown { until("sent") { server.input == Data("rm -rf x".utf8) } } else {
+                Thread.sleep(forTimeInterval: 0.5)
+                XCTAssertEqual(server.input, Data())
+                XCTAssertEqual(notices.all, [TerminalStream.dropped])
+            }
+            stream.close()
+        }
+    }
 }

@@ -20,27 +20,62 @@ public final class UnixSocket: @unchecked Sendable {
     /// Whether anything listens there. Nothing is sent.
     public static func accepts(_ path: String) -> Bool { (try? connect(path: path)) != nil }
 
+    /// Who has a socket. Nobody is only said when every process was looked at that could.
+    public enum Holder: Equatable, Sendable { case process(Int32), nobody, unknown }
+
     /// The process that has that socket, whether it answers or not. A connection that
-    /// is refused proves nothing, a listener that is busy refuses too.
-    public static func holder(of path: String) -> Int32? {
-        var pids = [pid_t](repeating: 0, count: Int(proc_listallpids(nil, 0)) + 64)
+    /// is refused proves nothing, a listener that is busy refuses too. Another user's
+    /// file, or a process of this user that the kernel does not show, is unknown.
+    public static func holder(of path: String) -> Holder {
+        var file = stat()
+        if lstat(path, &file) == 0 {
+            // A link leads to a place that this did not look at.
+            guard file.st_uid == getuid(), file.st_mode & S_IFMT == S_IFSOCK else { return .unknown }
+        } else if errno != ENOENT && errno != ENOTDIR {
+            return .unknown
+        }
+        var pids = [pid_t](repeating: 0, count: max(0, Int(proc_listallpids(nil, 0))) + 256)
         let found = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-        for pid in pids.prefix(max(0, Int(found))) where pid > 0 && pid != getpid() && holds(pid, path) { return pid }
-        return nil
+        guard found > 0, Int(found) < pids.count else { return .unknown }
+        var sawAll = true
+        for pid in pids.prefix(Int(found)) where pid > 0 && pid != getpid() {
+            var info = proc_bsdshortinfo()
+            let size = Int32(MemoryLayout<proc_bsdshortinfo>.size)
+            errno = 0
+            guard proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size else {
+                // One that ended since is none.
+                if errno != ESRCH { sawAll = false }
+                continue
+            }
+            guard info.pbsi_uid == getuid() else { continue }
+            switch holds(pid, path) {
+            case true?: return .process(pid)
+            case false?: break
+            case nil: sawAll = false
+            }
+        }
+        return sawAll ? .nobody : .unknown
     }
 
-    private static func holds(_ pid: pid_t, _ path: String) -> Bool {
+    /// Nil when the kernel does not say.
+    private static func holds(_ pid: pid_t, _ path: String) -> Bool? {
         let stride = MemoryLayout<proc_fdinfo>.stride
+        errno = 0
         let size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
-        guard size > 0 else { return false }
+        guard size > 0 else { return errno == ESRCH ? false : nil }
         var open = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(size) / stride + 16)
         let read = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &open, Int32(open.count * stride))
-        for one in open.prefix(max(0, Int(read)) / stride) where one.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
+        guard read > 0 else { return errno == ESRCH ? false : nil }
+        for one in open.prefix(Int(read) / stride) where one.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
             var info = socket_fdinfo()
             let bytes = Int32(MemoryLayout<socket_fdinfo>.size)
-            guard proc_pidfdinfo(pid, one.proc_fd, PROC_PIDFDSOCKETINFO, &info, bytes) == bytes,
-                info.psi.soi_family == AF_UNIX
-            else { continue }
+            errno = 0
+            guard proc_pidfdinfo(pid, one.proc_fd, PROC_PIDFDSOCKETINFO, &info, bytes) == bytes else {
+                // Closed since, or the process ended.
+                if errno == EBADF || errno == ESRCH || errno == ENOENT { continue }
+                return nil
+            }
+            guard info.psi.soi_family == AF_UNIX else { continue }
             // The one that was bound there, not a client's end of it.
             let bound = withUnsafeBytes(of: &info.psi.soi_proto.pri_un.unsi_addr.ua_sun.sun_path) { bytes in
                 String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)

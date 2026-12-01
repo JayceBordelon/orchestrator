@@ -486,8 +486,14 @@ final class ReviewTests: XCTestCase {
         try other.run()
         defer { if other.isRunning { other.terminate() } }
         _ = up.fileHandleForReading.readData(ofLength: 2)
-        XCTAssertEqual(UnixSocket.holder(of: location.apiSocket), other.processIdentifier)
-        XCTAssertNil(UnixSocket.holder(of: location.apiSocket + "x"))
+        XCTAssertEqual(UnixSocket.holder(of: location.apiSocket), .process(other.processIdentifier))
+        XCTAssertEqual(UnixSocket.holder(of: location.apiSocket + "x"), .nobody)
+        // Another user's place, one that is a link, and a folder that is closed.
+        XCTAssertEqual(UnixSocket.holder(of: "/var/run/syslog"), .unknown)
+        let link = folder.path + "/link"
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: location.apiSocket)
+        XCTAssertEqual(UnixSocket.holder(of: link), .unknown)
+        XCTAssertEqual(UnixSocket.holder(of: "/var/root/x"), .unknown)
         let store = SessionStore(location: location, launcher: ServerLauncher(binary: binary))
         let shell = getenv("SHELL").map { String(cString: $0) }
         setenv("SHELL", "/usr/bin/false", 1)
@@ -502,6 +508,21 @@ final class ReviewTests: XCTestCase {
         XCTAssertTrue(other.isRunning)
         other.terminate()
         other.waitUntilExit()
+        // When the kernel does not say, it is never called gone and never started.
+        store.holder = { _ in .unknown }
+        for _ in 0..<2 {
+            await store.refresh()
+            guard case .there(_, waits: true) = store.phase else { return XCTFail("\(store.phase)") }
+            store.tryAgain()
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: started.path), "nothing is started on a guess")
+        let fresh = SessionStore(location: location, launcher: ServerLauncher(binary: binary))
+        fresh.holder = { _ in .unknown }
+        await fresh.refresh()
+        guard case .there(_, waits: true) = fresh.phase else { return XCTFail("\(fresh.phase)") }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: started.path), "nor at the app's start")
+        store.holder = { UnixSocket.holder(of: $0) }
         await store.refresh()
         XCTAssertEqual(store.phase, .offline("It ended by itself."))
         await store.refresh()

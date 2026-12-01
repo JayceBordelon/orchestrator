@@ -36,7 +36,8 @@ public final class Log: @unchecked Sendable {
         let now = Date()
         queue.async { [self] in
             let stamp = ISO8601DateFormatter().string(from: now)
-            let clean = text.replacingOccurrences(of: "\n", with: " ")
+            // What another program said may be in it.
+            let clean = Masked.text(text).replacingOccurrences(of: "\n", with: " ")
             let line = Data("\(stamp) \(level) \(clean)\n".utf8)
             if handle == nil { open() }
             if size + line.count > limit { rotate() }

@@ -75,7 +75,7 @@ public enum Traffic {
         case .progress: return Pulse(id: entry.seq, from: agent, to: .master, kind: .read, length: 0.14)
         // It told the orchestrator that it stands still.
         case .stands: return Pulse(id: entry.seq, from: agent, to: .master, kind: .question, length: 0.2)
-        case .working, .attached, .other: return nil
+        case .working, .started, .attached, .awake, .server, .other: return nil
         }
     }
 

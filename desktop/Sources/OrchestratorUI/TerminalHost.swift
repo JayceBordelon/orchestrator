@@ -296,6 +296,9 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
                 let isHalf = cell.width == 0
                 let character = terminal.getCharacter(for: cell)
                 return (isHalf ? "" : character == "\0" ? " " : String(character), Self.isSaidGround(cell.attribute.bg))
+            }.map { item in
+                // Drawn again and larger than the screen has it.
+                SaidLines.Item(rows: item.rows, text: Masked.seen(item.text))
             }.filter { item in
                 // One that is taller than its rows would lie over others.
                 SaidView.size(of: item.text, font: fontSize, width: screen.frame.width).height

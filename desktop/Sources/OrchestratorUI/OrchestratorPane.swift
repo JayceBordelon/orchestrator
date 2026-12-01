@@ -8,6 +8,7 @@ struct OrchestratorPane: View {
     var now: Date?
     @Environment(\.isSeen) private var isSeen
     @Environment(\.layout) private var layout
+    @State private var showsRest = false
     @Environment(\.textScale) private var scale
 
     var body: some View {
@@ -53,11 +54,29 @@ struct OrchestratorPane: View {
     /// What stays until it is closed is never among what scrolls.
     private var passed: some View {
         let held = model.held, rest = model.passed.filter { !$0.stays }, tall = layout?.pane.height ?? 400
+        // Too low for both: the unknown one comes first, then the program, and the
+        // orchestrator's own are one line until they are asked for.
+        let isLow = layout.map { $0.bar.maxY + $0.edge < 400 } ?? false
+        let isOne = isLow && !held.isEmpty && rest.count > 1 && !showsRest
         return VStack(spacing: 0) {
             if let first = held.first {
-                Banner(text: first.sentence, dismiss: { model.dismissPassed(first.id) }, stays: true, most: tall * 0.32, more: held.count - 1).id(first.id)
+                Banner(
+                    text: first.sentence, dismiss: { model.dismissPassed(first.id) }, stays: true,
+                    most: isOne ? tall - 80 - 46 * max(scale, 1) : tall * 0.32, more: held.count - 1, isLow: isOne
+                ).id(first.id)
             }
-            if !rest.isEmpty {
+            if isOne {
+                HStack(spacing: Theme.unit) {
+                    ViewThatFits(in: .horizontal) {
+                        Fit("\(rest.count) answers of the orchestrator", .small, color: Theme.muted, whole: true)
+                        Fit("\(rest.count) answers", .small, color: Theme.muted, whole: true)
+                    }
+                    Spacer(minLength: 0)
+                    Button("Show") { showsRest = true }.buttonStyle(GlassButton()).fixedSize()
+                }
+                .padding(.horizontal, 3 * Theme.unit).padding(.bottom, Theme.unit / 2)
+                .accessibilityElement(children: .contain)
+            } else if !rest.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(rest) { answer in
                         Banner(text: answer.sentence, dismiss: { model.dismissPassed(answer.id) })
@@ -68,6 +87,7 @@ struct OrchestratorPane: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+        .onChange(of: rest.isEmpty) { if rest.isEmpty { showsRest = false } }
     }
 }
 

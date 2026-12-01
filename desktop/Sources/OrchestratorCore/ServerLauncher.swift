@@ -115,7 +115,7 @@ public final class ServerLauncher: @unchecked Sendable {
         } catch {
             return .failed(error.localizedDescription)
         }
-        let text = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        let text = Masked.text(String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self))
         process.waitUntilExit()
         // One short line, so it fits the pipe. A server that was started keeps no end of it.
         let said = String(decoding: answer.fileHandleForReading.availableData, as: UTF8.self)

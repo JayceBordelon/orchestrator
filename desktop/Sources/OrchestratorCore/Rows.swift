@@ -2,7 +2,8 @@ import Foundation
 
 /// The five states a person has to tell apart, in order of urgency.
 public enum RowState: Int, Comparable, Sendable, CaseIterable {
-    case needsYou, failed, working, done, idle
+    /// Ended is neither: it is gone, and had not begun with the last message.
+    case needsYou, failed, working, done, idle, ended
 
     public static func < (a: RowState, b: RowState) -> Bool { a.rawValue < b.rawValue }
 
@@ -13,6 +14,7 @@ public enum RowState: Int, Comparable, Sendable, CaseIterable {
         case .working: "working"
         case .done: "done"
         case .idle: "idle"
+        case .ended: "ended"
         }
     }
 }
@@ -35,6 +37,9 @@ public struct AgentRow: Equatable, Identifiable, Sendable {
     public var terminalID: String
     /// Nil where the agent never said.
     public var progress: AgentProgress?
+
+    /// Its name as it is drawn. The name itself is a key and is never changed.
+    public var shownName: String { Masked.seen(name) }
 
     /// The state, and how far it is where it said so.
     public var word: String {
@@ -87,18 +92,19 @@ public enum RowBuilder {
             let wasAgent = agent != nil || steps.contains { $0.kind != .spawned && $0.kind != .closed && $0.kind != .attached }
             // A bare shell that master opened for a command is not an agent.
             guard wasAgent else { continue }
-            let screen = screens[pane.paneID] ?? ""
+            // Whole, so nothing is cut before it is looked at.
+            let screen = Masked.seen(screens[pane.paneID] ?? "")
             let status = agent?.agentStatus ?? .unknown
             let state = self.state(agent: agent, steps: steps)
-            let prompt = steps.first { $0.kind == .prompted }?.text
+            let prompt = steps.first { $0.kind == .prompted }?.text.map(Masked.seen)
             // The first of these that has something to read in it.
             let name = [
                 agent?.name, steps.last { $0.name != nil }?.name, agent?.agent, pane.agent, pane.paneID,
             ].compactMap { $0.map(Text.clean) }.first { $0.contains { !$0.isWhitespace } } ?? pane.paneID
             let cwd = agent?.foregroundCwd ?? agent?.cwd ?? pane.foregroundCwd ?? pane.cwd
             let place = cwd.flatMap { places[$0] }
-            let title = agent?.title ?? agent?.terminalTitle ?? pane.title ?? ""
-            let activity = Activity.line(screen: screen, state: status) ?? ""
+            let title = Masked.seen(agent?.title ?? agent?.terminalTitle ?? pane.title ?? "")
+            let activity = state == .ended ? endedNote : Activity.line(screen: screen, state: status) ?? ""
             rows.append(AgentRow(
                 id: pane.paneID, number: rows.count + 1, name: name,
                 kind: agent?.agent ?? "",
@@ -117,16 +123,35 @@ public enum RowBuilder {
     /// With what it says about itself, when it has not moved for long.
     static func progress(for told: AgentProgress, state: RowState, now: Date) -> AgentProgress {
         var told = told
+        told.now = Masked.seen(told.now)
+        for index in told.assignments.indices { told.assignments[index].text = Masked.seen(told.assignments[index].text) }
         let minutes = Int(now.timeIntervalSince1970 - Double(told.atMs) / 1000) / 60
         if state == .working, told.atMs > 0, told.done < told.total, minutes >= 15 { told.still = min(minutes / 5 * 5, 600) }
         return told
     }
 
+    /// Whether a message only asks the program to end, as Claude Code's own commands do.
+    static func isLeave(_ text: String) -> Bool {
+        let word = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return ["/exit", "/quit", "/q", "/logout", "exit", "quit", ":q", ":q!", ":wq", ":wq!"].contains(word)
+    }
+
+    public static let endedNote = "Ended before it worked on the last message."
+
+    /// What says where the work of an agent is. All else, as that it was read, says nothing
+    /// of that, and neither does a kind that comes later.
+    private static let ofWork: Set<JournalEntry.Kind> = [.working, .asked, .finished]
+    /// What something new begins with for one that is there.
+    private static let begins: Set<JournalEntry.Kind> = [.spawned, .prompted, .answered]
+
     static func state(agent: AgentInfo?, steps: [JournalEntry]) -> RowState {
         guard let agent else {
             // The program is gone. It failed if that was in the middle of work.
-            let last = steps.last { $0.kind != .spawned && $0.kind != .closed && $0.kind != .progress && $0.kind != .attached && $0.kind != .stands }?.kind
-            return last == .working || last == .asked ? .failed : .done
+            let last = steps.lastIndex { Self.ofWork.contains($0.kind) }
+            if let last, steps[last].kind != .finished { return .failed }
+            // Told something after that, and gone before it began.
+            let told = steps[(last.map { $0 + 1 } ?? 0)...].last { $0.kind == .prompted }
+            return told.map { isLeave($0.text ?? "") } ?? true ? .done : .ended
         }
         switch agent.agentStatus {
         case .blocked: return .needsYou
@@ -134,7 +159,7 @@ public enum RowBuilder {
         case .done: return .done
         case .idle, .unknown:
             if agent.completionSeq != nil { return .done }
-            let last = steps.last { $0.kind != .other && $0.kind != .progress && $0.kind != .attached && $0.kind != .stands }?.kind
+            let last = steps.last { Self.ofWork.contains($0.kind) || Self.begins.contains($0.kind) }?.kind
             return last == .finished ? .done : .idle
         }
     }
@@ -145,7 +170,7 @@ public enum RowBuilder {
         case .needsYou: wanted = .asked
         case .working: wanted = .working
         case .done: wanted = .finished
-        case .failed, .idle: return steps.last?.date
+        case .failed, .idle, .ended: return steps.last?.date
         }
         return steps.last { $0.kind == wanted }?.date
     }
