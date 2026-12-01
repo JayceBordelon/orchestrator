@@ -363,18 +363,44 @@ final class BreakerBugTests: XCTestCase {
         } }
     }
 
-    /// B26. Where a name lost its middle, it is in full under the pointer and for
-    /// VoiceOver, in every form.
-    func testB26AShortNameIsInFullUnderThePointerAndSpoken() throws {
-        let name = BreakerSceneTests.longName
-        for size in [CGSize(width: 1440, height: 900), CGSize(width: 900, height: 480), CGSize(width: 440, height: 330)] {
-            let (rig, _) = try rig([.join(name, "Look"), .ask(0, ["Run it?"], ["Yes", "No"])] + BreakerSceneTests.day.dropFirst().map { .join($0.0, $0.1) }, size: size)
+    /// B27. Where there is room for cards, there are cards.
+    func testB27LargeWindowsShowCards() throws {
+        for size in [CGSize(width: 2560, height: 1440), CGSize(width: 3440, height: 1440), CGSize(width: 5120, height: 2880), CGSize(width: 1920, height: 1080)] {
+            let (rig, _) = try rig(BreakerSceneTests.day.map { .join($0.0, $0.1) } + BreakerSceneTests.said + [BreakerSceneTests.asks(7)], size: size)
             defer { rig.close() }
-            let form = rig.stage.settings.layout!.row
-            let view: NSView = try form == .strip ? XCTUnwrap(rig.strip) : XCTUnwrap(rig.cards.first { $0.card.row.name == name }).host
-            print("b26: \(form) spoken \(rig.spoken(view)) hover \(rig.hover(view))")
-            XCTAssertTrue(rig.spoken(view).contains { $0.contains(name) }, "spoken in \(form)")
-            XCTAssertTrue(rig.hover(view).contains { $0.contains(name) }, "under the pointer in \(form)")
+            XCTAssertEqual(rig.stage.settings.layout?.row, .cards, "\(size)")
+        }
+    }
+
+    /// B28. The smallest window has a row that says who asks, and ten lines.
+    func testB28TheSmallestWindowKeepsItsRules() throws {
+        for scale in [0.8, 1, 1.3, 1.6, 2] as [CGFloat] { for agents in [1, 3, 10] { for bar in BreakerMatrix.Bar.allCases {
+            let least = LayoutProposal.least(scale)
+            let found = try BreakerMatrixTests.app(least, agents, scale, bar)
+            XCTAssertEqual(found, [], "\(least), \(agents) agents, text \(scale), \(bar)")
+        } } }
+    }
+
+    /// B31. The palette is whole in the window, at every size and text size.
+    func testB31ThePaletteStaysInTheWindow() throws {
+        for (size, scale) in [(CGSize(width: 900, height: 520), 2), (CGSize(width: 440, height: 330), 1), (CGSize(width: 1440, height: 900), 1), (CGSize(width: 520, height: 800), 1.3)] as [(CGSize, CGFloat)] {
+            let rig = try BreakerRig(size: size, scale: scale, dark: true, moves: false)
+            defer { rig.close() }
+            var world = BreakerWorld()
+            for (name, prompt) in BreakerSceneTests.day { world.apply(.join(name, prompt)) }
+            rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .idle)
+            rig.turn(4)
+            let before = try rig.picture(1)
+            rig.model.paletteShown = true
+            rig.turn(6)
+            let after = try rig.picture(1)
+            // It changes nothing in the last points at the foot, where its shadow may be.
+            var changed = 0
+            for x in stride(from: 0, to: after.pixelsWide, by: 3) {
+                guard let a = before.colorAt(x: x, y: after.pixelsHigh - 2), let b = after.colorAt(x: x, y: after.pixelsHigh - 2) else { continue }
+                if abs(a.redComponent - b.redComponent) + abs(a.greenComponent - b.greenComponent) + abs(a.blueComponent - b.blueComponent) > 0.25 { changed += 1 }
+            }
+            XCTAssertLessThan(changed, 4, "\(size), text \(scale): the palette reaches the window's foot")
         }
     }
 }

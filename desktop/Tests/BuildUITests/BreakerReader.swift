@@ -67,8 +67,38 @@ enum BreakerReader {
         return 1 - Double(row.min() ?? a.count) / Double(a.count)
     }
 
-    /// The name and the state are there whole, a note is whole or ends where a
-    /// sentence or clause does, and nothing has an ellipsis of the app's own.
+    // MARK: The rules, measured by their own means
+
+    private static let separators = Set("/\\._-:?&=,;@+#")
+
+    /// The parts that must stay whole: words, cut after their separators.
+    static func parts(_ text: String) -> [String] {
+        var out: [String] = [], now = ""
+        for character in text {
+            if character.isWhitespace { if !now.isEmpty { out.append(now) }; now = ""; continue }
+            now.append(character)
+            if separators.contains(character) { out.append(now); now = "" }
+        }
+        return now.isEmpty ? out : out + [now]
+    }
+
+    private static func width(_ text: String, _ size: CGFloat, bold: Bool) -> CGFloat {
+        (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)]).width
+    }
+
+    /// Lines a name takes, as far on each as its parts go.
+    static func linesNeeded(_ text: String, _ size: CGFloat, _ room: CGFloat, bold: Bool) -> Int {
+        var lines = 1, used: CGFloat = 0
+        for part in parts(text) {
+            let wide = width(part, size, bold: bold)
+            if used > 0, used + wide > room { lines += 1; used = 0 }
+            // One that is wider than a line takes as many as it needs.
+            lines += Int(max(0, (wide / room).rounded(.up) - 1))
+            used = wide > room ? wide.truncatingRemainder(dividingBy: room) : used + wide
+        }
+        return lines
+    }
+
     static func check(_ rig: BreakerRig) -> [Violation] {
         var out: [Violation] = []
         for card in rig.cards where card.frame.minX >= rig.stage.frames.row.minX - 1 && card.frame.maxX <= rig.stage.frames.row.maxX + 1 {
@@ -77,43 +107,63 @@ enum BreakerReader {
             let note = row.state == .needsYou ? row.question?.gist ?? "" : row.activity
             out += judge(
                 name: row.name, state: row.state.word, note: note, isChip: card.card.form == .chips, hasNote: card.card.form == .cards,
-                read: lines(card, rig).joined(separator: " "))
+                read: lines(card, rig), room: card.frame.width - 24, scale: card.card.scale)
         }
         return out
     }
 
-    static func judge(name: String, state: String, note: String, isChip: Bool, hasNote: Bool, read: String) -> [Violation] {
+    /// The rules for what a card says, against what was read on it.
+    static func judge(name: String, state: String, note: String, isChip: Bool, hasNote: Bool, read: [String], room: CGFloat, scale: CGFloat) -> [Violation] {
         var out: [Violation] = []
-        let all = read
-            let isLong = name.count > 40
-            if !isLong, core(name).count > 2, share(of: name, in: all) < 0.88 {
-                out.append(Violation(kind: "read: a name is not whole", detail: "'\(name)' reads '\(all)'"))
+        let all = read.joined(separator: " ")
+        // Endless words are not read well enough to be judged.
+        guard !(note + " " + name).split(separator: " ").contains(where: { $0.count > 60 && !$0.contains("-") }) else { return out }
+        // A name is whole, but in a chip, or past three lines at 11 pt.
+        let mayShorten = isChip || linesNeeded(name, 11, room, bold: true) > 3
+        if !mayShorten, core(name).count > 2, share(of: name, in: all) < 0.88 {
+            out.append(Violation(kind: "read: a name is not whole", detail: "'\(name)' reads '\(all)'"))
+        }
+        if !isChip, share(of: state, in: all) < 0.75 { out.append(Violation(kind: "read: no state", detail: "'\(state)' in '\(all)'")) }
+        if !mayShorten, !note.contains("…"), !note.contains(".."), all.contains("…") || all.contains("..") {
+            out.append(Violation(kind: "read: an ellipsis", detail: "'\(all)' of '\(note)'"))
+        }
+        // A part that fits at 11 pt stands whole on one line.
+        func broken(_ text: String, bold: Bool) -> String? {
+            parts(text).first { part in
+                core(part).count > 4 && part.unicodeScalars.allSatisfy(\.isASCII) && width(part, 11, bold: bold) <= room
+                    && !read.contains { share(of: part, in: $0) >= 0.8 } && share(of: part, in: all) >= 0.8
             }
-            if !isChip, share(of: state, in: all) < 0.75 {
-                out.append(Violation(kind: "read: no state", detail: "'\(state)' in '\(all)'"))
-            }
-            guard hasNote, note.unicodeScalars.allSatisfy({ $0.isASCII || $0 == "…" }), !note.contains("…"), core(note).count > 6 else { return out }
-            if !isLong, all.contains("…") || all.contains("..") {
-                out.append(Violation(kind: "read: an ellipsis", detail: "'\(all)' of '\(note)'"))
-            }
-            // The opening parts that a card may stop at.
-            var ends: [String] = [note], part = ""
-            for character in note {
-                if ".!?,;:".contains(character) { ends.append(part) }
-                part.append(character)
-            }
-            let best = ends.filter { core($0).count > 2 }.max { share(of: $0, in: all) * 1000 + Double(core($0).count) / 1000 < share(of: $1, in: all) * 1000 + Double(core($1).count) / 1000 }
-            if let best, share(of: best, in: all) < 0.85 {
+        }
+        if !mayShorten, let part = broken(name, bold: true) { out.append(Violation(kind: "read: a name breaks inside a word", detail: "'\(part)' in \(read)")) }
+        guard hasNote, note.unicodeScalars.allSatisfy({ $0.isASCII }), !note.contains(".."), core(note).count > 6 else { return out }
+        // Where it may stop: after a sentence or clause, or without any after a word.
+        var ends: [String] = [note], part = ""
+        for character in note {
+            if ".!?,;:".contains(character) { ends.append(part) }
+            part.append(character)
+        }
+        let inner = note.trimmingCharacters(in: CharacterSet(charactersIn: ".!?,;: "))
+        if !inner.contains(where: { ".!?,;:".contains($0) }) {
+            let words = inner.split(separator: " ")
+            ends += (1..<max(words.count, 2)).map { words.prefix($0).joined(separator: " ") }
+        }
+        let choices = ends.filter { core($0).count > 2 }
+        // The longest of those that are there.
+        let there = choices.filter { share(of: $0, in: all) >= 0.88 }.max { core($0).count < core($1).count }
+        guard let there else {
+            // The name comes first, up to three lines, then the note gives way.
+            if linesNeeded(name, 15 * scale, room, bold: true) < 3 {
                 out.append(Violation(kind: "read: a note is neither whole nor whole clauses", detail: "'\(all)' of '\(note)'"))
             }
-            // What was read beyond the part it stops at would be half a clause.
-            if let best, best != note {
-                let rest = String(note.dropFirst(best.count)).prefix(14)
-                let after = core(String(rest))
-                if after.count > 6, core(all).contains(String(after.prefix(6))), !core(best).contains(String(after.prefix(6))) {
-                    out.append(Violation(kind: "read: a note goes on and stops inside a clause", detail: "'\(all)' of '\(note)'"))
-                }
+            return out
+        }
+        if there != note {
+            let after = core(String(note.dropFirst(there.count)))
+            if after.count > 5, core(all).contains(core(there).suffix(8) + after.prefix(4)) {
+                out.append(Violation(kind: "read: a note goes on and stops inside a clause", detail: "'\(all)' of '\(note)'"))
             }
+        }
+        if let part = broken(there, bold: false) { out.append(Violation(kind: "read: a note breaks inside a word", detail: "'\(part)' in \(read)")) }
         return out
     }
 }

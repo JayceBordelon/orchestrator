@@ -108,14 +108,17 @@ struct LayoutProposal: Equatable {
         var fitting: [(Row, height: CGFloat, over: CGFloat, under: CGFloat)] = []
         for form in forms where agents > 0 {
             // Richer than what stands there now, so it needs room to spare.
-            let spare: CGFloat = last.map { form.0 < $0.row ? Self.spare : 0 } ?? 0
+            // Coming from no row at all is no switch, the first agent shows at once.
+            let spare: CGFloat = last.map { $0.row != .none && form.0 < $0.row ? Self.spare : 0 } ?? 0
             let height: CGFloat = form.0 == .strip ? max(Self.targets, 18 * scale + 6) : need(form.0, width(form.0)).height
             if height + form.over + form.under + spare <= left { fitting.append((form.0, height, form.over, form.under)) }
         }
         func whole(_ row: Row) -> Bool {
-            // Out of a row that scrolls it needs room to spare too.
-            let spare: CGFloat = last.map { row < $0.row || $0.scrolls ? Self.spare : 0 } ?? 0
-            return width(row) * CGFloat(agents) + space * CGFloat(max(agents - 1, 0)) + spare <= inner + 0.5
+            // Out of a row that scrolls it needs room to spare too. Cards share out
+            // all the room there is, so what is asked is of their least width.
+            let spare: CGFloat = last.map { $0.row != .none && (row < $0.row || $0.scrolls) ? Self.spare : 0 } ?? 0
+            return need(row, 10_000).width * CGFloat(agents) + space * CGFloat(max(agents - 1, 0)) + spare <= inner + 0.5
+                && width(row) * CGFloat(agents) + space * CGFloat(max(agents - 1, 0)) <= inner + 0.5
         }
         let whole10 = agents <= 10 ? fitting.first { $0.0 != .strip && whole($0.0) } : nil
         let found = whole10 ?? fitting.first
