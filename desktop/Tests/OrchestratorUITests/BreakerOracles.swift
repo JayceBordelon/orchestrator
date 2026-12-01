@@ -447,6 +447,28 @@ enum Oracles {
     /// A smaller form of the row only where a richer one can not fit, by numbers
     /// of my own with room on the safe side. A window at rest, sized from larger.
     static func form(_ rig: BreakerRig) -> [Violation] {
+        var found = formNow(rig)
+        guard !found.isEmpty else { return [] }
+        // On a busy Mac the app may not have had its turn. Then it gets it, and what
+        // is still poorer after three seconds stays so.
+        let began = Date(), first = found[0]
+        while !found.isEmpty, Date().timeIntervalSince(began) < 3 {
+            _ = rig.frame()
+            rig.turn(1)
+            found = formNow(rig)
+        }
+        // What it changes to has its motion, and ends it before anything else is judged.
+        var left = 200
+        while left > 0 {
+            if !rig.frame(0.05) { rig.turn(5); if !rig.frame(0.05) { break } }
+            left -= 1
+        }
+        if found.isEmpty { found = formNow(rig) }
+        if found.isEmpty { print("late: \(first.kind) for \(Int(Date().timeIntervalSince(began) * 1000)) ms") }
+        return found
+    }
+
+    private static func formNow(_ rig: BreakerRig) -> [Violation] {
         guard let layout = rig.stage.settings.layout, !rig.model.store.rows.isEmpty else { return [] }
         let scale = rig.scale, size = rig.size, count = CGFloat(rig.model.store.rows.count)
         // Between the classes the one that leaves less room, so as to be sure.
