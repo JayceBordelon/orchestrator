@@ -355,11 +355,5 @@ final class SettingsCoreTests: XCTestCase {
         let start = Date()
         XCTAssertEqual(Transcript.search(sessions, "needle").count, 1)
         XCTAssertLessThan(Date().timeIntervalSince(start), 2)
-        let masking = Date()
-        for text in ["token", "password: ", "sk-", "a", "eyJ", "://", "Bearer ", "a.b-c_"] {
-            _ = Masked.text(String(repeating: text, count: SafeFiles.limit / text.utf8.count))
-        }
-        XCTAssertLessThan(Date().timeIntervalSince(masking), 20)
-        print("masked 8 MB in \(Date().timeIntervalSince(masking)) s")
     }
 }

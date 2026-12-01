@@ -9,8 +9,8 @@ export DEV_HOME=/tmp/orch-watch DEV_BINARY=${DEV_BINARY:-$root/target/gate/relea
 run="$root/desktop/scripts/dev-runtime" old=/tmp/orch-old server=0 pid=0 bad=0
 clean() {
     [ $pid -gt 1 ] && kill $pid 2>/dev/null
-    "$run" server stop >/dev/null 2>&1
-    [ $server -gt 1 ] && { sleep 1; kill $server 2>/dev/null; }
+    "$run" server stop >/dev/null 2>&1 || true
+    [ $server -gt 1 ] && { sleep 1; kill $server 2>/dev/null || true; }
     rm -rf "$DEV_HOME" "$old"
 }
 trap clean EXIT
