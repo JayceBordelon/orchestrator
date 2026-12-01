@@ -15,7 +15,10 @@ extension JournalEntry.Kind {
         case .progress: "moved on"
         case .attached: "was opened by another client"
         case .stands: "stands still"
-        case .other: "started"
+        case .started: "started"
+        case .awake: "Staying awake"
+        case .server: "The runtime itself"
+        case .other: "did something this app does not know"
         }
     }
 
@@ -24,9 +27,17 @@ extension JournalEntry.Kind {
         case .asked: Theme.color(.needsYou)
         case .finished: Theme.color(.done)
         case .working, .prompted: Theme.color(.working)
-        case .answered, .read, .spawned, .closed, .progress, .attached, .stands, .other: Theme.muted
+        case .answered, .read, .spawned, .closed, .progress, .started, .attached, .stands, .awake, .server, .other: Theme.muted
         }
     }
+}
+
+extension JournalEntry {
+    /// The kind in words, its own name where a newer runtime has one the app does not know.
+    var sentence: String { kind == .other ? kindName.flatMap { $0.isEmpty ? nil : Masked.seen($0) } ?? kind.sentence : kind.sentence }
+
+    /// What it says is the news itself, so it is there whole.
+    var isTold: Bool { kind == .awake || kind == .server || kind == .other }
 }
 
 /// One step, readable as a sentence.
@@ -51,7 +62,11 @@ struct StepLine: View {
             Circle().fill(entry.kind.color).frame(width: 6, height: 6)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Fit([name, entry.kind.sentence].compactMap { $0 }.joined(separator: " "))
+                Fit([name, entry.sentence].compactMap { $0 }.joined(separator: " "))
+                if entry.isTold, let text = entry.text.map(Masked.seen) {
+                    Fit(OrchestratorCore.Text.clean(text.replacingOccurrences(of: "\n", with: " ")), color: Theme.muted)
+                        .textSelection(.enabled)
+                }
                 if let text = entry.text.map(Masked.seen), [.prompted, .spawned, .progress, .stands].contains(entry.kind) {
                     if isWhole {
                         ForEach(Array(text.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) {
@@ -106,14 +121,16 @@ struct HistoryView: View {
                 } else {
                     told.append(entry)
                 }
-            case .working, .read, .other: continue
-            case .asked, .answered, .finished, .closed, .progress, .attached, .stands: told.append(entry)
+            case .working, .read, .started: continue
+            case .asked, .answered, .finished, .closed, .progress, .attached, .stands, .awake, .server, .other: told.append(entry)
             }
         }
         return told
     }
 
-    private func name(_ entry: JournalEntry) -> String {
+    /// Nobody's, where it is of the Mac itself.
+    private func name(_ entry: JournalEntry) -> String? {
+        if entry.paneID.isEmpty { return entry.name.map(Masked.seen) }
         if let name = entry.name { return Masked.seen(name) }
         if let row = store.rows.first(where: { $0.id == entry.paneID }) { return row.shownName }
         return store.journal.last { $0.paneID == entry.paneID && $0.name != nil }?.name.map(Masked.seen) ?? entry.paneID

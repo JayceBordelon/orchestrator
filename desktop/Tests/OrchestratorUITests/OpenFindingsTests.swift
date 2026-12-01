@@ -373,6 +373,45 @@ final class OpenFindingsTests: XCTestCase {
         } } }
         XCTAssertEqual(report, "")
     }
+
+    /// 113. What the runtime says of staying awake is in History with its words, and a
+    /// kind the app does not know shows its own name and its words, never another's.
+    func testHistoryShowsKindsItDoesNotKnow() throws {
+        func entry(_ seq: UInt64, _ kind: String, _ text: String?, pane: String? = "") throws -> JournalEntry {
+            var object: [String: Any] = ["seq": seq, "at_ms": 1, "kind": kind]
+            object["text"] = text
+            object["pane_id"] = pane
+            return try JSONDecoder().decode(JournalEntry.self, from: JSONSerialization.data(withJSONObject: object))
+        }
+        let awake = try entry(1, "awake", "the lid is held by tests. It could not be released: no permission.")
+        let unknown = try entry(2, "moved_to_moon", "Two agents went. token=hunter2x!9Qz", pane: "w1:p2")
+        let bare = try entry(3, "moved_to_moon", nil, pane: nil)
+        let started = try entry(4, "started", nil, pane: "w1:p2")
+        let server = try entry(6, "server", "A start went on without the lock, pid 4711 holds it.")
+        XCTAssertEqual(server.kind, .server)
+        XCTAssertEqual(awake.kind, .awake)
+        XCTAssertEqual(unknown.kind, .other)
+        XCTAssertEqual([awake, unknown, started].map(\.sentence), ["Staying awake", "moved to moon", "started"])
+        XCTAssertEqual(HistoryView.story([awake, unknown, bare, started, server]).map(\.seq), [1, 2, 3, 6], "started is no news, the others are")
+        // A newer kind is no end of work: an agent that died in the middle of it failed.
+        let steps = [try entry(5, "working", nil, pane: "w1:p2"), unknown]
+        XCTAssertEqual(RowBuilder.state(agent: nil, steps: steps), .failed)
+        for dark in [true, false] {
+            let rig = try BreakerRig(size: CGSize(width: 900, height: 640), scale: 1, dark: dark, moves: false)
+            defer { rig.close() }
+            var world = BreakerWorld()
+            world.apply(.join("tests", "Run"))
+            rig.model.store.show(phase: .live, rows: world.rows(), journal: [awake, unknown, bare, started, server], master: PictureTests.master, masterState: .idle)
+            rig.model.showsHistory = true
+            rig.turn(10)
+            let all = BreakerEye.lines(try XCTUnwrap(BreakerEye.ink(rig.root, dark: dark)), dark: dark, keepsCut: true).map(\.text).joined(separator: " ")
+            for want in ["Staying awake", "held by tests", "could not be released", "moved to moon", "Two agents went", "The runtime itself", "pid 4711 holds it"] {
+                XCTAssertGreaterThanOrEqual(BreakerReader.share(of: want, in: all), 0.85, "'\(want)' in \(all.prefix(400))")
+            }
+            XCTAssertLessThan(BreakerReader.share(of: "hunter2x!9Qz", in: all), 0.8)
+            XCTAssertLessThan(BreakerReader.share(of: "was started", in: all), 0.85)
+        }
+    }
 }
 
 /// A model with no runtime.

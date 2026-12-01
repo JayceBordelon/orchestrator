@@ -167,7 +167,9 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
 /// One entry of the server's orchestration journal.
 public struct JournalEntry: Codable, Equatable, Sendable, Identifiable {
     public enum Kind: String, Codable, Sendable {
-        case spawned, prompted, asked, answered, working, finished, closed, read, progress, attached, stands, other
+        case spawned, started, prompted, asked, answered, working, finished, closed, read, progress, attached, stands, awake, server
+        /// Of a newer runtime, see `kindName`.
+        case other
 
         public init(from decoder: Decoder) throws {
             let raw = try decoder.singleValueContainer().decode(String.self)
@@ -188,6 +190,24 @@ public struct JournalEntry: Codable, Equatable, Sendable, Identifiable {
     public var source: Source?
     /// The process of that source, and what it descends from.
     public var by: String?
+    /// What the runtime calls its kind, where the app does not know it.
+    public private(set) var kindName: String?
+
+    public init(from decoder: Decoder) throws {
+        let from = try decoder.container(keyedBy: CodingKeys.self)
+        seq = try from.decode(UInt64.self, forKey: .seq)
+        atMs = try from.decode(UInt64.self, forKey: .atMs)
+        let raw = try from.decode(String.self, forKey: .kind)
+        kind = Kind(rawValue: raw) ?? .other
+        kindName = kind == .other ? Text.clean(raw).replacingOccurrences(of: "_", with: " ") : nil
+        paneID = try from.decodeIfPresent(String.self, forKey: .paneID) ?? ""
+        parentPaneID = try from.decodeIfPresent(String.self, forKey: .parentPaneID)
+        name = try from.decodeIfPresent(String.self, forKey: .name)
+        fromPaneID = try from.decodeIfPresent(String.self, forKey: .fromPaneID)
+        text = try from.decodeIfPresent(String.self, forKey: .text)
+        source = try from.decodeIfPresent(Source.self, forKey: .source)
+        by = try from.decodeIfPresent(String.self, forKey: .by)
+    }
 
     public enum Source: String, Codable, Sendable {
         case orchestrator, terminal, appStop = "app_stop", unknown, other
