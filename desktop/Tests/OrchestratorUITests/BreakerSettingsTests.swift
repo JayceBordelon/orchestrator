@@ -37,13 +37,36 @@ enum BreakerEye {
         context.fill(all)
         context.draw(image, in: all)
         guard let flat = context.makeImage() else { return [] }
+        // Large pictures are read in tiles that overlap, whole ones lose lines.
+        let tile = Int(1000 * pixels.scale), step = Int(800 * pixels.scale)
+        if image.width > tile * 3 / 2 || image.height > tile * 3 / 2 {
+            var found: [Line] = []
+            for y in stride(from: 0, to: max(image.height - tile / 5, 1), by: step) {
+                for x in stride(from: 0, to: max(image.width - tile / 5, 1), by: step) {
+                    let place = CGRect(x: x, y: y, width: min(tile, image.width - x), height: min(tile, image.height - y))
+                    guard let part = flat.cropping(to: place) else { continue }
+                    for line in read(part, pixels.scale) {
+                        let box = line.box.offsetBy(dx: CGFloat(x) / pixels.scale, dy: CGFloat(y) / pixels.scale)
+                        // Cut by its tile, the next one has it whole.
+                        if x > 0, line.box.minX < 4 { continue }
+                        if found.contains(where: { $0.box.intersection(box).width > min($0.box.width, box.width) * 0.6 && abs($0.box.midY - box.midY) < 6 }) { continue }
+                        found.append(Line(text: line.text, box: box))
+                    }
+                }
+            }
+            return found.sorted { ($0.box.minY, $0.box.minX) < ($1.box.minY, $1.box.minX) }
+        }
+        return read(flat, pixels.scale)
+    }
+
+    private static func read(_ image: CGImage, _ scale: CGFloat) -> [Line] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
         request.recognitionLanguages = ["en-US"]
         request.minimumTextHeight = 0.004
-        try? VNImageRequestHandler(cgImage: flat).perform([request])
-        let w = CGFloat(image.width) / pixels.scale, h = CGFloat(image.height) / pixels.scale
+        try? VNImageRequestHandler(cgImage: image).perform([request])
+        let w = CGFloat(image.width) / scale, h = CGFloat(image.height) / scale
         return (request.results ?? []).compactMap { result in
             guard let text = result.topCandidates(1).first?.string else { return nil }
             let b = result.boundingBox
@@ -115,7 +138,14 @@ final class BreakerSettingsTests: XCTestCase {
         // A page read in another alphabet was not read.
         let letters = lines.flatMap { $0.text.unicodeScalars }.filter { $0.properties.isAlphabetic }
         let isRead = letters.filter { !$0.isASCII }.count * 4 < letters.count
-        if isRead, let title, !lines.contains(where: { BreakerReader.share(of: title, in: $0.text) > 0.85 }) {
+        if isRead, let title, !lines.contains(where: { BreakerReader.share(of: title, in: $0.text) > 0.85 }),
+            // Not at another size either.
+            ![3, 1.5].contains(where: { scale in
+                BreakerEye.ink(view, dark: dark, scale: scale).map { other in
+                    BreakerEye.lines(other, dark: dark).contains { BreakerReader.share(of: title, in: $0.text) > 0.85 }
+                } ?? false
+            })
+        {
             out.append(Violation(kind: "the page does not say its name", detail: "'\(title)' in \(lines.prefix(6).map(\.text))"))
         }
         if lines.contains(where: { $0.text.contains("…") || $0.text.hasSuffix("...") }) {
