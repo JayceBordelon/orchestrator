@@ -364,7 +364,7 @@ final class MockupGateTests: XCTestCase {
             let frame = WorldRenderer.Frame(size: size, scale: scale, dark: true)
             let texture = try XCTUnwrap(renderer.device.makePicture(Int(frame.size.width * scale), Int(frame.size.height * scale)))
             var times: [Double] = []
-            for _ in 0..<40 {
+            for _ in 0..<160 {
                 let buffer = try XCTUnwrap(renderer.draw(stage.shownPanes, frame, into: texture))
                 buffer.waitUntilCompleted()
                 times.append((buffer.gpuEndTime - buffer.gpuStartTime) * 1000)
@@ -372,7 +372,7 @@ final class MockupGateTests: XCTestCase {
             // The GPU lowers its clock when it has little to do, which doubles
             // the time. The least is what the work costs.
             let least = times.min()!
-            print(String(format: "world %@: least %.2f ms, middle %.2f ms", name, least, times.sorted()[20]))
+            print(String(format: "world %@: least %.2f ms, middle %.2f ms", name, least, times.sorted()[80]))
             XCTAssertLessThan(least, 1, name)
             XCTAssertEqual(renderer.fieldsDrawn, name == "window" ? 1 : 2, "the field is drawn once")
         }

@@ -32,7 +32,9 @@ struct AgentCardText: View {
     /// Nothing was asked of it yet.
     private var isNew: Bool { row.state == .working && row.prompt == nil && row.task.isEmpty && row.activity.isEmpty }
 
-    private var note: String {
+    private var note: String { Self.note(row, showsTask: showsTask) }
+
+    static func note(_ row: AgentRow, showsTask: Bool) -> String {
         switch row.state {
         case .needsYou: row.question?.gist ?? ""
         case .done: row.activity.isEmpty ? (showsTask ? "" : row.task) : row.activity
@@ -57,17 +59,23 @@ struct AgentCard: View {
     let width: CGFloat
     let scale: CGFloat
 
-    /// The width at which no state and no name breaks inside a word. Names that
-    /// are one endless word break after all.
-    static func leastWidth(_ rows: [AgentRow], scale: CGFloat) -> CGFloat {
-        func wide(_ text: String, _ size: CGFloat) -> CGFloat {
-            (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size * scale, weight: .bold)])
-                .width
+    /// The width at which no state, no name and no word of a note breaks inside
+    /// a word. Names that are one endless word break after all. Where every card
+    /// has its place in the row, a long word of a note does not make it scroll.
+    static func leastWidth(_ rows: [AgentRow], scale: CGFloat, inner: CGFloat) -> CGFloat {
+        func wide(_ text: String, _ style: TextStyle) -> CGFloat {
+            (text as NSString).size(withAttributes: [.font: style.nsFont(scale)]).width
         }
-        let states = RowState.allCases.flatMap { $0.word.split(separator: " ") }.map { wide(String($0), 15) }
-        let names = rows.flatMap { Fit.parts($0.name) }.map { wide($0, 15) }
-        let longest = max(states.max() ?? 0, names.max() ?? 0)
-        return min(max(Stage.narrowest, (longest + 24).rounded(.up)), 180 * max(scale, 1))
+        func card(_ text: CGFloat) -> CGFloat { min((text + 24).rounded(.up) + 1, 180 * max(scale, 1)) }
+        let states = RowState.allCases.flatMap { $0.word.split(separator: " ") }.map { wide(String($0), .body) }
+        let names = rows.flatMap { Fit.parts($0.name) }.map { wide($0, .title) }
+        let base = max(Stage.narrowest, card(max(states.max() ?? 0, names.max() ?? 0)))
+        let words = rows.flatMap { row in
+            AgentCardText.note(row, showsTask: false).split(whereSeparator: \.isWhitespace).map { wide(String($0), .small) }
+        }
+        let needed = max(base, card(words.filter { $0 < 150 * scale }.max() ?? 0))
+        let shared = Stage.cardWidth(count: rows.count, inner: inner, least: 0)
+        return shared >= base ? max(base, min(needed, shared)) : needed
     }
 
     var body: some View {

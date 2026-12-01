@@ -53,6 +53,7 @@ public final class SessionStore: ObservableObject {
     /// screen is read a few more times after each change.
     private var settling: [String: (status: AgentState, reads: Int)] = [:]
     private static let settleReads = 4
+    private var turn = 0
     private var places: [String: Place] = [:]
     private var placesRead = Date.distantPast
     private var firstSeen: [String: Date] = [:]
@@ -230,13 +231,24 @@ public final class SessionStore: ObservableObject {
     }
 
     private func readScreens(_ snapshot: SessionSnapshot) async {
+        // One whose program ended has its last words on its screen.
+        let agents = Set(snapshot.agents.map(\.paneID)), there = Set(snapshot.panes.map(\.paneID))
+        for pane in settling.keys where there.contains(pane) && !agents.contains(pane) && settling[pane]?.status != .unknown {
+            settling[pane] = (.unknown, Self.settleReads)
+        }
+        let ended = settling.filter { !agents.contains($0.key) && there.contains($0.key) && $0.value.reads > 0 }.map(\.key)
         for agent in snapshot.agents where settling[agent.paneID]?.status != agent.agentStatus {
             settling[agent.paneID] = (agent.agentStatus, Self.settleReads)
         }
+        // One that rests is read in turn, one at a time, in case it said more
+        // without a change of its state.
+        turn &+= 1
+        let resting = snapshot.agents.filter { $0.agentStatus != .working && $0.agentStatus != .blocked }
+        let next = resting.isEmpty ? nil : resting[turn % resting.count].paneID
         let wanted = snapshot.agents.filter {
             $0.paneID != snapshot.masterPane?.paneID
                 && ($0.agentStatus == .blocked || screenRevisions[$0.paneID] != $0.revision
-                    || $0.agentStatus == .working || settling[$0.paneID]?.reads ?? 0 > 0)
+                    || $0.agentStatus == .working || $0.paneID == next || settling[$0.paneID]?.reads ?? 0 > 0)
         }
         let api = self.api
         await withTaskGroup(of: (String, UInt64, String?).self) { group in
@@ -244,6 +256,9 @@ public final class SessionStore: ObservableObject {
                 group.addTask {
                     (agent.paneID, agent.revision, try? await api.screen(pane: agent.paneID))
                 }
+            }
+            for pane in ended {
+                group.addTask { (pane, 0, try? await api.screen(pane: pane)) }
             }
             for await (pane, revision, text) in group {
                 guard let text else { continue }

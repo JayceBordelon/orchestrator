@@ -263,12 +263,16 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         }
         for (view, item) in zip(said, found) {
             view.text = item.text
-            let size = view.fitting(screen.frame.width)
+            var size = view.fitting(screen.frame.width)
+            let isBelowBlank = isBlank(item.rows.upperBound + 1)
+            // Between two lines it has only the room over the text of the next.
+            let spare = height - screen.textHeight
+            if !isBelowBlank { size.height = min(size.height, CGFloat(item.rows.count) * height + spare - 2) }
             // Text stands at the foot of its row. With room under it, it is closer
             // to what answers it.
-            let near: CGFloat = isBlank(item.rows.upperBound + 1) ? Theme.Terminal.near : 0
+            let near: CGFloat = isBelowBlank ? Theme.Terminal.near : 0
             let middle = screen.frame.maxY - CGFloat(item.rows.lowerBound + item.rows.upperBound + 1) / 2 * height
-                - (height - screen.textHeight) / 2 - near
+                - spare / 2 - near
             view.frame = NSRect(
                 x: screen.frame.minX, y: (middle - size.height / 2).rounded(), width: size.width, height: size.height)
         }

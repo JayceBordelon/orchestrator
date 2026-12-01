@@ -103,10 +103,12 @@ final class SaidView: NSView {
         return NSSize(width: size.width.rounded(.up) + 2 * Self.side, height: size.height.rounded(.up) + 2 * Self.top)
     }
 
+    private var textHeight: CGFloat { fitting(bounds.width).height - 2 * Self.top }
+
     override func draw(_ rect: NSRect) {
         Theme.saidNS.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: Theme.Radius.said, yRadius: Theme.Radius.said).fill()
         styled.draw(
-            with: bounds.insetBy(dx: Self.side, dy: Self.top), options: [.usesLineFragmentOrigin])
+            with: bounds.insetBy(dx: Self.side, dy: (bounds.height - textHeight) / 2), options: [.usesLineFragmentOrigin])
     }
 }

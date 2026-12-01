@@ -200,7 +200,7 @@ final class StageView: NSView {
     }
 
     /// The width at which no name and no state breaks inside a word.
-    private var least: CGFloat { AgentCard.leastWidth(rows, scale: settings.scale) }
+    private var least: CGFloat { AgentCard.leastWidth(rows, scale: settings.scale, inner: stage.inner) }
 
     private var cardWidth: CGFloat { Stage.cardWidth(count: rows.count, inner: stage.inner, least: least) }
 
