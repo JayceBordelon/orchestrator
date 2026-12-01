@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 
 @testable import OrchestratorCore
@@ -68,5 +69,60 @@ final class BreakerMotionTests: XCTestCase {
             world.apply(.idle(0))
         }) { $0.apply(.say(0, "Both tests pass now and the report is in the folder.")) }
         XCTAssertEqual(found, [])
+    }
+
+    /// While one leaves, the others stay as strong as they were. A row that counts the
+    /// one that leaves takes itself for too wide and fades its edges until it is gone.
+    func testWhileOneLeavesTheOthersStay() throws {
+        for size in [CGSize(width: 1440, height: 900), CGSize(width: 1180, height: 760)] {
+            let rig = try BreakerRig(size: size, scale: 1, dark: true, moves: true)
+            defer { rig.close() }
+            var world = BreakerWorld()
+            for (name, prompt) in BreakerSceneTests.day { world.apply(.join(name, prompt)) }
+            func show() { rig.model.store.show(phase: .live, rows: world.rows(), journal: world.journal, master: PictureTests.master, masterState: .idle) }
+            show()
+            rig.turn(3)
+            for _ in 0..<200 where rig.frame(0.05) { }
+            let room = rig.stage.frames.row
+            XCTAssertEqual(rig.stage.counts.left + rig.stage.counts.right, 0, "all fit at \(Int(size.width))")
+            world.apply(.leave(4))
+            show()
+            rig.turn(1)
+            let stay = Set(rig.model.store.rows.map(\.id))
+            var worst = 1.0
+            for _ in 0..<60 {
+                _ = rig.frame(1.0 / 60)
+                // Only the glass of cards, not of the ones that go.
+                for card in rig.cards where stay.contains(card.id) && card.frame.minX >= room.minX - 1 && card.frame.maxX <= room.maxX + 1 {
+                    guard let host = card.host.superview, host.alphaValue > 0.9, let pane = rig.stage.shownPanes.first(where: { abs($0.frame.midX - card.frame.midX) < 0.5 && abs($0.frame.width - card.frame.width) < 0.5 }) else { continue }
+                    worst = min(worst, pane.opacity)
+                }
+            }
+            print("leave: \(Int(size.width)) least strength of a card that stays \(worst)")
+            XCTAssertGreaterThan(worst, 0.99, "a card at the edge fades while another leaves, \(Int(size.width))")
+        }
+    }
+
+    /// Cards scrolled away are not moved for nothing.
+    func testCardsScrolledAwayAreHidden() throws {
+        let rig = try BreakerMatrixTests.rig(CGSize(width: 1180, height: 800), 24, 1, .empty)
+        defer { rig.close() }
+        let row = rig.stage.frames.row
+        // All the hosts of cards, hidden ones included.
+        let hosts = MockupGateTests.findAll(NSHostingView<Staged<AgentCard>>.self, in: rig.root)
+        func away() -> [(away: Bool, hidden: Bool)] {
+            hosts.compactMap { host in
+                guard let around = host.superview else { return nil }
+                let frame = around.convert(around.bounds, to: rig.stage)
+                let isAway = frame.maxX < row.minX - 40 || frame.minX > row.maxX + 40
+                return (isAway, around.isHidden)
+            }
+        }
+        let found = away()
+        XCTAssertTrue(found.contains { $0.away }, "nothing is out of sight, nothing is tested")
+        for (index, card) in found.enumerated() {
+            if card.away { XCTAssertTrue(card.hidden, "card \(index) is out of sight and not hidden") }
+            else { XCTAssertFalse(card.hidden, "card \(index) is in sight and hidden") }
+        }
     }
 }
