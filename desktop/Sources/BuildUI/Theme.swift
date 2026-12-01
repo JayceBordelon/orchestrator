@@ -273,7 +273,13 @@ struct Lines: View {
 
     static func lineHeight(_ style: TextStyle) -> CGFloat { (style == .small ? 14 : 15) * 1.5 }
 
+    /// What is wider than a line even alone breaks at any character.
     static func broken(_ text: String, font: NSFont, room: CGFloat) -> [String] {
+        rough(text, font: font, room: room).flatMap { split($0, font, room) }
+    }
+
+    /// Broken between words and behind separators only.
+    private static func rough(_ text: String, font: NSFont, room: CGFloat) -> [String] {
         func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
         var lines: [String] = []
         var line = ""
@@ -318,7 +324,7 @@ struct Lines: View {
         let whole = style.nsFont(scale)
         func lines(_ size: CGFloat) -> ([String], NSFont, Bool) {
             let font = NSFont(descriptor: whole.fontDescriptor, size: size) ?? whole
-            let lines = broken(text, font: font, room: room)
+            let lines = rough(text, font: font, room: room)
             return (lines, font, lines.allSatisfy { ($0 as NSString).size(withAttributes: [.font: font]).width <= room + 0.5 })
         }
         var size = whole.pointSize
@@ -400,7 +406,7 @@ struct Lines: View {
     /// The whole sentences that fit, else the whole clauses of the first.
     private static func opening(_ text: String, font: NSFont, room: CGFloat, most: Int) -> String? {
         func fits(_ text: String) -> Bool {
-            let lines = broken(text, font: font, room: room)
+            let lines = rough(text, font: font, room: room)
             return lines.count <= max(most, 1)
                 && lines.allSatisfy { ($0 as NSString).size(withAttributes: [.font: font]).width <= room + 0.5 }
         }
