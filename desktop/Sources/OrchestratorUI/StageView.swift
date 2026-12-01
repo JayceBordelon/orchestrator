@@ -60,11 +60,22 @@ private final class CardHost: NSView {
         layer?.masksToBounds = true
         layer?.cornerRadius = Theme.Radius.card
         host.sizingOptions = []
+        host.wantsLayer = true
         addSubview(host)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Its words cross over to others. By the layer and not by SwiftUI, whose own
+    /// animation of text leaves something in AppKit's hosting view each time, for good.
+    func crossOver() {
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = Theme.Motion.settle
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        host.layer?.add(fade, forKey: "words")
+    }
 
     /// The content keeps the size it was laid out for while the card moves, so a
     /// frame of motion lays nothing out.
@@ -226,6 +237,7 @@ final class StageView: NSView {
             height: full > 0 ? full : nil, form: form)
         let staged = Staged(settings: settings, name: row.id, content: card)
         if let host = cards[row.id] {
+            if host.host.rootView.content.row != row, canMove { host.crossOver() }
             host.host.rootView = staged
         } else {
             let host = CardHost(staged)

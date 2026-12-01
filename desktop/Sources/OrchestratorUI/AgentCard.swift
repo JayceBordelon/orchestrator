@@ -57,7 +57,6 @@ struct AgentCardText: View {
                 Lines(text: note, style: .small, color: Theme.muted, room: room, most: shares.note)
             }
         }
-        .animation(mayEase ? .easeInOut(duration: Theme.Motion.settle) : nil, value: row)
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
