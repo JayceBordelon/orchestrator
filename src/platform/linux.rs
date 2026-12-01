@@ -669,6 +669,26 @@ pub fn foreground_process_group_id_for_tty_fd(fd: RawFd) -> Option<u32> {
     (pgid > 0).then_some(pgid as u32)
 }
 
+/// The processes that hold a lock (flock) on the folder, as the kernel lists them.
+pub(crate) fn holders_of_folder(dir: &std::path::Path) -> Vec<u32> {
+    use std::os::unix::fs::MetadataExt;
+
+    let (Ok(meta), Ok(locks)) = (
+        std::fs::metadata(dir),
+        std::fs::read_to_string("/proc/locks"),
+    ) else {
+        return Vec::new();
+    };
+    let inode = meta.ino().to_string();
+    let held = locks.lines().filter_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let place = *fields.get(5)?;
+        (fields[1] == "FLOCK" && place.rsplit(':').next() == Some(inode.as_str()))
+            .then(|| fields[4].parse().ok())?
+    });
+    held.filter(|pid| *pid != std::process::id()).collect()
+}
+
 /// Start time of `pid` in clock ticks since boot. It tells a process apart
 /// from a later one that reuses its pid.
 pub fn process_start_token(pid: u32) -> Option<u64> {

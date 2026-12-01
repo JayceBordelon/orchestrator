@@ -20,6 +20,8 @@ pub enum OrchestrationKind {
     Stands,
     /// The agent said how far it is. Since 0.9.6.
     Progress,
+    /// Something of the server itself that the person should know. Since 0.9.6.
+    Server,
     /// A kind from a newer version.
     #[serde(other)]
     Other,

@@ -931,6 +931,48 @@ fn run_clipboard_command(command: &ClipboardCommand, bytes: &[u8]) -> bool {
 
 /// Start time of `pid` in microseconds. It tells a process apart from a later
 /// one that reuses its pid.
+/// The processes that have the folder open. The system does not say which of them holds a
+/// lock on it.
+pub(crate) fn holders_of_folder(dir: &std::path::Path) -> Vec<u32> {
+    use std::os::unix::ffi::OsStrExt;
+
+    extern "C" {
+        fn proc_listpidspath(
+            kind: u32,
+            kind_info: u32,
+            path: *const libc::c_char,
+            flags: u32,
+            buffer: *mut libc::c_void,
+            size: libc::c_int,
+        ) -> libc::c_int;
+    }
+    const PROC_ALL_PIDS: u32 = 1;
+    let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
+        return Vec::new();
+    };
+    let mut pids = [0 as libc::pid_t; 256];
+    // SAFETY: the path ends with a zero and the size is the buffer's.
+    let bytes = unsafe {
+        proc_listpidspath(
+            PROC_ALL_PIDS,
+            0,
+            path.as_ptr(),
+            0,
+            pids.as_mut_ptr().cast(),
+            std::mem::size_of_val(&pids) as libc::c_int,
+        )
+    };
+    let count = usize::try_from(bytes).unwrap_or(0) / std::mem::size_of::<libc::pid_t>();
+    let mut found: Vec<u32> = pids[..count.min(pids.len())]
+        .iter()
+        .filter_map(|pid| u32::try_from(*pid).ok())
+        .filter(|pid| *pid != 0 && *pid != std::process::id())
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
 pub fn process_start_token(pid: u32) -> Option<u64> {
     process_bsdinfo(pid).map(|info| bsdinfo_start_token(&info))
 }

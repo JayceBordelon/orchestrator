@@ -447,6 +447,16 @@ impl HeadlessServer {
         #[cfg(windows)]
         spawn_windows_client_accept_thread(listener, should_quit.clone(), server_event_tx.clone())?;
 
+        let mut app = app;
+        if let Some(said) = crate::ipc::take_without_place() {
+            app.orchestration.record(
+                crate::api::schema::OrchestrationKind::Server,
+                "",
+                None,
+                None,
+                Some(&said),
+            );
+        }
         let server_keybindings = app_keybindings(&app);
         let headless_size = app.state.headless_size;
         let (server_config_diagnostic, server_config_diagnostic_without_keybindings) =

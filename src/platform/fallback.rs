@@ -241,6 +241,11 @@ pub fn session_processes(_child_pid: u32) -> Vec<u32> {
 pub fn signal_processes(_pids: &[u32], _signal: Signal) {}
 
 /// Unsupported platform stub.
+#[cfg(unix)]
+pub(crate) fn holders_of_folder(_dir: &std::path::Path) -> Vec<u32> {
+    Vec::new()
+}
+
 pub fn process_start_token(_pid: u32) -> Option<u64> {
     None
 }

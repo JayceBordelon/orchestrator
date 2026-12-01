@@ -131,18 +131,101 @@ pub(crate) fn bind_local_listener(path: &Path) -> io::Result<LocalListener> {
 #[derive(Debug)]
 pub(crate) struct SocketPlace(#[allow(dead_code)] Option<fs::File>);
 
+/// Any program of this user can hold the place and never give it back. Nobody waits longer.
+#[cfg(unix)]
+const PLACE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Why this process went on without its place. Said once, and not waited for twice.
+static WITHOUT_PLACE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// What to tell of a place that was not had, once.
+pub(crate) fn take_without_place() -> Option<String> {
+    WITHOUT_PLACE.lock().ok()?.take()
+}
+
+/// How a line of the log says it.
+pub(crate) const WITHOUT_PLACE_MARK: &str = "the place of the sockets is held by another program";
+
 impl SocketPlace {
-    fn held(dir: &Path) -> Self {
+    /// Ends early when `served` says that somebody serves there.
+    #[cfg(unix)]
+    fn held(dir: &Path, served: impl Fn() -> bool) -> Self {
+        static WAITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        use std::sync::atomic::Ordering;
+
         // A system that can not lock a folder starts as before.
-        #[cfg(unix)]
-        let dir = fs::File::open(dir).ok().filter(|dir| dir.lock().is_ok());
-        #[cfg(not(unix))]
-        let dir = {
-            let _ = dir;
-            None
+        let Some(dir) = lock_dir(dir) else {
+            return Self(None);
         };
-        Self(dir)
+        let Ok(file) = fs::File::open(&dir) else {
+            return Self(None);
+        };
+        let wait = if WAITED.load(Ordering::Relaxed) {
+            std::time::Duration::ZERO
+        } else {
+            PLACE_WAIT
+        };
+        let began = std::time::Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Self(Some(file)),
+                Err(fs::TryLockError::Error(_)) => return Self(None),
+                Err(fs::TryLockError::WouldBlock) => {}
+            }
+            if served() {
+                return Self(None);
+            }
+            if began.elapsed() >= wait {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if !WAITED.swap(true, Ordering::Relaxed) {
+            let holders = crate::platform::holders_of_folder(&dir);
+            let who = match holders.as_slice() {
+                [] => "which one is not known".to_owned(),
+                [pid] => format!("process {pid}"),
+                several => format!("one of the processes {several:?}"),
+            };
+            let said = format!(
+                "{WITHOUT_PLACE_MARK} ({who}), the start went on without it: {}",
+                dir.display()
+            );
+            tracing::warn!("{said}");
+            eprintln!("{}: {said}", crate::fork_identity::PRODUCT_NAME);
+            if let Ok(mut place) = WITHOUT_PLACE.lock() {
+                *place = Some(said);
+            }
+        }
+        Self(None)
     }
+
+    #[cfg(not(unix))]
+    fn held(_dir: &Path, _served: impl Fn() -> bool) -> Self {
+        Self(None)
+    }
+}
+
+/// The folder to lock. Not one that others can open, as /tmp: they could hold it.
+#[cfg(unix)]
+fn lock_dir(dir: &Path) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+
+    let private = |dir: &Path| {
+        fs::symlink_metadata(dir).is_ok_and(|meta| {
+            // SAFETY: geteuid has no preconditions.
+            meta.is_dir() && meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0
+        })
+    };
+    if private(dir) {
+        return Some(dir.to_owned());
+    }
+    let own = crate::config::config_dir().join("places");
+    fs::create_dir_all(own.parent()?).ok()?;
+    if fs::DirBuilder::new().mode(0o700).create(&own).is_err() && !private(&own) {
+        fs::set_permissions(&own, fs::Permissions::from_mode(0o700)).ok()?;
+    }
+    private(&own).then_some(own)
 }
 
 pub(crate) fn prepare_socket_path(
@@ -151,7 +234,7 @@ pub(crate) fn prepare_socket_path(
 ) -> io::Result<SocketPlace> {
     let parent = path.parent().unwrap_or_else(|| Path::new(""));
     fs::create_dir_all(parent)?;
-    let place = SocketPlace::held(parent);
+    let place = SocketPlace::held(parent, || connect_local_stream(path).is_ok());
 
     if !path.exists() {
         return Ok(place);
@@ -393,6 +476,18 @@ pub(crate) fn restrict_socket_permissions(_path: &Path, _mode: u32) -> io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn the_place_is_never_in_a_folder_of_everyone() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // A bridge's socket may be there.
+        let place = lock_dir(Path::new("/tmp")).unwrap();
+        assert_ne!(place, Path::new("/tmp"));
+        let mode = fs::metadata(&place).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700, "{}", place.display());
+    }
+
     #[cfg(unix)]
     #[test]
     fn of_those_that_take_a_dead_socket_at_once_one_gets_it() {
