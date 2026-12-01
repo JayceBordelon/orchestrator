@@ -14,7 +14,7 @@ final class BreakerFuzzTests: XCTestCase {
     static let environment = ProcessInfo.processInfo.environment
 
     /// Runs one case. `only` stops at the first fault of that kind.
-    static func run(_ item: BreakerCase, only: String? = nil, look: (BreakerRig, Violation) -> Void = { _, _ in }) throws -> [Violation] {
+    static func run(_ item: BreakerCase, only: String? = nil, turns: Int = 1, look: (BreakerRig, Violation) -> Void = { _, _ in }) throws -> [Violation] {
         var out: [Violation] = []
         let rig = try BreakerRig(
             size: CGSize(width: item.width, height: item.height), scale: item.scale, dark: item.dark, moves: item.moves,
@@ -53,7 +53,7 @@ final class BreakerFuzzTests: XCTestCase {
                 explained = true
                 rig.model.messageText?.put(text, replacing: true)
                 // Its height comes a few turns later.
-                rig.turn(5)
+                rig.turn(turns == 1 ? 5 : turns)
             case let .queue(text): rig.model.outbox.append(text)
             case let .notice(text): rig.model.notice = text
             case let .masterState(state):
@@ -82,7 +82,9 @@ final class BreakerFuzzTests: XCTestCase {
             // Every frame of what follows, until it rests.
             var last = Dictionary(rig.cards.map { ($0.id, $0.frame) }) { a, _ in a }
             var lastPane = rig.stage.frames.pane
-            rig.turn(1)
+            // How often the app has its turn between two things that happen. On a busy
+            // Mac that is seldom, and what it was told late must not stay.
+            rig.turn(turns)
             let fine = item.seed % 4 == 0 || only != nil ? 60 : 10
             for step in 0..<(item.moves ? fine + 40 : 1) {
                 let isFine = step < fine
