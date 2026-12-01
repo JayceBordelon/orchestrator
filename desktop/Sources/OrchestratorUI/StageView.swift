@@ -394,6 +394,13 @@ final class StageView: NSView {
             above.value = above.target
             above.speed = 0
         }
+        // The field has its height at once, so what is over it has no more than that
+        // leaves, at once too. It is drawn for that room already.
+        let room = Double(max((layoutNow?.barMost ?? .infinity) - field, 0))
+        if above.value > room {
+            above.value = room
+            above.speed = min(above.speed, 0)
+        }
         needsLayout = true
     }
 
