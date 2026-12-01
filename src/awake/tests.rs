@@ -9,6 +9,7 @@ struct State {
     held: Hold,
     calls: u32,
     refuse: bool,
+    no_lid: bool,
     source: Source,
     hot: bool,
 }
@@ -22,6 +23,7 @@ impl Fake {
             held: Hold::default(),
             calls: 0,
             refuse: false,
+            no_lid: false,
             source: Source::Mains,
             hot: false,
         })))
@@ -45,14 +47,16 @@ impl Fake {
 }
 
 impl PowerService for Fake {
-    fn hold(&mut self, hold: Hold) -> io::Result<()> {
+    fn hold(&mut self, hold: Hold) -> Hold {
         let mut state = self.0.borrow_mut();
         state.calls += 1;
-        if state.refuse {
-            return Err(io::Error::other("refused"));
+        if !state.refuse {
+            state.held = hold;
         }
-        state.held = hold;
-        Ok(())
+        if state.no_lid {
+            state.held.lid = false;
+        }
+        state.held
     }
 
     fn source(&mut self) -> Source {
@@ -292,6 +296,18 @@ fn a_refusal_is_tried_again_and_never_shown_as_done() {
     assert!(keeper.held().system, "not released, so not said to be");
     fake.refuse(false);
     assert_eq!(keeper.look(false, NOW), [Event::Changed]);
+    assert_eq!(fake.held(), Hold::default());
+}
+
+#[test]
+fn what_is_held_beside_a_refused_part_is_known_and_released() {
+    let (mut keeper, fake) = keeper(with_lid(false));
+    fake.0.borrow_mut().no_lid = true;
+    assert_eq!(keeper.look(true, NOW), [Event::Changed]);
+    assert!(keeper.held().system && !keeper.held().lid);
+    assert_eq!(keeper.look(true, NOW), []);
+    keeper.set(mode(Mode::Off), NOW).unwrap();
+    assert_eq!(keeper.look(true, NOW), [Event::Changed]);
     assert_eq!(fake.held(), Hold::default());
 }
 

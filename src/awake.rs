@@ -51,8 +51,8 @@ pub(crate) struct Hold {
 }
 
 pub(crate) trait PowerService {
-    /// Asked for again and again until it is done.
-    fn hold(&mut self, hold: Hold) -> io::Result<()>;
+    /// Says what is really held, which may be less, or more when a release failed.
+    fn hold(&mut self, hold: Hold) -> Hold;
     fn source(&mut self) -> Source;
     /// Serious or critical.
     fn is_hot(&mut self) -> bool;
@@ -182,12 +182,13 @@ impl<P: PowerService> Keeper<P> {
             lid: lid_wanted && !hot,
         };
         if hold != self.held {
-            match self.power.hold(hold) {
-                Ok(()) => {
-                    self.held = hold;
-                    events.push(Event::Changed);
+            let held = self.power.hold(hold);
+            if held != self.held {
+                self.held = held;
+                events.push(Event::Changed);
+                if held != hold {
+                    tracing::warn!(?hold, ?held, "sleep not held or released as asked");
                 }
-                Err(err) => tracing::warn!(%err, ?hold, "sleep not held or released"),
             }
         }
         events
