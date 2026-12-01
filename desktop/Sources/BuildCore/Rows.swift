@@ -35,6 +35,14 @@ public struct AgentRow: Equatable, Identifiable, Sendable {
     public var terminalID: String
     /// The screen the question was read from, to answer exactly that one.
     public var questionScreen: String?
+    /// Nil where the agent never said.
+    public var progress: AgentProgress?
+
+    /// The state, and how far it is where it said so.
+    public var word: String {
+        guard let progress, state == .working || state == .needsYou || state == .idle, progress.total > 0 else { return state.word }
+        return "\(state.word) \(progress.words)"
+    }
 
     public init(
         id: String, number: Int = 0, name: String, kind: String = "", task: String = "",
@@ -105,14 +113,23 @@ public enum RowBuilder {
                 question: state == .needsYou ? Question.detect(screen: screen) : nil,
                 terminalID: pane.terminalID,
                 questionScreen: state == .needsYou ? screens[pane.paneID] : nil))
+            rows[rows.count - 1].progress = agent?.progress.map { progress(for: $0, state: state, now: now) }
         }
         return rows
+    }
+
+    /// With what it says about itself, when it has not moved for long.
+    static func progress(for told: AgentProgress, state: RowState, now: Date) -> AgentProgress {
+        var told = told
+        let minutes = Int(now.timeIntervalSince1970 - Double(told.atMs) / 1000) / 60
+        if state == .working, told.atMs > 0, told.done < told.total, minutes >= 15 { told.still = min(minutes / 5 * 5, 600) }
+        return told
     }
 
     static func state(agent: AgentInfo?, steps: [JournalEntry]) -> RowState {
         guard let agent else {
             // The program is gone. It failed if that was in the middle of work.
-            let last = steps.last { $0.kind != .spawned && $0.kind != .closed }?.kind
+            let last = steps.last { $0.kind != .spawned && $0.kind != .closed && $0.kind != .progress }?.kind
             return last == .working || last == .asked ? .failed : .done
         }
         switch agent.agentStatus {
@@ -121,7 +138,7 @@ public enum RowBuilder {
         case .done: return .done
         case .idle, .unknown:
             if agent.completionSeq != nil { return .done }
-            let last = steps.last { $0.kind != .other }?.kind
+            let last = steps.last { $0.kind != .other && $0.kind != .progress }?.kind
             return last == .finished ? .done : .idle
         }
     }

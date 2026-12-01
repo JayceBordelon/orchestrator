@@ -69,6 +69,8 @@ public enum Traffic {
         // What was read travels from its owner to the reader.
         case .read: return Pulse(id: entry.seq, from: agent, to: sender, kind: .read, length: 0.12)
         case .closed: return Pulse(id: entry.seq, from: .master, to: agent, kind: .close, length: 0.15)
+        // It moved on, which is a word to the orchestrator.
+        case .progress: return Pulse(id: entry.seq, from: agent, to: .master, kind: .read, length: 0.14)
         case .working, .other: return nil
         }
     }

@@ -35,6 +35,65 @@ public struct AgentSession: Codable, Equatable, Sendable {
     public var value: String?
 }
 
+/// How far an agent says it is. Never a guess of the app's.
+public struct AgentProgress: Codable, Equatable, Sendable {
+    public enum Step: String, Codable, Sendable {
+        case open, current, blocked, done, unknown
+
+        public init(from decoder: Decoder) throws {
+            self = Step(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+
+    public struct Assignment: Codable, Equatable, Sendable {
+        public var text: String
+        public var state: Step
+
+        public init(text: String, state: Step) {
+            self.text = text
+            self.state = state
+        }
+    }
+
+    public var done: Int
+    public var total: Int
+    public var now: String
+    public var atMs: UInt64
+    public var assignments: [Assignment]
+    /// Minutes it has not moved while the agent works, from 15 on and in steps of 5.
+    public var still = 0
+
+    public init(done: Int, total: Int, now: String = "", atMs: UInt64 = 0, assignments: [Assignment] = []) {
+        self.done = done
+        self.total = total
+        self.now = now
+        self.atMs = atMs
+        self.assignments = assignments
+    }
+
+    enum CodingKeys: String, CodingKey { case done, total, now, atMs = "at_ms", assignments }
+
+    public init(from decoder: Decoder) throws {
+        let from = try decoder.container(keyedBy: CodingKeys.self)
+        done = try from.decode(Int.self, forKey: .done)
+        total = try from.decode(Int.self, forKey: .total)
+        now = Text.clean(try from.decodeIfPresent(String.self, forKey: .now) ?? "")
+        atMs = try from.decodeIfPresent(UInt64.self, forKey: .atMs) ?? 0
+        assignments = (try from.decodeIfPresent([Assignment].self, forKey: .assignments) ?? []).map {
+            Assignment(text: Text.clean($0.text), state: $0.state)
+        }
+    }
+
+    public var words: String { "\(done)/\(total)" }
+
+    /// Of the app's segments, how each is. One line where they would be too fine.
+    public func steps(most: Int) -> [Step] {
+        guard total > 0, total <= most else { return [] }
+        if assignments.count == total { return assignments.map(\.state) }
+        return (0..<total).map { $0 < done ? .done : $0 == done ? .current : .open }
+    }
+}
+
 public struct AgentInfo: Codable, Equatable, Sendable {
     public var paneID: String
     public var terminalID: String
@@ -52,13 +111,14 @@ public struct AgentInfo: Codable, Equatable, Sendable {
     public var launchPending: Bool?
     public var revision: UInt64
     public var session: AgentSession?
+    public var progress: AgentProgress?
 
     enum CodingKeys: String, CodingKey {
         case paneID = "pane_id", terminalID = "terminal_id", workspaceID = "workspace_id"
         case tabID = "tab_id", name, agent, title, terminalTitle = "terminal_title_stripped"
         case agentStatus = "agent_status", stateChangeSeq = "state_change_seq"
         case completionSeq = "completion_seq", cwd, foregroundCwd = "foreground_cwd"
-        case launchPending = "launch_pending", revision, session = "agent_session"
+        case launchPending = "launch_pending", revision, session = "agent_session", progress
     }
 }
 
@@ -107,7 +167,7 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
 /// One entry of the server's orchestration journal.
 public struct JournalEntry: Codable, Equatable, Sendable, Identifiable {
     public enum Kind: String, Codable, Sendable {
-        case spawned, prompted, asked, answered, working, finished, closed, read, other
+        case spawned, prompted, asked, answered, working, finished, closed, read, progress, other
 
         public init(from decoder: Decoder) throws {
             let raw = try decoder.singleValueContainer().decode(String.self)

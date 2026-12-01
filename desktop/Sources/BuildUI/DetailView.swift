@@ -12,7 +12,9 @@ struct DetailView: View {
     @State private var changes: [String]?
     @State private var wasRead = false
 
-    enum Tab: String, CaseIterable { case terminal = "Terminal", changes = "Changes", history = "History" }
+    enum Tab: String, CaseIterable { case terminal = "Terminal", assignments = "Assignments", changes = "Changes", history = "History" }
+
+    private var tabs: [Tab] { Tab.allCases.filter { $0 != .assignments || row.progress?.assignments.isEmpty == false } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -20,7 +22,7 @@ struct DetailView: View {
             // The card above says who it is and what it does.
             HStack(alignment: .top, spacing: Theme.unit) {
             WrapLayout(spacing: 4) {
-                ForEach(Tab.allCases, id: \.self) { item in
+                ForEach(tabs, id: \.self) { item in
                     Button { tab = item } label: {
                         Fit(item.rawValue, .small, color: tab == item ? Theme.text : Theme.muted)
                             .padding(.horizontal, 10).padding(.vertical, 4)
@@ -49,6 +51,22 @@ struct DetailView: View {
                     .accessibilityHidden(tab != .terminal)
                 if tab == .history {
                     HistoryView(model: model, store: store, now: now, only: row.id)
+                } else if tab == .assignments, let progress = row.progress {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(progress.assignments.enumerated()), id: \.offset) { _, item in
+                                HStack(alignment: .firstTextBaseline, spacing: Theme.unit) {
+                                    Circle().fill(Self.tone(item.state)).frame(width: 8, height: 8).accessibilityHidden(true)
+                                    Fit(item.text, color: item.state == .done ? Theme.muted : Theme.text)
+                                    Spacer(minLength: 0)
+                                }
+                                .accessibilityElement(children: .combine)
+                                .accessibilityValue(Self.said(item.state))
+                            }
+                        }
+                        .padding(1.5 * Theme.unit).frame(maxWidth: .infinity, alignment: .leading)
+                        .modifier(Card()).padding(Theme.unit)
+                    }
                 } else if tab == .changes {
                     ScrollView {
                         content.padding(1.5 * Theme.unit)
@@ -61,6 +79,24 @@ struct DetailView: View {
         .task(id: tab) { if tab == .changes { changes = await Self.changes(in: row.cwd); wasRead = true } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(row.name), \(row.state.word)")
+    }
+
+    static func tone(_ step: AgentProgress.Step) -> Color {
+        switch step {
+        case .done: Theme.color(.done)
+        case .current: Theme.color(.working)
+        case .blocked: Theme.color(.needsYou)
+        case .open, .unknown: Theme.button
+        }
+    }
+
+    static func said(_ step: AgentProgress.Step) -> String {
+        switch step {
+        case .done: "done"
+        case .current: "now"
+        case .blocked: "needs you"
+        case .open, .unknown: "open"
+        }
     }
 
     private var content: some View {

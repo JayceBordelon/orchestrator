@@ -45,13 +45,13 @@ struct AgentCardText: View {
         return (name, task, note)
     }
 
-    private var word: String { isNew ? "starting" : row.state.word }
+    private var word: String { isNew ? "starting" : row.word }
 
     var body: some View {
         let shares = shares
         VStack(alignment: .leading, spacing: 0) {
             Lines(text: row.name, style: .title, room: room, tall: shares.name)
-            StateLabel(state: row.state, word: isNew ? "starting" : nil, room: room)
+            StateLabel(state: row.state, word: word, room: room)
             if shares.task > 0, !row.task.isEmpty { Lines(text: row.task, room: room, most: shares.task).padding(.top, 2) }
             if shares.note > 0, !note.isEmpty {
                 Lines(text: note, style: .small, color: Theme.muted, room: room, most: shares.note)
@@ -72,7 +72,7 @@ struct AgentCardText: View {
         }
         let showsTask = width >= Stage.withTask * scale
         let task = notes && showsTask && !row.task.isEmpty ? tall(row.task, .body) + 2 : 0
-        return inset.top + inset.bottom + min(tall(row.name, .title), 3 * Lines.lineHeight(.title) * scale) + tall(row.state.word, .body) + task
+        return inset.top + inset.bottom + min(tall(row.name, .title), 3 * Lines.lineHeight(.title) * scale) + tall(row.word, .body) + task
             + (notes ? tall(note(row, showsTask: showsTask), .small) : 0)
     }
 
@@ -85,7 +85,15 @@ struct AgentCardText: View {
         switch row.state {
         case .needsYou: row.question?.gist ?? ""
         case .done: row.activity.isEmpty ? (showsTask ? "" : row.task) : row.activity
-        case .failed, .working, .idle: row.activity
+        case .working:
+            if let progress = row.progress, !progress.now.isEmpty {
+                progress.still > 0 ? "\(progress.now). Not moved for \(progress.still) min." : progress.now
+            } else if let progress = row.progress, progress.still > 0 {
+                "Not moved for \(progress.still) min."
+            } else {
+                row.activity
+            }
+        case .failed, .idle: row.activity
         }
     }
 }
@@ -103,6 +111,41 @@ struct AgentChip: View {
         }
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+}
+
+/// How far an agent is, as a fine line at the foot of its card. It takes no height.
+struct ProgressLine: View {
+    let progress: AgentProgress
+    let state: RowState
+    let room: CGFloat
+
+    var body: some View {
+        let steps = progress.steps(most: max(Int(room / 6), 1))
+        Group {
+            if steps.isEmpty {
+                GeometryReader { proxy in
+                    Capsule().fill(Theme.button)
+                    Capsule().fill(Theme.color(.done))
+                        .frame(width: proxy.size.width * min(1, CGFloat(progress.done) / CGFloat(max(progress.total, 1))))
+                }
+            } else {
+                HStack(spacing: 2) {
+                    ForEach(Array(steps.enumerated()), id: \.offset) { _, step in Capsule().fill(color(step)) }
+                }
+            }
+        }
+        .frame(width: max(room, 1), height: 3)
+        .accessibilityHidden(true)
+    }
+
+    private func color(_ step: AgentProgress.Step) -> Color {
+        switch step {
+        case .done: Theme.color(.done)
+        case .current: state == .needsYou ? Theme.color(.needsYou) : Theme.color(.working)
+        case .blocked: Theme.color(.needsYou)
+        case .open, .unknown: Theme.button
+        }
     }
 }
 
@@ -153,6 +196,12 @@ struct AgentCard: View {
                 }
             }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .overlay(alignment: .bottom) {
+                if form != .chips, let progress = row.progress, row.state != .done {
+                    ProgressLine(progress: progress, state: row.state, room: width - Self.inset(width, scale).leading * 2)
+                        .padding(.bottom, 6)
+                }
+            }
             .opacity(row.state == .done ? Theme.doneInk(scheme == .dark) : 1)
             .contentShape(Rectangle())
         }
@@ -167,7 +216,7 @@ struct AgentCard: View {
     /// In full, also what had no room.
     var hint: String {
         let time = Clock.short((now ?? Date()).timeIntervalSince(row.since))
-        let parts: [String] = [row.name, "\(row.state.word) for \(time)", row.task, AgentCardText.note(row, showsTask: true)]
+        let parts: [String] = [row.name, "\(row.word) for \(time)", row.task, AgentCardText.note(row, showsTask: true)]
         return parts.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
