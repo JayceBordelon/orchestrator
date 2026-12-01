@@ -14,6 +14,7 @@ SCRIPT = Path(__file__).with_name("rename-everything")
 BINARY = """#!/bin/sh
 case "$*" in
   --version) echo "Orchestrator 1.0.0" ;;
+  "task stop-hook --who-wakes") echo runtime ;;
   "rules agent") echo "rules of the product" ;;
   "integration install claude")
     sed -i.x s/build-agent-state/orchestrator-agent-state/ "$HOME/.claude/settings.json" && rm "$HOME/.claude/settings.json.x"
@@ -119,6 +120,20 @@ class RenameTest(unittest.TestCase):
         self.runtime_moves_its_folder()
         before = self.tree()
         self.call("--plan")
+        self.assertEqual(self.tree(), before)
+
+    def test_a_runtime_that_wakes_nobody_is_refused_in_both_stages(self):
+        silent = BINARY.replace("--who-wakes\") echo runtime", "--who-wakes\") true")
+        self.binary.write_text(silent)
+        before = self.tree()
+        self.assertIn("stay stopped", self.call("--apply", ok=False))
+        self.assertEqual(self.tree(), before)
+        self.binary.write_text(BINARY)
+        self.call("--apply")
+        self.runtime_moves_its_folder()
+        (self.home / ".local/bin/orchestrator").write_text(silent)
+        before = self.tree()
+        self.assertIn("stay stopped", self.call("--apply", ok=False))
         self.assertEqual(self.tree(), before)
 
     def test_the_first_stage_is_only_the_command(self):
