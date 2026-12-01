@@ -64,6 +64,9 @@ fn test_lock() -> MutexGuard<'static, ()> {
 }
 
 fn wait_for_socket(path: &Path, timeout: Duration) {
+    // macOS can hold a program for seconds before its first instruction, see
+    // SERVER_READY_TIMEOUT. As long as the product waits for its server.
+    let timeout = timeout.max(Duration::from_secs(30));
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if path.exists() && UnixStream::connect(path).is_ok() {
