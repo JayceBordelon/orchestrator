@@ -46,7 +46,12 @@ public final class SessionStore: ObservableObject {
     private let homebrew: Homebrew
     private var wasLive = false
     private var upgradeDone = false
-    private var snapshot: SessionSnapshot?
+    private var snapshot: SessionSnapshot? { didSet { onSizes?(sizes) } }
+    /// The cells of every program, told on each change.
+    public var onSizes: (([String: (columns: Int, rows: Int)]) -> Void)?
+    public var sizes: [String: (columns: Int, rows: Int)] {
+        Dictionary((snapshot?.layouts ?? []).flatMap(\.panes).map { ($0.paneID, ($0.rect.width, $0.rect.height)) }, uniquingKeysWith: { first, _ in first })
+    }
     private var screens: [String: String] = [:]
     private var screenRevisions: [String: UInt64] = [:]
     /// A state is told before the last of its output is on the screen, so a

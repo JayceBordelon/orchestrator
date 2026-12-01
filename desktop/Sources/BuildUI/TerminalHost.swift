@@ -186,8 +186,10 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
                 show(Data("\u{1b}[=\(flags);1u".utf8))
             case let .mouse(captured):
                 mouseCaptured = captured
-            case .bell: NSSound.beep()
+            case .bell: if !location.isWatched { NSSound.beep() }
             case let .clipboard(base64):
+                // Where it runs now has already done it.
+                if location.isWatched { continue }
                 if let data = Data(base64Encoded: base64),
                     let text = String(data: data, encoding: .utf8)
                 {
@@ -382,10 +384,32 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
             needsLayout = true
         }
     }
-    private var fontSize: CGFloat { place?.font ?? Preferences.fontSize }
+    /// The program's own cells, where it is only watched: all of it is shown, in
+    /// smaller text where it has more than fits.
+    var watched: (columns: Int, rows: Int)? {
+        didSet {
+            guard watched?.columns != oldValue?.columns || watched?.rows != oldValue?.rows else { return }
+            needsLayout = true
+        }
+    }
+    private var fontSize: CGFloat {
+        let size = place?.font ?? Preferences.fontSize
+        guard let watched, watched.columns > 1, watched.rows > 1, bounds.width > 40 else { return size }
+        let cell = WindowLayout.cell(size)
+        let across = (place?.width ?? bounds.width - 2 * Self.inset) / (CGFloat(watched.columns) * cell.width)
+        let along = (bounds.height - (place?.bottom ?? 17) - (place?.top ?? 8)) / (CGFloat(watched.rows) * cell.height)
+        return max(6, (size * min(1, across, along) * 4).rounded(.down) / 4)
+    }
 
     public override func layout() {
         super.layout()
+        if let watched {
+            if abs(screen.font.pointSize - fontSize) > 0.01 { applyTheme() }
+            let cell = screen.cellSize, wide = CGFloat(watched.columns) * cell.width, tall = CGFloat(watched.rows) * cell.height
+            let frame = NSRect(x: max(0, (bounds.width - wide) / 2), y: place?.bottom ?? 17, width: wide + 2, height: tall + 1)
+            if screen.frame != frame { screen.frame = frame }
+            return
+        }
         // The header above has its own space, so the top needs less.
         // Prose is read in lines of a sane length, on any screen.
         let room = bounds.width - 2 * Self.inset
@@ -617,6 +641,13 @@ public final class TerminalPool {
     let location: RuntimeLocation
     let metal: Bool
     var masterID: String?
+    /// The cells of the programs, where they are only watched.
+    var sizes: [String: (columns: Int, rows: Int)] = [:] {
+        didSet {
+            guard location.isWatched else { return }
+            for (id, host) in hosts { host.watched = sizes[id] }
+        }
+    }
     /// What a host shows without a server, for pictures.
     var fixtures: [String: String]?
     var configure: ((TerminalHost) -> Void)?
@@ -630,6 +661,7 @@ public final class TerminalPool {
         if let host = hosts[paneID] { return host }
         let host = TerminalHost(
             paneID: paneID, location: location, isMaster: paneID == masterID, metal: metal)
+        host.watched = location.isWatched ? sizes[paneID] : nil
         hosts[paneID] = host
         configure?(host)
         if let fixtures {

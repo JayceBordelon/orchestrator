@@ -53,4 +53,24 @@ final class WatchTests: XCTestCase {
             XCTAssertEqual(server.input, watched ? Data() : Data("typed".utf8))
         }
     }
+
+    /// All of a program is shown, in its own cells, whatever the window's size.
+    @MainActor
+    func testAWatchedProgramIsShownWhole() {
+        for (columns, rows) in [(119, 40), (80, 24), (220, 60)] { for size in [CGSize(width: 1180, height: 800), CGSize(width: 700, height: 420), CGSize(width: 2560, height: 1400)] {
+            let host = TerminalHost(paneID: "w1:p1", location: old, isMaster: true, metal: false)
+            host.watched = (columns, rows)
+            host.frame = NSRect(origin: .zero, size: size)
+            for _ in 0..<3 {
+                host.needsLayout = true
+                host.layoutSubtreeIfNeeded()
+            }
+            let terminal = host.screen.getTerminal()
+            XCTAssertEqual([terminal.cols, terminal.rows], [columns, rows], "\(size)")
+            if columns < 200 || size.width > 1000 {
+                XCTAssertLessThanOrEqual(host.screen.frame.maxX, size.width + 2, "\(columns) in \(size)")
+                XCTAssertLessThanOrEqual(host.screen.frame.maxY, size.height + 2, "\(rows) in \(size)")
+            }
+        } }
+    }
 }

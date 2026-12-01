@@ -100,7 +100,7 @@ extension AppModel {
     func orchestratorChanged(to state: AgentState) {
         if state != .blocked, !wantsTerminal { focusMessage() }
         if state == .blocked { focusMessage() }
-        guard state == .idle || state == .done, !isSending, let next = outbox.first else { return }
+        guard !store.location.isWatched, state == .idle || state == .done, !isSending, let next = outbox.first else { return }
         Task {
             await deliver(next) {
                 if self.outbox.first == next { self.outbox.removeFirst() }

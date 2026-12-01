@@ -117,6 +117,7 @@ public final class AppModel: ObservableObject {
         draft = kept.draft
         draftChanged()
         outbox = kept.queue
+        store.onSizes = { [weak pool] in pool?.sizes = $0 }
         store.$master.sink { [weak pool] in pool?.masterID = $0?.paneID }.store(in: &bag)
         store.$rows.sink { [weak self] rows in
             self?.strands.follow(rows)

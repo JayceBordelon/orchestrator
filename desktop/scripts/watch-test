@@ -1,0 +1,43 @@
+#!/bin/bash
+# The preview against a runtime of its own, seen under the old socket names: it
+# may observe, and nothing of the runtime may change.
+#   watch-test <Orchestrator.app made with --preview>
+set -euo pipefail
+app=${1:?app}
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+export DEV_HOME=/tmp/orch-watch DEV_BINARY=${DEV_BINARY:-$root/target/gate/release/orchestrator}
+run="$root/desktop/scripts/dev-runtime" old=/tmp/orch-old server=0 pid=0 bad=0
+clean() {
+    [ $pid -gt 1 ] && kill $pid 2>/dev/null
+    "$run" server stop >/dev/null 2>&1
+    [ $server -gt 1 ] && { sleep 1; kill $server 2>/dev/null; }
+    rm -rf "$DEV_HOME" "$old"
+}
+trap clean EXIT
+check() { if eval "$2"; then echo "ok $1"; else echo "FAULT $1"; bad=1; fi; }
+rm -rf "$DEV_HOME" "$old"; mkdir -p "$old"
+dir=$("$run" dir)
+"$run" serve >/dev/null 2>&1 & server=$!
+for _ in $(seq 60); do "$run" api snapshot >/dev/null 2>&1 && break; sleep 0.2; done
+"$run" workspace create --cwd /tmp >/dev/null; sleep 1
+"$run" pane run w1:p1 claude >/dev/null; sleep 4
+pane=$("$run" pane split w1:p1 --direction right --cwd /tmp --no-focus | sed -n 's/.*"pane_id":"\([^"]*\)".*/\1/p')
+"$run" pane run "$pane" 'while :; do stty size; stty size > $HOME/size; sleep 0.3; done' >/dev/null; sleep 2
+state() { "$run" api snapshot | python3 -c 'import json,sys
+s=json.load(sys.stdin); s=s.get("result",s).get("snapshot",s)
+print(sorted((p["pane_id"],p.get("terminal_id")) for p in s["panes"]), s.get("focused_pane_id"), [(p["pane_id"],p["rect"]) for l in s["layouts"] for p in l["panes"]])'; echo "$(cat "$DEV_HOME/size")"; }
+text() { "$run" pane read "$1" 2>/dev/null | grep -c . || true; }
+before=$(state)
+ln -s "$dir/orchestrator.sock" "$old/build.sock"; ln -s "$dir/orchestrator-client.sock" "$old/build-client.sock"
+env -i HOME="$DEV_HOME" PATH=/usr/bin:/bin USER="$USER" TMPDIR="$DEV_HOME/tmp" ORCHESTRATOR_RT_DESKTOP_DIR="$old" \
+    ORCHESTRATOR_RT_DESKTOP_QUIET=1 "$app/Contents/MacOS/orchestrator-desktop" >/dev/null 2>&1 & pid=$!
+sleep 10
+check "nothing changed while it watches" '[ "$(state)" = "$before" ]'
+check "the app is up" 'kill -0 $pid'
+kill $pid; wait $pid 2>/dev/null || true; pid=0; sleep 1
+check "nothing changed after it" '[ "$(state)" = "$before" ]'
+check "it observed" 'grep -q "terminal observe client connected" "$dir"/*.log'
+check "it took no control" '! grep -qE "terminal (attach|control) client connected" "$dir"/*.log'
+grep -h "observe client connected" "$dir"/*.log | sed 's/.*client connected/observed/'
+echo "the program has $(cat "$DEV_HOME/size") rows and columns"
+exit $bad

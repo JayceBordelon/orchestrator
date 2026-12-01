@@ -74,6 +74,18 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
     public var tabs: [TabInfo]
     public var panes: [PaneInfo]
     public var agents: [AgentInfo]
+    public var layouts: [TabLayout]?
+
+    /// How many cells the program in a pane has.
+    public struct TabLayout: Codable, Equatable, Sendable {
+        public struct Pane: Codable, Equatable, Sendable {
+            public struct Rect: Codable, Equatable, Sendable { public var width: Int, height: Int }
+            public var paneID: String
+            public var rect: Rect
+            enum CodingKeys: String, CodingKey { case paneID = "pane_id", rect }
+        }
+        public var panes: [Pane]
+    }
 
     /// The first pane of the first tab of the first workspace, as in
     /// `src/launcher.rs`.
