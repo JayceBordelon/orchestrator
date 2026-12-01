@@ -17,13 +17,18 @@ struct Spring: Equatable {
 
     var isAtRest: Bool { value == target && speed == 0 }
 
-    mutating func step(_ seconds: Double, close: Double) {
+    mutating func step(_ seconds: Double, close: Double, fastest: Double = .infinity) {
         guard !isAtRest else { return }
+        let before = value
         let gap = value - target
         let k = (speed + gap * pull) * seconds
         let fade = exp(-pull * seconds)
         value = target + (gap + k) * fade
         speed = (speed - k * pull) * fade
+        if abs(value - before) > fastest * seconds {
+            speed = value > before ? fastest : -fastest
+            value = before + speed * seconds
+        }
         if abs(value - target) < close, abs(speed) < close * pull {
             value = target
             speed = 0
@@ -67,6 +72,7 @@ struct RowMotion {
     private var least = Spring(Double(Stage.narrowest), pull: pull)
     /// How far the row is scrolled, when its cards do not fit.
     var scroll: CGFloat = 0
+    private var fastest = Double.infinity
 
     var isAtRest: Bool {
         width.isAtRest && least.isAtRest && height.isAtRest && gap.isAtRest && rooms.allSatisfy(\.isAtRest)
@@ -99,17 +105,19 @@ struct RowMotion {
             }
         }
         let wide = Double(wanted ?? Stage.cardWidth(count: ids.count, inner: inner, least: least))
-        if wide != width.target {
-            // Each card moves by the change of all before it, so a long row takes
-            // longer. The steepest of a spring is its way times its pull, over e.
-            let before = Double(min(CGFloat(ids.count), inner / max(CGFloat(min(wide, width.value)), 1)))
-            let most = 0.9 * max(7, Double(inner) * 0.003) * 120 * M_E
-            width.pull = max(0.8, min(Self.pull, most / max(abs(wide - width.value) * before, 1)))
-            width.target = wide
-        }
-        // As the width does, so a row that becomes full has no step.
-        self.least.pull = width.pull
+        width.target = wide
         self.least.target = Double(least)
+        // Each card moves by the change of all before it, so a long row changes its
+        // width at no more than so much.
+        let before = Double(min(CGFloat(ids.count), inner / max(CGFloat(min(wide, width.value)), 1)))
+        fastest = 0.9 * max(7, Double(inner) * 0.003) * 120 / max(before, 1)
+        // What is not shown has nothing to ease.
+        if wanted == nil, room.over == 0 {
+            width.value = wide
+            width.speed = 0
+            self.least.value = self.least.target
+            self.least.speed = 0
+        }
         gap.target = Double(Stage.cardGap(ids.count))
         height.target = ids.isEmpty ? 0 : Double(full)
         if !animated || !didShow { settle() }
@@ -182,8 +190,8 @@ struct RowMotion {
 
     /// Moves on. False when everything rests.
     mutating func advance(_ seconds: Double) -> Bool {
-        width.step(seconds, close: 0.1)
-        least.step(seconds, close: 0.1)
+        width.step(seconds, close: 0.1, fastest: fastest)
+        least.step(seconds, close: 0.1, fastest: fastest)
         height.step(seconds, close: 0.1)
         gap.step(seconds, close: 0.05)
         for index in rooms.indices { rooms[index].step(seconds, close: 0.05) }
