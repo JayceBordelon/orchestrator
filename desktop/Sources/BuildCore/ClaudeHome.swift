@@ -123,6 +123,8 @@ public struct MemoryFolder: Equatable, Sendable {
     public var memories: [Memory] = []
     public var faults: [String] = []
 
+    public init(url: URL) { self.url = url }
+
     public static func read(_ url: URL) -> MemoryFolder {
         var found = MemoryFolder(url: url)
         let index = SafeFiles.read(url.appendingPathComponent(indexName)).text ?? ""
@@ -365,6 +367,8 @@ public struct Extensions: Equatable, Sendable {
     public var allow: [String] = []
     public var ask: [String] = []
     public var deny: [String] = []
+
+    public init() {}
 }
 
 extension ClaudeHome {

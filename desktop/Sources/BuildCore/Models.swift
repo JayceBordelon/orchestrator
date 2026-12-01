@@ -29,6 +29,12 @@ public struct PaneInfo: Codable, Equatable, Sendable {
     }
 }
 
+/// The session of the program in a pane, as its hook told the server.
+public struct AgentSession: Codable, Equatable, Sendable {
+    public var kind: String?
+    public var value: String?
+}
+
 public struct AgentInfo: Codable, Equatable, Sendable {
     public var paneID: String
     public var terminalID: String
@@ -45,13 +51,14 @@ public struct AgentInfo: Codable, Equatable, Sendable {
     public var foregroundCwd: String?
     public var launchPending: Bool?
     public var revision: UInt64
+    public var session: AgentSession?
 
     enum CodingKeys: String, CodingKey {
         case paneID = "pane_id", terminalID = "terminal_id", workspaceID = "workspace_id"
         case tabID = "tab_id", name, agent, title, terminalTitle = "terminal_title_stripped"
         case agentStatus = "agent_status", stateChangeSeq = "state_change_seq"
         case completionSeq = "completion_seq", cwd, foregroundCwd = "foreground_cwd"
-        case launchPending = "launch_pending", revision
+        case launchPending = "launch_pending", revision, session = "agent_session"
     }
 }
 

@@ -52,6 +52,12 @@ public final class SessionStore: ObservableObject {
     public var sizes: [String: (columns: Int, rows: Int)] {
         Dictionary((snapshot?.layouts ?? []).flatMap(\.panes).map { ($0.paneID, ($0.rect.width, $0.rect.height)) }, uniquingKeysWith: { first, _ in first })
     }
+    /// The sessions of the programs in the panes, by pane.
+    public var sessions: [String: String] {
+        Dictionary(
+            (snapshot?.agents ?? []).compactMap { agent in agent.session?.kind == "id" ? agent.session?.value.map { (agent.paneID, $0) } : nil },
+            uniquingKeysWith: { a, _ in a })
+    }
     private var screens: [String: String] = [:]
     private var screenRevisions: [String: UInt64] = [:]
     /// A state is told before the last of its output is on the screen, so a
