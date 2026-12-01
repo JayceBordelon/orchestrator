@@ -13,7 +13,9 @@ Two stages, because the runtime moves its own folders when it starts:
 It edits exact known lines and nothing else, backs up each file before, prints a diff, and
 refuses, before it changes anything, when something is not as it expects. Old paths stay as
 links, so what still names them goes on working. Each change is in a journal, and --undo
-refuses to touch a file that someone changed after it.
+refuses to touch a file that someone changed after it. What a program of ours wrote (settings,
+hooks, config.toml) is taken back around what was changed since. A run that stopped anywhere
+can be run again, and undone, and so can an undo.
 """
 import argparse
 import difflib
@@ -26,6 +28,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 STATE = ".local/state/orchestrator-rename"
@@ -34,6 +37,22 @@ BYPASS = "bypass permissions"
 
 class Refused(Exception):
     pass
+
+
+class Changed(Exception):
+    """Someone changed it since, and it can not be taken apart."""
+
+
+steps = 0
+
+
+def point(home):
+    """A step of the work, where a test can have the run stop. Never in the real home."""
+    global steps
+    steps += 1
+    if not home.real and os.environ.get("ORCHESTRATOR_RENAME_STOP_AT") == str(steps):
+        sys.stdout.flush()
+        os._exit(77)
 
 
 def digest(path):
@@ -174,22 +193,62 @@ class Run:
 
     # What a step may do. Each is written to the journal before it happens.
 
-    def record(self, entry):
-        entry["at"] = time.time()
+    def save(self):
         os.makedirs(self.folder, mode=0o700, exist_ok=True)
-        self.journal.append(entry)
         temporary = self.journal_path + ".tmp"
         with open(temporary, "w", encoding="utf-8") as file:
             json.dump(self.journal, file, indent=1)
+        point(self.home)
         os.replace(temporary, self.journal_path)
+        point(self.home)
 
-    def backup(self, path):
+    def record(self, entry):
+        entry["at"] = time.time()
+        self.journal.append(entry)
+        self.save()
+
+    def finish(self):
+        """What a run that stopped left half done."""
+        for entry in self.journal:
+            path = entry.get("path")
+            if path:
+                leftover = self.home.at(where_now(self.home, self.journal, entry)) + ".rename-tmp"
+                if os.path.lexists(leftover):
+                    os.unlink(leftover)
+            if entry["kind"] == "move" and entry["link"]:
+                old, new = self.home.at(path), self.home.at(entry["to"])
+                if os.path.lexists(new) and not os.path.lexists(old):
+                    self.link_back(old, new)
+
+    def place(self, path, what=""):
+        """A name in the backups that is not taken."""
         os.makedirs(os.path.join(self.folder, "backup"), mode=0o700, exist_ok=True)
-        target = os.path.join(self.folder, "backup", f"{len(self.journal):03d}-{os.path.basename(path)}")
-        if os.path.exists(target):
-            raise Refused(f"{target} is already there")
-        shutil.copy2(path, target)
+        base = os.path.join(self.folder, "backup", f"{len(self.journal):03d}-{os.path.basename(path)}{what}")
+        target, number = base, 1
+        while os.path.lexists(target):
+            number += 1
+            target = f"{base}-{number}"
         return target
+
+    def backup(self, path, what=""):
+        target = self.place(path, what)
+        if os.path.isdir(path):
+            shutil.copytree(path, target, symlinks=True)
+        else:
+            shutil.copy2(path, target)
+        point(self.home)
+        return target
+
+    def replace(self, full, data, like):
+        """Whole or not at all, with the mode of another."""
+        temporary = full + ".rename-tmp"
+        with open(temporary, "wb") as file:
+            file.write(data)
+        if like:
+            shutil.copymode(like, temporary)
+        point(self.home)
+        os.replace(temporary, full)
+        point(self.home)
 
     def write(self, path, text):
         """Replaces the text of a file, with its mode kept."""
@@ -201,29 +260,38 @@ class Run:
             before.splitlines(True), text.splitlines(True), path, path, n=1)))
         if self.dry:
             return
-        entry = {"kind": "write", "path": path, "backup": self.backup(full),
-                 "after": hashlib.sha256(text.encode()).hexdigest()}
-        self.record(entry)
-        temporary = full + ".rename-tmp"
-        with open(temporary, "w", encoding="utf-8") as file:
-            file.write(text)
-        shutil.copymode(full, temporary)
-        os.replace(temporary, full)
+        data = text.encode()
+        after = self.place(full, ".after")
+        with open(after, "wb") as file:
+            file.write(data)
+        self.record({"kind": "write", "path": path, "backup": self.backup(full), "wrote": after,
+                     "after": hashlib.sha256(data).hexdigest()})
+        self.replace(full, data, full)
 
     def create(self, path, text):
         """A new file, with its folder."""
         full = self.home.at(path)
+        data = text.encode()
         if os.path.lexists(full):
+            ours = {"kind": "create", "path": path, "after": hashlib.sha256(data).hexdigest()}
+            if digest(full) == ours["after"] and any(ours.items() <= entry.items() for entry in self.journal):
+                return
             raise Refused(f"~/{path} is already there")
         print(f"write ~/{path}, new:")
         print("".join(f"+{line}\n" for line in text.split("\n")[:6]) + ("+...\n" if text.count("\n") > 6 else ""))
         if self.dry:
             return
-        data = text.encode()
-        self.record({"kind": "create", "path": path, "after": hashlib.sha256(data).hexdigest()})
-        os.makedirs(os.path.dirname(full), mode=0o700, exist_ok=True)
-        with open(full, "xb") as file:
-            file.write(data)
+        folder = os.path.dirname(full)
+        made = not os.path.isdir(folder) or any(
+            e["kind"] == "create" and e.get("made") and os.path.dirname(e["path"]) == os.path.dirname(path)
+            for e in self.journal)
+        self.record({"kind": "create", "path": path, "after": hashlib.sha256(data).hexdigest(), "made": made})
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        point(self.home)
+        self.replace(full, data, None)
+
+    def link_back(self, old, new):
+        os.symlink(os.path.relpath(new, os.path.dirname(old)), old)
 
     def move(self, old, new, link=True):
         """Renames, and leaves a link at the old place."""
@@ -236,9 +304,10 @@ class Run:
             return
         self.record({"kind": "move", "path": old, "to": new, "link": link})
         os.rename(self.home.at(old), self.home.at(new))
+        point(self.home)
         if link:
-            target = os.path.relpath(self.home.at(new), os.path.dirname(self.home.at(old)))
-            os.symlink(target, self.home.at(old))
+            self.link_back(self.home.at(old), self.home.at(new))
+            point(self.home)
 
     def install(self, source, path):
         """Puts the new binary in place. One that is there is kept."""
@@ -248,19 +317,42 @@ class Run:
         print(f"write ~/{path} from {source}")
         if self.dry:
             return
-        entry = {"kind": "install", "path": path, "after": digest(source),
-                 "backup": self.backup(full) if os.path.exists(full) else None}
-        self.record(entry)
+        self.record({"kind": "install", "path": path, "after": digest(source),
+                     "backup": self.backup(full) if os.path.exists(full) else None})
         temporary = full + ".rename-tmp"
         shutil.copy2(source, temporary)
+        point(self.home)
         os.replace(temporary, full)
+        point(self.home)
 
-    def command(self, what, argv, undo=None):
+    def command(self, what, argv, kept=()):
+        """Runs a program of ours. What it changes of `kept` is known afterwards."""
         print(f"run   {what}")
         if self.dry:
             return ""
-        self.record({"kind": "command", "what": what, "undo": undo})
-        return self.run(argv)
+        entry = {"kind": "command", "what": what}
+        self.record(entry)
+        said = self.run(argv)
+        point(self.home)
+        for path in kept:
+            for old in reversed(self.journal):
+                if old["kind"] == "keep" and old["path"] == path:
+                    full = self.home.at(path)
+                    old["wrote"] = self.backup(full, ".after") if os.path.lexists(full) else None
+                    old["sealed"] = True
+                    break
+        entry["done"] = True
+        self.save()
+        return said
+
+    def keep(self, path, undo=None):
+        """Before a program of ours changes something. `undo` is its own way back, for
+        when what was there can not be put back around later changes."""
+        full = self.home.at(path)
+        if self.dry:
+            return
+        backup = self.backup(full) if os.path.lexists(full) else None
+        self.record({"kind": "keep", "path": path, "backup": backup, "undo": undo})
 
     def run(self, argv):
         env = {name: value for name, value in os.environ.items()
@@ -399,11 +491,12 @@ def hooks(run):
     if "build-agent-state" in text:
         run.keep(path)
         run.keep(".claude/hooks")
-        run.command("orchestrator integration install claude", [binary, "integration", "install", "claude"])
+        run.command("orchestrator integration install claude", [binary, "integration", "install", "claude"],
+                    (path, ".claude/hooks"))
     skill = ".claude/skills/teardown/SKILL.md"
     if os.path.exists(run.home.at(skill)):
         run.keep(skill)
-        run.command("orchestrator skill install teardown", [binary, "skill", "install", "teardown"])
+        run.command("orchestrator skill install teardown", [binary, "skill", "install", "teardown"], (skill,))
 
 
 INSTEAD = "<!-- instead of the rules of Orchestrator -->\n"
@@ -458,23 +551,6 @@ def rules_once(run):
     run.write(path, json.dumps(settings, indent=2, ensure_ascii=False) + end)
 
 
-def keep(run, path):
-    """Before a program of ours changes something: a copy that --undo puts back."""
-    full = run.home.at(path)
-    if run.dry or not os.path.exists(full):
-        return
-    folder = os.path.join(run.folder, "backup", f"{len(run.journal):03d}-{os.path.basename(path)}")
-    os.makedirs(os.path.dirname(folder), mode=0o700, exist_ok=True)
-    if os.path.isdir(full):
-        shutil.copytree(full, folder, symlinks=True)
-    else:
-        shutil.copy2(full, folder)
-    run.record({"kind": "keep", "path": path, "backup": folder})
-
-
-Run.keep = keep
-
-
 def memories(run):
     """Only names in code and paths. Sentences are Jayce's and master's, they are listed."""
     projects = run.home.at(".claude/projects")
@@ -507,9 +583,12 @@ def permissions(run):
         shown = run.run(argv).strip()
         if re.search(r"\bon\b", shown) and not re.search(r"\boff\b", shown):
             return
-        run.keep(".config/orchestrator/config.toml")
-    run.command(f"orchestrator config bypass-permissions on ({BYPASS}: agents ask nothing)",
-                argv + ["on"], undo=["config", "bypass-permissions", "off"])
+    config = ".config/orchestrator/config.toml"
+    run.keep(config, undo=["config", "bypass-permissions", "off"])
+    run.command(f"orchestrator config bypass-permissions on ({BYPASS}: agents ask nothing)", argv + ["on"], (config,))
+
+
+REPAIR = "git worktree repair"
 
 
 def project_moves(run):
@@ -539,7 +618,9 @@ def in_use(folders):
 def project_folders(run):
     home = run.home
     pairs = project_moves(run)
-    if not pairs:
+    repair = [e for e in run.journal if e.get("what") == REPAIR]
+    moved = [e for e in run.journal if e["kind"] == "move" and e["path"].startswith("Personal/")]
+    if not pairs and (not moved or any(e.get("done") for e in repair)):
         return
     standing = in_use([home.at(old) for old, _ in pairs])
     if standing:
@@ -553,8 +634,8 @@ def project_folders(run):
     if not run.dry:
         main = home.at("Personal/orchestrator")
         if os.path.isdir(os.path.join(main, ".git")):
-            trees = [home.at(new) for old, new in pairs if new != "Personal/orchestrator"]
-            run.command("git worktree repair", ["/usr/bin/git", "-C", main, "worktree", "repair", *trees])
+            trees = [home.at(e["to"]) for e in run.journal if e["kind"] == "move" and e["path"].startswith("Personal/vcer-")]
+            run.command(REPAIR, ["/usr/bin/git", "-C", main, "worktree", "repair", *trees])
     run.say("Claude asks once whether it may trust the new project folder: ~/.claude.json is Claude's and stays as it is.")
     run.say("Compiled tests name the old folder. Run `cargo clean -p orchestrator-cli` once in each checkout.")
 
@@ -591,6 +672,7 @@ def go(home, binary, apply):
         raise Refused("~/.config/build and ~/.config/orchestrator are both folders of their own")
     print(f"stage {2 if stage_two else 1}: {'integrations' if stage_two else 'runtime'}\n")
     if apply:
+        Run(home, binary, dry=False).finish()
         # What the dry run prints is printed again by the real one.
         with open(os.devnull, "w", encoding="utf-8") as quiet:
             shown, sys.stdout = sys.stdout, quiet
@@ -612,96 +694,345 @@ def go(home, binary, apply):
     print("\ndone" if apply else "\nnothing was changed")
 
 
+# Undo. What an entry did is taken back when it is there, whatever the journal says.
+
+ABSENT = None
+
+
+def content(full):
+    """A file by its bytes, a link by its target, nothing as nothing."""
+    if os.path.islink(full):
+        return ("link", os.readlink(full))
+    if not os.path.isfile(full):
+        return ABSENT
+    with open(full, "rb") as file:
+        return file.read()
+
+
+def files_in(full):
+    """Of a file itself, or of all below a folder, by their path from there."""
+    if full is None or not os.path.lexists(full):
+        return {}
+    if os.path.islink(full) or not os.path.isdir(full):
+        return {"": full}
+    found = {}
+    for folder, folders, names in os.walk(full):
+        links = [name for name in folders if os.path.islink(os.path.join(folder, name))]
+        for name in names + links:
+            path = os.path.join(folder, name)
+            found[os.path.relpath(path, full)] = path
+    return found
+
+
+def merge_json(now, after, before):
+    """What we did to `before` taken out of `now`."""
+    missing = object()
+    if now == after:
+        return before
+    if after == before or now == before:
+        return now
+    if all(isinstance(x, dict) for x in (now, after, before)):
+        merged = {}
+        for key in list(now) + [key for key in before if key not in now]:
+            value = merge_one(*(x.get(key, missing) for x in (now, after, before)), missing)
+            if value is not missing:
+                merged[key] = value
+        return merged
+    if all(isinstance(x, list) for x in (now, after, before)):
+        merged = list(now)
+        if len(after) == len(before):
+            pairs = [(a, b) for a, b in zip(after, before) if a != b]
+        else:
+            pairs = [(a, missing) for a in after if a not in before]
+            pairs += [(missing, b) for b in before if b not in after]
+        for a, b in pairs:
+            if a is missing:
+                merged.insert(min(before.index(b), len(merged)), b)
+            elif merged.count(a) != 1:
+                raise Changed
+            elif b is missing:
+                merged.remove(a)
+            else:
+                merged[merged.index(a)] = b
+        return merged
+    raise Changed
+
+
+def merge_one(now, after, before, missing):
+    if now == after:
+        return before
+    if after == before or now == before:
+        return now
+    if missing in (now, after, before):
+        raise Changed
+    return merge_json(now, after, before)
+
+
+def merge(path, now, after, before):
+    if not all(isinstance(x, bytes) for x in (now, after, before)):
+        raise Changed
+    if path.endswith(".json"):
+        try:
+            parsed = [json.loads(x) for x in (now, after, before)]
+        except ValueError:
+            raise Changed
+        merged = merge_json(*parsed)
+        if merged == parsed[2]:
+            return before
+        text, end = now.decode(), "\n" if now.endswith(b"\n") else ""
+        indent = None if json.dumps(parsed[0], ensure_ascii=False) + end == text else 2
+        return (json.dumps(merged, indent=indent, ensure_ascii=False) + end).encode()
+    with tempfile.TemporaryDirectory() as folder:
+        names = []
+        for name, data in (("now", now), ("after", after), ("before", before)):
+            names.append(os.path.join(folder, name))
+            with open(names[-1], "wb") as file:
+                file.write(data)
+        done = subprocess.run(["/usr/bin/git", "merge-file", "-p", *names], capture_output=True)
+        if done.returncode != 0:
+            raise Changed
+        return done.stdout
+
+
+UNKNOWN = ("unknown",)
+
+
+def without(path, now, before, after, may_merge):
+    """What the file is without what we did."""
+    if now == before or now == after:
+        return before
+    if after is UNKNOWN or not may_merge:
+        raise Changed
+    return merge(path, now, after, before)
+
+
+# Others write here all the time, so what came later is nothing to refuse for.
+SHARED = (".claude/settings.json", ".claude/hooks")
+
+
+def is_kept(journal, path):
+    """Whether what we did there is taken out around what others did."""
+    places = list(SHARED) + [e["path"] for e in journal if e["kind"] == "keep"]
+    return any(path == place or path.startswith(place + "/") for place in places)
+
+
+class Undo:
+    """What undo would make of each file, and which it had to lay aside."""
+
+    def __init__(self, run):
+        self.run, self.home = run, run.home
+        self.now, self.aside, self.problems = {}, set(), []
+
+    def current(self, full):
+        return self.now[full] if full in self.now else content(full)
+
+    def plan(self, entry):
+        """The files an entry is about: what they become, and whose mode."""
+        kind, journal = entry["kind"], self.run.journal
+        if kind in ("write", "install", "create"):
+            full = self.home.at(where_now(self.home, journal, entry))
+            before = content(entry["backup"]) if entry.get("backup") else ABSENT
+            now = self.current(full)
+            after = UNKNOWN
+            if entry.get("wrote"):
+                after = content(entry["wrote"])
+            elif isinstance(now, bytes) and hashlib.sha256(now).hexdigest() == entry["after"]:
+                after = now
+            try:
+                self.now[full] = without(full, now, before, after, entry.get("kept") or is_kept(journal, entry["path"]))
+            except Changed:
+                if kind == "create" and now is ABSENT:
+                    self.now[full] = ABSENT
+                else:
+                    self.problems.append(f"~/{entry['path']} was changed after the rename")
+                return []
+            return [(full, entry.get("backup"))]
+        if kind == "keep":
+            return self.plan_keep(entry)
+        if kind == "move":
+            old, new = self.home.at(entry["path"]), self.home.at(entry["to"])
+            links = [e["target"] for e in journal if e["kind"] == "link" and e["path"] == entry["path"]]
+            ours = os.path.islink(old) and (entry["link"] or os.readlink(old) in links)
+            if os.path.lexists(new) and os.path.lexists(old) and not ours:
+                self.problems.append(f"~/{entry['path']} is there again")
+        return []
+
+    def plan_keep(self, entry):
+        root = self.home.at(entry["path"])
+        sealed = entry.get("sealed")
+        before, after, here = files_in(entry["backup"]), files_in(entry.get("wrote")), files_in(root)
+        planned = []
+        for name in sorted(set(before) | set(after) | set(here)):
+            full = os.path.join(root, name) if name else root
+            b = content(before[name]) if name in before else ABSENT
+            a = content(after[name]) if name in after else ABSENT
+            now = self.current(full)
+            if now == b or (sealed and a == b):
+                continue
+            if not sealed:
+                # It stopped while our program ran. Who wrote what is not known.
+                if b is ABSENT and entry["undo"] is None and not os.path.basename(full).startswith("orchestrator-agent"):
+                    continue
+                if entry["undo"] is not None:
+                    planned.append(("undo", None))
+                    continue
+                if all(isinstance(x, bytes) and b"orchestrator-agent" not in x for x in (now, b)) and full.endswith(".json"):
+                    # Ours did not come to it, so what differs is someone's own.
+                    continue
+                self.aside.add(full)
+                self.now[full] = b
+                planned.append((full, before.get(name)))
+                continue
+            if a is ABSENT and now is not ABSENT or b is ABSENT and now is ABSENT:
+                continue
+            try:
+                if b is ABSENT:
+                    if now != a:
+                        raise Changed
+                    self.now[full] = ABSENT
+                else:
+                    self.now[full] = without(full, now, b, a, True)
+            except Changed:
+                if entry["undo"] is not None:
+                    planned.append(("undo", None))
+                elif b is ABSENT:
+                    self.run.say(f"~/{os.path.relpath(full, self.home.root)} was changed after the rename and stays")
+                else:
+                    self.problems.append(f"~/{os.path.relpath(full, self.home.root)} was changed after the rename")
+                continue
+            planned.append((full, before.get(name)))
+        return planned
+
+    def put(self, full, like):
+        """Makes a file what it was planned to be."""
+        want = self.now[full]
+        if want == content(full):
+            return
+        print(f"back  ~/{os.path.relpath(full, self.home.root)}")
+        if full in self.aside:
+            target = self.run.place(full, ".aside")
+            shutil.copy2(full, target, follow_symlinks=False)
+            self.run.say(f"~/{os.path.relpath(full, self.home.root)} as it was is kept in {target}")
+            point(self.home)
+        if want is ABSENT:
+            os.unlink(full)
+        elif isinstance(want, tuple):
+            if os.path.lexists(full):
+                os.unlink(full)
+            point(self.home)
+            os.symlink(want[1], full)
+        else:
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            if like and want == content(like):
+                shutil.copy2(like, full + ".rename-tmp")
+                point(self.home)
+                os.replace(full + ".rename-tmp", full)
+            else:
+                self.run.replace(full, want, full if os.path.exists(full) else like)
+        point(self.home)
+
+    def take_back(self, entry):
+        kind = entry["kind"]
+        self.now, self.aside = {}, set()
+        planned = self.plan(entry)
+        if self.problems:
+            raise Refused("\n  ".join(["stopped, changed while it was taken back:"] + self.problems))
+        for full, like in planned:
+            if full == "undo":
+                self.turn_back(entry)
+            else:
+                self.put(full, like)
+        if kind == "create" and entry.get("made"):
+            folder = os.path.dirname(self.home.at(entry["path"]))
+            # Its folder was made for it, and goes when nothing else is in it.
+            if os.path.isdir(folder) and not os.listdir(folder):
+                os.rmdir(folder)
+                point(self.home)
+        elif kind == "link":
+            full = self.home.at(entry["path"])
+            if os.path.islink(full) and os.readlink(full) == entry["target"]:
+                print(f"back  ~/{entry['path']}")
+                os.unlink(full)
+                point(self.home)
+        elif kind == "move":
+            old, new = self.home.at(entry["path"]), self.home.at(entry["to"])
+            if os.path.lexists(new):
+                print(f"back  ~/{entry['path']}")
+                if os.path.islink(old):
+                    os.unlink(old)
+                    point(self.home)
+                if os.path.lexists(old):
+                    raise Refused(f"~/{entry['path']} is there again")
+                os.rename(new, old)
+                point(self.home)
+
+    def turn_back(self, entry):
+        """By the program that changed it, because someone changed it too."""
+        binary = self.home.at(".local/bin/orchestrator")
+        if os.path.exists(binary):
+            print(f"run   orchestrator {' '.join(entry['undo'])}")
+            self.run.run([binary, *entry["undo"]])
+            point(self.home)
+        else:
+            self.run.say(f"~/{entry['path']} was changed since and has no program to take it back")
+
+
 def undo(home):
     """Everything is looked at first, and nothing is taken back if one thing was changed since."""
     run = Run(home, None, dry=False)
-    if not run.journal:
+    pending = os.path.join(run.folder, "repair.json")
+    if not run.journal and not os.path.exists(pending):
         print("nothing to take back")
         return
     if answers(home.at(".config/orchestrator/orchestrator.sock")):
         raise Refused("a runtime is up. End it first.")
-    newer = set()
-    problems = []
+    plan = Undo(run)
     for entry in reversed(run.journal):
-        path = entry.get("path")
-        if entry["kind"] in ("write", "install", "create") and path not in newer:
-            newer.add(path)
-            full = home.at(where_now(run.journal, entry))
-            # A file a later `keep` covers was changed by our own program.
-            kept = any(e["kind"] == "keep" and (path == e["path"] or path.startswith(e["path"] + "/"))
-                       for e in run.journal)
-            if not kept and digest(full) != entry["after"]:
-                problems.append(f"~/{path} was changed after the rename")
-    if problems:
-        raise Refused("\n  ".join(["not taken back:"] + problems))
+        plan.plan(entry)
+    if plan.problems:
+        raise Refused("\n  ".join(["not taken back:"] + list(dict.fromkeys(plan.problems))))
+    run.notes = []
     trees = [home.at(e["path"]) for e in run.journal if e["kind"] == "move" and e["path"].startswith("Personal/vcer-")]
-    moved = any(e.get("path") == "Personal/vcer" for e in run.journal)
+    moved = any(e.get("path") == "Personal/vcer" and e["kind"] == "move" for e in run.journal)
     if moved and (standing := in_use([home.at("Personal/orchestrator")])):
         raise Refused("these stand in the project, end them first:\n  " + "\n  ".join(standing))
+    run.finish()
+    if moved and not os.path.exists(pending):
+        # For an undo that stops after the folders are back.
+        with open(pending + ".tmp", "w", encoding="utf-8") as file:
+            json.dump(trees, file)
+        os.replace(pending + ".tmp", pending)
+        point(home)
+    for entry in run.journal:
+        # Known now, and for one that goes on after a stop.
+        if entry["kind"] in ("write", "install", "create") and is_kept(run.journal, entry["path"]):
+            entry["kept"] = True
+    run.save()
+    back = Undo(run)
     while run.journal:
-        entry = run.journal[-1]
-        take_back(run, entry)
+        back.take_back(run.journal[-1])
         run.journal.pop()
-        temporary = run.journal_path + ".tmp"
-        with open(temporary, "w", encoding="utf-8") as file:
-            json.dump(run.journal, file, indent=1)
-        os.replace(temporary, run.journal_path)
-    if moved and os.path.isdir(home.at("Personal/vcer/.git")):
-        run.run(["/usr/bin/git", "-C", home.at("Personal/vcer"), "worktree", "repair", *trees])
+        run.save()
+    if os.path.exists(pending):
+        with open(pending, encoding="utf-8") as file:
+            trees = json.load(file)
+        if os.path.isdir(home.at("Personal/vcer/.git")):
+            run.run(["/usr/bin/git", "-C", home.at("Personal/vcer"), "worktree", "repair", *trees])
+        point(home)
+        os.unlink(pending)
+    for note in run.notes:
+        print("note  " + note)
     print("\ntaken back. ~/.config/orchestrator is the runtime's own move and stays, with ~/.config/build leading there.")
 
 
-def where_now(journal, entry):
-    """Where a file is that was moved after it was written."""
+def where_now(home, journal, entry):
+    """Where a file is that was moved after it was written, if that move happened."""
     path = entry["path"]
     for later in journal[journal.index(entry) + 1:]:
         if later["kind"] == "move" and (path == later["path"] or path.startswith(later["path"] + "/")):
-            path = later["to"] + path[len(later["path"]):]
+            if os.path.lexists(home.at(later["to"])):
+                path = later["to"] + path[len(later["path"]):]
     return path
-
-
-def take_back(run, entry):
-    home, kind = run.home, entry["kind"]
-    if kind in ("write", "install"):
-        print(f"back  ~/{entry['path']}")
-        full = home.at(entry["path"])
-        if entry["backup"]:
-            shutil.copy2(entry["backup"], full + ".rename-tmp")
-            os.replace(full + ".rename-tmp", full)
-        else:
-            os.unlink(full)
-    elif kind == "create":
-        print(f"back  ~/{entry['path']}")
-        full = home.at(entry["path"])
-        os.unlink(full)
-        # Its folder was made for it, and goes when nothing else is in it.
-        if not os.listdir(os.path.dirname(full)):
-            os.rmdir(os.path.dirname(full))
-    elif kind == "keep":
-        print(f"back  ~/{entry['path']}")
-        full = home.at(entry["path"])
-        if os.path.isdir(entry["backup"]):
-            # Files of ours that came since go, others stay.
-            kept = set(os.listdir(entry["backup"]))
-            for name in os.listdir(full):
-                if name not in kept and name.startswith("orchestrator-agent-"):
-                    os.unlink(os.path.join(full, name))
-            shutil.copytree(entry["backup"], full, symlinks=True, dirs_exist_ok=True)
-        else:
-            shutil.copy2(entry["backup"], full)
-    elif kind == "link":
-        print(f"back  ~/{entry['path']}")
-        full = home.at(entry["path"])
-        if os.path.islink(full) and os.readlink(full) == entry["target"]:
-            os.unlink(full)
-    elif kind == "move":
-        print(f"back  ~/{entry['path']}")
-        old, new = home.at(entry["path"]), home.at(entry["to"])
-        if entry["link"] and os.path.islink(old):
-            os.unlink(old)
-        if os.path.lexists(old):
-            raise Refused(f"~/{entry['path']} is there again")
-        os.rename(new, old)
 
 
 def main():

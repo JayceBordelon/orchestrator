@@ -264,6 +264,17 @@ final class SettingsCoreTests: XCTestCase {
             "CLAUDE.md", "p/CLAUDE.md", "p/q/CLAUDE.md", "p/q/.claude/rules/r.md", "p/q/CLAUDE.local.md", "p/q/AGENTS.md",
         ])
         XCTAssertEqual(short(home.orchestratorRules()), [".zshrc.d/build-master.md"])
+        // After the rename: once, under the name of today, with and without the link of before.
+        let rules = root.appendingPathComponent(".zshrc.d")
+        for (old, new) in [("build-master.md", "orchestrator.md"), ("build-agent.md", "orchestrator-agent.md")] {
+            try? FileManager.default.removeItem(at: rules.appendingPathComponent(old))
+            try put(".zshrc.d/" + new, "x")
+            try FileManager.default.createSymbolicLink(atPath: rules.appendingPathComponent(old).path, withDestinationPath: new)
+        }
+        let today = [".zshrc.d/orchestrator.md", ".zshrc.d/orchestrator-agent.md"]
+        XCTAssertEqual(short(home.orchestratorRules()), today)
+        for old in ["build-master.md", "build-agent.md"] { try FileManager.default.removeItem(at: rules.appendingPathComponent(old)) }
+        XCTAssertEqual(short(home.orchestratorRules()), today)
     }
 
     func testSkillsPluginsAndHooksAreReadAndSwitched() throws {

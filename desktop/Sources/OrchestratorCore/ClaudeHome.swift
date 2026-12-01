@@ -310,8 +310,12 @@ extension ClaudeHome {
 
     /// The rules the orchestrator and its agents are started with.
     public func orchestratorRules() -> [Instruction] {
-        found(["orchestrator.md", "build-master.md", "orchestrator-agent.md", "build-agent.md"].map {
-            (home.appendingPathComponent(".zshrc.d").appendingPathComponent($0), $0.contains("agent") ? "Agents start with it" : "The orchestrator starts with it")
+        let folder = home.appendingPathComponent(".zshrc.d")
+        // As scripts/rename-everything names them. The old names are links after it.
+        return found(["orchestrator.md", "build-master.md", "orchestrator-agent.md", "build-agent.md"].compactMap { name in
+            let file = folder.appendingPathComponent(name)
+            if name.hasPrefix("build-"), (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) != nil { return nil }
+            return (file, name.contains("agent") ? "Agents start with it" : "The orchestrator starts with it")
         })
     }
 
