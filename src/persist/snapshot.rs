@@ -306,7 +306,7 @@ fn capture_workspace(
         .unwrap_or_else(|| ws.identity_cwd.clone());
     WorkspaceSnapshot {
         id: Some(ws.id.clone()),
-        custom_name: ws.custom_name.clone(),
+        custom_name: title(&ws.custom_name),
         identity_cwd,
         worktree_space: ws.worktree_space.clone(),
         public_pane_numbers: ws
@@ -320,6 +320,11 @@ fn capture_workspace(
         tabs,
         active_tab: ws.active_tab,
     }
+}
+
+/// A title as it is kept. Nothing is found by it, so a secret in it is not kept.
+fn title(text: &Option<String>) -> Option<String> {
+    text.as_deref().map(crate::secrets::masked)
 }
 
 fn capture_tab(
@@ -339,7 +344,7 @@ fn capture_tab(
             .and_then(|runtime| runtime.cwd_for_persistence())
             .or_else(|| terminal.map(|terminal| terminal.cwd.clone()))
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| "/".into()));
-        let label = terminal.and_then(|terminal| terminal.manual_label.clone());
+        let label = terminal.and_then(|terminal| title(&terminal.manual_label));
         let (agent_name, managed_agent_kind) = terminal
             .filter(|terminal| !terminal.managed_agent_launch_pending())
             .map(|terminal| {
@@ -394,7 +399,7 @@ fn capture_tab(
         );
     }
     TabSnapshot {
-        custom_name: tab.custom_name.clone(),
+        custom_name: title(&tab.custom_name),
         layout: capture_node(tab.layout.root()),
         panes,
         zoomed: tab.zoomed,
@@ -911,6 +916,29 @@ mod tests {
         assert_eq!(workspace.active_tab, second_tab);
         assert_eq!(workspace.tabs[0].custom_name.as_deref(), Some("main"));
         assert_eq!(workspace.tabs[1].custom_name.as_deref(), Some("logs"));
+    }
+
+    #[test]
+    fn a_secret_in_a_title_is_not_kept() {
+        let mut state = state_with_workspaces(&["one"]);
+        state.workspaces[0].set_custom_name("password=hunter2x!9Qz".into());
+        state.workspaces[0].tabs[0].set_custom_name("the token: hunter2x!9Qz".into());
+        let pane = state.workspaces[0].tabs[0].root_pane;
+        let terminal = state.workspaces[0].tabs[0].panes[&pane]
+            .attached_terminal_id
+            .clone();
+        state.terminals.get_mut(&terminal).unwrap().manual_label = Some("pass=hunter2x!9Qz".into());
+
+        let kept = serde_json::to_string(&capture_from_state(&state)).unwrap();
+        assert!(
+            !kept.contains("hunter2") && kept.matches("⟦secret 1⟧").count() == 3,
+            "{kept}"
+        );
+        assert_eq!(
+            state.workspaces[0].custom_name.as_deref(),
+            Some("password=hunter2x!9Qz"),
+            "what is shown is the drawer's to mask"
+        );
     }
 
     #[test]
