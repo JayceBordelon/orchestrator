@@ -143,6 +143,15 @@ fn config_command() -> Command {
         .about("Manage local configuration")
         .subcommand(Command::new("check").about("Validate config.toml and print diagnostics"))
         .subcommand(Command::new("reset-keys").about("Reset custom keybindings"))
+        .subcommand(
+            Command::new("bypass-permissions")
+                .about("Show or set whether agents run without permission questions")
+                .arg(
+                    Arg::new("state")
+                        .value_name("STATE")
+                        .value_parser(["on", "off"]),
+                ),
+        )
 }
 
 fn channel_command() -> Command {

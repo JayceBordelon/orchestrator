@@ -296,6 +296,7 @@ fn run_config_command(args: &[String]) -> std::io::Result<i32> {
     match subcommand {
         "check" => config_check(&args[1..]),
         "reset-keys" => config_reset_keys(&args[1..]),
+        "bypass-permissions" => config_bypass_permissions(&args[1..]),
         "help" | "--help" | "-h" => {
             print_config_help();
             Ok(0)
@@ -331,6 +332,54 @@ fn config_check(args: &[String]) -> std::io::Result<i32> {
     }
 
     Ok(i32::from(!diagnostics.is_empty()))
+}
+
+/// Shows or sets whether agents run without permission questions, and tells a
+/// running server.
+fn config_bypass_permissions(args: &[String]) -> std::io::Result<i32> {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let on = match words.as_slice() {
+        [] => {
+            let set = crate::config::Config::load().config.agents.bypass_permissions;
+            println!(
+                "{}",
+                match set {
+                    Some(true) => "on",
+                    Some(false) => "off",
+                    None => "unset",
+                }
+            );
+            return Ok(0);
+        }
+        ["on"] => true,
+        ["off"] => false,
+        _ => {
+            eprintln!("usage: build config bypass-permissions [on|off]");
+            return Ok(2);
+        }
+    };
+    let path = crate::config::config_path();
+    let content = if path.exists() {
+        std::fs::read_to_string(&path)?
+    } else {
+        String::new()
+    };
+    let updated =
+        crate::config::upsert_section_bool(&content, "agents", "bypass_permissions", on);
+    if content.parse::<toml::Value>().is_err() || updated.parse::<toml::Value>().is_err() {
+        eprintln!(
+            "config file at {} is invalid TOML. Fix it before changing this, nothing was written.",
+            path.display()
+        );
+        return Ok(1);
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&path, updated)?;
+    println!("{}", if on { "on" } else { "off" });
+    server::reload_quietly();
+    Ok(0)
 }
 
 fn config_reset_keys(args: &[String]) -> std::io::Result<i32> {
@@ -982,6 +1031,9 @@ fn print_session_error(code: &str, message: &str) {
 fn print_config_help() {
     eprintln!("build config commands:");
     eprintln!("  build config check  validate config.toml and print diagnostics");
+    eprintln!(
+        "  build config bypass-permissions [on|off]  agents run without permission questions"
+    );
     eprintln!("  build config reset-keys  back up config.toml and remove custom keybindings");
 }
 

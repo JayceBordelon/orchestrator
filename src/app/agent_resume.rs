@@ -223,6 +223,11 @@ impl App {
         changed
     }
 
+    /// What is run to bring an agent back, also one that told its own command.
+    fn resume_argv(&self, plan: &crate::agent_resume::AgentResumePlan) -> Vec<String> {
+        crate::agent_bypass::argv(plan.argv.clone(), self.state.bypass_permissions)
+    }
+
     fn start_pending_agent_resume(
         &mut self,
         pane_id: crate::layout::PaneId,
@@ -238,7 +243,7 @@ impl App {
             return false;
         }
 
-        let Some(resume_command) = shell_command_from_argv(&plan.argv) else {
+        let Some(resume_command) = shell_command_from_argv(&self.resume_argv(&plan)) else {
             tracing::warn!(
                 pane = pane_id.raw(),
                 terminal = %terminal_id,
@@ -394,6 +399,34 @@ mod tests {
             api_rx,
             crate::api::EventHub::default(),
         )
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_agent_that_comes_back_honors_the_setting() {
+        let mut app = test_app();
+        let session = crate::agent_resume::AgentSessionRef::id("abc").unwrap();
+        let plans = [
+            crate::agent_resume::plan("build:claude", "claude", &session).unwrap(),
+            crate::agent_resume::ReportedAgentResume {
+                source: "build:claude".into(),
+                agent: "claude".into(),
+                argv: vec!["claude".into(), "--continue".into()],
+            }
+            .plan(std::path::Path::new("/tmp")),
+        ];
+        for plan in plans {
+            app.state.bypass_permissions = false;
+            assert_eq!(app.resume_argv(&plan), plan.argv);
+            app.state.bypass_permissions = true;
+            assert_eq!(
+                app.resume_argv(&plan)[1],
+                "--dangerously-skip-permissions",
+                "{plan:?}"
+            );
+        }
+        let codex = crate::agent_resume::plan("build:codex", "codex", &session).unwrap();
+        assert_eq!(app.resume_argv(&codex), codex.argv);
     }
 
     #[tokio::test]

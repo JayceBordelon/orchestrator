@@ -11,6 +11,7 @@ const NESTED_BUILD_MESSAGES: [&str; 6] = [
     "recursion detected. base case not found. aborting.",
 ];
 
+mod agent_bypass;
 mod agent_resume;
 mod agent_view_eval;
 mod api;
@@ -84,6 +85,11 @@ const DEFAULT_CONFIG: &str = r##"# build configuration
 # functions and aliases work. Falls back to "claude" when it does not exist.
 # Set to "" to start with a plain shell.
 # master_command = "ccd"
+
+[agents]
+# Start every agent, and the orchestrator, without permission questions. They
+# can then run any command on this Mac. Missing is the same as false.
+# bypass_permissions = false
 
 [theme]
 # Built-in themes: catppuccin, terminal, tokyo-night, dracula, nord,

@@ -314,6 +314,7 @@ pub struct Config {
     pub onboarding: Option<bool>,
     /// Command a fresh start runs in pane one. Default: "ccd"
     pub master_command: String,
+    pub agents: AgentsConfig,
     pub theme: ThemeConfig,
     pub terminal: TerminalConfig,
     pub session: SessionConfig,
@@ -332,6 +333,7 @@ impl Default for Config {
         Self {
             onboarding: None,
             master_command: "ccd".to_string(),
+            agents: AgentsConfig::default(),
             theme: ThemeConfig::default(),
             terminal: TerminalConfig::default(),
             session: SessionConfig::default(),
@@ -1061,6 +1063,20 @@ impl ImeCursorShape {
             Self::Bar => 5,
             Self::SteadyBar => 6,
         }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct AgentsConfig {
+    /// Start every agent, and the orchestrator, without permission questions.
+    /// Missing means it was never asked, and is the same as false. Default: unset.
+    pub bypass_permissions: Option<bool>,
+}
+
+impl AgentsConfig {
+    pub fn bypasses(&self) -> bool {
+        self.bypass_permissions.unwrap_or(false)
     }
 }
 

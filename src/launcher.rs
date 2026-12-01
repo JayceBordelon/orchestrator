@@ -113,7 +113,7 @@ pub(crate) fn fresh_start(config: &crate::config::Config) -> io::Result<()> {
         return Err(refusal());
     }
     old.protect(std::process::id());
-    let startup = master_argv(&config.master_command);
+    let startup = master_argv(&config.master_command, config.agents.bypasses());
 
     if !old.is_empty() {
         eprintln!(
@@ -151,7 +151,8 @@ fn start() -> io::Result<i32> {
     let startup = if data_dir.join("session.json").exists() {
         None
     } else {
-        master_argv(&crate::config::Config::load().config.master_command)
+        let config = crate::config::Config::load().config;
+        master_argv(&config.master_command, config.agents.bypasses())
     };
     start_server(startup, &data_dir)?;
     println!("started");
@@ -197,7 +198,7 @@ fn set_old_session_aside(data_dir: &Path) -> io::Result<()> {
 
 /// What pane one runs: the master command in the user's interactive shell, so
 /// shell functions resolve, then a shell so the pane outlives master.
-fn master_argv(command: &str) -> Option<Vec<String>> {
+fn master_argv(command: &str, bypass: bool) -> Option<Vec<String>> {
     let shell = std::env::var("SHELL")
         .ok()
         .filter(|shell| !shell.trim().is_empty())
@@ -210,6 +211,7 @@ fn master_argv(command: &str) -> Option<Vec<String>> {
         Some(word) if !shell_knows(&shell, word) => FALLBACK_MASTER_COMMAND,
         _ => command,
     };
+    let command = crate::agent_bypass::command_line(command, bypass);
     Some(vec![
         shell.clone(),
         "-ic".to_string(),
@@ -496,6 +498,16 @@ mod tests {
         ));
         assert!(inside_pane_for(None, true));
         assert!(!inside_pane_for(None, false));
+    }
+
+    #[test]
+    fn the_orchestrator_honors_the_setting() {
+        // The shell finds no such word, so the fallback runs, with the setting.
+        let on = master_argv("claude", true).unwrap().join(" ");
+        let off = master_argv("claude", false).unwrap().join(" ");
+        assert!(on.contains("claude --dangerously-skip-permissions; exec"));
+        assert!(!off.contains("--dangerously"));
+        assert!(master_argv("", true).is_none());
     }
 
     #[test]

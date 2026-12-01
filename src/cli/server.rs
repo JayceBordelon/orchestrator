@@ -50,6 +50,15 @@ fn server_stop(args: &[String]) -> std::io::Result<i32> {
     }
 }
 
+/// For a change of the config that should apply at once. A server that is not
+/// there reads it when it starts.
+pub(super) fn reload_quietly() {
+    let _ = super::send_request(&Request {
+        id: "cli:server:reload-config".into(),
+        method: Method::ServerReloadConfig(EmptyParams::default()),
+    });
+}
+
 fn server_reload_config(args: &[String]) -> std::io::Result<i32> {
     if !args.is_empty() {
         eprintln!("usage: build server reload-config");

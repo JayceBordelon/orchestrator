@@ -561,6 +561,7 @@ impl App {
             cjk_ime_agents: parse_cjk_ime_agents(&config.experimental.cjk_ime_agents),
             cjk_ime_cursor_shape: config.experimental.cjk_ime_cursor_shape.to_decscusr(),
             kitty_graphics_enabled: config.kitty_graphics_enabled(),
+            bypass_permissions: config.agents.bypasses(),
             default_shell: config.terminal.default_shell.clone(),
             shell_mode: config.terminal.shell_mode,
             new_terminal_cwd: config.terminal.new_cwd.clone(),
@@ -1022,6 +1023,11 @@ impl App {
             {
                 self.next_agent_manifest_update_check = Some(now);
             }
+        }
+
+        // A setting that can not be read never loosens anything, it stays.
+        if !invalid_section("agents") {
+            self.state.bypass_permissions = config.agents.bypasses();
         }
 
         if !invalid_section("terminal") {
@@ -1772,6 +1778,30 @@ mod tests {
 
         std::env::remove_var(crate::config::CONFIG_PATH_ENV_VAR);
         restore_xdg_state_home(original_xdg_state_home);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn bypassing_permissions_is_off_until_it_is_set_and_follows_the_config() {
+        let _guard = config_env_lock().lock().unwrap();
+        let path = temp_config_path("bypass-permissions");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::env::set_var(crate::config::CONFIG_PATH_ENV_VAR, &path);
+        let mut app = test_app();
+        assert!(!app.state.bypass_permissions, "off for a new user");
+        for (text, on) in [
+            ("", false),
+            ("[agents]\nbypass_permissions = true\n", true),
+            // A value that can not be read keeps what was set.
+            ("[agents]\nbypass_permissions = \"yes\"\n", true),
+            ("[agents]\nbypass_permissions = false\n", false),
+            ("[agents]\nbypass_permissions = 1\n", false),
+        ] {
+            std::fs::write(&path, text).unwrap();
+            app.reload_config();
+            assert_eq!(app.state.bypass_permissions, on, "{text}");
+        }
+        std::env::remove_var(crate::config::CONFIG_PATH_ENV_VAR);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

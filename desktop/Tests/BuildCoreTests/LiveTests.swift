@@ -249,6 +249,29 @@ final class LiveTests: XCTestCase {
         XCTAssertFalse(try text(pane).contains("You chose"))
     }
 
+    /// One setting for every agent, also for one that another agent starts.
+    func testBypassingPermissionsIsOneSetting() throws {
+        func start(_ name: String, _ arguments: [String] = []) throws -> [String] {
+            let pane = try newPane()
+            let started = try api.callBlocking(
+                "agent.start", ["name": name, "kind": "claude", "pane_id": pane, "args": arguments], timeout: 40)
+            return try XCTUnwrap(started["argv"] as? [String])
+        }
+        let flag = "--dangerously-skip-permissions"
+        func set(_ state: String) throws -> String {
+            String(decoding: try Self.run(["config", "bypass-permissions"] + (state.isEmpty ? [] : [state])), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        XCTAssertEqual(try set(""), "unset")
+        XCTAssertEqual(try start("careful"), ["claude"], "off for a new user")
+        XCTAssertEqual(try set("on"), "on")
+        defer { _ = try? set("off") }
+        XCTAssertEqual(try start("free"), ["claude", flag], "at once, without a restart")
+        XCTAssertEqual(try start("planner", ["--permission-mode", "plan"]), ["claude", "--permission-mode", "plan"])
+        XCTAssertEqual(try set("off"), "off")
+        XCTAssertEqual(try start("again"), ["claude"])
+    }
+
     /// One agent asks another from inside its own pane, and says so to nobody.
     /// The journal names both, by the process the kernel saw.
     func testAnAgentThatAsksAnotherIsSeen() throws {

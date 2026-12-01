@@ -19,6 +19,18 @@
       ]
     },
     {
+      "id": "agents",
+      "title": "Agents",
+      "keys": [
+        {
+          "key": "agents.bypass_permissions",
+          "type": "boolean",
+          "default": "unset",
+          "description": "Start every agent, and the orchestrator, without permission questions. They can then run any command. Missing is the same as false."
+        }
+      ]
+    },
+    {
       "id": "server",
       "title": "Server",
       "keys": [
