@@ -346,8 +346,16 @@ struct Lines: View {
                 }
                 return (shortName(text, found.1, room, max(most == 1 ? 1 : 3, Int(height / (small * 1.5)))), small)
             }
-            let whole = broken(opening(text, font: found.1, room: room, most: most), font: found.1, room: room)
-            shown = Array(fitted(whole).prefix(max(most, 1)))
+            // A whole clause in smaller text before half of one.
+            var small = size
+            while true {
+                if let found = opening(text, font: lines(small).1, room: room, most: most) {
+                    return (broken(found, font: lines(small).1, room: room), small)
+                }
+                if small <= TextStyle.least { break }
+                small = max(TextStyle.least, small - 0.5)
+            }
+            shown = Array(shown.prefix(max(most, 1)))
         }
         return (shown, size)
     }
@@ -390,8 +398,12 @@ struct Lines: View {
     }
 
     /// The whole sentences that fit, else the whole clauses of the first.
-    private static func opening(_ text: String, font: NSFont, room: CGFloat, most: Int) -> String {
-        func fits(_ text: String) -> Bool { broken(text, font: font, room: room).count <= max(most, 1) }
+    private static func opening(_ text: String, font: NSFont, room: CGFloat, most: Int) -> String? {
+        func fits(_ text: String) -> Bool {
+            let lines = broken(text, font: font, room: room)
+            return lines.count <= max(most, 1)
+                && lines.allSatisfy { ($0 as NSString).size(withAttributes: [.font: font]).width <= room + 0.5 }
+        }
         func longest(_ parts: [String]) -> String? {
             var found: String?
             var now = ""
@@ -405,8 +417,7 @@ struct Lines: View {
         let sentences = BuildCore.Text.sentences(text)
         if let found = longest(sentences) { return found }
         let clauses = BuildCore.Text.clauses(sentences.first ?? text)
-        if let found = longest(clauses) { return found }
-        return text
+        return longest(clauses)
     }
 
     var body: some View {

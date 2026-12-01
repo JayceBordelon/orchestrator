@@ -15,7 +15,7 @@ struct SearchView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: Theme.unit) {
-                TextField("Search \(model.searchName)", text: $query)
+                TextField("", text: $query, prompt: Text("Search \(model.searchName)").foregroundStyle(Theme.muted))
                     .textFieldStyle(.plain).font(TextStyle.field.font(scale))
                     .focused($focused)
                 CloseButton("Close search") { model.closeSearch() }
@@ -64,7 +64,10 @@ struct SearchView: View {
 
     private var words: String {
         if model.searchText == nil || search == nil { return "Reading" }
-        if query.isEmpty { return "\(search?.lines.count ?? 0) lines" }
+        if query.isEmpty {
+            let count = search?.lines.count ?? 0
+            return count == 1 ? "1 line" : "\(count) lines"
+        }
         if result.count == 0 { return "Not found" }
         let shown = result.matches.count < result.count ? ", the newest \(result.matches.count) are shown" : ""
         return (result.count == 1 ? "1 line" : "\(result.count) lines") + shown

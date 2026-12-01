@@ -18,9 +18,13 @@ public struct MainView: View {
             .overlay(alignment: .top) { title }
             .overlay(alignment: .top) {
                 if model.paletteShown {
-                    PaletteView(model: model, store: store)
-                        .frame(maxWidth: 600).padding(.horizontal, 2 * (settings.layout?.edge ?? 19))
-                        .padding(.top, 10 * Theme.unit)
+                    GeometryReader { proxy in
+                        let top = min(10 * Theme.unit, proxy.size.height * 0.1)
+                        PaletteView(model: model, store: store, most: proxy.size.height - 2 * top)
+                            .frame(maxWidth: 600).padding(.horizontal, 2 * (settings.layout?.edge ?? 19))
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, top)
+                    }
                 }
             }
             .ignoresSafeArea()
@@ -150,6 +154,8 @@ struct PhaseView: View {
 struct PaletteView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var store: SessionStore
+    /// The height there is for it.
+    var most: CGFloat = 520
     @State var query = ""
     @State private var index = 0
     @FocusState private var focused: Bool
@@ -199,7 +205,7 @@ struct PaletteView: View {
     var body: some View {
         let items = Self.items(query, model: model, store: store)
         VStack(spacing: 0) {
-            TextField("Find an agent, or write a message", text: $query)
+            TextField("", text: $query, prompt: Text("Find an agent, or write a message").foregroundStyle(Theme.muted))
                 .textFieldStyle(.plain).font(TextStyle.field.font(1))
                 .padding(2 * Theme.unit)
                 .focused($focused)
@@ -237,9 +243,11 @@ struct PaletteView: View {
               }
             }
             .frame(maxHeight: 420)
-            .fixedSize(horizontal: false, vertical: true)
+            .fixedSize(horizontal: false, vertical: false)
         }
         .padding(.bottom, Theme.unit)
+        .frame(maxHeight: most, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
         .background(Panel { Theme.clear })
         .shadow(color: Theme.black.opacity(0.25), radius: 30, y: 14)
         .onAppear { focused = true }
