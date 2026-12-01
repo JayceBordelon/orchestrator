@@ -161,9 +161,12 @@ impl Guard {
     }
 
     fn tell(&mut self) -> io::Result<()> {
-        if self.child.is_none() {
-            // Before it is set, so nothing that is on is without a mark.
+        // Before it is set, so nothing that is on is without a mark. Each time, as a
+        // runtime that hands over clears the mark after the next one wrote it.
+        if !self.mark().exists() {
             std::fs::write(self.mark(), "")?;
+        }
+        if self.child.is_none() {
             self.child = Some(
                 Command::new(std::env::current_exe()?)
                     .arg(COMMAND)

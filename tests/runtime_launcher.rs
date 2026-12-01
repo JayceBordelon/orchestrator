@@ -1896,6 +1896,47 @@ fn the_lid_is_let_go_of_whoever_is_killed() {
     wait_until("the release", || lid() == "0");
 }
 
+/// An upgrade hands over to a new runtime, which holds what the old one held.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_upgrade_goes_on_with_the_hold_and_the_old_runtime_keeps_nothing() {
+    if !on_mains() {
+        eprintln!("not on mains, not tested");
+        return;
+    }
+    let mut home = Home::new();
+    let file = home.file("lid");
+    let path: &'static str = Box::leak(file.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_LID", path));
+    let lid = || fs::read_to_string(&file).unwrap_or_default();
+    let old = home.start_server(None);
+    home.open_pane(None);
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the hold", || keeps_awake(old) && lid() == "1");
+
+    home.api(None, "server.live_handoff", json!({}));
+    let mut next = old;
+    wait_until("the next runtime", || {
+        next = home.server_pid(None).unwrap_or(old);
+        next != old
+    });
+    wait_until("the old one's release", || !keeps_awake(old));
+    wait_until("no old guard", || lid_guards(old).is_empty());
+    wait_until("the hold again", || keeps_awake(next));
+    // Past the old one's clearing.
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(lid(), "1");
+    let marks = Command::new("/usr/bin/find")
+        .arg(&home.dir)
+        .args(["-name", "lid-held"])
+        .output()
+        .unwrap();
+    assert!(!marks.stdout.is_empty(), "on without a mark");
+
+    home.api(None, "awake.set", json!({ "mode": "off" }));
+    wait_until("the release", || !keeps_awake(next) && lid() == "0");
+}
+
 /// The runtime hangs. Its guard hears nothing and lets go.
 #[cfg(target_os = "macos")]
 #[test]

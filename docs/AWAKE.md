@@ -134,3 +134,12 @@ Amphetamine's own assertion would still have kept the Mac awake, our floor does 
 - Amphetamine: sdef of the installed app, https://apps.apple.com/app/amphetamine/id937984704,
   https://github.com/x74353/Amphetamine-Power-Protect (its script was not read)
 - This Mac: pmset -g, -g log, -g custom, -g assertions, ioreg, codesign
+
+## An upgrade with the lid held
+
+The old runtime clears the setting when it ends, after the new one has set it. The new one
+sets it again at its next look, within 500 ms. So for up to half a second the closed lid is
+not held, and a Mac whose lid is closed at that moment may sleep. Upgrade with the lid open.
+The test of it uses a file in place of the Mac's setting, what the Mac does in that gap was
+not seen. The mark is written again by the new runtime, so a double kill after an upgrade is
+still cleared at the next start.
