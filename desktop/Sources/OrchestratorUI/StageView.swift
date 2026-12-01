@@ -52,13 +52,14 @@ private final class FlippedView: NSView {
 /// that opens and closes around it. Its glass is drawn by the world.
 private final class CardHost: NSView {
     /// Two, one shown. Words cross over by which of them is.
-    private var hosts: [NSHostingView<Staged<AgentCard>>]
+    private let hosts: [NSHostingView<Staged<AgentCard>>]
     private var shown = 0
     /// SwiftUI adds a view for a line of text that comes, and AppKit keeps something
-    /// of each view that was ever added to a hosting view. So one that had many
-    /// changes is made anew, where no one sees it: behind the other.
-    private var changes = [0, 0]
+    /// of each view that was ever added, in the view it was added to and in those
+    /// around it. So a card that had many changes is made anew, as a whole.
+    private var changes = 0
     static let most = 120
+    var isWorn: Bool { changes > Self.most && way >= 1 }
     /// How far the one shown has come.
     private var way = 1.0
     var host: NSHostingView<Staged<AgentCard>> { hosts[shown] }
@@ -87,17 +88,6 @@ private final class CardHost: NSView {
     /// The one that goes says no more where its text stands.
     private func goes() { hosts[1 - shown].rootView.name = Staged<AgentCard>.behind }
 
-    /// The one that is not shown, as new.
-    private func renew(_ card: Staged<AgentCard>) {
-        let old = hosts[1 - shown], fresh = NSHostingView(rootView: card)
-        fresh.frame = old.frame
-        fresh.alphaValue = 0
-        hosts[1 - shown] = fresh
-        changes[1 - shown] = 0
-        put(fresh)
-        old.removeFromSuperview()
-    }
-
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
@@ -109,21 +99,12 @@ private final class CardHost: NSView {
     override func accessibilityChildren() -> [Any]? { [host] }
 
     func set(_ card: Staged<AgentCard>, crosses: Bool) {
-        changes[shown] += 1
+        changes += 1
         guard crosses else {
-            guard changes[shown] > Self.most else {
-                host.rootView = card
-                return
-            }
-            renew(card)
-            shown = 1 - shown
-            way = 1
-            goes()
-            fade()
+            host.rootView = card
             return
         }
         // One that is still on its way is at its end first.
-        if changes[1 - shown] > Self.most { renew(card) }
         shown = 1 - shown
         host.rootView = card
         goes()
@@ -152,6 +133,10 @@ private final class CardHost: NSView {
         host.alphaValue = there
         hosts[1 - shown].alphaValue = 1 - there
         CATransaction.commit()
+    }
+
+    func sized(as other: CardHost) {
+        for host in hosts { host.setFrameSize(other.host.frame.size) }
     }
 
     /// The content keeps the size it was laid out for while the card moves, so a
@@ -299,6 +284,21 @@ final class StageView: NSView {
         rows.forEach(show)
     }
 
+    /// A card that had many changes, as new, in its place. Not under the pointer.
+    private func renew(_ id: String) {
+        guard let old = cards[id], old.isWorn, model.hovered != id else { return }
+        let fresh = CardHost(old.host.rootView)
+        fresh.frame = old.frame
+        fresh.alphaValue = old.alphaValue
+        fresh.isHidden = old.isHidden
+        fresh.toolTip = old.toolTip
+        fresh.sized(as: old)
+        cards[id] = fresh
+        rowView.replaceSubview(old, with: fresh)
+        fresh.layoutSubtreeIfNeeded()
+        rowView.setAccessibilityChildrenInNavigationOrder(rows.compactMap { cards[$0.id] })
+    }
+
     /// Nothing is made anew where no one sees it.
     func minutePassed() {
         guard isShown() else { return }
@@ -315,6 +315,7 @@ final class StageView: NSView {
         let staged = Staged(settings: settings, name: row.id, content: card)
         if let host = cards[row.id] {
             host.set(staged, crosses: canMove && host.host.rootView.content.row != row)
+            renew(row.id)
         } else {
             let host = CardHost(staged)
             cards[row.id] = host
@@ -489,7 +490,10 @@ final class StageView: NSView {
 
     private func move(_ step: Double) -> Bool {
         var fades = false
-        for host in cards.values { fades = host.cross(step) || fades }
+        for (id, host) in cards where host.cross(step) {
+            fades = true
+            renew(id)
+        }
         for row in rows { fades = looks[row.id, default: CardLook()].step(to: wantedLook(row), step) || fades }
         fades = barLook.step(to: wantedBar, step) || fades
         // The world lives only while something else is drawn anyway.

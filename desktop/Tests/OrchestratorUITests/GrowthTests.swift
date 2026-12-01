@@ -85,4 +85,35 @@ final class GrowthTests: XCTestCase {
             XCTAssertLessThan(lows[1][index] - lows[0][index], 100, name)
         }
     }
+
+    /// A card that is made anew stands where it stood, says the same, and is opened by
+    /// the same press. Not while the pointer is on it.
+    func testACardMadeAnewIsTheSameCard() throws {
+        let rig = try BreakerRig(size: CGSize(width: 1440, height: 900), scale: 1, dark: true, moves: false)
+        defer { rig.close() }
+        var world = BreakerWorld()
+        for index in 0..<4 { world.apply(.join("agent-\(index)", "Work")) }
+        func show(_ number: Int) {
+            world.apply(.work(1, number % 2 == 0 ? "Reading." : "Reading the parser, then its tests."))
+            rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .working)
+            rig.turn(1)
+        }
+        show(0)
+        let id = rig.model.store.rows[1].id
+        func card() -> BreakerRig.Card { rig.cards.first { $0.id == id }! }
+        let first = card()
+        rig.model.hovered = id
+        for number in 1...140 { show(number) }
+        XCTAssertTrue(card().host === first.host, "not under the pointer")
+        rig.model.hovered = nil
+        show(142)
+        let now = card()
+        XCTAssertFalse(now.host === first.host)
+        XCTAssertEqual(now.frame, first.frame)
+        XCTAssertEqual(now.host.frame, first.host.frame)
+        XCTAssertEqual(rig.cards.count, 4)
+        XCTAssertEqual(rig.hover(now.host.superview!), rig.hover(now.host.superview!).filter { !$0.isEmpty })
+        XCTAssertTrue(rig.spoken(now.host).contains { $0.contains("agent-1") })
+        XCTAssertEqual(now.card.row.activity, rig.model.store.rows[1].activity)
+    }
 }
