@@ -181,7 +181,7 @@ enum Theme {
         /// of the world behind it, or its inks are lost where the world is brightest.
         static func page(dark: Bool, solid: Bool) -> PaneLook {
             var look = pane(dark: dark, solid: solid)
-            if dark, !solid { look.body.w += 0.26 }
+            if dark, !solid { look.body.w += 0.34 }
             return look
         }
 

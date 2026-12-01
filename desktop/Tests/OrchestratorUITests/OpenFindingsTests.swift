@@ -136,6 +136,6 @@ final class OpenFindingsTests: XCTestCase {
         let report = worst.sorted { $0.value.ratio < $1.value.ratio }.map { String(format: "%.2f %@, %@", $0.value.ratio, $0.key, $0.value.at) }
         print("b47:\n" + report.joined(separator: "\n"))
         XCTAssertGreaterThan(worst.count, 20, "nothing was judged")
-        for (key, found) in worst where found.ratio < 4.5 { XCTFail(String(format: "%.2f %@, %@", found.ratio, key, found.at)) }
+        for (key, found) in worst where found.ratio < 4.6 { XCTFail(String(format: "%.2f %@, %@", found.ratio, key, found.at)) }
     }
 }
