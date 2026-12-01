@@ -518,6 +518,12 @@
           "description": "Open settings."
         },
         {
+          "key": "keys.board",
+          "type": "keybinding",
+          "default": "\"prefix+space\"",
+          "description": "Toggle the agent board, the main screen of Orchestrator."
+        },
+        {
           "key": "keys.new_workspace",
           "type": "keybinding",
           "default": "\"prefix+shift+n\"",
