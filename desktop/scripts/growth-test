@@ -36,8 +36,8 @@ change() { # seconds
     echo $n
 }
 # Each card's views are made anew after so many changes, so it goes up and down until
-# all have been through one. What counts is the least of a third against the least of
-# the one before.
+# all have been through one. What counts is the least of the last third against the
+# least of those before.
 change 90 >/dev/null
 low=() prompts=0
 for third in 1 2 3; do
@@ -52,7 +52,9 @@ for third in 1 2 3; do
     low+=("$least")
     echo "third $third: at least $least dependencies, $prompts prompts"
 done
-before=${low[1]} after=${low[2]} prompts=$((prompts / 3))
+# The higher of the first two, as one of them may be where it goes down.
+before=${low[0]} after=${low[2]} prompts=$((prompts / 3))
+[ "${low[1]}" -gt "$before" ] && before=${low[1]}
 kill -0 $pid || { echo "FAULT the app died"; exit 1; }
 grown=$((after - before)) allowed=$((prompts / 3 + 30))
 echo "dependencies $before to $after, $grown for $prompts prompts in $minutes minutes"

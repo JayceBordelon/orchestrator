@@ -26,7 +26,7 @@ enum BreakerEye {
         return Pixels(bitmap, scale)
     }
 
-    static func lines(_ pixels: Pixels, dark: Bool) -> [Line] {
+    static func lines(_ pixels: Pixels, dark: Bool, keepsCut: Bool = false) -> [Line] {
         guard let image = pixels.bitmap.cgImage,
             let context = CGContext(
                 data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -48,7 +48,7 @@ enum BreakerEye {
                     for line in read(part, pixels.scale) {
                         let box = line.box.offsetBy(dx: CGFloat(x) / pixels.scale, dy: CGFloat(y) / pixels.scale)
                         // Cut by its tile, the next one has it whole.
-                        if x > 0, line.box.minX < 4 { continue }
+                        if x > 0, line.box.minX < 4, !keepsCut { continue }
                         if found.contains(where: { $0.box.intersection(box).width > min($0.box.width, box.width) * 0.6 && abs($0.box.midY - box.midY) < 6 }) { continue }
                         found.append(Line(text: line.text, box: box))
                     }
