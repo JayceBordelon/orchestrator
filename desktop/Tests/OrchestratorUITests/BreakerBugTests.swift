@@ -288,7 +288,7 @@ final class BreakerBugTests: XCTestCase {
     /// B23. No ellipsis of the app's own: whole sentences, or whole clauses.
     func testB23NothingEndsInTheAppsOwnEllipsis() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/BuildUI")
+            .appendingPathComponent("Sources/OrchestratorUI")
         // Only what shortens names may name one, the oracle sees to when it may.
         var marks = 0
         for file in try FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil) where file.pathExtension == "swift" {
