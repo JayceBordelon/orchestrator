@@ -242,6 +242,11 @@ pub fn signal_processes(_pids: &[u32], _signal: Signal) {}
 
 /// Unsupported platform stub.
 #[cfg(unix)]
+pub(crate) fn socket_server(_paths: &[std::path::PathBuf]) -> Option<u32> {
+    None
+}
+
+#[cfg(unix)]
 pub(crate) fn holders_of_folder(_dir: &std::path::Path) -> Vec<u32> {
     Vec::new()
 }

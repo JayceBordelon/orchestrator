@@ -45,8 +45,6 @@ impl Drop for ServerHandle {
     fn drop(&mut self) {
         self.running.store(false, Ordering::Relaxed);
 
-        #[cfg(unix)]
-        crate::ipc::forget_owner(&self.path);
         if let Err(err) = self.remove_socket_file_if_owned() {
             if err.kind() != std::io::ErrorKind::NotFound {
                 warn!(path = %self.path.display(), err = %err, "failed to remove api socket on shutdown");
@@ -93,8 +91,6 @@ fn start_server_inner(
     drop(place);
     restrict_socket_permissions(&path)?;
     let identity = socket_file_identity(&path)?;
-    #[cfg(unix)]
-    crate::ipc::record_owner(&path);
     info!(path = %path.display(), "api server listening");
 
     #[cfg(unix)]

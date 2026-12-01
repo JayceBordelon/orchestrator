@@ -669,6 +669,11 @@ pub fn foreground_process_group_id_for_tty_fd(fd: RawFd) -> Option<u32> {
     (pgid > 0).then_some(pgid as u32)
 }
 
+/// Here a server that stands does not refuse a connection, so nobody is looked for.
+pub(crate) fn socket_server(_paths: &[std::path::PathBuf]) -> Option<u32> {
+    None
+}
+
 /// The processes that hold a lock (flock) on the folder, as the kernel lists them.
 pub(crate) fn holders_of_folder(dir: &std::path::Path) -> Vec<u32> {
     use std::os::unix::fs::MetadataExt;

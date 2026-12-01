@@ -763,7 +763,9 @@ mod tests {
         assert_eq!(success.result, crate::api::schema::ResponseResult::Ok {});
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         // The shell makes the file before it writes to it.
-        while std::fs::read_to_string(&path).unwrap_or_default().is_empty()
+        while std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .is_empty()
             && std::time::Instant::now() < deadline
         {
             std::thread::sleep(std::time::Duration::from_millis(10));

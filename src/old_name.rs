@@ -378,17 +378,23 @@ fn old_runtime_is_up(old: &Path) -> bool {
     if !old.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
         return false;
     }
-    let mut sockets = vec![old.join(OLD_API_SOCKET)];
+    let of = |place: PathBuf| [place.join(OLD_API_SOCKET), place.join(OLD_CLIENT_SOCKET)];
+    let mut sockets = of(old.to_owned()).to_vec();
     if let Ok(sessions) = std::fs::read_dir(old.join("sessions")) {
-        sockets.extend(
-            sessions
-                .flatten()
-                .map(|session| session.path().join(OLD_API_SOCKET)),
-        );
+        sockets.extend(sessions.flatten().flat_map(|session| of(session.path())));
     }
-    sockets
+    if sockets
         .iter()
         .any(|socket| socket.exists() && crate::ipc::connect_local_stream(socket).is_ok())
+    {
+        return true;
+    }
+    // One that stands refuses connections once enough wait, and it has kept no record.
+    #[cfg(unix)]
+    let lives = crate::platform::socket_server(&sockets).is_some();
+    #[cfg(not(unix))]
+    let lives = false;
+    lives
 }
 
 /// Where a test can have a move stop, as if the process had ended there.
@@ -929,6 +935,13 @@ mod tests {
         let listener =
             std::os::unix::net::UnixListener::bind(old.join("sessions/work/build.sock")).unwrap();
         assert!(old_runtime_is_up(&old));
+        let refused = (0..1000).any(|_| {
+            std::os::unix::net::UnixStream::connect(old.join("sessions/work/build.sock")).is_err()
+        });
+        #[cfg(target_os = "macos")]
+        assert!(refused, "its queue is full");
+        let _ = refused;
+        assert!(old_runtime_is_up(&old), "it takes no connection and lives");
         drop(listener);
         assert!(!old_runtime_is_up(&old), "a socket no one listens on");
         std::fs::remove_dir_all(root).unwrap();

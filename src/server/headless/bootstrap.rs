@@ -87,7 +87,7 @@ pub fn run_server() -> io::Result<()> {
         Ok(server) => server,
         Err(err) if err.kind() == io::ErrorKind::AddrInUse => {
             tracing::error!(api_socket = %api::socket_path().display(), "Orchestrator server is already running");
-            eprintln!("error: Orchestrator server is already running");
+            eprintln!("error: Orchestrator server is already running ({err})");
             eprintln!("api socket: {}", api::socket_path().display());
             crate::server::autodetect::let_the_starter_see();
             std::process::exit(1);
@@ -126,7 +126,7 @@ pub fn run_server() -> io::Result<()> {
             Ok(server) => server,
             Err(err) if err.kind() == io::ErrorKind::AddrInUse => {
                 tracing::error!(client_socket = %client_socket_path().display(), "Orchestrator server is already running");
-                eprintln!("error: Orchestrator server is already running");
+                eprintln!("error: Orchestrator server is already running ({err})");
                 eprintln!("client socket: {}", client_socket_path().display());
                 crate::server::autodetect::let_the_starter_see();
             std::process::exit(1);

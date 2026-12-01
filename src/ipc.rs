@@ -285,53 +285,10 @@ fn holders(path: &Path) -> String {
     }
 }
 
-/// Says beside a socket who serves it. A server that does not go on refuses connections
-/// once enough of them wait, as a dead one does.
-#[cfg(unix)]
-pub(crate) fn record_owner(socket: &Path) {
-    use std::os::unix::fs::OpenOptionsExt;
-
-    let path = owner_path(socket);
-    let Some(start) = crate::platform::process_start_token(std::process::id()) else {
-        return;
-    };
-    // Anew, so what a link names is not written to.
-    let _ = fs::remove_file(&path);
-    let written = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
-        .and_then(|mut file| {
-            io::Write::write_all(
-                &mut file,
-                format!("{} {start}", std::process::id()).as_bytes(),
-            )
-        });
-    if let Err(err) = written {
-        tracing::warn!(%err, path = %path.display(), "the owner of the socket is not recorded");
-    }
-}
-
-/// The process that is recorded for a socket and lives.
+/// The process that listens on a socket, also one that takes no connection.
 #[cfg(unix)]
 pub(crate) fn living_owner(socket: &Path) -> Option<u32> {
-    let pid = recorded_process(&owner_path(socket))?;
-    // Any program can write a file, but is not this one.
-    let line = crate::platform::process_line(pid);
-    let name = line.split(' ').next().unwrap_or_default();
-    let own = std::env::current_exe().ok();
-    let own = own
-        .as_ref()
-        .and_then(|own| own.file_name())
-        .and_then(|own| own.to_str());
-    (own == Some(name)
-        || [
-            crate::fork_identity::COMMAND_NAME,
-            crate::old_name::COMMAND_NAME,
-        ]
-        .contains(&name))
-    .then_some(pid)
+    crate::platform::socket_server(&[socket.to_owned()])
 }
 
 /// What a file names, when that process lives and started when it says.
@@ -348,21 +305,6 @@ pub(crate) fn recorded_process(path: &Path) -> Option<u32> {
     let (pid, start) = text.trim().split_once(' ')?;
     let (pid, start) = (pid.parse().ok()?, start.parse::<u64>().ok()?);
     (crate::platform::process_start_token(pid) == Some(start)).then_some(pid)
-}
-
-#[cfg(unix)]
-pub(crate) fn forget_owner(socket: &Path) {
-    let path = owner_path(socket);
-    if recorded_process(&path) == Some(std::process::id()) {
-        let _ = fs::remove_file(path);
-    }
-}
-
-#[cfg(unix)]
-fn owner_path(socket: &Path) -> std::path::PathBuf {
-    let mut name = socket.as_os_str().to_owned();
-    name.push(".pid");
-    name.into()
 }
 
 pub(crate) fn prepare_socket_path(
@@ -383,6 +325,17 @@ pub(crate) fn prepare_socket_path(
         }
         Err(err) if stale_socket_connect_error(err.kind()) => {}
         Err(err) => return Err(err),
+    }
+    // Refused is no proof: one that stands with a full queue refuses too.
+    #[cfg(unix)]
+    if let Some(pid) = living_owner(path).filter(|pid| *pid != std::process::id()) {
+        return Err(io::Error::new(
+            io::ErrorKind::AddrInUse,
+            format!(
+                "{}, process {pid} has it and does not answer",
+                busy_message(path)
+            ),
+        ));
     }
 
     if let Err(err) = fs::remove_file(path) {

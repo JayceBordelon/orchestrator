@@ -422,7 +422,9 @@ fn found(runtime: &RuntimeSockets) -> io::Result<Found> {
                 let client = runtime_teardown::server_identity(&runtime.client).ok();
                 match (owner, client) {
                     (None, None) => return Ok(Found::Nothing),
-                    (_, Some((pid, _))) if err.kind() == io::ErrorKind::NotFound => {
+                    (Some(pid), _) | (None, Some((pid, _)))
+                        if err.kind() == io::ErrorKind::NotFound =>
+                    {
                         gone += 1;
                         // It may be between its two sockets, or at its end.
                         if gone >= 4 {
@@ -434,8 +436,7 @@ fn found(runtime: &RuntimeSockets) -> io::Result<Found> {
                         }
                         pid
                     }
-                    (Some(pid), _) => pid,
-                    (None, Some((pid, _))) => pid,
+                    (Some(pid), _) | (None, Some((pid, _))) => pid,
                 }
             }
             answer => match runtime_teardown::server_identity(&runtime.api) {

@@ -873,6 +873,168 @@ fn plain_launch_replaces_a_legacy_runtime_too() {
     assert_all_dead(&[old]);
 }
 
+/// Binds and answers like a runtime of the old name, and has no other record of itself.
+const OLD_RUNTIME: &str = r#"
+use IO::Socket::UNIX; use IO::Select;
+my (%api, $all); $all = IO::Select->new;
+for my $path (@ARGV) {
+    unlink $path;
+    my $l = IO::Socket::UNIX->new(Local => $path, Listen => 128) or die "$path $!";
+    $api{$l} = $path =~ /build\.sock$/ ? 1 : 0; $all->add($l);
+}
+my (%listener, @held); $listener{$_} = 1 for $all->handles;
+open my $up, '>', "$ENV{HOME}/old-up"; close $up;
+while (1) {
+    for my $one ($all->can_read) {
+        if ($listener{$one}) {
+            my $c = $one->accept or next;
+            if ($api{$one}) { $all->add($c) } else { push @held, $c }
+            next;
+        }
+        my $line = <$one>;
+        if (!defined $line) { $all->remove($one); close $one; next }
+        my ($id) = $line =~ /"id":"([^"]*)"/;
+        print $one qq({"id":"$id","result":{"type":"pong","version":"0.9.5","protocol":16}}\n);
+        $one->flush;
+    }
+}
+"#;
+
+/// All names, and what the links and sockets among them are.
+fn tree(dir: &Path) -> Vec<String> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let mut found = Vec::new();
+    let mut open = vec![dir.to_owned()];
+    while let Some(dir) = open.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            let kind = meta.file_type();
+            let inode = if kind.is_socket() || kind.is_dir() {
+                meta.ino()
+            } else {
+                0
+            };
+            found.push(format!(
+                "{} {:?} {inode}",
+                path.display(),
+                kind.is_symlink()
+            ));
+            if kind.is_dir() {
+                open.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// A runtime of before the rename, however it stands: nothing of it is moved or taken, and
+/// nothing is started beside it.
+#[test]
+fn a_runtime_of_the_old_name_keeps_its_place_however_it_stands() {
+    for state in ["answers", "stopped", "stopped and full"] {
+        let mut home = Home::new();
+        let suffix = if cfg!(debug_assertions) { "-dev" } else { "" };
+        let old = home.dir.join(format!(".config/build{suffix}"));
+        fs::rename(home.config_dir(), &old).unwrap();
+        let session = old.join("sessions/work");
+        fs::create_dir_all(&session).unwrap();
+        fs::write(old.join("session.json"), "{}").unwrap();
+        let sockets: Vec<PathBuf> = [&old, &session]
+            .iter()
+            .flat_map(|dir| [dir.join("build.sock"), dir.join("build-client.sock")])
+            .collect();
+        let script = home.file("old.pl");
+        fs::write(&script, OLD_RUNTIME).unwrap();
+        let child = Command::new("perl")
+            .arg(&script)
+            .args(&sockets)
+            .env_clear()
+            .env("HOME", &home.dir)
+            .env("PATH", "/usr/bin:/bin")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        home.owns(pid);
+        std::thread::spawn(move || child.wait_with_output());
+        wait_until("the old runtime", || home.file("old-up").exists());
+        if state != "answers" {
+            signal(pid, libc::SIGSTOP);
+        }
+        if state == "stopped and full" {
+            for socket in &sockets {
+                assert!((0..1000).any(|_| UnixStream::connect(socket).is_err()));
+            }
+        }
+        let before = tree(&old);
+        let mut said = Vec::new();
+
+        // The app's way, for the default one and a named one.
+        for session in [None, Some("work")] {
+            let mut args = session.map_or(Vec::new(), |name| vec!["--session", name]);
+            args.extend(["runtime", "start"]);
+            let mut command = home.command(&args);
+            command.env("ORCHESTRATOR_RT_TEST_READY_MS", "2500");
+            let output = run_within(command, Duration::from_secs(40));
+            let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            let want = if state == "answers" {
+                "running"
+            } else {
+                "not answering yet"
+            };
+            assert_eq!(
+                text,
+                want,
+                "{state}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        // A bridge, and a server by itself.
+        for args in [&["remote-client-bridge"][..], &["server"]] {
+            let output = run_within(home.command(args), Duration::from_secs(40));
+            assert!(!output.status.success(), "{state} {args:?}");
+            said.push(String::from_utf8_lossy(&output.stderr).into_owned());
+        }
+        // A named one with a terminal, and a plain one, which ends what it can reach.
+        let mut terminals = vec![vec!["--session", "work"]];
+        if state == "stopped and full" {
+            terminals.push(vec![]);
+        }
+        for args in terminals {
+            let mut terminal = home.terminal(&args);
+            let ended = Instant::now() + Duration::from_secs(12);
+            while terminal.child.try_wait().unwrap().is_none() && Instant::now() < ended {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            said.push(terminal.text());
+        }
+
+        assert!(alive(pid), "{state}");
+        assert_eq!(
+            tree(&old)
+                .into_iter()
+                .filter(|line| ![".log", ".lock", "/places "]
+                    .iter()
+                    .any(|own| line.contains(own)))
+                .collect::<Vec<_>>(),
+            before,
+            "{state}: {said:?}"
+        );
+        assert!(!home.config_dir().join("session.json").exists(), "{state}");
+        assert!(
+            !home.config_dir().join("orchestrator.sock").exists(),
+            "{state}"
+        );
+        if state == "stopped and full" {
+            let words = format!("process {pid}");
+            assert!(said.iter().all(|text| text.contains(&words)), "{said:?}");
+        }
+        signal(pid, libc::SIGKILL);
+        wait_until("the old one to end", || !alive(pid));
+    }
+}
+
 /// A program the runtime takes for claude, which writes down what it is told.
 const FAKE_CLAUDE: &str = r#"
 # Runs what it finds in its own file, as an agent runs its tools.
@@ -1287,6 +1449,10 @@ fn a_runtime_that_stands_keeps_its_sockets_when_its_queue_is_full() {
         let full = (0..1000).any(|_| UnixStream::connect(&socket).is_err());
         assert!(full, "{}", socket.display());
     }
+    // A server by itself takes nothing either.
+    let output = run_within(home.command(&["server"]), Duration::from_secs(20));
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{text}");
     let mut command = home.command(&["runtime", "start"]);
     command.env("ORCHESTRATOR_RT_TEST_READY_MS", "3000");
     let output = run_within(command, Duration::from_secs(30));
@@ -1311,40 +1477,23 @@ fn a_runtime_that_stands_keeps_its_sockets_when_its_queue_is_full() {
     home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
 }
 
-/// What is recorded of a server that died is not believed.
+/// What a server that died left is no server.
 #[test]
 fn a_dead_server_is_started_over() {
     let mut home = Home::new();
     let server = home.start_server(None);
-    let record = home.config_dir().join("orchestrator.sock.pid");
-    assert!(fs::read_to_string(&record)
-        .unwrap()
-        .starts_with(&format!("{server} ")));
     signal(server, libc::SIGKILL);
     wait_until("it to die", || !alive(server));
-    assert!(record.exists() && home.socket(None).exists());
-    // Its number was given to another program.
-    for text in [format!("{} 1", std::process::id()), "nonsense".into()] {
-        fs::write(&record, text).unwrap();
-        let output = home.run(&["runtime", "start"]);
-        let said = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout).trim(),
-            "started",
-            "{said}"
-        );
-        let next = home.server_pid(None).unwrap();
-        home.owns(next);
-        signal(next, libc::SIGKILL);
-        wait_until("it to die", || !alive(next));
-    }
+    assert!(home.socket(None).exists());
     let output = home.run(&["runtime", "start"]);
-    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "started");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "started",
+        "{said}"
+    );
     home.owns(home.server_pid(None).unwrap());
-    home.run(&["server", "stop"]);
-    wait_until("the record to go with a server that ends", || {
-        !record.exists()
-    });
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
 }
 
 #[test]
@@ -1383,7 +1532,6 @@ fn a_start_follows_no_link() {
     private(&dir, 0o755);
     let place = home.config_dir();
     std::os::unix::fs::symlink(&target, place.join("orchestrator-launch.lock")).unwrap();
-    std::os::unix::fs::symlink(&target, place.join("orchestrator.sock.pid")).unwrap();
     std::os::unix::fs::symlink(&dir, place.join("places")).unwrap();
     let output = run_within(home.command(&["runtime", "start"]), Duration::from_secs(40));
     let said = String::from_utf8_lossy(&output.stderr);
