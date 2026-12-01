@@ -37,7 +37,9 @@ struct MessageBar: View {
                 .onAppear { model.onBarHeight(proxy.size.height, fieldHeight) }
                 .onChange(of: [proxy.size.height, fieldHeight]) { model.onBarHeight(proxy.size.height, fieldHeight) }
         })
-        .frame(maxHeight: .infinity, alignment: .bottom)
+        // Without a least it is as tall as what is in it, and while the bar still
+        // grows the host puts the middle of that in its own, so the field is under it.
+        .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Message to the orchestrator")
     }
