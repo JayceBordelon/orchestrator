@@ -20,7 +20,7 @@ cli_params! {
         pub strip_ansi: bool => Field::new(true),
         /// The process that asks, as the kernel names it. Never from the wire.
         #[serde(skip)]
-        pub caller_pid: Option<u32> => Field::new(None::<u32>),
+        pub caller_pid: Option<crate::peer::Peer> => Field::new(None::<crate::peer::Peer>),
     }
 }
 
@@ -47,7 +47,7 @@ cli_params! {
         pub question: String => Field::new(String::new()).input(bindings::question()),
         /// The process that asks, as the kernel names it. Never from the wire.
         #[serde(skip)]
-        pub caller_pid: Option<u32> => Field::new(None::<u32>),
+        pub caller_pid: Option<crate::peer::Peer> => Field::new(None::<crate::peer::Peer>),
     }
 }
 
@@ -227,7 +227,7 @@ cli_params! {
         pub wait: Option<AgentPromptWaitOptions> => Field::new(None).input(bindings::wait_presence()),
         /// The process that asks, as the kernel names it. Never from the wire.
         #[serde(skip)]
-        pub caller_pid: Option<u32> => Field::new(None::<u32>),
+        pub caller_pid: Option<crate::peer::Peer> => Field::new(None::<crate::peer::Peer>),
     }
 }
 

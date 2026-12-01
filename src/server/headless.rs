@@ -1500,15 +1500,10 @@ impl HeadlessServer {
         true
     }
 
-    fn client_peer(&self, pid: Option<u32>) -> super::clients::ClientPeer {
-        #[cfg(unix)]
-        let line = pid.map(crate::platform::process_line);
-        #[cfg(not(unix))]
-        let line = None;
+    fn client_peer(&self, seen: Option<crate::peer::Seen>) -> super::clients::ClientPeer {
         super::clients::ClientPeer {
-            pid,
-            person: self.app.is_person(pid),
-            line,
+            person: self.app.is_person(seen.as_ref()),
+            seen,
         }
     }
 
@@ -1531,7 +1526,7 @@ impl HeadlessServer {
         else {
             return;
         };
-        if peer.person && peer.pid.is_some_and(crate::platform::is_our_app) {
+        if peer.person && peer.pid().is_some_and(crate::platform::is_our_app) {
             return;
         }
         let now = Instant::now();
@@ -1579,7 +1574,7 @@ impl HeadlessServer {
             } else {
                 api::schema::AnswerSource::Unknown
             },
-            peer.line,
+            peer.seen.map(|seen| seen.line),
             text,
         );
     }
@@ -1643,10 +1638,9 @@ impl HeadlessServer {
             true => api::schema::AnswerSource::Terminal,
             false => api::schema::AnswerSource::Unknown,
         };
-        let by = Some(match (peer.line, peer.pid) {
-            (Some(line), _) => line,
-            (None, Some(pid)) => format!("pid {pid}"),
-            (None, None) => "a client of which nothing is known".to_owned(),
+        let by = Some(match peer.seen {
+            Some(seen) => seen.line,
+            None => "a client of which nothing is known".to_owned(),
         });
         // Later screens can show what the person typed.
         let screen = if first || !peer.person {
@@ -1733,7 +1727,8 @@ impl HeadlessServer {
                         _ => false,
                     }
             })
-            .filter_map(|client| client.peer.pid)
+            .filter_map(|client| client.peer.seen.as_ref())
+            .map(|seen| (seen.pid, seen.start))
             .collect();
     }
 
@@ -2241,7 +2236,7 @@ impl HeadlessServer {
         match ev {
             ServerEvent::ClientConnected {
                 client_id,
-                peer_pid,
+                peer,
                 cols,
                 rows,
                 cell_width_px,
@@ -2281,13 +2276,13 @@ impl HeadlessServer {
                     Some(writer),
                 );
                 connection.pixel_mouse = pixel_mouse;
-                connection.peer = self.client_peer(peer_pid);
+                connection.peer = self.client_peer(peer);
                 self.clients.insert(client_id, connection);
                 false
             }
             ServerEvent::ClientShellConnected {
                 client_id,
-                peer_pid,
+                peer,
                 surface_cols,
                 surface_rows,
                 cell_width_px,
@@ -2341,7 +2336,7 @@ impl HeadlessServer {
                     Some(writer),
                 );
                 connection.pixel_mouse = pixel_mouse && observed.is_known();
-                connection.peer = self.client_peer(peer_pid);
+                connection.peer = self.client_peer(peer);
                 connection.direct_graphics = direct_graphics;
                 connection.shell_uses_endpoint_keybindings = endpoint_keybindings;
                 connection.shell_mouse_capture = mouse_capture;

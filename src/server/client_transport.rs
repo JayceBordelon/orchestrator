@@ -534,8 +534,8 @@ pub(crate) enum ServerEvent {
     /// A new client completed the handshake.
     ClientConnected {
         client_id: u64,
-        /// The process at the other end, as the kernel names it.
-        peer_pid: Option<u32>,
+        /// Who opened the connection.
+        peer: Option<crate::peer::Seen>,
         cols: u16,
         rows: u16,
         cell_width_px: u32,
@@ -546,7 +546,7 @@ pub(crate) enum ServerEvent {
     /// A client-owned shell completed its dedicated handshake.
     ClientShellConnected {
         client_id: u64,
-        peer_pid: Option<u32>,
+        peer: Option<crate::peer::Seen>,
         surface_cols: u16,
         surface_rows: u16,
         cell_width_px: u32,
@@ -816,10 +816,7 @@ pub(crate) fn handle_client_handshake(
     if should_quit.load(Ordering::Acquire) {
         return Ok(());
     }
-    #[cfg(unix)]
-    let peer_pid = crate::platform::local_stream_peer_pid(&stream);
-    #[cfg(not(unix))]
-    let peer_pid = None;
+    let peer = crate::peer::Seen::opener(&stream);
 
     // Reset to blocking mode — the accept loop sets nonblocking but
     // the handshake thread needs blocking I/O for read_message/write_message.
@@ -1035,7 +1032,7 @@ pub(crate) fn handle_client_handshake(
     )) = shell_options
     {
         ServerEvent::ClientShellConnected {
-            peer_pid,
+            peer,
             client_id,
             surface_cols: client_cols,
             surface_rows: client_rows,
@@ -1053,7 +1050,7 @@ pub(crate) fn handle_client_handshake(
         }
     } else {
         ServerEvent::ClientConnected {
-            peer_pid,
+            peer,
             client_id,
             cols: client_cols,
             rows: client_rows,

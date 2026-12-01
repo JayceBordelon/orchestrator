@@ -287,7 +287,7 @@ impl App {
                 submit_deadline,
             )
             .map_err(|err| encode_error(id.clone(), "agent_prompt_failed", err.to_string()))?;
-        let from = self.pane_of_process(params.caller_pid);
+        let from = self.pane_of_process(&params.caller_pid);
         self.orchestration.record_from(
             crate::api::schema::OrchestrationKind::Prompted,
             &agent.pane_id,
@@ -328,7 +328,7 @@ impl App {
         let master = self
             .master_pane()
             .and_then(|(ws_idx, pane)| self.public_pane_id(ws_idx, pane));
-        let caller = self.pane_of_process(params.caller_pid);
+        let caller = self.pane_of_process(&params.caller_pid);
         if master.is_none() || caller != master {
             return encode_error(id, "not_master", "only master passes an answer on");
         }
@@ -395,15 +395,15 @@ impl App {
         if !self.asks(ws_idx, pane_id) && !self.shows_question(ws_idx, pane_id) {
             return Ok(None);
         }
-        let pid = match sender {
+        let peer = match sender {
             Sender::Attached => return Ok(None),
             #[cfg(test)]
             Sender::Test => return Ok(None),
             Sender::Nobody => return Err(REFUSED),
-            Sender::Process(pid) => pid,
+            Sender::Process(peer) => peer,
         };
         let pane = self.public_pane_id(ws_idx, pane_id).ok_or(REFUSED)?;
-        let from = self.pane_of_process(Some(pid));
+        let from = self.pane_of_peer(&peer);
         let escapes = keys.is_some_and(|keys| {
             !keys.is_empty()
                 && keys
@@ -414,17 +414,22 @@ impl App {
             Some(from) if Some(from) == self.master_public_pane().as_ref() && *from != pane => {
                 AnswerSource::Orchestrator
             }
-            None if escapes && self.attached_pids.contains(&pid) => AnswerSource::AppStop,
+            None if escapes
+                && peer.each().all(|seen| {
+                    self.pane_of_seen(seen).is_none()
+                        && self.attached_pids.contains(&(seen.pid, seen.start))
+                }) =>
+            {
+                AnswerSource::AppStop
+            }
             _ => return Err(REFUSED),
         };
         let screen = self
             .lookup_runtime_sender(ws_idx, pane_id)
             .map(|runtime| runtime.detection_text())
             .unwrap_or_default();
-        #[cfg(unix)]
-        let by = from.is_none().then(|| crate::platform::process_line(pid));
-        #[cfg(not(unix))]
-        let by = None;
+        let lines: Vec<&str> = peer.each().map(|seen| &seen.line[..]).collect();
+        let by = from.is_none().then(|| lines.join(", "));
         Ok(Some(TypedIntoQuestion {
             source,
             by,
@@ -592,7 +597,7 @@ impl App {
         let name = self
             .agent_info(need_ws, need_pane)
             .and_then(|info| info.name);
-        params.caller_pid = pid;
+        params.caller_pid = pid.and_then(crate::peer::Peer::of);
         params.text = crate::orchestration::need_prompt(
             &need,
             name.as_deref(),
@@ -616,10 +621,10 @@ impl App {
         presentation: bool,
     ) -> Option<String> {
         use crate::api::schema::Sender;
-        let pid = match sender {
+        let peer = match sender {
             #[cfg(test)]
             Sender::Test => return None,
-            Sender::Process(pid) => Some(pid),
+            Sender::Process(peer) => Some(peer),
             Sender::Nobody | Sender::Attached => None,
         };
         // No kernel names a process here, so the old way stays.
@@ -627,15 +632,17 @@ impl App {
             return None;
         }
         let (ws_idx, pane_id) = self.parse_pane_id(pane)?;
-        let from = self.pane_of_process(pid);
-        if pid.is_some() && from.is_some() && from == self.public_pane_id(ws_idx, pane_id) {
+        let from = self.pane_of_process(&peer);
+        if from.is_some() && from == self.public_pane_id(ws_idx, pane_id) {
             return None;
         }
-        #[cfg(unix)]
+        // Only parents, because the session of the server is no plugin's mark.
         if presentation
-            && from.is_none()
-            && pid
-                .is_some_and(|pid| crate::platform::process_kin(pid).contains(&std::process::id()))
+            && peer.is_some_and(|peer| {
+                peer.each().all(|seen| {
+                    self.pane_of_seen(seen).is_none() && seen.parents.contains(&std::process::id())
+                })
+            })
         {
             return None;
         }
@@ -648,55 +655,57 @@ impl App {
 
     /// A process that a person started and no pane of this runtime did. One that
     /// nothing is known of is nobody.
-    pub(crate) fn is_person(&self, pid: Option<u32>) -> bool {
-        #[cfg(unix)]
-        {
-            let Some(pid) = pid else { return false };
-            if self.pane_of_process(Some(pid)).is_some() {
-                return false;
-            }
-            // For tests on a real runtime, which no person starts.
-            #[cfg(debug_assertions)]
-            if let Ok(Ok(person)) =
-                std::env::var("ORCHESTRATOR_RT_TEST_PERSON").map(|text| text.parse::<u32>())
-            {
-                if crate::platform::process_ancestry(pid).contains(&person) {
-                    return true;
-                }
-            }
-            crate::platform::started_by_a_person(pid)
+    pub(crate) fn is_person(&self, seen: Option<&crate::peer::Seen>) -> bool {
+        // No kernel names a process there.
+        if cfg!(not(unix)) {
+            return true;
         }
-        // No kernel names a process here.
-        #[cfg(not(unix))]
-        {
-            let _ = pid;
-            true
+        let Some(seen) = seen else { return false };
+        if self.pane_of_seen(seen).is_some() {
+            return false;
         }
+        // For tests on a real runtime, which no person starts.
+        #[cfg(debug_assertions)]
+        if let Ok(Ok(person)) =
+            std::env::var("ORCHESTRATOR_RT_TEST_PERSON").map(|text| text.parse::<u32>())
+        {
+            if seen.parents.contains(&person) {
+                return true;
+            }
+        }
+        seen.by_person
     }
 
-    /// The pane whose program the process `pid` descends from, or in whose session
-    /// it is when it lost its parent. The pid is from the kernel and the panes'
-    /// programs are the server's own children, so this is nothing a caller can claim.
-    pub(crate) fn pane_of_process(&self, pid: Option<u32>) -> Option<String> {
-        #[cfg(unix)]
-        let ancestry = crate::platform::process_kin(pid?);
-        #[cfg(not(unix))]
-        let ancestry: Vec<u32> = Vec::new();
-        #[cfg(not(unix))]
-        let _ = pid;
+    /// The pane whose program the process descends from, or in whose session it is
+    /// when it lost its parent. It is from the kernel and the panes' programs are the
+    /// server's own children, so this is nothing a caller can claim.
+    pub(crate) fn pane_of_seen(&self, seen: &crate::peer::Seen) -> Option<String> {
         for (ws_idx, workspace) in self.state.workspaces.iter().enumerate() {
             for tab in &workspace.tabs {
                 for pane_id in tab.layout.pane_ids() {
                     let child = self
                         .lookup_runtime_sender(ws_idx, pane_id)
                         .and_then(|runtime| runtime.child_pid());
-                    if child.is_some_and(|child| ancestry.contains(&child)) {
+                    if child.is_some_and(|child| seen.kin().any(|kin| *kin == child)) {
                         return self.public_pane_id(ws_idx, pane_id);
                     }
                 }
             }
         }
         None
+    }
+
+    /// The pane that the opener and the sender are both in.
+    pub(crate) fn pane_of_peer(&self, peer: &crate::peer::Peer) -> Option<String> {
+        let mut panes = peer.each().map(|seen| self.pane_of_seen(seen));
+        let first = panes.next()??;
+        panes
+            .all(|pane| pane.as_ref() == Some(&first))
+            .then_some(first)
+    }
+
+    pub(crate) fn pane_of_process(&self, peer: &Option<crate::peer::Peer>) -> Option<String> {
+        self.pane_of_peer(peer.as_ref()?)
     }
 
     pub(super) fn handle_agent_read(
@@ -719,7 +728,7 @@ impl App {
             params.lines,
         );
         let read = self.public_pane_id(resolved.ws_idx, resolved.pane_id);
-        let from = self.pane_of_process(params.caller_pid);
+        let from = self.pane_of_process(&params.caller_pid);
         if let (Some(read), Some(from)) = (read, from) {
             self.orchestration.record_read(&read, &from);
         }
@@ -850,7 +859,7 @@ impl App {
         let question = match self.typing_into_question(
             resolved.ws_idx,
             resolved.pane_id,
-            params.sender,
+            params.sender.clone(),
             Some(&params.keys),
         ) {
             Ok(question) => question,

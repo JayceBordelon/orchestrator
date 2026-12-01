@@ -115,7 +115,7 @@ impl App {
             .map(|parent| parent.pane_id);
         // The target can be any pane. Who made it is the kernel's word.
         let maker = match params.sender {
-            crate::api::schema::Sender::Process(pid) => self.pane_of_process(Some(pid)),
+            crate::api::schema::Sender::Process(peer) => self.pane_of_peer(&peer),
             _ => None,
         };
         self.orchestration.record_from(
@@ -1909,7 +1909,8 @@ impl App {
         let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
-        let question = match self.typing_into_question(ws_idx, pane_id, params.sender, None) {
+        let question = match self.typing_into_question(ws_idx, pane_id, params.sender.clone(), None)
+        {
             Ok(question) => question,
             Err(message) => return encode_error(id, "agent_asks", message),
         };
@@ -1932,7 +1933,8 @@ impl App {
         let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
-        let question = match self.typing_into_question(ws_idx, pane_id, params.sender, None) {
+        let question = match self.typing_into_question(ws_idx, pane_id, params.sender.clone(), None)
+        {
             Ok(question) => question,
             Err(message) => return encode_error(id, "agent_asks", message),
         };
@@ -2043,11 +2045,15 @@ impl App {
         let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
-        let question =
-            match self.typing_into_question(ws_idx, pane_id, params.sender, Some(&params.keys)) {
-                Ok(question) => question,
-                Err(message) => return encode_error(id, "agent_asks", message),
-            };
+        let question = match self.typing_into_question(
+            ws_idx,
+            pane_id,
+            params.sender.clone(),
+            Some(&params.keys),
+        ) {
+            Ok(question) => question,
+            Err(message) => return encode_error(id, "agent_asks", message),
+        };
         let encoded_keys = match encode_api_keys(runtime, &params.keys) {
             Ok(encoded_keys) => encoded_keys,
             Err(key) => return encode_error(id, "invalid_key", format!("unsupported key {key}")),

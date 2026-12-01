@@ -253,7 +253,7 @@ impl HeadlessServer {
         let by_client =
             shown && self.app.state.toast_config.delivery == config::ToastDelivery::System;
         let by_app = self.clients.values().any(|client| {
-            client.peer.person && client.peer.pid.is_some_and(crate::platform::is_our_app)
+            client.peer.person && client.peer.pid().is_some_and(crate::platform::is_our_app)
         });
         if !by_client && !by_app {
             notify_the_person(title, sanitize_notification_text(body, 240));

@@ -1852,18 +1852,111 @@ fn an_agent_is_the_parent_only_of_whom_it_made() {
     assert!(said.contains("not_your_task"), "{said}");
 }
 
-/// Of a process that nothing is known of, notes are taken and nothing else.
+/// Hooks do not read the answer. One that sent its report while the runtime had no
+/// time for it, and ended, is known by what was seen when it connected.
 #[test]
-fn what_an_agent_left_behind_is_nobody() {
+fn a_report_counts_though_its_process_has_ended() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    let panes = panes(&home, 1);
+    fs::write(
+        home.file("gone.pl"),
+        r#"
+use IO::Socket::UNIX;
+my $to = IO::Socket::UNIX->new(Peer => $ARGV[0]) or die;
+open F, '>', "$ENV{HOME}/connected"; print F $$; close F;
+select undef, undef, undef, 0.05 until -e "$ENV{HOME}/go";
+print $to qq({"id":"p","method":"agent.progress","params":{"done":3,"total":4,"now":"n"}}\n);
+$to->flush;
+"#,
+    )
+    .unwrap();
+    home.type_line(
+        None,
+        &panes[1],
+        &format!("perl $HOME/gone.pl {}", home.socket(None).display()),
+    );
+    let hook = home.wait_for_pid_file("connected");
+    std::thread::sleep(Duration::from_millis(500));
+    // SAFETY: our own server, which goes on below.
+    unsafe { libc::kill(server as libc::pid_t, libc::SIGSTOP) };
+    fs::write(home.file("go"), "").unwrap();
+    // It is the pane's, so nobody waits for it but the pane's shell.
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while alive(hook) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let ended = !alive(hook);
+    unsafe { libc::kill(server as libc::pid_t, libc::SIGCONT) };
+    assert!(ended, "the hook had not ended before it was looked at");
+    wait_until("its report", || {
+        let history = home.api(None, "orchestration.history", json!({}));
+        let entries = history["entries"].as_array().unwrap().clone();
+        entries
+            .iter()
+            .any(|entry| entry["kind"] == "progress" && entry["pane_id"] == panes[1].as_str())
+    });
+}
+
+/// Opens a connection and gives it to another pane, or takes one and asks with it.
+const HAND_OVER: &str = r#"
+import json, os, socket, sys, time
+home = os.environ['HOME']
+way, server, at, asks, told = sys.argv[1:6]
+lines = open(asks).read().splitlines()
+def meet():
+    while True:
+        try:
+            s = socket.socket(socket.AF_UNIX); s.connect(at); return s
+        except OSError: time.sleep(0.05)
+if way == 'open':
+    for line in lines:
+        held = socket.socket(socket.AF_UNIX); held.connect(server)
+        time.sleep(0.2)
+        hand = meet()
+        socket.send_fds(hand, [b'x'], [held.fileno()])
+        hand.recv(1)
+else:
+    door = socket.socket(socket.AF_UNIX); door.bind(at); door.listen(1)
+    out = open(told + '.part', 'w')
+    for line in lines:
+        hand, _ = door.accept()
+        _, fds, _, _ = socket.recv_fds(hand, 1, 1)
+        with socket.socket(fileno=fds[0]) as s:
+            s.sendall(line.encode() + b'\n')
+            out.write(s.makefile().readline())
+        hand.send(b'y'); hand.close()
+    out.close(); os.rename(told + '.part', told)
+"#;
+
+/// Who opened a connection and who sends with it must each be allowed, for every
+/// call that asks who it is.
+#[test]
+fn a_connection_that_was_handed_over_has_the_rights_of_neither_alone() {
     let mut home = Home::new();
     home.start_server(None);
-    let panes = panes(&home, 2);
-    report(&home, &panes[1], "idle");
-    home.api(
-        None,
-        "agent.rename",
-        json!({ "target": panes[1], "name": "one" }),
-    );
+    let panes = panes(&home, 3);
+    let (one, two) = (panes[1].as_str(), panes[2].as_str());
+    fs::write(
+        home.file("claude.pl"),
+        FAKE_CLAUDE
+            .replace("/master\"", "/pid-$ENV{WHO}\"")
+            .replace("/heard\"", "/heard-$ENV{WHO}\""),
+    )
+    .unwrap();
+    fake_claude_command(&home);
+    let asks = panes[3].as_str();
+    start_agent(&home, asks, "asks");
+    report(&home, asks, "blocked");
+    for (pane, name) in [(one, "one"), (two, "two")] {
+        relay::start(&home.socket(None), pane);
+        report(&home, pane, "idle");
+        home.api(
+            None,
+            "agent.rename",
+            json!({ "target": pane, "name": name }),
+        );
+    }
     home.api(
         None,
         "task.open",

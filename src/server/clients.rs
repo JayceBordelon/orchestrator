@@ -132,12 +132,17 @@ impl ClientShellLocation {
 /// The process of a client, as the kernel names it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ClientPeer {
-    pub(crate) pid: Option<u32>,
-    /// The kernel says that a person started it, when it connected. An agent, or one
-    /// that nothing is known of, is none, and what it types is no answer.
+    /// Who opened the connection, when it opened.
+    pub(crate) seen: Option<crate::peer::Seen>,
+    /// The kernel says that a person started it. An agent, or one that nothing is
+    /// known of, is none, and what it types is no answer.
     pub(crate) person: bool,
-    /// It and what it descends from, when it connected.
-    pub(crate) line: Option<String>,
+}
+
+impl ClientPeer {
+    pub(crate) fn pid(&self) -> Option<u32> {
+        self.seen.as_ref().map(|seen| seen.pid)
+    }
 }
 
 /// A connected client tracked by the server.
