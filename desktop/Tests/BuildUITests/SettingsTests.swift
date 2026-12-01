@@ -11,7 +11,7 @@ import XCTest
 final class SettingsRig {
     let root: URL
     let app: AppModel
-    let model: SettingsModel
+    private(set) var model: SettingsModel
     private var window: SettingsPanelWindow?
     private(set) var view: NSView?
     private var scale: CGFloat = 1
@@ -31,6 +31,8 @@ final class SettingsRig {
         model = SettingsModel(
             app: app, home: ClaudeHome(home: root.appendingPathComponent("home")), files: SafeFiles(backups: root.appendingPathComponent("backups")))
     }
+
+    func use(_ model: SettingsModel) { self.model = model }
 
     /// What is not looked at any more would be laid out with every change.
     func shut() {
@@ -509,5 +511,58 @@ final class SettingsTests: XCTestCase {
             try XCTSkipIf(said.isEmpty, "AppKit gives away no accessibility here")
             for text in wanted { XCTAssertTrue(said.contains(text), "\(page) does not say \(text): \(said)") }
         }
+    }
+
+    /// A copy of a real home, never the home itself. `ORCHESTRATOR_RT_DESKTOP_HOME`
+    /// is the copy and `ORCHESTRATOR_RT_SETTINGS_CWD` where its orchestrator is.
+    func testACopyOfARealHome() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let cwd = environment["ORCHESTRATOR_RT_SETTINGS_CWD"], let copy = environment["ORCHESTRATOR_RT_DESKTOP_HOME"] else {
+            throw XCTSkip("no copy")
+        }
+        var master = PictureTests.master
+        master.cwd = cwd
+        rig.app.store.show(phase: .live, rows: [], journal: [], master: master, masterState: .idle)
+        let home = ClaudeHome.forThisRun(environment: environment, isTest: true, home: URL(fileURLWithPath: NSHomeDirectory()))
+        XCTAssertEqual(home.home.path, copy)
+        let model = SettingsModel(app: rig.app, home: home, files: SafeFiles(backups: rig.root, mayWrite: false))
+        rig.use(model)
+        for page in SettingsPage.allCases {
+            let start = Date()
+            model.show(page)
+            rig.settle(4000)
+            print("read \(page) in \(Date().timeIntervalSince(start)) s")
+            rig.open(CGSize(width: 900, height: 620))
+            XCTAssertEqual(rig.faults(), [], "\(page)")
+        }
+        print("memories \(model.memories.memories.count), folders \(model.memoryFolders.count), faults \(model.memories.memories.flatMap(\.faults))")
+        print("skills \(model.extensions.skills.count), plugins \(model.extensions.plugins.count), hooks \(model.extensions.hooks.count), sessions \(model.sessions.count)")
+        XCTAssertNil(model.extensions.problem)
+        model.show(.sessions)
+        rig.settle(4000)
+        let start = Date()
+        model.query = "orchestrator"
+        rig.settle(10_000)
+        print("found \(model.matches.count) in \(Date().timeIntervalSince(start)) s")
+        // A switch there and back leaves the settings as they were.
+        for plugin in model.extensions.plugins {
+            let there = try JSONText(XCTUnwrap(home.changingSettings(["enabledPlugins", plugin.id], to: !plugin.isOn).text))
+            XCTAssertEqual(try there.setting(["enabledPlugins", plugin.id], to: plugin.isOn), SafeFiles.read(home.settings).text)
+        }
+    }
+
+    /// The window itself, in hidden runs only: nothing may come to the screen.
+    func testTheWindowInAHiddenRun() throws {
+        guard TestRun.isHidden else { throw XCTSkip("only hidden") }
+        XCTAssertTrue(rig.app.showSettings(page: "memories"))
+        XCTAssertFalse(rig.app.showSettings(page: "nonsense"))
+        let window = try XCTUnwrap(NSApplication.shared.windows.first { $0 is SettingsPanelWindow } as? SettingsPanelWindow)
+        XCTAssertFalse(window.isVisible)
+        XCTAssertEqual(window.settings?.page, .memories)
+        XCTAssertEqual(window.settings?.home.home.path, "/nonexistent")
+        XCTAssertFalse(window.settings!.files.mayWrite)
+        XCTAssertTrue(rig.app.showSettings(page: "usage"))
+        XCTAssertEqual(window.settings?.page, .usage)
+        SettingsWindow.leave()
     }
 }

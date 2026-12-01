@@ -203,7 +203,7 @@ final class SettingsCoreTests: XCTestCase {
 
     func testMemoriesAreReadWithTheirFaults() throws {
         try put("m/MEMORY.md", "- [A](a.md): x\n- [Gone](gone.md) and more\n")
-        try put("m/a.md", memory("a", "See [[b]] and [[nothing]]."))
+        try put("m/a.md", memory("a", "See [[b]] and [[nothing]], not `[[bin]]`."))
         try put("m/b.md", "---\nname: b\ndescription: old form\ntype: user\n---\nkey is sk-ant-api03-abcdefghijklmnop")
         try put("m/broken.md", "no front")
         try put("m/empty.md", "")

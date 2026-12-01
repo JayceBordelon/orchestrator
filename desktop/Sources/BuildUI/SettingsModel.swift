@@ -481,12 +481,14 @@ final class SettingsModel: ObservableObject {
         read()
     }
 
-    private func tell(_ url: URL, _ what: String) -> String { "I \(what) \(home.short(url))." }
+    private func tell(_ url: URL, _ what: String) -> String {
+        "I \(what) \(home.short(url))." + (what == "deleted" ? " " : " Read it again. ")
+    }
 
     func tellOrchestrator() {
         guard let text = notice?.tell else { return }
         notice = nil
-        app.putInMessage(text + " Read it again. ")
+        app.putInMessage(text)
         SettingsWindow.leave()
     }
 

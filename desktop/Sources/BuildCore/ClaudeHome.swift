@@ -179,7 +179,9 @@ public struct MemoryFolder: Equatable, Sendable {
 
     static func links(_ body: String) -> [String] {
         var found: [String] = []
-        for part in body.components(separatedBy: "[[").dropFirst() {
+        // What stands in code is not a link.
+        let prose = body.components(separatedBy: "`").enumerated().filter { $0.offset % 2 == 0 }.map(\.element).joined(separator: " ")
+        for part in prose.components(separatedBy: "[[").dropFirst() {
             guard let end = part.range(of: "]]") else { continue }
             let name = String(part[..<end.lowerBound])
             if !name.isEmpty, name.count < 200, !name.contains("\n"), !found.contains(name) { found.append(name) }
