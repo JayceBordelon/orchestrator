@@ -1968,10 +1968,14 @@ fn after_all_wakes_the_person_is_told_once() {
     }
     let heard =
         |who: &str| fs::read_to_string(home.file(&format!("heard-{who}"))).unwrap_or_default();
+    wait_until("the orchestrator", || {
+        heard("master").contains("one was woken six times and did not move")
+    });
     // Longer than the book needs to come to it again, twice.
     std::thread::sleep(Duration::from_secs(12));
     assert_eq!(told(), "one stands still: 2/5 and no sign of life: tests\n");
     assert_eq!(heard("one").matches("you stand still").count(), 6);
+    assert_eq!(heard("master").matches("did not move").count(), 1);
     let history = home.api(None, "orchestration.history", json!({}));
     let steps = history["entries"]
         .as_array()

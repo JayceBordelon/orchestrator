@@ -226,6 +226,7 @@ impl Book {
         }
         if further {
             self.stored.tells.remove(agent);
+            self.forget(agent, "stands");
         }
         self.save();
         Ok(progress)
@@ -519,7 +520,17 @@ impl Book {
                     pane_id: live.pane_id.clone(),
                     text: wake_text(name, progress, task.wait.as_ref()),
                 });
-            } else if !task.notified {
+            } else {
+                // Told once, as what it must know. It is no wake.
+                acts.extend(self.tell(
+                    name,
+                    "stands",
+                    &format!("{}/{}", progress.done, progress.total),
+                    now,
+                    format!("{name} was woken six times and did not move"),
+                ));
+            }
+            if task.wakes >= MAX_WAKES && !task.notified {
                 acts.push(Act::Notify {
                     agent: name.clone(),
                     pane_id: live.pane_id.clone(),
