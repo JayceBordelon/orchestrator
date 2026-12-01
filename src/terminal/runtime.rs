@@ -690,6 +690,11 @@ impl TerminalRuntime {
         ))
     }
 
+    #[cfg(unix)]
+    pub(crate) fn test_detection_text_reads(&self) -> usize {
+        self.0.test_detection_text_reads()
+    }
+
     pub(crate) fn test_process_pty_bytes(&self, bytes: &[u8]) -> Vec<Bytes> {
         self.0.test_process_pty_bytes(bytes)
     }

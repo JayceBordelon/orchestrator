@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 
@@ -10,6 +10,9 @@ use crate::app::App;
 
 use super::responses::{encode_error, encode_error_body, encode_success};
 
+/// After master could not be told of a need, as long as nothing else happens.
+const NEED_AGAIN: Duration = Duration::from_secs(1);
+const NEED_LOOK_EVERY: Duration = Duration::from_secs(5);
 const AGENT_PROMPT_SUBMIT_DELAY: Duration = Duration::from_millis(300);
 
 // Codex's Windows input reader does not surface bracketed paste. It detects the prompt as a
@@ -513,58 +516,93 @@ impl App {
         }
     }
 
+    /// Called on each turn of the server's loop, so it does nothing for a second
+    /// after master could not be told.
+    pub(crate) fn tell_master_of_needs_again(&mut self, now: Instant) {
+        if self
+            .need_refused
+            .is_some_and(|at| now.saturating_duration_since(at) < NEED_AGAIN)
+        {
+            return;
+        }
+        self.tell_master_of_needs(now);
+    }
+
+    /// When master must be tried again though nothing else happens. A master that
+    /// asks something itself is no reason, its answer is an event.
+    pub(crate) fn next_need_look(&self) -> Option<Instant> {
+        let at = self.need_refused?;
+        let (ws_idx, pane) = self.master_pane()?;
+        (!self.orchestration.needs.is_empty() && !self.asks(ws_idx, pane))
+            .then(|| at + NEED_LOOK_EVERY)
+    }
+
     /// Tells master of one agent that waits. Not while master asks something
     /// itself, because Enter would answer it, and not over a half typed
     /// message, because Enter would send it. What is not told stays noted.
-    pub(crate) fn tell_master_of_needs(&mut self) {
+    pub(crate) fn tell_master_of_needs(&mut self, now: Instant) {
+        self.need_refused = None;
+        if !self.orchestration.needs.is_empty() && !self.told_master_of_a_need() {
+            self.need_refused = Some(now);
+        }
+    }
+
+    /// False when master can not be told now. Everything that costs is behind that.
+    fn told_master_of_a_need(&mut self) -> bool {
         let Some(need) = self.orchestration.needs.first().cloned() else {
-            return;
+            return true;
         };
         let Some((ws_idx, pane)) = self.master_pane() else {
-            return;
+            return false;
         };
+        if self.asks(ws_idx, pane) {
+            return false;
+        }
         let Some(master) = self.public_pane_id(ws_idx, pane) else {
-            return;
+            return false;
         };
         if self
             .lookup_runtime_sender(ws_idx, pane)
             .is_none_or(crate::terminal::TerminalRuntime::is_being_typed_into)
         {
-            return;
+            return false;
         }
-        let Some((need_ws, need_pane)) = self.parse_pane_id(&need) else {
-            self.orchestration.needs.remove(0);
-            return;
-        };
-        let Some(screen) = self
-            .lookup_runtime_sender(need_ws, need_pane)
-            .map(|runtime| runtime.detection_text())
-        else {
-            self.orchestration.needs.remove(0);
-            return;
-        };
-        let name = self
-            .agent_info(need_ws, need_pane)
-            .and_then(|info| info.name);
-        let params = AgentPromptParams {
-            caller_pid: self
-                .lookup_runtime_sender(need_ws, need_pane)
-                .and_then(|runtime| runtime.child_pid()),
+        let mut params = AgentPromptParams {
+            caller_pid: None,
             target: master,
-            text: crate::orchestration::need_prompt(
-                &need,
-                name.as_deref(),
-                &crate::orchestration::screen_fingerprint(&screen),
-            ),
+            // The screen of the agent is read only for a master that takes it.
+            text: need.clone(),
             wait: None,
         };
         // Refuses a master that asks something or is no agent.
         let Ok(validated) = self.validate_agent_prompt("server:need".into(), &params) else {
-            return;
+            return false;
         };
-        if self.submit_agent_prompt(validated, &params).is_ok() {
+        let Some((need_ws, need_pane)) = self.parse_pane_id(&need) else {
+            self.orchestration.needs.remove(0);
+            return true;
+        };
+        let Some((screen, pid)) = self
+            .lookup_runtime_sender(need_ws, need_pane)
+            .map(|runtime| (runtime.detection_text(), runtime.child_pid()))
+        else {
+            self.orchestration.needs.remove(0);
+            return true;
+        };
+        let name = self
+            .agent_info(need_ws, need_pane)
+            .and_then(|info| info.name);
+        params.caller_pid = pid;
+        params.text = crate::orchestration::need_prompt(
+            &need,
+            name.as_deref(),
+            &crate::orchestration::screen_fingerprint(&screen),
+        );
+        let told = self.submit_agent_prompt(validated, &params).is_ok();
+        if told {
             self.orchestration.needs.remove(0);
         }
+        told
     }
 
     /// An agent only speaks for itself: a report counts from a process in its own
@@ -1170,6 +1208,76 @@ mod tests {
             );
         }
         assert!(rx.try_recv().is_err());
+    }
+
+    /// The loop turns with each output of any agent.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_master_that_can_not_be_told_costs_the_loop_nothing() {
+        let mut app = app_with_agent();
+        let mut workspace = Workspace::test_new("need");
+        let master = workspace.tabs[0].root_pane;
+        let tab = workspace.test_add_tab(Some("one"));
+        let one = workspace.tabs[tab].root_pane;
+        app.state.workspaces = vec![workspace];
+        app.state.ensure_test_terminals();
+        let set = |app: &mut App, pane, state| {
+            let id = app.state.workspaces[0].terminal_id(pane).cloned().unwrap();
+            let terminal = app.state.terminals.get_mut(&id).unwrap();
+            terminal.set_detected_state(Some(Agent::Claude), state);
+        };
+        set(&mut app, master, AgentState::Blocked);
+        set(&mut app, one, AgentState::Blocked);
+        let (runtime, mut heard) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
+        app.state.insert_test_runtime(master, runtime);
+        let (runtime, _keep) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
+        app.state.insert_test_runtime(one, runtime);
+        let need = app.public_pane_id(0, one).unwrap();
+        app.note_need(&need, true);
+        let reads = |app: &App| {
+            app.lookup_runtime_sender(0, one)
+                .unwrap()
+                .test_detection_text_reads()
+        };
+        let start = std::time::Instant::now();
+        let turns = |app: &mut App, from: Duration| {
+            for turn in 0..1000 {
+                app.tell_master_of_needs_again(start + from + Duration::from_micros(turn));
+            }
+        };
+
+        turns(&mut app, Duration::ZERO);
+        assert_eq!(reads(&app), 0);
+        assert_eq!(app.next_need_look(), None, "its answer is an event");
+        // Half typed, so it is tried again by itself and not at each turn.
+        set(&mut app, master, AgentState::Idle);
+        let typed = bytes::Bytes::from_static(b"half");
+        app.lookup_runtime_sender(0, master)
+            .unwrap()
+            .try_send_bytes(typed)
+            .unwrap();
+        assert_eq!(heard.recv().await.unwrap(), "half");
+        turns(&mut app, Duration::from_secs(2));
+        assert_eq!(reads(&app), 0);
+        assert_eq!(
+            app.next_need_look(),
+            Some(start + Duration::from_secs(2) + NEED_LOOK_EVERY)
+        );
+        // Sent. The next turn after a second tells it, once.
+        let enter = bytes::Bytes::from_static(b"\r");
+        app.lookup_runtime_sender(0, master)
+            .unwrap()
+            .try_send_bytes(enter)
+            .unwrap();
+        assert_eq!(heard.recv().await.unwrap(), "\r");
+        tokio::time::sleep(crate::draft::QUIET + Duration::from_millis(100)).await;
+        turns(&mut app, Duration::from_millis(2500));
+        assert_eq!(reads(&app), 0, "not within the second");
+        turns(&mut app, Duration::from_secs(4));
+        assert_eq!(reads(&app), 1);
+        let told = heard.recv().await.unwrap();
+        assert!(String::from_utf8_lossy(&told).contains("asks for a decision"));
+        assert!(app.orchestration.needs.is_empty() && app.next_need_look().is_none());
     }
 
     #[tokio::test]

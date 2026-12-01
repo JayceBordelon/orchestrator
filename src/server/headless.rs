@@ -622,7 +622,7 @@ impl HeadlessServer {
             }
 
             self.poll_pending_alt_screen_reads(now);
-            self.app.tell_master_of_needs();
+            self.app.tell_master_of_needs_again(now);
             for act in self.app.look_at_tasks(now) {
                 self.notify_of_standing_agent(&act);
             }

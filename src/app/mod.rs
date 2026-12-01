@@ -113,6 +113,8 @@ pub struct App {
     pub(crate) orchestration: crate::orchestration::Journal,
     pub(crate) tasks: crate::tasks::Book,
     pub(crate) last_task_look: Option<Instant>,
+    /// When the orchestrator last could not be told of an agent that waits.
+    pub(crate) need_refused: Option<Instant>,
     /// Panes whose agent was given the rules.
     pub(crate) ruled_panes: std::collections::HashSet<String>,
     /// Processes of clients that show a terminal of this runtime to a person.
@@ -716,6 +718,7 @@ impl App {
                 Default::default()
             },
             last_task_look: None,
+            need_refused: None,
             ruled_panes: Default::default(),
             attached_pids: Default::default(),
             last_focus,
