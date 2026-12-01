@@ -119,6 +119,10 @@ final class MaskTests: XCTestCase {
         var all = [
             "token", "password: ", "sk-", "a", "eyJ", "://", "Bearer ", "a.b-c_", "eyJ-", "eyJ-eyJ_", "eyJaaaaaaaaaaaa.", "token=", "token:", "token:a", "secret is ", "-----BEGIN ",
             "-----BEGIN PRIVATE KEY-----", "-----BEGIN A", "-----END ", "⟦secret ", "⟦secret", "password\"", "://a:", "://a:b", "a:b@", "x://y:z@", "é", "🚀", "\u{2003}", "api_", "credentials",
+            "token:[", "token:(", "token:{\"value", "password=\\\"", "password=\"", "password='", "<password>", "<password><b>", "password(", "password (a", "token: <", "token=$", "token: a<", "token: a(", "--token ", "set -x token ", "login token ", "login ",
+            "curl -u ", "curl -u a:", "authorization: ", "authorization: a ", "bearer ", "bearer:", "-----END ", "-----END PRIVATE KEY-----", "aaaaaaaaaaaaaaaaaaaaaaaa\n-----END PRIVATE KEY-----", "Private-Lines: 1\n",
+            "://a@", "://@@@@@@", "://a:b/", "://a:b/@", ":\\/\\/a:b@", "?key=", "&sig=a", "hooks.slack.com/services/", "glpat-", "xapp-", "pypi-", "SG.", "hvs.", "sk-", "eyJ..", "\u{1b}[", "\u{1b}[31m", "\u{200B}token:", "password:\n", "password: |\n",
+            "password \"value", "password\",\"value\":\"", "пароль: ", "token: \"a", "token is ", "token:is now ", "password;", "password=a;", "|password|", "token   ", "Some(\"", "password=Some(", "a.b.c(", "token: a.b.c(",
             "ghp_abcdefghijklmnopqrst ", "token: x1!aaaa ", "(", "token=aaaaa", "ſ", "- ", "eyJ.",
         ].map { String(repeating: $0, count: megabyte / $0.utf8.count) }
         all.append((1...1400).map { "⟦secret" + String(repeating: "*", count: $0) + " " }.joined())
@@ -155,5 +159,35 @@ final class MaskTests: XCTestCase {
             XCTAssertFalse(masked.shown.contains("hunter2x!9"), masked.shown)
             XCTAssertEqual(masked.restore(masked.shown), text)
         }
+    }
+
+    private struct Case: Decodable { var kind: String, text: String, want: String, secret: String? }
+
+    /// One list for the app and for the runtime, see tests/fixtures/mask-cases.jsonl.
+    ///   MASK_LIST=1   prints what is not as it should be
+    func testTheListOfBothMasks() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../tests/fixtures/mask-cases.jsonl")
+        let lines = try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+        XCTAssertGreaterThan(lines.count, 400, "a list that was not found must not pass")
+        var wrong: [String] = [], counts: [String: Int] = [:]
+        for line in lines {
+            let item = try JSONDecoder().decode(Case.self, from: Data(line.utf8)), masked = Masked(item.text)
+            XCTAssertEqual(masked.restore(masked.shown), item.text, item.kind)
+            counts[item.want, default: 0] += 1
+            switch item.want {
+            case "shown": if masked.shown != item.text { wrong.append("hides \(item.text.debugDescription) -> \(masked.shown.debugDescription)") }
+            case "hidden":
+                let secret = Array(try XCTUnwrap(item.secret)), run = min(6, secret.count)
+                // The mark of the app has a word of its own.
+                let shown = Self.withoutMarks(masked.shown, of: item.text, masked.count)
+                if (0...(secret.count - run)).contains(where: { shown.contains(String(secret[$0..<$0 + run])) }) {
+                    wrong.append("shows \(item.kind): \(item.text.debugDescription) -> \(masked.shown.debugDescription)")
+                }
+            default: XCTAssertEqual(item.want, "either")
+            }
+        }
+        XCTAssertGreaterThan(counts["hidden", default: 0], 250)
+        XCTAssertGreaterThan(counts["shown", default: 0], 80)
+        XCTAssertEqual(wrong.count, 0, "\(wrong.count) of \(lines.count)\n" + wrong.joined(separator: "\n"))
     }
 }
