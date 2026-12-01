@@ -29,7 +29,7 @@ if [ -z "$server" ]; then
     (cd "$root" && CARGO_TARGET_DIR="$root/target/desktop" cargo build --release --locked -j "$jobs")
     server="$root/target/desktop/release/orchestrator"
 fi
-(cd "$root/desktop" && swift build -c release --product BuildDesktop -j "$jobs")
+(cd "$root/desktop" && swift build -c release --product OrchestratorDesktop -j "$jobs")
 products=$(cd "$root/desktop" && swift build -c release --show-bin-path)
 
 mkdir -p "$out"
@@ -37,12 +37,12 @@ work=$(mktemp -d "$out/.bundle.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 app="$work/Orchestrator.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
-cp "$products/BuildDesktop" "$app/Contents/MacOS/orchestrator-desktop"
+cp "$products/OrchestratorDesktop" "$app/Contents/MacOS/orchestrator-desktop"
 cp "$server" "$app/Contents/Helpers/orchestrator"
 cp -R "$products/SwiftTerm_SwiftTerm.bundle" "$app/Contents/Resources/"
 cp "$root/desktop/vendor/SwiftTerm/LICENSE" "$app/Contents/Resources/SwiftTerm-LICENSE.txt"
 cp "$root/LICENSE" "$app/Contents/Resources/LICENSE.txt"
-swiftc -O "$root/desktop/Sources/BuildUI/Mark.swift" "$root/desktop/scripts/icons/main.swift" -o "$work/icons"
+swiftc -O "$root/desktop/Sources/OrchestratorUI/Mark.swift" "$root/desktop/scripts/icons/main.swift" -o "$work/icons"
 "$work/icons" "$work"
 iconutil -c icns "$work/icon.iconset" -o "$app/Contents/Resources/icon.icns"
 cat > "$app/Contents/Info.plist" <<PLIST
@@ -66,7 +66,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-[ -z "$test_runtime" ] || plutil -insert BuildTestRuntime -string "$test_runtime" "$app/Contents/Info.plist"
+[ -z "$test_runtime" ] || plutil -insert OrchestratorTestRuntime -string "$test_runtime" "$app/Contents/Info.plist"
 [ $preview = 0 ] || plutil -insert OrchestratorPreview -bool true "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 # Inside out: the helper first, then the app that seals it.

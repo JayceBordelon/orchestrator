@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "build-desktop",
+    name: "orchestrator-desktop",
     platforms: [.macOS(.v14)],
     dependencies: [
         // 1.18.0 with patches, see vendor/README.md. 1.19 and later need a
@@ -10,13 +10,13 @@ let package = Package(
         .package(path: "vendor/SwiftTerm"),
     ],
     targets: [
-        .target(name: "BuildCore"),
+        .target(name: "OrchestratorCore"),
         .target(
-            name: "BuildUI",
-            dependencies: ["BuildCore", .product(name: "SwiftTerm", package: "SwiftTerm")]
+            name: "OrchestratorUI",
+            dependencies: ["OrchestratorCore", .product(name: "SwiftTerm", package: "SwiftTerm")]
         ),
-        .executableTarget(name: "BuildDesktop", dependencies: ["BuildUI", "BuildCore"]),
-        .testTarget(name: "BuildCoreTests", dependencies: ["BuildCore"]),
-        .testTarget(name: "BuildUITests", dependencies: ["BuildUI", "BuildCore"]),
+        .executableTarget(name: "OrchestratorDesktop", dependencies: ["OrchestratorUI", "OrchestratorCore"]),
+        .testTarget(name: "OrchestratorCoreTests", dependencies: ["OrchestratorCore"]),
+        .testTarget(name: "OrchestratorUITests", dependencies: ["OrchestratorUI", "OrchestratorCore"]),
     ]
 )

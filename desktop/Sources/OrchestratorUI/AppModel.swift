@@ -1,0 +1,322 @@
+import AppKit
+import OrchestratorCore
+import Combine
+import SwiftUI
+
+/// What the window shows. Nothing here is known to the server.
+@MainActor
+public final class AppModel: ObservableObject {
+    public let store: SessionStore
+    public let pool: TerminalPool
+
+    /// The agent that is shown over the orchestrator, one at most.
+    @Published public private(set) var open: [String] = [] {
+        didSet { holdStrands() }
+    }
+    @Published public var showsHistory = false
+    @Published public var paletteShown = false
+    /// Whether anyone can see the window.
+    @Published public var isSeen = true
+
+    /// An agent opened for typing, because master can not be used.
+    @Published public private(set) var emergency: String?
+    @Published public var notice: String?
+    @Published public var masterConnected = false
+
+    public let strands = StrandField()
+    /// The step of the history to show first.
+    @Published public var historyTarget: UInt64?
+    public var hovered: String? {
+        didSet { holdStrands() }
+    }
+
+    private func holdStrands() { strands.hold(Set(open).union([hovered].compactMap { $0 })) }
+
+    /// What a step sent, as light again.
+    func replay(_ entry: JournalEntry) {
+        if let pulse = Traffic.pulse(entry, master: store.master?.paneID), pulse.kind != .spawn {
+            strands.send(pulse)
+        }
+    }
+
+    public func showInHistory(_ entry: JournalEntry) {
+        historyTarget = entry.seq
+        showsHistory = true
+    }
+
+    // MARK: Messages, see Messages.swift
+
+    /// The text view of the message bar, while there is one.
+    weak var messageText: MessageText?
+    /// What is being written. Kept on disk, so a crash loses nothing.
+    var draft = "" { didSet { saveMessages(); draftChanged() } }
+    /// Written while the orchestrator worked, sent in order when it is done.
+    @Published public internal(set) var outbox: [String] = [] { didSet { saveMessages() } }
+    private let messageFile: MessageFile
+    private var messageSave: Task<Void, Never>?
+
+    /// A moment after the last key, so a fast typist is not slowed by the disk.
+    private func saveMessages() {
+        messageSave?.cancel()
+        messageSave = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            if !Task.isCancelled { self?.saveMessagesNow() }
+        }
+    }
+
+    func saveMessagesNow() {
+        messageSave?.cancel()
+        do { try messageFile.save(.init(draft: draft, queue: outbox)) } catch {
+            Log.shared.error("the message could not be kept on disk: \(error)")
+        }
+    }
+    /// Newest last.
+    var sent: [String] = []
+    var isSending = false
+    /// The person wants the keys in the terminal, for a menu or a picker.
+    @Published public var wantsTerminal = false
+    /// The height of the bar with what stands over it, and of its field.
+    var onBarHeight: (CGFloat, CGFloat) -> Void = { _, _ in }
+    var onSendChange: () -> Void = {}
+    /// Whether there is anything to send.
+    @Published private(set) var canSend = false
+
+    /// Whether agents run without permission questions. Nil until it is known.
+    @Published var bypass: ServerLauncher.Bypass?
+
+    func readBypass() async { bypass = await store.launcher.bypass() }
+
+    func setBypass(_ on: Bool) {
+        Task {
+            if let now = await store.launcher.setBypass(on) { bypass = now } else {
+                notice = "The setting could not be written, so agents still ask as before."
+            }
+        }
+    }
+
+    private var socket: (location: RuntimeLocation, socket: AppSocket)?
+
+    /// Is there for the orchestrator's `ui show`, beside the runtime it looks at.
+    func listen(to location: RuntimeLocation?) {
+        guard socket?.location != location else { return }
+        socket?.socket.stop()
+        socket = nil
+        guard let location, let path = AppSocket.path(for: location) else { return }
+        let api = ApiClient(location: location)
+        let made = AppSocket(
+            path: path, judge: { api.isOrchestrator($0) },
+            show: { [weak self] ask in await self?.show(ask) ?? .refused(code: "busy", message: "The app is closing.") },
+            refused: { Log.shared.info("a page was asked for by a process that is not the orchestrator's") })
+        guard made.start() else { return Log.shared.error("no socket of its own at \(path)") }
+        socket = (location, made)
+    }
+
+    /// Whether something lies over the orchestrator's terminal.
+    var hasSheet: Bool { searching != nil || showsHistory || openRows.last != nil }
+
+    func draftChanged() {
+        let can = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard can != canSend else { return }
+        canSend = can
+        onSendChange()
+    }
+
+    private var bag: Set<AnyCancellable> = []
+    let defaults: UserDefaults
+
+    public init(store: SessionStore, pool: TerminalPool, defaults: UserDefaults = .standard, messages: MessageFile) {
+        self.store = store
+        self.pool = pool
+        self.defaults = defaults
+        messageFile = messages
+        let kept = messages.load()
+        pool.configure = { [weak self] host in self?.configure(host) }
+        draft = kept.draft
+        draftChanged()
+        outbox = kept.queue
+        store.onMoved = { [weak self] place in
+            guard let self else { return }
+            self.pool.move(to: place)
+            self.open = []
+            self.takeBackQueue()
+        }
+        store.onSizes = { [weak pool] in pool?.sizes = $0 }
+        store.$master.sink { [weak pool] in pool?.masterID = $0?.paneID }.store(in: &bag)
+        store.$rows.sink { [weak self] rows in
+            self?.strands.follow(rows)
+            self?.prune(rows)
+        }.store(in: &bag)
+        store.$masterState.sink { [weak self] state in
+            self?.strands.masterWorks = state == .working
+            // After the store has it, so what follows reads the new state.
+            DispatchQueue.main.async { self?.orchestratorChanged(to: state) }
+        }.store(in: &bag)
+        store.onTraffic = { [weak self] entries in
+            guard let self else { return }
+            let failed = Set(self.store.rows.filter { $0.state == .failed }.map(\.id))
+            for entry in entries where entry.kind == .answered {
+                let name = self.store.rows.first { $0.id == entry.paneID }?.name ?? entry.paneID
+                self.passed.insert(Self.passedAnswer(entry, name: name), at: 0)
+            }
+            for entry in entries {
+                if let pulse = Traffic.pulse(entry, master: self.store.master?.paneID, failed: failed) {
+                    self.strands.send(pulse)
+                }
+            }
+        }
+    }
+
+    private func configure(_ host: TerminalHost) {
+        let pane = host.paneID
+        host.toMessage = { [weak self] in self?.putInMessage($0) }
+        host.imageToMessage = { [weak self] in self?.putPicture($0) }
+        if pane == store.master?.paneID {
+            // Its own questions and menus take keys, nothing else does.
+            host.writable = { [weak self] in self?.keysGoToTerminal ?? true }
+            host.keepsInput = { [weak self] in self?.wantsTerminal ?? false }
+        } else {
+            host.writable = { [weak self] in self?.emergency == pane && self?.masterIsOut == true }
+            host.scrolls = { [weak self] in
+                self?.store.rows.first { $0.id == pane }?.state != .needsYou
+            }
+        }
+        host.onReleased = { [weak self] in self?.focusMessage() }
+        host.onState = { [weak self] connected in
+            if pane == self?.store.master?.paneID { self?.masterConnected = connected }
+        }
+        host.onMismatch = { [weak self] in self?.store.reportMismatch(server: $0) }
+        host.onEcho = { FrameMeter.shared.echo($0) }
+        host.onNotice = { [weak self] in self?.notice = $0 }
+    }
+
+    // MARK: Search
+
+    @Published public private(set) var searching: String?
+    @Published public private(set) var searchText: String?
+    var searchName: String {
+        guard let searching, searching != store.master?.paneID else { return "the orchestrator" }
+        return store.rows.first { $0.id == searching }?.name ?? "this agent"
+    }
+
+    public func openSearch(_ pane: String) {
+        showsHistory = false
+        searching = pane
+        searchText = nil
+        Task {
+            let text = try? await store.api.scrollback(pane: pane, lines: 100_000)
+            guard searching == pane else { return }
+            if text == nil { notice = "The scrollback could not be read." }
+            searchText = text ?? ""
+        }
+    }
+
+    public func closeSearch() {
+        searching = nil
+        searchText = nil
+        focusMessage()
+    }
+
+    /// Answers master passed on since the app looked, newest first. Each stays
+    /// until the person dismissed it.
+    @Published public private(set) var passed: [PassedAnswer] = []
+
+    public struct PassedAnswer: Identifiable, Equatable {
+        public let id: UInt64
+        public let pane: String
+        public let sentence: String
+    }
+
+    static func passedAnswer(_ entry: JournalEntry, name: String) -> PassedAnswer {
+        let parts = (entry.text ?? "").split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+        let option = parts.first.map(String.init) ?? "?"
+        let question = parts.count > 1 ? Question.detect(screen: String(parts[1])) : nil
+        var sentence = "The orchestrator answered \(name) with \(option)"
+        if let question, let number = Int(option), question.options.indices.contains(number - 1) {
+            sentence += ", \(question.options[number - 1])"
+        }
+        sentence += "."
+        if let asked = question?.text.last(where: { !$0.isEmpty }) { sentence += " It asked: \(asked)" }
+        return PassedAnswer(id: entry.seq, pane: entry.paneID, sentence: sentence)
+    }
+
+    public func dismissPassed(_ id: UInt64) { passed.removeAll { $0.id == id } }
+
+    // MARK: When the orchestrator can not be used
+
+    /// Whether master can not be talked to: it is gone, or asks something
+    /// itself.
+    public var masterIsOut: Bool { store.master == nil || store.masterState == .blocked }
+
+    public func setEmergency(_ id: String?) {
+        guard id == nil || masterIsOut else { return }
+        emergency = id
+        Log.shared.info("emergency: \(id ?? "off")")
+    }
+
+    public var openRows: [AgentRow] {
+        open.compactMap { id in store.rows.first { $0.id == id } }
+    }
+
+    private func prune(_ rows: [AgentRow]) {
+        if emergency != nil, !masterIsOut { emergency = nil }
+        guard store.phase == .live else { return }
+        let alive = Set(rows.map(\.id))
+        if !open.allSatisfy(alive.contains) { open = open.filter(alive.contains) }
+        keepTerminals()
+    }
+
+    private func keepTerminals() {
+        pool.keep(only: Set(open).union([store.master?.paneID].compactMap { $0 }))
+    }
+
+    /// Shows an agent over the orchestrator.
+    public func select(_ id: String) {
+        showsHistory = false
+        paletteShown = false
+        searching = nil
+        open = [id]
+        keepTerminals()
+        focusMessage()
+    }
+
+    public func toggle(_ id: String) { open.contains(id) ? dismiss(id) : select(id) }
+
+    public func dismiss(_ id: String) {
+        open.removeAll { $0 == id }
+        keepTerminals()
+        focusMessage()
+    }
+
+    public func selectNumber(_ number: Int) {
+        if number == 1 { return closeAll() }
+        if let row = store.rows.first(where: { $0.number == number - 1 }) { select(row.id) }
+    }
+
+    /// Whatever lies over the orchestrator goes.
+    public func closeAll() {
+        showsHistory = false
+        searching = nil
+        searchText = nil
+        paletteShown = false
+        open = []
+        keepTerminals()
+        focusMessage()
+    }
+
+    public func selectNextWaiting() {
+        if let row = store.waiting.first { askAbout(row.id) }
+    }
+
+    public func changeFont(by step: CGFloat) {
+        Preferences.textScale = step == 0 ? 1 : ((Preferences.textScale + step * 0.1) * 10).rounded() / 10
+        NotificationCenter.default.post(name: SolidSurfaces.changed, object: nil)
+        objectWillChange.send()
+    }
+
+    // MARK: Fixed content for tests and pictures.
+
+    public func show(open: [String]) {
+        self.open = open
+        keepTerminals()
+    }
+}

@@ -7,7 +7,7 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 binary=${DEV_BINARY:-$root/target/gate/release/orchestrator}
 # Short, because socket paths are limited to about 100 bytes.
-home=${DEV_HOME:-/tmp/build-desktop-dev}
+home=${DEV_HOME:-/tmp/orchestrator-desktop-dev}
 directory="$home/.config/orchestrator-dev"
 mkdir -p "$directory" "$home/bin" "$home/tmp"
 chmod 700 "$home"

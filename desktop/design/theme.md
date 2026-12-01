@@ -1,7 +1,7 @@
 # One theme
 
 Agents are glass, a cursor spark says they are agents, light runs on strands.
-Every value is in `Sources/BuildUI/Tokens.swift`. A test fails on a color, font,
+Every value is in `Sources/OrchestratorUI/Tokens.swift`. A test fails on a color, font,
 radius, stroke or duration anywhere else.
 
 - Glass is deep teal to icy green. There is one accent, and it marks what is

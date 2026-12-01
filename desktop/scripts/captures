@@ -10,7 +10,7 @@ out=${1:?out dir}
 [ "${2:-}" = --jayce-agreed ] || [ "${2:-}" = --prove ] || { echo "refused: this shows windows, ask first" >&2; exit 2; }
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 locked() { swift -e 'import CoreGraphics; let s = CGSessionCopyCurrentDictionary() as? [String: Any]; print(s == nil || s?["CGSSessionScreenIsLocked"] as? Bool == true ? 1 : 0)'; }
-export DEV_HOME=/tmp/build-captures DEV_BINARY=${DEV_BINARY:-$root/target/gate/release/orchestrator}
+export DEV_HOME=/tmp/orch-captures DEV_BINARY=${DEV_BINARY:-$root/target/gate/release/orchestrator}
 run="$root/desktop/scripts/dev-runtime"
 app="$out/app/Orchestrator.app"
 mkdir -p "$out"; rm -rf "$out/shots"
