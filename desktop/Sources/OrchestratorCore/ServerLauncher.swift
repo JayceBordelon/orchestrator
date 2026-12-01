@@ -67,7 +67,13 @@ public final class ServerLauncher: @unchecked Sendable {
     /// line that is a sentence, not a screen of a terminal. All of it is in the log.
     static func words(_ said: String) -> String {
         let lines = said.split(whereSeparator: \.isNewline).map { Text.clean(String($0)).trimmingCharacters(in: .whitespaces) }
-        let line = lines.last { $0.filter(\.isLetter).count > 8 && $0.contains(" ") && !$0.contains("\u{2500}") && !$0.hasPrefix("at ") } ?? ""
+        // What would end a runtime is never offered here: one that does not answer yet
+        // may hold the person's sessions.
+        func ends(_ line: String) -> Bool {
+            let words = line.lowercased()
+            return ["teardown", "tear down", "server stop", "kill", "--force"].contains { words.contains($0) }
+        }
+        let line = lines.last { !ends($0) && $0.filter(\.isLetter).count > 8 && $0.contains(" ") && !$0.contains("\u{2500}") && !$0.hasPrefix("at ") } ?? ""
         guard !line.isEmpty else { return "The server did not start. Show Logs in the Help menu says why." }
         let short = line.count > 240 ? String(line.prefix(240)) + " and more, see Show Logs in the Help menu." : line
         return "The server did not start. It said: \(short)"

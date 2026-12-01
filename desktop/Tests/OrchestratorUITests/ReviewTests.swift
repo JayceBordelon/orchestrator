@@ -442,6 +442,14 @@ final class ReviewTests: XCTestCase {
         XCTAssertTrue(why.hasPrefix("The server did not start. It said: "), why)
         XCTAssertTrue(why.contains("the socket is in use"), why)
         XCTAssertFalse(why.unicodeScalars.contains { $0.value < 32 || $0.value == 0x2500 }, why)
+        for said in [
+            "the runtime is not answering yet. Run `orchestrator runtime teardown` to end it", "error: not answering\nhint: orchestrator server stop --force", "kill 5715 and start again, please",
+        ] {
+            let words = ServerLauncher.words(said)
+            for word in ["teardown", "server stop", "--force", "kill"] { XCTAssertFalse(words.contains(word), words) }
+            XCTAssertTrue(words.hasPrefix("The server did not start."), words)
+        }
+        XCTAssertTrue(ServerLauncher.words("error: the runtime is not answering yet\nRun `orchestrator runtime teardown`").contains("not answering yet"))
         guard case let .failed(nothing) = try await outcome("exit 1") else { return XCTFail("started") }
         XCTAssertTrue(nothing.contains("Show Logs"), nothing)
         guard case let .failed(long) = try await outcome("printf 'word %.0s' $(seq 900) >&2; exit 1") else { return XCTFail("started") }
