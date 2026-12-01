@@ -161,6 +161,7 @@ operations::define_operations! {
     TaskClose(TaskCloseParams) => "task.close", true, false;
     AwakeGet(EmptyParams) => "awake.get", false, false;
     AwakeSet(AwakeSetParams) => "awake.set", false, false;
+    AwakeGuard(EmptyParams) => "awake.guard", false, false;
 }
 
 #[cfg(test)]

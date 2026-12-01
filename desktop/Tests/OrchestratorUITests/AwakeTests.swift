@@ -75,7 +75,7 @@ final class AwakeTests: XCTestCase {
         let titles = item.submenu!.items.map { $0.isSeparatorItem ? "-" : $0.title }
         XCTAssertEqual(
             titles.filter { !$0.hasPrefix("Until ") },
-            ["Awake, as chosen", "Closed lid is not held: on battery", "-", "While agents work", "Always", "Off", "-", "For 1 hour", "For 2 hours", "For 8 hours", "-",
+            ["As chosen", "Closed lid is not held: on battery", "-", "While agents work", "Always", "Off", "-", "For 1 hour", "For 2 hours", "For 8 hours", "-",
              "Display too", "Lid closed too", "Lid closed on battery too"])
         XCTAssertEqual(titles.filter { $0.hasPrefix("Until ") }.count, 1)
         var asleep = Self.full
@@ -108,6 +108,52 @@ final class AwakeTests: XCTestCase {
         XCTAssertEqual(AwakeChoice.menuItem(awake, target: nil, action: #selector(NSObject.description)).title, "Closed lid NOT released")
         let read = try decode("\"mode\":\"always\",\(rest),\"lid_now\":true,\"lid_not_released\":true,\"lid_why\":\"hot\",\"awake_why\":\"x\",\"holders\":[\"a\"]")
         XCTAssertTrue(read.lidNow && read.lidNotReleased && read.lidWhy == "hot" && read.holders == ["a"])
+    }
+
+    /// Finding 100. Said once, and to be read in both looks.
+    func testTheMenuSaysEachThingOnceAndReadably() throws {
+        var all = [Self.full, Awake(mode: .off), Awake(mode: .whileWorking)]
+        all[2].awakeNow = true
+        all[2].holders = ["builder"]
+        var bad = Self.full
+        bad.lidNotReleased = true
+        all.append(bad)
+        bad.awakeNow = false
+        bad.awakeWhy = "low_battery"
+        all.append(bad)
+        for awake in all {
+            let item = AwakeChoice.menuItem(awake, target: nil, action: #selector(NSObject.description))
+            let words = ([item.title] + AwakeChoice.details(awake)).joined(separator: "\n")
+            for once in ["NOT released", "Awake", "May sleep"] {
+                XCTAssertLessThanOrEqual(words.components(separatedBy: once).count, 2, words)
+            }
+        }
+        XCTAssertEqual(AwakeChoice.details(all[1]), [])
+        XCTAssertEqual(AwakeChoice.details(all[2]), ["builder"])
+        XCTAssertEqual(AwakeChoice.details(all[3]), ["Awake, as chosen"])
+        XCTAssertEqual(AwakeChoice.details(all[4]), ["May sleep: battery is low"])
+        for look in [NSAppearance.Name.darkAqua, .aqua] {
+            try XCTUnwrap(NSAppearance(named: look)).performAsCurrentDrawingAppearance {
+                let field = AwakeChoice.label("x").subviews.first as? NSTextField
+                let ground = NSColor.windowBackgroundColor
+                XCTAssertGreaterThanOrEqual(Self.contrast(field?.textColor ?? ground, on: ground), 4.5, "\(look)")
+            }
+        }
+    }
+
+    private static func contrast(_ text: NSColor, on ground: NSColor) -> Double {
+        func parts(_ color: NSColor) -> [Double] {
+            let c = color.usingColorSpace(.sRGB)!
+            return [c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent].map(Double.init)
+        }
+        let under = parts(ground), over = parts(text)
+        let mixed = (0..<3).map { over[$0] * over[3] + under[$0] * (1 - over[3]) }
+        func light(_ c: [Double]) -> Double {
+            let l = c.prefix(3).map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+            return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+        }
+        let (a, b) = (light(mixed), light(under))
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
     }
 
     /// Finding 81. Answers come in another order than they were asked for.
@@ -168,7 +214,7 @@ private final class MenuDrawing: NSView {
                 NSColor.separatorColor.setFill()
                 CGRect(x: 12, y: y + row / 2, width: bounds.width - 24, height: 1).fill()
             } else {
-                let color: NSColor = line.action == nil ? .disabledControlTextColor : .labelColor
+                let color = (line.view?.subviews.first as? NSTextField)?.textColor ?? (line.action == nil ? .disabledControlTextColor : .labelColor)
                 let words: [NSAttributedString.Key: Any] = [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: color]
                 if line.state == .on { ("\u{2713}" as NSString).draw(at: CGPoint(x: 12, y: y + 3), withAttributes: words) }
                 (line.title as NSString).draw(at: CGPoint(x: 32, y: y + 3), withAttributes: words)

@@ -2096,6 +2096,132 @@ fn nobody_but_a_runtime_feeds_the_guard() {
     assert!(is(&lid, "x"), "set or cleared");
 }
 
+/// Finding 97. A socket of its own that says yes to everything, of a program that is no
+/// runtime.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_socket_that_says_yes_is_no_runtime() {
+    let home = Home::new();
+    let lid = home.file("lid");
+    fs::write(&lid, "x").unwrap();
+    let socket = home.file("yes.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let _ = stream.write_all(b"{\"id\":\"guard\",\"result\":{\"type\":\"ok\"}}\n");
+        }
+    });
+    let mut guard = home
+        .command(&["__lid-guard"])
+        .arg(&socket)
+        .env("ORCHESTRATOR_RT_TEST_LID", &lid)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    guard.stdin.as_mut().unwrap().write_all(b"1").unwrap();
+    let mut said = [0];
+    let read = guard.stdout.as_mut().unwrap().read(&mut said).unwrap();
+    assert!(read == 0 || &said == b"0");
+    drop(guard.stdin.take());
+    guard.wait().unwrap();
+    assert!(is(&lid, "x"), "set or cleared");
+}
+
+/// Finding 97. A program in a pane has the runtime as its parent and is the same program,
+/// and is not the guard that the runtime started.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_pane_that_becomes_a_guard_is_told_no() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    let server = home.start_server(None);
+    let panes = panes(&home, 2);
+    fs::write(&lid, "x").unwrap();
+    home.type_line(
+        None,
+        &panes[1],
+        &format!(
+            "echo $$ > $HOME/pid; ORCHESTRATOR_RT_TEST_LID={} exec {BIN} __lid-guard {}",
+            lid.display(),
+            home.socket(None).display()
+        ),
+    );
+    let pid = home.wait_for_pid_file("pid");
+    wait_until("the guard of the pane", || {
+        lid_guards(server).contains(&pid)
+    });
+    home.type_line(None, &panes[1], "1111");
+    wait_until("its end", || {
+        assert!(is(&lid, "x"), "set or cleared by a pane");
+        !lid_guards(server).contains(&pid)
+    });
+    assert!(is(&lid, "x"));
+
+    // Beside the real guard, which goes on.
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the lid", || is(&lid, "1"));
+    let guard = lid_guards(server);
+    let pane = home.open_pane(None);
+    home.type_line(
+        None,
+        &pane,
+        &format!(
+            "echo $$ > $HOME/pid2; ORCHESTRATOR_RT_TEST_LID={} exec {BIN} __lid-guard {}",
+            lid.display(),
+            home.socket(None).display()
+        ),
+    );
+    let pid = home.wait_for_pid_file("pid2");
+    wait_until("the guard of the pane", || {
+        lid_guards(server).contains(&pid)
+    });
+    home.type_line(None, &pane, "1111");
+    wait_until("its end", || {
+        assert!(is(&lid, "1"), "cleared by a pane");
+        !lid_guards(server).contains(&pid)
+    });
+    assert_eq!(lid_guards(server), guard);
+    let asked = home.api_response(None, "awake.guard", json!({}));
+    assert_eq!(asked["error"]["code"], "not_the_guard", "{asked}");
+}
+
+/// Finding 98. A guard that refuses is tried ever more seldom, and written down once.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_guard_that_refuses_is_tried_more_seldom_and_written_down_once() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    fs::write(lid.with_extension("no-set"), "").unwrap();
+    let tries = lid.with_extension("tries");
+    fs::write(&tries, "").unwrap();
+    home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the first try", || !is(&tries, ""));
+    std::thread::sleep(Duration::from_secs(14));
+    // After 1, 2, 4 and 8 s.
+    let count = fs::read_to_string(&tries).unwrap().len();
+    assert!((2..=5).contains(&count), "{count} tries");
+    let history = home
+        .api(None, "orchestration.history", json!({}))
+        .to_string();
+    for step in ["the lid is being set", "the lid is refused"] {
+        assert_eq!(history.matches(step).count(), 1, "{history}");
+    }
+    // A release does not wait for the pauses, and a guard that works is taken.
+    fs::remove_file(lid.with_extension("no-set")).unwrap();
+    wait_until("the lid", || is(&lid, "1"));
+    home.api(None, "awake.set", json!({ "lid": false }));
+    let asked = Instant::now();
+    wait_until("the release", || is(&lid, "0"));
+    assert!(
+        asked.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        asked.elapsed()
+    );
+}
+
 /// Finding 72. A file that someone wrote does not hold a closed lid, not at a start and
 /// not in an upgrade.
 #[cfg(target_os = "macos")]
@@ -2194,7 +2320,7 @@ fn only_an_agent_that_a_sleep_cut_off_goes_on() {
             .replace("/heard\"", "/heard-$ENV{WHO}\"")
             .replace(
                 "$| = 1;",
-                "$| = 1; if (-e \"$ENV{HOME}/error-$ENV{WHO}\") { print \"API Error: Your computer went to sleep mid-response.\\r\\n\"; }",
+                "$| = 1; if (-e \"$ENV{HOME}/error-$ENV{WHO}\") { print \"  \\xe2\\x8e\\xbf  API Error: Your computer went to sleep mid-response.\\r\\n\"; }",
             ),
     )
     .unwrap();

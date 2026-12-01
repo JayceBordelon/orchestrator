@@ -1125,6 +1125,14 @@ impl App {
             Method::TaskUpdate(params) => return self.handle_task_update(request.id, params),
             Method::TaskClose(params) => return self.handle_task_close(request.id, params),
             Method::AwakeGet(_) => return self.handle_awake_get(request.id),
+            // Answered where the connection is, so a loop that hangs holds up no guard.
+            Method::AwakeGuard(_) => {
+                return responses::encode_error(
+                    request.id,
+                    "not_the_guard",
+                    "not this runtime's guard",
+                )
+            }
             Method::AwakeSet(params) => return self.handle_awake_set(request.id, params),
             Method::OrchestrationHistory(params) => {
                 return self.handle_orchestration_history(request.id, params);

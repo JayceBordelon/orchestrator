@@ -271,8 +271,11 @@ fn the_screen_of_a_cut_off_turn() {
     let error = "API Error: Your computer went to sleep mid-response. The response above may be incomplete.";
     for screen in [
         format!("⏺ Reading.\n  ⎿  {error}\n\n❯ \n  ? for shortcuts"),
-        format!("⏺ Reading.\n\n⏺ {error}\n\n────\n❯ \n────"),
-        "⏺ {x}\n  ⎿  API Error (Connection error.)\n❯ ".into(),
+        format!(
+            "⏺ Reading.\n  ⎿  {}\n     The response above may be incomplete.\n\n────\n❯ \n────",
+            &error[..52]
+        ),
+        "⏺ Bash(x)\n  ⎿  ok\n  ⎿  API Error: Connection error.\n❯ ".into(),
     ] {
         assert!(is_cut_screen(&screen), "{screen}");
     }
@@ -283,8 +286,15 @@ fn the_screen_of_a_cut_off_turn() {
         format!("  ⎿  {error}\n❯ [Orchestrator] The Mac slept for 8 h.\n"),
         // The person stopped it.
         format!("  ⎿  {error}\n  ⎿  Interrupted · What should Claude do instead?\n❯ "),
-        // It speaks of one.
+        // Finding 99. An answer that speaks of one, also where a line begins with it.
         "⏺ The log says: API Error twice.\n❯ ".into(),
+        format!("⏺ Summary:\n  {error}\n  is now tried again.\n❯ "),
+        format!("⏺ {error}\n❯ "),
+        format!("⏺ Summary:\n  > {error}\n  - {error}\n❯ "),
+        // The person's own words.
+        format!("⏺ Done.\n❯ {error}\n"),
+        // A command's output that is not one of a cut off turn.
+        "⏺ Bash(x)\n  ⎿  API Error: 529 is now retried\n❯ ".into(),
         "⏺ Done.\n❯ ".into(),
         String::new(),
     ] {

@@ -37,6 +37,12 @@ impl Lid for FileLid {
         {
             std::thread::sleep(Duration::from_millis(ms.trim().parse().unwrap_or(0)));
         }
+        if on && beside("tries").exists() {
+            let mut tries = std::fs::OpenOptions::new()
+                .append(true)
+                .open(beside("tries"))?;
+            tries.write_all(b".")?;
+        }
         if beside(if on { "no-set" } else { "no-clear" }).exists() {
             return Err(io::Error::other("refused by the test"));
         }
@@ -241,6 +247,7 @@ impl Drop for Guard {
         let Some(thread) = self.thread.take() else {
             return;
         };
+        *spawned() = None;
         locked(&self.shared.0).stop = true;
         self.shared.1.notify_one();
         let deadline = Instant::now() + GOODBYE;
@@ -254,7 +261,7 @@ struct Running {
     child: Child,
     /// Since when an answer is due.
     asked: Option<Instant>,
-    said_yes: bool,
+    yes_since: Option<Instant>,
 }
 
 enum Heard {
@@ -268,8 +275,17 @@ struct Worker {
     dir: PathBuf,
     shared: Arc<(Mutex<Shared>, Condvar)>,
     running: Option<Running>,
+    /// Of the guard, until one held for a while.
     failures: u32,
     not_before: Option<Instant>,
+    /// Of clearing. A release never waits for the guard's pauses.
+    clear_failures: u32,
+    clear_not_before: Option<Instant>,
+}
+
+/// Twice as long each time.
+fn pause(failures: u32) -> Duration {
+    (FIRST_PAUSE * 2_u32.pow(failures.min(6))).min(LAST_PAUSE)
 }
 
 impl Worker {
@@ -280,6 +296,8 @@ impl Worker {
             running: None,
             failures: 0,
             not_before: None,
+            clear_failures: 0,
+            clear_not_before: None,
         }
     }
 
@@ -308,7 +326,7 @@ impl Worker {
     fn step(&mut self, wanted: bool, fresh: bool) {
         if !wanted {
             if self.running.is_some() || self.mark().exists() {
-                self.end("the lid is released");
+                self.end(Some("the lid is released"));
             }
             return;
         }
@@ -325,9 +343,14 @@ impl Worker {
             Heard::Nothing => {}
             Heard::Yes => {
                 running.asked = None;
-                if !std::mem::replace(&mut running.said_yes, true) {
-                    self.failures = 0;
-                    self.say(State::On, Some("the lid is held"));
+                match running.yes_since {
+                    None => {
+                        running.yes_since = Some(Instant::now());
+                        self.say(State::On, Some("the lid is held"));
+                    }
+                    // One that says yes and dies at once does not begin anew each time.
+                    Some(since) if since.elapsed() >= SILENCE => self.failures = 0,
+                    Some(_) => {}
                 }
                 return;
             }
@@ -364,33 +387,46 @@ impl Worker {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
+        // Before its first byte, and it asks after that.
+        let pid = child.id();
+        *spawned() = crate::platform::process_start_token(pid).map(|token| (pid, token));
         let mut running = Running {
             child,
             asked: None,
-            said_yes: false,
+            yes_since: None,
         };
         let asked = running.ask();
         self.running = Some(running);
-        // Also for one that is released before it answers.
-        locked(&self.shared.0).steps.push("the lid is being set");
+        // Also for one that is released before it answers, and not for each try.
+        if self.failures == 0 {
+            locked(&self.shared.0).steps.push("the lid is being set");
+        }
         asked
     }
 
     fn give_up(&mut self, why: &'static str) {
-        tracing::warn!(why);
-        self.end(why);
+        let held = self
+            .running
+            .as_ref()
+            .is_some_and(|running| running.yes_since.is_some());
+        let first = self.failures == 0;
+        if first || held {
+            tracing::warn!(why);
+        }
+        self.end((first || held).then_some(why));
         self.failed();
     }
 
     fn failed(&mut self) {
-        let pause = FIRST_PAUSE * 2_u32.pow(self.failures.min(6));
+        self.not_before = Some(Instant::now() + pause(self.failures));
         self.failures += 1;
-        self.not_before = Some(Instant::now() + pause.min(LAST_PAUSE));
     }
 
     /// Ends the guard, which clears, and clears too, for one that was killed.
-    fn end(&mut self, why: &'static str) {
+    fn end(&mut self, why: Option<&'static str>) {
         if let Some(mut running) = self.running.take() {
+            // Before its pid can be another process.
+            *spawned() = None;
             drop(running.child.stdin.take());
             let deadline = Instant::now() + SILENCE;
             while matches!(running.child.try_wait(), Ok(None)) {
@@ -401,7 +437,7 @@ impl Worker {
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
-        } else if self.not_before.is_some_and(|at| Instant::now() < at) {
+        } else if self.clear_not_before.is_some_and(|at| Instant::now() < at) {
             // A clear that failed, tried again later.
             return;
         }
@@ -409,9 +445,9 @@ impl Worker {
         match lid.set(false) {
             Ok(()) => {
                 let _ = std::fs::remove_file(self.mark());
-                self.failures = 0;
-                self.not_before = None;
-                self.say(State::Off, Some(why));
+                self.clear_failures = 0;
+                self.clear_not_before = None;
+                self.say(State::Off, why);
             }
             Err(err) => {
                 tracing::error!(%err, "lid NOT released");
@@ -420,7 +456,8 @@ impl Worker {
                     State::NotReleased,
                     first.then_some("the lid could NOT be released"),
                 );
-                self.failed();
+                self.clear_not_before = Some(Instant::now() + pause(self.clear_failures));
+                self.clear_failures += 1;
             }
         }
     }
@@ -477,14 +514,32 @@ fn readable(_answers: &std::process::ChildStdout) -> bool {
     false
 }
 
-/// Whether the parent is a runtime: the listener of its socket, and the same program.
-/// Any program of the same user can still start a runtime of its own, see AWAKE.md.
+/// The one guard that this runtime started by itself, as the kernel names it.
+static SPAWNED: Mutex<Option<(u32, u64)>> = Mutex::new(None);
+
+fn spawned() -> MutexGuard<'static, Option<(u32, u64)>> {
+    SPAWNED.lock().unwrap_or_else(|err| err.into_inner())
+}
+
+/// Whether the process that asks is that guard. Nothing a caller can say counts.
+pub(crate) fn is_mine(pid: Option<u32>) -> bool {
+    let guard = *spawned();
+    pid.is_some_and(|pid| {
+        guard.is_some_and(|guard| {
+            crate::platform::process_start_token(pid).map(|token| (pid, token)) == Some(guard)
+        })
+    })
+}
+
+/// Whether the parent is a runtime, the listener of its socket and the same program,
+/// and whether it started this process as its guard. None while it can not be asked.
+/// A program in a pane has the same parent, and is told no. Any program of the same
+/// user can still start a runtime of its own, see AWAKE.md.
 #[cfg(target_os = "macos")]
-fn parent_is_runtime(parent: libc::pid_t, socket: &Path) -> bool {
+fn started_by_runtime(parent: libc::pid_t, socket: &Path) -> Option<bool> {
+    use std::io::BufRead as _;
     use std::os::fd::AsRawFd as _;
-    let Ok(stream) = std::os::unix::net::UnixStream::connect(socket) else {
-        return false;
-    };
+    let mut stream = std::os::unix::net::UnixStream::connect(socket).ok()?;
     let mut pid: libc::pid_t = 0;
     let mut size = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
     // SAFETY: the kernel writes a pid into the place of that size.
@@ -498,15 +553,30 @@ fn parent_is_runtime(parent: libc::pid_t, socket: &Path) -> bool {
         )
     };
     let program = |pid: libc::pid_t| crate::platform::process_path(pid as u32);
-    found == 0
+    let is_runtime = found == 0
         && pid == parent
         && program(parent).is_some()
-        && program(parent) == program(std::process::id() as libc::pid_t)
+        && program(parent) == program(std::process::id() as libc::pid_t);
+    if !is_runtime {
+        return None;
+    }
+    let patience = Some(SILENCE / 2);
+    stream.set_read_timeout(patience).ok()?;
+    stream.set_write_timeout(patience).ok()?;
+    stream
+        .write_all(b"{\"id\":\"guard\",\"method\":\"awake.guard\",\"params\":{}}\n")
+        .ok()?;
+    let mut line = String::new();
+    io::BufReader::new(stream.take(4096))
+        .read_line(&mut line)
+        .ok()?;
+    let said: serde_json::Value = serde_json::from_str(&line).ok()?;
+    Some(said.get("error").is_none() && said.get("result").is_some())
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn parent_is_runtime(_parent: libc::pid_t, _socket: &Path) -> bool {
-    false
+fn started_by_runtime(_parent: libc::pid_t, _socket: &Path) -> Option<bool> {
+    Some(false)
 }
 
 /// The guard's side, until the pipe ends.
@@ -564,9 +634,11 @@ pub(crate) fn run() -> i32 {
         match unsafe { libc::read(stdin.as_raw_fd(), byte.as_mut_ptr().cast(), 1) } {
             1 => {
                 while !known && Instant::now() < patience {
-                    known = parent_is_runtime(parent, &socket);
-                    if !known {
-                        std::thread::sleep(Duration::from_millis(100));
+                    match started_by_runtime(parent, &socket) {
+                        Some(true) => known = true,
+                        // Whoever this is, it is not the guard.
+                        Some(false) => return 1,
+                        None => std::thread::sleep(Duration::from_millis(100)),
                     }
                 }
                 // Nobody else feeds it, not through a pipe that was passed on either.
@@ -587,4 +659,27 @@ pub(crate) fn run() -> i32 {
 #[cfg(not(unix))]
 pub(crate) fn run() -> i32 {
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Finding 97. The record is of one process, and its pid alone is not enough.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_the_process_that_was_started_is_the_guard() {
+        let me = std::process::id();
+        let token = crate::platform::process_start_token(me).unwrap();
+        assert!(!is_mine(Some(me)), "nothing was started");
+        *spawned() = Some((me, token));
+        assert!(is_mine(Some(me)));
+        assert!(!is_mine(None));
+        assert!(!is_mine(Some(1)));
+        // The guard was killed, and its pid was given anew.
+        *spawned() = Some((me, token - 1));
+        assert!(!is_mine(Some(me)));
+        *spawned() = None;
+        assert!(!is_mine(Some(me)));
+    }
 }

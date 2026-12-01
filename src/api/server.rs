@@ -486,6 +486,23 @@ fn handle_connection_with_stop(
                 wait_for_output(request_id.clone(), params, &mut stream, api_tx, running)?;
             finish_wait_response(&mut stream, response, &request_id, method, changes_ui)
         }
+        Method::AwakeGuard(_) => {
+            let response = if crate::awake::guard::is_mine(peer_pid(&stream)) {
+                serde_json::to_string(&SuccessResponse {
+                    id: request_id.clone(),
+                    result: ResponseResult::Ok {},
+                })?
+            } else {
+                serde_json::to_string(&ErrorResponse {
+                    id: request_id.clone(),
+                    error: ErrorBody {
+                        code: "not_the_guard".into(),
+                        message: "not this runtime's guard".into(),
+                    },
+                })?
+            };
+            finish_wait_response(&mut stream, Some(response), &request_id, method, changes_ui)
+        }
         mut method_body => {
             match &mut method_body {
                 Method::AgentAnswer(params) => params.caller_pid = peer_pid(&stream),

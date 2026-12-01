@@ -15,7 +15,13 @@ const ENDED_MS: u64 = 20_000;
 /// Who still works after this long went on by itself.
 const WATCH_MS: u64 = 15 * 60_000;
 
-const ERROR: &str = "API Error";
+/// How the error of a cut off turn begins, where Claude puts it.
+const ERRORS: [&str; 4] = [
+    "API Error: Your computer went to sleep",
+    "API Error: Connection error",
+    "API Error: Unable to connect",
+    "API Error: Request timed out",
+];
 const PROMPT: &str = "[Orchestrator] The Mac slept for";
 
 fn idle_ms(tries: usize) -> u64 {
@@ -55,19 +61,19 @@ fn clock(id: libc::clockid_t) -> u64 {
     time.tv_sec as u64 * 1_000 + time.tv_nsec as u64 / 1_000_000
 }
 
-/// Whether the last thing on an agent's screen is the error of a cut off turn. An
-/// answer, a stop by the person or our own prompt below it means it is over.
+/// Whether the last thing an agent's screen says is the error of a cut off turn. It
+/// stands behind a ⎿ of its own. The words of an answer, of a person or of a list that
+/// happen to begin like it are none.
 pub(crate) fn is_cut_screen(screen: &str) -> bool {
     for line in screen.lines().rev() {
-        let text = line.trim_start_matches(|c: char| c.is_whitespace() || "⎿❯>".contains(c));
-        if text.starts_with(ERROR) {
-            return true;
+        let line = line.trim_start();
+        if let Some(said) = line.strip_prefix('⎿') {
+            let said = said.trim_start();
+            return ERRORS.iter().any(|error| said.starts_with(error));
         }
-        if text.starts_with(PROMPT) || text.starts_with("Interrupted") {
+        let typed = line.trim_start_matches(['❯', '>']).trim_start();
+        if line.starts_with(['⏺', '●']) || typed.starts_with(PROMPT) {
             return false;
-        }
-        if let Some(said) = text.strip_prefix(['⏺', '●']) {
-            return said.trim_start().starts_with(ERROR);
         }
     }
     false

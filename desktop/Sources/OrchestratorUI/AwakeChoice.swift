@@ -72,6 +72,36 @@ struct AwakeChoice: Equatable {
         return lines
     }
 
+    static func title(_ awake: Awake) -> String {
+        awake.lidNotReleased ? "Closed lid NOT released" : awake.awakeNow ? "Awake" : "May sleep"
+    }
+
+    /// What the title of the menu does not say already.
+    static func details(_ awake: Awake) -> [String] {
+        status(awake).compactMap { line in
+            if line == title(awake) { return nil }
+            for start in [title(awake) + ": ", title(awake) + ", "] where line.hasPrefix(start) {
+                let rest = line.dropFirst(start.count)
+                // A name stays as it is.
+                return awake.awakeNow && start.hasSuffix(": ") ? String(rest) : rest.prefix(1).uppercased() + rest.dropFirst()
+            }
+            return line
+        }
+    }
+
+    /// A menu greys what can not be chosen. This is read, so it is not grey.
+    @MainActor static func label(_ line: String) -> NSView {
+        let field = NSTextField(labelWithString: line)
+        field.font = .menuFont(ofSize: 0)
+        field.textColor = .labelColor
+        field.sizeToFit()
+        let view = NSView(frame: CGRect(x: 0, y: 0, width: field.frame.width + 44, height: field.frame.height + 6))
+        field.setFrameOrigin(CGPoint(x: 22, y: 3))
+        view.autoresizingMask = .width
+        view.addSubview(field)
+        return view
+    }
+
     private static func reason(_ why: String?) -> String {
         switch why {
         case "low_battery": ": battery is low"
@@ -102,12 +132,13 @@ struct AwakeChoice: Equatable {
     @MainActor static func fill(_ item: NSMenuItem, _ awake: Awake, target: AnyObject?, action: Selector) {
         let sub = item.submenu ?? NSMenu()
         sub.removeAllItems()
-        for line in status(awake) {
-            let said = NSMenuItem(title: line, action: nil, keyEquivalent: "")
-            said.isEnabled = false
-            sub.addItem(said)
+        let said = details(awake)
+        for line in said {
+            let item = NSMenuItem(title: line, action: nil, keyEquivalent: "")
+            item.view = label(line)
+            sub.addItem(item)
         }
-        sub.addItem(.separator())
+        if !said.isEmpty { sub.addItem(.separator()) }
         for choice in all(awake) {
             let item = NSMenuItem(title: choice.title, action: action, keyEquivalent: "")
             item.target = target
@@ -116,7 +147,7 @@ struct AwakeChoice: Equatable {
             if choice.startsGroup { sub.addItem(.separator()) }
             sub.addItem(item)
         }
-        item.title = awake.lidNotReleased ? "Closed lid NOT released" : awake.awakeNow ? "Awake" : "May sleep"
+        item.title = title(awake)
         item.submenu = sub
     }
 

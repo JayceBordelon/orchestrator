@@ -155,8 +155,14 @@ Amphetamine's own assertion would still have kept the Mac awake, our floor does 
 - The person switches it on, in the app or the command. It is off after every start that is not an
   upgrade, whatever awake.json says. An upgrade carries it in its own message, not in the file.
 - The guard sets nothing unless the listener of the runtime's socket is its parent and runs the same
-  program.
-- This is no wall. A program of the same user can start a runtime of its own, with its own socket,
+  program, and that runtime says it started exactly this process. The runtime knows its one guard by
+  pid and start, and compares what the kernel says of the connection. A program in a pane is told no,
+  ends, and touches nothing.
+- The write end of the pipe can get into the program of a pane that is started in the same moment.
+  It can then feed the guard while the runtime lives, and the guard sees the runtime's end only by
+  10 s of silence instead of by the end of the pipe, and not while it is fed.
+- This is no wall. A program of the same user can listen on a socket that says yes and become this
+  program by exec with a guard below it. It can start a runtime of its own, with its own socket,
   or make the kernel call itself, because the kernel asks nobody. It can also write awake.json, so
   the other settings (mode, display) count at the next start as that file says.
 
