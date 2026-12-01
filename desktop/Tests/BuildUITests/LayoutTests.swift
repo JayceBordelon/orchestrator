@@ -208,7 +208,9 @@ final class LayoutTests: XCTestCase {
         around.wantsLayer = true
         around.addSubview(stage)
         window.contentView = around
-        stage.layoutSubtreeIfNeeded()
+        around.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(stage.layer?.isGeometryFlipped, true, "as in the app")
         let before = stage.frames.program.size
         model.store.show(
             phase: .live, rows: Self.rows(Self.samples[2]), journal: [], master: PictureTests.master, masterState: .idle)
