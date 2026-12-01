@@ -1186,6 +1186,9 @@ impl HeadlessServer {
                 else {
                     return false;
                 };
+                if self.may_not_answer(client_id, terminal_id) {
+                    return false;
+                }
                 if let Some(runtime) = self.runtime_for_terminal_id_string(terminal_id) {
                     let payload = paste_payload_for_runtime(runtime, &path);
                     if let Err(err) = runtime.try_send_bytes(Bytes::from(payload)) {
@@ -1209,6 +1212,9 @@ impl HeadlessServer {
                 };
                 let popup_blocks_input = self.app.state.popup_pane.is_some()
                     && self.popup_owner_tab_id == self.shell_tab_id_for_client(client_id);
+                if self.may_not_answer_pane(client_id, workspace_index, runtime_pane_id) {
+                    return false;
+                }
                 if popup_blocks_input
                     || !self.shell_client_views_pane(client_id, workspace_index, runtime_pane_id)
                 {
@@ -1358,6 +1364,9 @@ impl HeadlessServer {
         else {
             return false;
         };
+        if self.may_not_answer(client_id, terminal_id) {
+            return false;
+        }
         let Some(runtime) = self.runtime_for_terminal_id_string(terminal_id) else {
             return false;
         };
@@ -1368,6 +1377,53 @@ impl HeadlessServer {
             warn!(client_id, terminal_id = %terminal_id, err = %err, "terminal attach scroll failed");
         }
         true
+    }
+
+    fn client_peer(&self, pid: Option<u32>) -> super::clients::ClientPeer {
+        super::clients::ClientPeer {
+            pid,
+            in_a_pane: self.app.pane_of_process(pid).is_some(),
+        }
+    }
+
+    /// A client that an agent started answers nobody's question.
+    fn may_not_answer(&self, client_id: u64, terminal_id: &str) -> bool {
+        self.clients
+            .get(&client_id)
+            .is_some_and(|client| client.peer.in_a_pane)
+            && self.app.state.terminals.iter().any(|(id, terminal)| {
+                id.as_str() == terminal_id && terminal.state == crate::detect::AgentState::Blocked
+            })
+    }
+
+    fn may_not_answer_pane(
+        &self,
+        client_id: u64,
+        workspace_index: usize,
+        pane_id: crate::layout::PaneId,
+    ) -> bool {
+        self.app
+            .state
+            .workspaces
+            .get(workspace_index)
+            .and_then(|workspace| workspace.terminal_id(pane_id))
+            .is_some_and(|terminal_id| self.may_not_answer(client_id, terminal_id.as_str()))
+    }
+
+    fn note_attached_pids(&mut self) {
+        self.app.attached_pids = self
+            .clients
+            .values()
+            .filter(|client| {
+                !client.peer.in_a_pane
+                    && match &client.mode {
+                        ClientConnectionMode::TerminalAttach { .. } => true,
+                        ClientConnectionMode::ClientShell => client.shell_surface_active,
+                        _ => false,
+                    }
+            })
+            .filter_map(|client| client.peer.pid)
+            .collect();
     }
 
     fn handle_terminal_attach_mouse(
@@ -1389,6 +1445,9 @@ impl HeadlessServer {
             return false;
         };
         let terminal_id = terminal_id.clone();
+        if self.may_not_answer(client_id, &terminal_id) {
+            return false;
+        }
         let terminal_size = client.terminal_size;
         let cell_size = client.cell_size;
         let pixel_mouse = client.pixel_mouse;
@@ -1860,6 +1919,7 @@ impl HeadlessServer {
         match ev {
             ServerEvent::ClientConnected {
                 client_id,
+                peer_pid,
                 cols,
                 rows,
                 cell_width_px,
@@ -1899,11 +1959,13 @@ impl HeadlessServer {
                     Some(writer),
                 );
                 connection.pixel_mouse = pixel_mouse;
+                connection.peer = self.client_peer(peer_pid);
                 self.clients.insert(client_id, connection);
                 false
             }
             ServerEvent::ClientShellConnected {
                 client_id,
+                peer_pid,
                 surface_cols,
                 surface_rows,
                 cell_width_px,
@@ -1957,6 +2019,7 @@ impl HeadlessServer {
                     Some(writer),
                 );
                 connection.pixel_mouse = pixel_mouse && observed.is_known();
+                connection.peer = self.client_peer(peer_pid);
                 connection.direct_graphics = direct_graphics;
                 connection.shell_uses_endpoint_keybindings = endpoint_keybindings;
                 connection.shell_mouse_capture = mouse_capture;
@@ -2104,6 +2167,10 @@ impl HeadlessServer {
                     return false;
                 };
                 let terminal_id = terminal_id.clone();
+                if self.may_not_answer(client_id, &terminal_id) {
+                    warn!(client_id, terminal_id = %terminal_id, "input of a client in a pane into a question dropped");
+                    return false;
+                }
                 if let Some(runtime) = self.runtime_for_terminal_id_string(&terminal_id) {
                     if let Err(err) = apply_terminal_attach_input(runtime, data) {
                         warn!(client_id, terminal_id = %terminal_id, err = %err);
@@ -2433,6 +2500,13 @@ impl HeadlessServer {
                         warn!(client_id, pane_id, err = %err, "targeted client shell release failed");
                     }
                     return runtime.scroll_metrics() != scroll_before;
+                }
+                if self.may_not_answer_pane(client_id, workspace_index, runtime_pane_id) {
+                    warn!(
+                        client_id,
+                        pane_id, "input of a client in a pane into a question dropped"
+                    );
+                    return false;
                 }
                 let interaction = client_pane_input_has_interaction(&events);
                 if let Some(client) = self.clients.get_mut(&client_id) {
@@ -2939,6 +3013,12 @@ impl HeadlessServer {
             }
         };
 
+        if matches!(
+            msg.request.method,
+            api::schema::Method::PaneSendKeys(_) | api::schema::Method::AgentSendKeys(_)
+        ) {
+            self.note_attached_pids();
+        }
         let metadata_expired = self.app.expire_due_metadata(Instant::now());
         if let api::schema::Method::ServerLiveHandoff(params) = &msg.request.method {
             let handoff_result = self.perform_live_handoff(params.clone());

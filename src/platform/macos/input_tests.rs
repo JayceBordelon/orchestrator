@@ -101,6 +101,7 @@ fn pane_request(pane_id: &str, text: &str) -> Request {
     Request {
         id: "input".into(),
         method: Method::PaneSendInput(PaneSendInputParams {
+            sender: Default::default(),
             pane_id: pane_id.into(),
             text: text.into(),
             keys: vec!["enter".into()],

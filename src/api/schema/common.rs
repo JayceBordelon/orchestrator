@@ -255,3 +255,14 @@ pub enum AgentStatus {
 pub(crate) fn default_true() -> bool {
     true
 }
+
+/// Who types into a pane, as the runtime itself knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sender {
+    #[default]
+    Nobody,
+    /// A process that asked over the socket, as the kernel names it.
+    Process(u32),
+    /// The person at a client that shows this runtime's terminals.
+    Attached,
+}

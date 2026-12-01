@@ -13,6 +13,8 @@ pub enum OrchestrationKind {
     Read,
     Finished,
     Closed,
+    /// The person stopped an agent that asked something. Since 0.9.6.
+    Stopped,
     /// The agent said how far it is. Since 0.9.6.
     Progress,
     /// A kind from a newer version.

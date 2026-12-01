@@ -115,6 +115,8 @@ pub struct App {
     pub(crate) last_task_look: Option<Instant>,
     /// Panes whose agent was given the rules.
     pub(crate) ruled_panes: std::collections::HashSet<String>,
+    /// Processes of clients that show a terminal of this runtime to a person.
+    pub(crate) attached_pids: std::collections::HashSet<u32>,
     pub(crate) last_focus: Option<(usize, crate::layout::PaneId)>,
     pub(crate) policy: AppPolicy,
     pub(crate) config_diagnostic_deadline: Option<Instant>,
@@ -715,6 +717,7 @@ impl App {
             },
             last_task_look: None,
             ruled_panes: Default::default(),
+            attached_pids: Default::default(),
             last_focus,
             policy,
             render_notify,

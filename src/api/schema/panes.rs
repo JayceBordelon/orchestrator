@@ -363,6 +363,9 @@ crate::cli::projection::cli_params! {
     pub struct PaneSendTextParams => PaneSendTextProjection {
         pub pane_id: String => Field::new(String::new()).input(binding::pane_id()),
         pub text: String => Field::new(String::new()).input(binding::joined("text", "TEXT")),
+        /// Who types. Never from the wire.
+        #[serde(skip)]
+        pub sender: super::common::Sender => Field::new(super::common::Sender::default()),
     }
 }
 
@@ -371,6 +374,9 @@ crate::cli::projection::cli_params! {
     pub struct PaneSendKeysParams => PaneSendKeysProjection {
         pub pane_id: String => Field::new(String::new()).input(binding::pane_id()),
         pub keys: Vec<String> => Field::new(Vec::new()).input(binding::keys()),
+        /// Who types. Never from the wire.
+        #[serde(skip)]
+        pub sender: super::common::Sender => Field::new(super::common::Sender::default()),
     }
 }
 
@@ -382,6 +388,9 @@ crate::cli::projection::cli_params! {
         pub text: String => Field::new(String::new()).input(binding::joined("command", "COMMAND")),
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub keys: Vec<String> => Field::new(vec![String::from("Enter")]),
+        /// Who types. Never from the wire.
+        #[serde(skip)]
+        pub sender: super::common::Sender => Field::new(super::common::Sender::default()),
     }
 }
 

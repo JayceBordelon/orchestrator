@@ -1903,9 +1903,14 @@ impl App {
         let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
-        if let Err(err) = runtime.try_send_bytes(Bytes::from(params.text)) {
+        let question = match self.typing_into_question(ws_idx, pane_id, params.sender, None) {
+            Ok(question) => question,
+            Err(message) => return encode_error(id, "agent_asks", message),
+        };
+        if let Err(err) = runtime.try_send_bytes(Bytes::from(params.text.clone())) {
             return encode_error(id, "pane_send_failed", err.to_string());
         }
+        self.record_typed_into_question(question, &params.text);
 
         encode_success(id, ResponseResult::Ok {})
     }
@@ -1921,6 +1926,10 @@ impl App {
         let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
+        let question = match self.typing_into_question(ws_idx, pane_id, params.sender, None) {
+            Ok(question) => question,
+            Err(message) => return encode_error(id, "agent_asks", message),
+        };
         let bytes = match super::super::api_helpers::encode_api_input(
             runtime,
             &params.text,
@@ -1935,6 +1944,8 @@ impl App {
         if let Err(err) = runtime.try_send_bytes(Bytes::from(bytes)) {
             return encode_error(id, "pane_send_failed", err.to_string());
         }
+        let sent = format!("{} {}", params.text, params.keys.join(" "));
+        self.record_typed_into_question(question, sent.trim());
 
         encode_success(id, ResponseResult::Ok {})
     }
@@ -2026,6 +2037,11 @@ impl App {
         let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
+        let question =
+            match self.typing_into_question(ws_idx, pane_id, params.sender, Some(&params.keys)) {
+                Ok(question) => question,
+                Err(message) => return encode_error(id, "agent_asks", message),
+            };
         let encoded_keys = match encode_api_keys(runtime, &params.keys) {
             Ok(encoded_keys) => encoded_keys,
             Err(key) => return encode_error(id, "invalid_key", format!("unsupported key {key}")),
@@ -2035,6 +2051,7 @@ impl App {
                 return encode_error(id, "pane_send_failed", err.to_string());
             }
         }
+        self.record_typed_into_question(question, &params.keys.join(" "));
 
         encode_success(id, ResponseResult::Ok {})
     }
@@ -2416,6 +2433,7 @@ mod tests {
         let response = app.handle_api_request(crate::api::schema::Request {
             id: "req".into(),
             method: crate::api::schema::Method::PaneSendKeys(PaneSendKeysParams {
+                sender: Default::default(),
                 pane_id,
                 keys: vec![
                     "ctrl+h".into(),
@@ -2443,6 +2461,7 @@ mod tests {
         let response = app.handle_api_request(crate::api::schema::Request {
             id: "req".into(),
             method: crate::api::schema::Method::PaneSendKeys(PaneSendKeysParams {
+                sender: Default::default(),
                 pane_id,
                 keys: vec!["shift+tab".into()],
             }),
@@ -2806,6 +2825,7 @@ mod tests {
         let response = app.handle_api_request(crate::api::schema::Request {
             id: "req".into(),
             method: crate::api::schema::Method::PaneSendKeys(PaneSendKeysParams {
+                sender: Default::default(),
                 pane_id,
                 keys: vec!["C-c".into(), "c-c".into(), "ctrl+c".into()],
             }),
@@ -2834,6 +2854,7 @@ mod tests {
         let response = app.handle_api_request(crate::api::schema::Request {
             id: "req".into(),
             method: crate::api::schema::Method::PaneSendKeys(PaneSendKeysParams {
+                sender: Default::default(),
                 pane_id,
                 keys: vec!["cmd+c".into()],
             }),
@@ -2863,6 +2884,7 @@ mod tests {
         let response = app.handle_api_request(crate::api::schema::Request {
             id: "req".into(),
             method: crate::api::schema::Method::PaneSendKeys(PaneSendKeysParams {
+                sender: Default::default(),
                 pane_id,
                 keys: vec!["cmd+c".into()],
             }),
@@ -2883,6 +2905,7 @@ mod tests {
         let response = app.handle_api_request(crate::api::schema::Request {
             id: "req".into(),
             method: crate::api::schema::Method::PaneSendKeys(PaneSendKeysParams {
+                sender: Default::default(),
                 pane_id,
                 keys: vec!["+".into()],
             }),
@@ -2912,6 +2935,7 @@ mod tests {
         let response = app.handle_api_request(crate::api::schema::Request {
             id: "req".into(),
             method: crate::api::schema::Method::PaneSendKeys(PaneSendKeysParams {
+                sender: Default::default(),
                 pane_id,
                 keys: vec!["shift+?".into()],
             }),
@@ -2935,6 +2959,7 @@ mod tests {
         let response = app.handle_api_request(crate::api::schema::Request {
             id: "req".into(),
             method: crate::api::schema::Method::PaneSendInput(PaneSendInputParams {
+                sender: Default::default(),
                 pane_id,
                 text: "A != B".into(),
                 keys: vec!["Enter".into()],
@@ -2957,6 +2982,7 @@ mod tests {
         let response = app.handle_api_request(crate::api::schema::Request {
             id: "req".into(),
             method: crate::api::schema::Method::PaneSendInput(PaneSendInputParams {
+                sender: Default::default(),
                 pane_id,
                 text: String::new(),
                 keys: vec!["ctrl+j".into()],
@@ -2977,6 +3003,7 @@ mod tests {
         let response = app.handle_api_request(crate::api::schema::Request {
             id: "req".into(),
             method: crate::api::schema::Method::PaneSendKeys(PaneSendKeysParams {
+                sender: Default::default(),
                 pane_id,
                 keys: vec!["ctrl+h".into(), "not-a-key".into()],
             }),
@@ -2996,6 +3023,7 @@ mod tests {
         let response = app.handle_api_request(crate::api::schema::Request {
             id: "req".into(),
             method: crate::api::schema::Method::PaneSendInput(PaneSendInputParams {
+                sender: Default::default(),
                 pane_id,
                 text: "hello".into(),
                 keys: vec!["ctrl+h".into(), raw_key.clone()],

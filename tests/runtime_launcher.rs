@@ -1445,12 +1445,6 @@ fn only_what_a_person_left_unsent_keeps_the_orchestrator_from_hearing() {
     }
     text("a line and its Enter\r");
     hears("after a line");
-    // An answer to a question leaves nothing behind.
-    report(&home, master, "blocked");
-    text("1");
-    report(&home, master, "idle");
-    hears("after an answer");
-
     text("half a message");
     silent("over a draft");
     keys(&["enter"]);
@@ -1473,6 +1467,96 @@ fn only_what_a_person_left_unsent_keeps_the_orchestrator_from_hearing() {
     report(&home, master, "working");
     report(&home, master, "idle");
     hears("after a turn");
+}
+
+/// An agent's question is answered by the orchestrator or at its terminal, and
+/// no other process types into it by any call.
+#[test]
+fn nobody_else_types_into_a_question() {
+    let mut home = Home::new();
+    home.start_server(None);
+    let panes = panes(&home, 2);
+    fs::write(
+        home.file("claude.pl"),
+        FAKE_CLAUDE
+            .replace("/master\"", "/pid-$ENV{WHO}\"")
+            .replace("/heard\"", "/heard-$ENV{WHO}\""),
+    )
+    .unwrap();
+    fake_claude_command(&home);
+    for (pane, who) in panes.iter().zip(["master", "one"]) {
+        start_agent(&home, pane, who);
+    }
+    let one = panes[1].as_str();
+    let heard = || fs::read_to_string(home.file("heard-one")).unwrap_or_default();
+    report(&home, one, "blocked");
+
+    // A process that is in no pane, by every call.
+    for (method, params) in [
+        ("pane.send_text", json!({ "pane_id": one, "text": "1" })),
+        ("pane.send_keys", json!({ "pane_id": one, "keys": ["1"] })),
+        ("pane.send_keys", json!({ "pane_id": one, "keys": ["esc"] })),
+        (
+            "pane.send_input",
+            json!({ "pane_id": one, "text": "1", "keys": ["enter"] }),
+        ),
+        ("agent.send_keys", json!({ "target": one, "keys": ["1"] })),
+        // What it says of itself counts for nothing.
+        (
+            "pane.send_text",
+            json!({ "pane_id": one, "text": "1", "sender": "Attached", "caller_pid": 1 }),
+        ),
+    ] {
+        let said = home.api_response(None, method, params);
+        assert_eq!(said["error"]["code"], "agent_asks", "{method}: {said}");
+    }
+    // A process in another pane.
+    let said = run_in(
+        &home,
+        &panes[2],
+        "other",
+        &format!("pane send-text {one} 1"),
+    );
+    assert!(said.contains("agent_asks"), "{said}");
+    // The agent itself.
+    fs::write(
+        home.file("say-one"),
+        format!("{BIN} pane send-text {one} 1 > $HOME/own 2>&1; echo x > $HOME/own.done"),
+    )
+    .unwrap();
+    wait_until("its own try", || home.file("own.done").exists());
+    assert!(fs::read_to_string(home.file("own"))
+        .unwrap()
+        .contains("agent_asks"));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(heard(), "");
+
+    // The orchestrator, and it is told as an answer that was passed on.
+    fs::write(
+        home.file("say-master"),
+        format!("{BIN} pane send-text {one} 2"),
+    )
+    .unwrap();
+    wait_until("the orchestrator's answer", || heard() == "2");
+    let history = home.api(None, "orchestration.history", json!({}));
+    let answered = history["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["kind"] == "answered")
+        .collect::<Vec<_>>();
+    assert_eq!(answered.len(), 1, "{history}");
+    assert_eq!(answered[0]["from_pane_id"], panes[0].as_str());
+    assert!(answered[0]["text"].as_str().unwrap().starts_with("2\n"));
+
+    // Nothing is asked any more, so everything is as before.
+    report(&home, one, "idle");
+    home.api(
+        None,
+        "pane.send_text",
+        json!({ "pane_id": one, "text": "x" }),
+    );
+    wait_until("the text", || heard() == "2x");
 }
 
 #[test]
