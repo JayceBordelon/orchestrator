@@ -188,6 +188,16 @@ struct RowMotion {
         }
     }
 
+    /// A part of the way at once, for what stands around the orchestrator.
+    mutating func skip(_ part: Double) {
+        func skip(_ spring: inout Spring) {
+            spring.value += (spring.target - spring.value) * part
+            spring.speed *= 1 - part
+        }
+        skip(&height)
+        for index in rooms.indices { skip(&rooms[index]) }
+    }
+
     /// Moves on. False when everything rests.
     mutating func advance(_ seconds: Double) -> Bool {
         width.step(seconds, close: 0.1, fastest: fastest)

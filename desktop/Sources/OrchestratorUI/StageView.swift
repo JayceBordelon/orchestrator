@@ -292,8 +292,33 @@ final class StageView: NSView {
         if !canMove { barLook = wantedBar }
         showStrip(found)
         placeProgram(found)
+        keepPane()
         if canMove { model.strands.wake() } else { motion.settle() }
         place()
+    }
+
+    /// A window that is made smaller at once is too small for what stood in it. The
+    /// orchestrator has its least on the way too, and what stands around it goes as
+    /// far as that takes.
+    private func keepPane() {
+        guard let layout = layoutNow, canMove, bounds.width > 1 else { return }
+        let least = min(layout.pane.height, layout.leastPane)
+        guard stage.orchestrator.height < least - 0.5 else { return }
+        let (motionWas, aboveWas) = (motion, above)
+        func skip(_ part: Double) {
+            motion = motionWas
+            above = aboveWas
+            motion.skip(part)
+            above.value += (above.target - above.value) * part
+            above.speed *= 1 - part
+        }
+        var (low, high) = (0.0, 1.0)
+        for _ in 0..<10 {
+            let middle = (low + high) / 2
+            skip(middle)
+            if stage.orchestrator.height < least { low = middle } else { high = middle }
+        }
+        skip(high)
     }
 
     /// One line in place of the row, where there is no room for more.
@@ -358,6 +383,7 @@ final class StageView: NSView {
         guard !motion.isAtRest || fades || barMoves || shownPanes.isEmpty else { return false }
         let wasMoving = !motion.isAtRest
         let moves = motion.advance(step) || fades || barMoves
+        keepPane()
         // Now there is room for what the cards grew for.
         if wasMoving, motion.isAtRest, textWidth != cardWidth {
             measure()

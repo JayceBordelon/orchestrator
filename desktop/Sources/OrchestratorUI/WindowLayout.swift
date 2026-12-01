@@ -39,6 +39,8 @@ struct WindowLayout: Equatable {
     var padding: CGFloat
     /// The most the message and what stands over it may take.
     var barMost: CGFloat
+    /// What the orchestrator always has.
+    var leastPane: CGFloat
     var isShort: Bool
     var row: Row
     var edge: CGFloat
@@ -106,7 +108,7 @@ struct WindowLayout: Equatable {
 
         // What the orchestrator always has: ten lines.
         padding = isNarrow || isShort ? 20 : 44
-        let leastPane = CGFloat(Self.lines) * Self.cell(fontSize, pixels: pixels).height + padding
+        leastPane = CGFloat(Self.lines) * Self.cell(fontSize, pixels: pixels).height + padding
 
         // The message never takes more than what is left, and scrolls in itself.
         // The least row comes before the rest of the message.
