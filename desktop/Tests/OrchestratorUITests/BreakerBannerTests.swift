@@ -67,6 +67,36 @@ final class BreakerBannerTests: XCTestCase {
         XCTAssertEqual(report, "")
     }
 
+    /// Several answers of nobody known: one in sight, the number of the others in
+    /// words, and a way to close each. The same after one of the orchestrator's.
+    func testSeveralOfNobodyKnownCanAllBeClosed() throws {
+        var report = ""
+        for (size, scale) in Self.sizes { for dark in [true, false] { for crowd in [false, true] {
+            try autoreleasepool {
+                let rig = try self.rig(size, scale, dark)
+                defer { rig.close() }
+                for seq in 1...3 as ClosedRange<UInt64> { rig.model.store.onTraffic([try entry(seq, "unknown", by: "zsh (pid 81\(seq)) of Terminal")]) }
+                if crowd { for seq in 4...8 as ClosedRange<UInt64> { rig.model.store.onTraffic([try entry(seq, "orchestrator")]) } }
+                let name = "\(Int(size.width))x\(Int(size.height)) text \(scale) \(dark ? "dark" : "light")\(crowd ? " crowd" : "")"
+                for left in [2, 1, 0] {
+                    rig.turn(8)
+                    try save(rig, "several-\(left)-\(crowd ? "crowd-" : "")\(Int(size.width))-\(Int(scale * 100))-\(dark ? "dark" : "light")")
+                    let all = try read(rig).joined(separator: " ")
+                    if BreakerReader.share(of: "Something else answered", in: all) < 0.8 { report += "\(name), \(left) more: not in sight\n" }
+                    if left > 0, BreakerReader.share(of: "and \(left) more", in: all) < 0.8 { report += "\(name): 'and \(left) more' can not be read\n" }
+                    if BreakerReader.share(of: "Dismiss", in: all) < 0.8 { report += "\(name), \(left) more: no Dismiss\n" }
+                    // Its button is inside the pane and is the one that closes it.
+                    let id = rig.model.passed.first { $0.stays }?.id
+                    XCTAssertNotNil(id)
+                    if let id { rig.model.dismissPassed(id) }
+                }
+                rig.turn(8)
+                if rig.model.passed.contains(where: \.stays) { report += "\(name): one can not be closed\n" }
+            }
+        } } }
+        XCTAssertEqual(report, "")
+    }
+
     /// What scrolls goes out softly at the foot, as in Settings.
     func testACrowdIsNotSlicedAtTheFoot() throws {
         var report = ""

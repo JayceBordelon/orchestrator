@@ -156,7 +156,7 @@ final class BreakerSettingsTests: XCTestCase {
             for other in lines[(index + 1)...] {
                 let shared = line.box.insetBy(dx: 2, dy: line.box.height * 0.25).intersection(other.box.insetBy(dx: 2, dy: other.box.height * 0.25))
                 // The same words read into two lines are one text.
-                let words = Set(line.text.split(separator: " ")).intersection(other.text.split(separator: " "))
+                let words = Set(line.text.lowercased().split(separator: " ")).intersection(other.text.lowercased().split(separator: " "))
                 if !shared.isNull, shared.width > 6, shared.height > 3, words.isEmpty {
                     out.append(Violation(kind: "text over text", detail: "'\(line.text)' '\(other.text)'"))
                 }
@@ -254,9 +254,28 @@ final class BreakerSettingsTests: XCTestCase {
         XCTAssertGreaterThan(scrolled, 10, "no page reaches its foot")
     }
 
-    /// What one text has for contrast at a few sizes, on its real pixels. Prints.
+    /// One page at one size, a picture of it and what is read. BREAKER_SIZE=WxH,
+    /// BREAKER_SCALE, BREAKER_PAGE.
+    func testAPageAtASize() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let numbers = environment["BREAKER_SIZE"]?.split(separator: "x").compactMap({ Double($0) }), numbers.count == 2,
+            let out = environment["BREAKER_OUT"], let page = SettingsPage.allCases.first(where: { "\($0)" == environment["BREAKER_PAGE"] })
+        else { throw XCTSkip("not asked to") }
+        let scale = CGFloat(Double(environment["BREAKER_SCALE"] ?? "1") ?? 1)
+        let rig = try rig()
+        defer { rig.close() }
+        for dark in [true, false] {
+            rig.model.show(page)
+            rig.open(CGSize(width: numbers[0], height: numbers[1]), scale: scale, dark: dark)
+            try MockupGateTests.write(try rig.picture(), "\(out)/page-\(dark ? "dark" : "light").png")
+            for line in BreakerEye.lines(try XCTUnwrap(BreakerEye.ink(rig.view!, dark: dark)), dark: dark) { print("page: \(dark ? "dark" : "light") \(Int(line.box.minX)) \(Int(line.box.minY)) \(Int(line.box.width)) \(Int(line.box.height)) '\(line.text)'") }
+        }
+    }
+
+    /// B47. The warm line of a memory has 4.5 on its ground, by the colours of its
+    /// pixels: the one of its letters and the middle one of what is around them.
     func testContrastOfTheIndexLine() throws {
-        guard ProcessInfo.processInfo.environment["BREAKER_PRINT"] != nil else { throw XCTSkip("not asked to") }
+        var report = "", judged = 0
         let rig = try rig()
         defer { rig.close() }
         for (size, scale) in [(CGSize(width: 480, height: 2459), 0.8), (CGSize(width: 454, height: 2535), 1.3), (CGSize(width: 667, height: 1705), 0.8), (CGSize(width: 1402, height: 1595), 1.3), (CGSize(width: 900, height: 640), 1)] as [(CGSize, CGFloat)] {
@@ -272,10 +291,17 @@ final class BreakerSettingsTests: XCTestCase {
                     } }
                     tones.sort { $0.0 < $1.0 }
                     func hex(_ c: NSColor) -> String { String(format: "%02x%02x%02x", Int(c.redComponent * 255), Int(c.greenComponent * 255), Int(c.blueComponent * 255)) }
-                    print("index: \(size) \(scale) \(dark ? "dark" : "light") eye \(BreakerEye.ratio(picture, 2, box) ?? 0) ground \(hex(tones[tones.count / 2].1)) darkest \(hex(tones[0].1)) lightest \(hex(tones[tones.count - 1].1)) pixels \(tones.count)")
+                    // The letters' own colour is the one farthest from the ground.
+                    let ground = tones[tones.count / 2].0, ink = dark ? tones[tones.count - 1].0 : tones[0].0
+                    let exact = (max(ink, ground) + 0.05) / (min(ink, ground) + 0.05)
+                    judged += 1
+                    if exact < 4.5 { report += "\(size) text \(scale) \(dark ? "dark" : "light"): \(String(format: "%.2f", exact)) on \(hex(tones[tones.count / 2].1))\n" }
+                    print("index: exact \(String(format: "%.2f", exact)) \(size) \(scale) \(dark ? "dark" : "light") eye \(BreakerEye.ratio(picture, 2, box) ?? 0) ground \(hex(tones[tones.count / 2].1)) darkest \(hex(tones[0].1)) lightest \(hex(tones[tones.count - 1].1)) pixels \(tones.count)")
                 }
             }
         }
+        XCTAssertEqual(report, "")
+        XCTAssertEqual(judged, 10, "not every size and look was judged")
     }
 
     /// The placeholders and the lists of the palette and the search.
