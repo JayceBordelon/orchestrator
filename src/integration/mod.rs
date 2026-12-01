@@ -324,8 +324,8 @@ const GROK_INTEGRATION_VERSION: u32 = 4;
 pub(crate) const INSTALL_WARNING_PREFIX: &str = "warning:";
 
 #[cfg(test)]
-mod test_support;
-#[cfg(test)]
 mod rename_tests;
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests;

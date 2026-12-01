@@ -42,7 +42,8 @@ fn windows_powershell_encoded_hook_command_preserves_script_invocation() {
 #[cfg(windows)]
 #[test]
 fn windows_antigravity_cli_hook_command_uses_encoded_powershell() {
-    let hook_path = Path::new(r"C:\Users\reporter\.gemini\config\hooks\orchestrator-agent-state.ps1");
+    let hook_path =
+        Path::new(r"C:\Users\reporter\.gemini\config\hooks\orchestrator-agent-state.ps1");
     assert_eq!(
         antigravity_cli_hook_command(hook_path, "session"),
         powershell_encoded_hook_command(hook_path, "session")
@@ -1199,7 +1200,10 @@ fn windows_hooks_decode_stdin_as_utf8() {
             "claude",
             include_str!("assets/claude/orchestrator-agent-state.ps1"),
         ),
-        ("codex", include_str!("assets/codex/orchestrator-agent-state.ps1")),
+        (
+            "codex",
+            include_str!("assets/codex/orchestrator-agent-state.ps1"),
+        ),
         (
             "copilot",
             include_str!("assets/copilot/orchestrator-agent-state.ps1"),
@@ -1208,10 +1212,22 @@ fn windows_hooks_decode_stdin_as_utf8() {
             "cursor",
             include_str!("assets/cursor/orchestrator-agent-state.ps1"),
         ),
-        ("devin", include_str!("assets/devin/orchestrator-agent-state.ps1")),
-        ("droid", include_str!("assets/droid/orchestrator-agent-state.ps1")),
-        ("grok", include_str!("assets/grok/orchestrator-agent-state.ps1")),
-        ("kimi", include_str!("assets/kimi/orchestrator-agent-state.ps1")),
+        (
+            "devin",
+            include_str!("assets/devin/orchestrator-agent-state.ps1"),
+        ),
+        (
+            "droid",
+            include_str!("assets/droid/orchestrator-agent-state.ps1"),
+        ),
+        (
+            "grok",
+            include_str!("assets/grok/orchestrator-agent-state.ps1"),
+        ),
+        (
+            "kimi",
+            include_str!("assets/kimi/orchestrator-agent-state.ps1"),
+        ),
         (
             "letta",
             include_str!("assets/letta/orchestrator-agent-session.ps1"),
@@ -1224,7 +1240,10 @@ fn windows_hooks_decode_stdin_as_utf8() {
             "qodercli",
             include_str!("assets/qodercli/orchestrator-agent-state.ps1"),
         ),
-        ("qwen", include_str!("assets/qwen/orchestrator-agent-session.ps1")),
+        (
+            "qwen",
+            include_str!("assets/qwen/orchestrator-agent-session.ps1"),
+        ),
     ] {
         assert!(
             !asset.contains("[Console]::In.ReadToEnd()"),
@@ -3378,16 +3397,18 @@ fn uninstall_hermes_preserves_empty_sequence_node_properties() {
             ("plugins:", "  ", "other: *selected\n"),
             ("plugins:\n  enabled:", "    ", "  disabled: *selected\n"),
         ] {
-            let input =
-                format!("{header} {properties} # keep\n{indent}- orchestrator-agent-state\n{alias}");
+            let input = format!(
+                "{header} {properties} # keep\n{indent}- orchestrator-agent-state\n{alias}"
+            );
             let expected = format!("{header} {properties} [] # keep\n{alias}");
             let uninstalled = update_hermes_enabled_plugin(&input, false);
             assert_eq!(uninstalled, expected);
             assert_eq!(update_hermes_enabled_plugin(&uninstalled, false), expected);
             assert_eq!(update_hermes_enabled_plugin(&uninstalled, true), input);
 
-            let flow =
-                format!("{header} {properties} [orchestrator-agent-state, other-plugin] # keep\n{alias}");
+            let flow = format!(
+                "{header} {properties} [orchestrator-agent-state, other-plugin] # keep\n{alias}"
+            );
             assert_eq!(
                 update_hermes_enabled_plugin(&flow, false),
                 format!("{header} {properties} # keep\n{indent}- other-plugin\n{alias}")
@@ -3681,7 +3702,8 @@ fn uninstall_hermes_preserves_quoted_inline_enabled_items() {
 
 #[test]
 fn uninstall_hermes_converts_single_inline_enabled_entry_to_empty_list() {
-    let config = update_hermes_enabled_plugin("plugins:\n  enabled: [orchestrator-agent-state]\n", false);
+    let config =
+        update_hermes_enabled_plugin("plugins:\n  enabled: [orchestrator-agent-state]\n", false);
     assert_eq!(config, "plugins:\n  enabled: []\n");
 }
 

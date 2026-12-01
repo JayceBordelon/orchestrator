@@ -189,7 +189,10 @@ platforms = ["linux", "macos", "windows"]
 "#,
     )
     .unwrap();
-    run_git(&source_repo, &["add", "global-plugin/orchestrator-plugin.toml"]);
+    run_git(
+        &source_repo,
+        &["add", "global-plugin/orchestrator-plugin.toml"],
+    );
     run_git(&source_repo, &["commit", "--quiet", "-m", "add plugin"]);
 
     let git_config = base.join("gitconfig");
@@ -1169,7 +1172,10 @@ command = ["sh", "-c", "echo should-not-install"]
 "#,
     )
     .unwrap();
-    run_git(&source_repo, &["add", "build-fail/orchestrator-plugin.toml"]);
+    run_git(
+        &source_repo,
+        &["add", "build-fail/orchestrator-plugin.toml"],
+    );
     run_git(
         &source_repo,
         &["commit", "--quiet", "-m", "add failing plugin"],
@@ -1265,7 +1271,10 @@ command = ["sh", "-c", "echo should-not-install"]
 "#,
     )
     .unwrap();
-    run_git(&source_repo, &["add", "missing-tool/orchestrator-plugin.toml"]);
+    run_git(
+        &source_repo,
+        &["add", "missing-tool/orchestrator-plugin.toml"],
+    );
     run_git(
         &source_repo,
         &["commit", "--quiet", "-m", "add missing tool plugin"],

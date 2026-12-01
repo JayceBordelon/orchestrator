@@ -26,7 +26,8 @@ use super::env::{
     omp_extension_dir, opencode_dir, opencode_state_dir, pi_extension_dir, qodercli_dir, qwen_dir,
 };
 use super::file_ops::{
-    make_executable, remove_dir_all_if_exists, remove_file_if_exists, remove_integration_file, remove_legacy_bash_hook_file,
+    make_executable, remove_dir_all_if_exists, remove_file_if_exists, remove_integration_file,
+    remove_legacy_bash_hook_file,
 };
 use super::opencode_config::{
     add_cli_plugin, add_tui_plugin, remove_cli_plugin, remove_tui_plugin,
@@ -1060,7 +1061,10 @@ fn letta_install_artifact_path(path: &Path, role: &str) -> io::Result<PathBuf> {
         .file_name()
         .ok_or_else(|| io::Error::other(format!("invalid install path: {}", path.display())))?;
     let mut artifact_name = file_name.to_os_string();
-    artifact_name.push(format!(".orchestrator-install-{}-{role}", std::process::id()));
+    artifact_name.push(format!(
+        ".orchestrator-install-{}-{role}",
+        std::process::id()
+    ));
     Ok(path.with_file_name(artifact_name))
 }
 

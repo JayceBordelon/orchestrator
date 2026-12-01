@@ -429,7 +429,10 @@ mod tests {
         )
         .unwrap();
 
-        assert!(tui_plugin_is_configured(&dir, "./orchestrator-tui-state.js"));
+        assert!(tui_plugin_is_configured(
+            &dir,
+            "./orchestrator-tui-state.js"
+        ));
         assert_eq!(
             remove_tui_plugin(&dir, "./orchestrator-tui-state.js").unwrap(),
             vec![dir.join(TUI_CONFIG_NAME)]

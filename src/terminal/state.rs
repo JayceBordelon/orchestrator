@@ -1399,7 +1399,11 @@ impl TerminalState {
                 "codex",
                 Some("startup" | "clear" | "resume" | "compact")
             ) | ("orchestrator:mastracode", "mastracode", Some("startup"))
-                | ("orchestrator:hermes", "hermes", Some("startup" | "new" | "resume"))
+                | (
+                    "orchestrator:hermes",
+                    "hermes",
+                    Some("startup" | "new" | "resume")
+                )
                 | ("orchestrator:opencode", "opencode", Some("select"))
                 | ("orchestrator:pi", "pi", Some("new" | "resume" | "fork"))
                 | ("orchestrator:grok", "grok", Some("new"))

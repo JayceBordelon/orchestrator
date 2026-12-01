@@ -101,10 +101,9 @@ pub(crate) fn old_integration_file(path: &Path) -> Option<PathBuf> {
         .and_then(old_integration_path)
         .zip(path.file_name())
         .map(|(folder, name)| folder.join(name));
-    beside
-        .into_iter()
-        .chain(inside)
-        .find(|old| std::fs::read_to_string(old).is_ok_and(|text| text.contains("_RT_INTEGRATION_ID=")))
+    beside.into_iter().chain(inside).find(|old| {
+        std::fs::read_to_string(old).is_ok_and(|text| text.contains("_RT_INTEGRATION_ID="))
+    })
 }
 
 /// Removes our own file or folder of before, and nothing that only has its name.
@@ -418,7 +417,11 @@ mod tests {
             folder.join("orchestrator-plugin.toml"),
             folder.join("build-plugin.toml"),
         );
-        assert_eq!(plugin_manifest(&folder), new, "what is missing has today's name");
+        assert_eq!(
+            plugin_manifest(&folder),
+            new,
+            "what is missing has today's name"
+        );
         std::fs::write(&old, "").unwrap();
         assert_eq!(plugin_manifest(&folder), old);
         std::fs::write(&new, "").unwrap();

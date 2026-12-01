@@ -417,12 +417,11 @@ fn consume_in(dir: &Path, path: &Path) -> io::Result<Consumed> {
 }
 
 fn is_ours(contents: &[u8]) -> bool {
-    std::str::from_utf8(contents)
-        .is_ok_and(|text| {
-            text.lines()
-                .map(str::trim_end)
-                .any(|line| line == SKILL_MARKER || line == crate::old_name::SKILL_MARKER)
-        })
+    std::str::from_utf8(contents).is_ok_and(|text| {
+        text.lines()
+            .map(str::trim_end)
+            .any(|line| line == SKILL_MARKER || line == crate::old_name::SKILL_MARKER)
+    })
 }
 
 fn install_skill_in(claude_dir: &Path) -> io::Result<SkillInstall> {

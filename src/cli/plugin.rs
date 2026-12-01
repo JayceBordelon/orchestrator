@@ -1502,7 +1502,8 @@ mod tests {
     #[test]
     fn github_plugin_source_parses_subdir() {
         let source =
-            GithubPluginSource::parse("example/orchestrator-plugin-examples/worktree-bootstrap").unwrap();
+            GithubPluginSource::parse("example/orchestrator-plugin-examples/worktree-bootstrap")
+                .unwrap();
         assert_eq!(source.owner, "example");
         assert_eq!(source.repo, "orchestrator-plugin-examples");
         assert_eq!(source.subdir.as_deref(), Some("worktree-bootstrap"));
@@ -1580,7 +1581,12 @@ mod tests {
     #[test]
     fn github_source_lookup_ignores_local_plugins() {
         let source = GithubPluginSource::parse("example/orchestrator-plugin-examples").unwrap();
-        let mut plugin = github_plugin("examples.local", "example", "orchestrator-plugin-examples", None);
+        let mut plugin = github_plugin(
+            "examples.local",
+            "example",
+            "orchestrator-plugin-examples",
+            None,
+        );
         plugin.source = PluginSourceInfo::default();
 
         assert!(plugin_by_github_source([plugin], &source).is_none());

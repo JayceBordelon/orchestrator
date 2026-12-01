@@ -340,7 +340,10 @@ fn config_bypass_permissions(args: &[String]) -> std::io::Result<i32> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let on = match words.as_slice() {
         [] => {
-            let set = crate::config::Config::load().config.agents.bypass_permissions;
+            let set = crate::config::Config::load()
+                .config
+                .agents
+                .bypass_permissions;
             println!(
                 "{}",
                 match set {
@@ -364,8 +367,7 @@ fn config_bypass_permissions(args: &[String]) -> std::io::Result<i32> {
     } else {
         String::new()
     };
-    let updated =
-        crate::config::upsert_section_bool(&content, "agents", "bypass_permissions", on);
+    let updated = crate::config::upsert_section_bool(&content, "agents", "bypass_permissions", on);
     if content.parse::<toml::Value>().is_err() || updated.parse::<toml::Value>().is_err() {
         eprintln!(
             "config file at {} is invalid TOML. Fix it before changing this, nothing was written.",
