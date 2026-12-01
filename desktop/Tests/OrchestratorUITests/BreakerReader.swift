@@ -97,7 +97,7 @@ enum BreakerReader {
         return now.isEmpty ? out : out + [now]
     }
 
-    private static func width(_ text: String, _ size: CGFloat, bold: Bool) -> CGFloat {
+    static func width(_ text: String, _ size: CGFloat, bold: Bool) -> CGFloat {
         (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)]).width
     }
 
@@ -148,6 +148,27 @@ enum BreakerReader {
             from = kept.index(after: range.lowerBound)
         }
         return found.reversed()
+    }
+
+    /// How many lines of neutral letters stand above the first coloured line, which
+    /// is the state. Nil where no coloured line is found. By pixels alone.
+    static func linesOfTheName(_ pixels: Pixels, _ size: CGSize) -> Int? {
+        var lines = 0, isIn = false, ink = 0, coloured = 0
+        for y in Int(8 * pixels.scale)..<max(Int((size.height - 12) * pixels.scale), Int(8 * pixels.scale) + 1) where y < pixels.height {
+            var row = 0, tinted = 0
+            for x in Int(10 * pixels.scale)..<max(min(Int((size.width - 10) * pixels.scale), pixels.width), Int(10 * pixels.scale) + 1) {
+                let c = pixels.at(x, y)
+                guard c.a > 0.5 else { continue }
+                row += 1
+                let top = max(c.r, c.g, c.b), low = min(c.r, c.g, c.b)
+                if top - low > 0.25 { tinted += 1 }
+            }
+            if row > 0 { isIn = true; ink += row; coloured += tinted } else if isIn {
+                if coloured * 2 > ink { return lines }
+                lines += 1; isIn = false; ink = 0; coloured = 0
+            }
+        }
+        return nil
     }
 
     /// Whether there is no room for two more lines under what is drawn, by pixels.

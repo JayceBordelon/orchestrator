@@ -563,6 +563,17 @@ final class BreakerBugTests: XCTestCase {
         }
     }
 
+    /// B49. A name has three lines at most, then its middle is cut.
+    func testB49ANameHasThreeLinesAtMost() throws {
+        var report = ""
+        for seed in [12028, 12847, 11796] as [UInt64] {
+            try autoreleasepool {
+                for fault in try BreakerFuzzTests.run(BreakerCase(seed: seed)) where fault.kind.contains("three lines") { report += "seed \(seed): \(fault.detail)\n" }
+            }
+        }
+        XCTAssertEqual(report, "")
+    }
+
     /// B48. However seldom the app has its turn, at rest the message field is in
     /// its bar and the terminal has its pane's size.
     func testB48TheFieldIsInItsBarHoweverBusyTheMacIs() throws {
@@ -578,7 +589,7 @@ final class BreakerBugTests: XCTestCase {
 
     /// The seeds that found something, whole, so that a test can not miss what they did.
     func testTheSeedsThatFoundSomething() throws {
-        for seed in [1, 5, 31, 105, 106, 117, 160, 182, 189, 194, 249, 309, 335, 404, 412, 445, 469, 472, 10065, 11006] as [UInt64] {
+        for seed in [1, 5, 31, 105, 106, 117, 160, 182, 189, 194, 249, 309, 335, 404, 412, 445, 469, 472, 10065, 11006, 12008, 12859] as [UInt64] {
             try autoreleasepool {
                 XCTAssertEqual(try BreakerFuzzTests.run(BreakerCase(seed: seed)), [], "seed \(seed)")
             }

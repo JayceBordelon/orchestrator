@@ -352,7 +352,16 @@ enum Oracles {
                 // A name may lose its middle in one line forms, and on a card only
                 // past three lines at the smallest size. Nothing else ever does.
                 let mayShorten = index == 0 && (card.card.form == .chips || BreakerReader.linesNeeded(text, 11, room, bold: true) > 3)
-                if mayShorten { continue }
+                // Three lines at most, then its middle is cut, always. Letters with
+                // marks of their own over them are not counted, they are no lines.
+                if index == 0, card.card.form != .chips, row.name.count > 20, !row.name.unicodeScalars.contains(where: { $0.properties.canonicalCombiningClass != .notReordered }),
+                    let pixels = rig.ink(card.host, 2), let lines = BreakerReader.linesOfTheName(pixels, card.host.bounds.size), lines > 3
+                {
+                    out.append(Violation(kind: "a name on more than three lines", detail: "\(lines) lines, '\(row.name.prefix(30))', \(Int(card.card.width)) wide"))
+                }
+                if mayShorten {
+                    continue
+                }
                 if shown.filter({ $0 == "…" }).count > text.filter({ $0 == "…" }).count {
                     out.append(Violation(kind: "the app's own ellipsis in a \(what)", detail: "'\(shown.suffix(50))' of '\(text.prefix(80))', \(row.name.prefix(20))"))
                 } else if plain(shown) != plain(text) {
@@ -385,8 +394,18 @@ enum Oracles {
                     let first = plain(BreakerReader.clauses(text).first ?? text)
                     let wholeWords = text.split(separator: " ").reduce(into: [""]) { $0.append($0.last! + plain(String($1))) }
                     let isWord = wholeWords.contains(plain(shown)) || plain(shown).last.map { "/_-.".contains($0) } == true
+                    // A single word wider than the card may be cut at the end of a note's
+                    // last line.
+                    var rest = plain(shown)
+                    let cut = text.split(separator: " ").first { word in
+                        let whole = plain(String(word))
+                        if rest.count < whole.count { return true }
+                        rest = String(rest.dropFirst(whole.count))
+                        return false
+                    }
+                    let isCutWord = index == 3 && !rest.isEmpty && cut.map { plain(String($0)).hasPrefix(rest) && BreakerReader.width(String($0), 11, bold: false) > room } == true && BreakerReader.isFull(card, rig)
                     let isEarly = index == 3 && plain(shown).count < first.count + 1 && isWord && BreakerReader.isFull(card, rig)
-                        return !plain(text).hasPrefix(plain(shown)) || !ends && !isEndless && !isPlain && !isEarly
+                        return !plain(text).hasPrefix(plain(shown)) || !ends && !isEndless && !isPlain && !isEarly && !isCutWord
                     }
                     if tries.allSatisfy(isBad) {
                         out.append(Violation(kind: "a \(what) stops inside a clause", detail: "'\(tries[0].suffix(50))' of '\(text.prefix(80))'"))
