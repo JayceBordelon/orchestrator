@@ -1899,6 +1899,7 @@ $to->flush;
 }
 
 /// Opens a connection and gives it to another pane, or takes one and asks with it.
+#[cfg(target_os = "macos")]
 const HAND_OVER: &str = r#"
 import json, os, socket, sys, time
 home = os.environ['HOME']
@@ -1931,6 +1932,8 @@ else:
 
 /// Who opened a connection and who sends with it must each be allowed, for every
 /// call that asks who it is.
+// Linux names who connected, not who used the other end last.
+#[cfg(target_os = "macos")]
 #[test]
 fn a_connection_that_was_handed_over_has_the_rights_of_neither_alone() {
     let mut home = Home::new();

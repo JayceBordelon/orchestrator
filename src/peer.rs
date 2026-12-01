@@ -73,6 +73,19 @@ impl Seen {
         }
     }
 
+    /// Whether nobody but this process is known to speak on the connection.
+    pub(crate) fn speaks_alone(&self, stream: &crate::ipc::LocalStream) -> bool {
+        #[cfg(unix)]
+        return kernel::peer(stream).is_none_or(|pid| {
+            pid == self.pid && kernel::start(pid).is_none_or(|start| start == self.start)
+        });
+        #[cfg(not(unix))]
+        {
+            let _ = stream;
+            true
+        }
+    }
+
     /// Who has the other end, taken before anything is read.
     #[cfg(unix)]
     pub(crate) fn opener(stream: &crate::ipc::LocalStream) -> Option<Self> {
@@ -81,17 +94,6 @@ impl Seen {
 
     #[cfg(not(unix))]
     pub(crate) fn opener(_stream: &crate::ipc::LocalStream) -> Option<Self> {
-        None
-    }
-}
-
-/// The process that used the other end last, as long as one has it.
-pub(crate) fn speaks(stream: &crate::ipc::LocalStream) -> Option<u32> {
-    #[cfg(unix)]
-    return kernel::peer(stream);
-    #[cfg(not(unix))]
-    {
-        let _ = stream;
         None
     }
 }
