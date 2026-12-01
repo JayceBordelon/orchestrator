@@ -372,4 +372,14 @@ final class ReviewTests: XCTestCase {
         // It is no work of the agent's.
         XCTAssertEqual(RowBuilder.state(agent: nil, steps: [JournalEntry(seq: 1, atMs: 1, kind: .finished, paneID: "w1:p4"), try entry("unknown", "attached to the terminal")]), .done)
     }
+
+    func testAnAgentThatDoesNotGoOnIsToldOfOnce() throws {
+        let entry = try JSONDecoder().decode(JournalEntry.self, from: Data(#"{"seq":3,"at_ms":1,"kind":"stands","pane_id":"w1:p4","text":"3/8 waits for the build"}"#.utf8))
+        XCTAssertTrue(AppModel.isShown(entry))
+        let told = AppModel.told(entry, name: "tests")
+        XCTAssertEqual(told.sentence, "tests does not go on. 3/8 waits for the build")
+        XCTAssertTrue(told.stays)
+        XCTAssertEqual(HistoryView.story([entry]).count, 1)
+        XCTAssertEqual(RowBuilder.state(agent: nil, steps: [JournalEntry(seq: 1, atMs: 1, kind: .finished, paneID: "w1:p4"), entry]), .done)
+    }
 }

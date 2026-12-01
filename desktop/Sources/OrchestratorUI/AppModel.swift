@@ -249,12 +249,20 @@ public final class AppModel: ObservableObject {
         case .answered: entry.source != .terminal && entry.source != .appStop
         // Another client of the person is nothing to say, one of nobody known is.
         case .attached: entry.source?.isForeign ?? true
+        // It did not go on after all wakes, and the person is told of it once.
+        case .stands: true
         default: false
         }
     }
 
     static func told(_ entry: JournalEntry, name: String) -> PassedAnswer {
-        entry.kind == .attached ? attached(entry, name: name) : passedAnswer(entry, name: name)
+        switch entry.kind {
+        case .attached: return attached(entry, name: name)
+        case .stands:
+            let what = Text.clean(entry.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return PassedAnswer(id: entry.seq, pane: entry.paneID, sentence: "\(name) does not go on." + (what.isEmpty ? "" : " \(what)"), stays: true)
+        default: return passedAnswer(entry, name: name)
+        }
     }
 
     private static func attached(_ entry: JournalEntry, name: String) -> PassedAnswer {

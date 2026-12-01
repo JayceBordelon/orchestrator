@@ -14,6 +14,7 @@ extension JournalEntry.Kind {
         case .closed: "closed"
         case .progress: "moved on"
         case .attached: "was opened by another client"
+        case .stands: "stands still"
         case .other: "started"
         }
     }
@@ -23,7 +24,7 @@ extension JournalEntry.Kind {
         case .asked: Theme.color(.needsYou)
         case .finished: Theme.color(.done)
         case .working, .prompted: Theme.color(.working)
-        case .answered, .read, .spawned, .closed, .progress, .attached, .other: Theme.muted
+        case .answered, .read, .spawned, .closed, .progress, .attached, .stands, .other: Theme.muted
         }
     }
 }
@@ -51,7 +52,7 @@ struct StepLine: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Fit([name, entry.kind.sentence].compactMap { $0 }.joined(separator: " "))
-                if let text = entry.text, entry.kind == .prompted || entry.kind == .spawned {
+                if let text = entry.text, [.prompted, .spawned, .progress, .stands].contains(entry.kind) {
                     if isWhole {
                         ForEach(Array(text.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) {
                             Fit(OrchestratorCore.Text.clean(String($0.element)), color: Theme.muted)
@@ -106,7 +107,7 @@ struct HistoryView: View {
                     told.append(entry)
                 }
             case .working, .read, .other: continue
-            case .asked, .answered, .finished, .closed, .progress, .attached: told.append(entry)
+            case .asked, .answered, .finished, .closed, .progress, .attached, .stands: told.append(entry)
             }
         }
         return told

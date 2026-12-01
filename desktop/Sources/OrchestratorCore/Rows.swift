@@ -125,7 +125,7 @@ public enum RowBuilder {
     static func state(agent: AgentInfo?, steps: [JournalEntry]) -> RowState {
         guard let agent else {
             // The program is gone. It failed if that was in the middle of work.
-            let last = steps.last { $0.kind != .spawned && $0.kind != .closed && $0.kind != .progress && $0.kind != .attached }?.kind
+            let last = steps.last { $0.kind != .spawned && $0.kind != .closed && $0.kind != .progress && $0.kind != .attached && $0.kind != .stands }?.kind
             return last == .working || last == .asked ? .failed : .done
         }
         switch agent.agentStatus {
@@ -134,7 +134,7 @@ public enum RowBuilder {
         case .done: return .done
         case .idle, .unknown:
             if agent.completionSeq != nil { return .done }
-            let last = steps.last { $0.kind != .other && $0.kind != .progress && $0.kind != .attached }?.kind
+            let last = steps.last { $0.kind != .other && $0.kind != .progress && $0.kind != .attached && $0.kind != .stands }?.kind
             return last == .finished ? .done : .idle
         }
     }
