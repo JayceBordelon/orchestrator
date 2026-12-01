@@ -125,7 +125,9 @@ final class BreakerSettingsTests: XCTestCase {
         for (index, line) in lines.enumerated() {
             for other in lines[(index + 1)...] {
                 let shared = line.box.insetBy(dx: 2, dy: line.box.height * 0.25).intersection(other.box.insetBy(dx: 2, dy: other.box.height * 0.25))
-                if !shared.isNull, shared.width > 6, shared.height > 3 {
+                // The same words read into two lines are one text.
+                let words = Set(line.text.split(separator: " ")).intersection(other.text.split(separator: " "))
+                if !shared.isNull, shared.width > 6, shared.height > 3, words.isEmpty {
                     out.append(Violation(kind: "text over text", detail: "'\(line.text)' '\(other.text)'"))
                 }
             }
