@@ -57,7 +57,7 @@ extension TestRun {
 
 /// A window that can be outside every display, where it still draws and no one
 /// sees it. A test run can not bring it anywhere else.
-final class MainWindow: NSWindow {
+class MainWindow: NSWindow {
     /// Larger text needs a larger window, so it grows where it is too small.
     func fitText(_ scale: CGFloat) {
         minSize = WindowLayout.least(scale)
