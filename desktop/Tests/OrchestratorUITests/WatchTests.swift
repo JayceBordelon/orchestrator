@@ -84,6 +84,8 @@ final class MovedRuntimeTests: XCTestCase {
         let path: String
         private let lock = NSLock()
         private var _methods: [String] = []
+        private var subscriber: Int32 = -1
+        var keepsEvents = false
         var methods: [String] { lock.withLock { _methods } }
 
         init(_ path: String, terminal: String) {
@@ -114,12 +116,23 @@ final class MovedRuntimeTests: XCTestCase {
             lock.withLock { _methods.append(method) }
             let reply: String
             switch method {
+            case "events.subscribe" where keepsEvents:
+                reply = "{\"id\":\"events\",\"result\":{}}\n"
+                _ = Array(reply.utf8).withUnsafeBytes { Darwin.write(client, $0.baseAddress, $0.count) }
+                lock.withLock { subscriber = client }
+                return
             case "session.snapshot": reply = MovedRuntimeTests.snapshot(terminal)
             case "orchestration.history": reply = "{\"id\":\"x\",\"result\":{\"entries\":[]}}\n"
             default: reply = "{\"id\":\"x\",\"error\":{\"code\":\"invalid_request\",\"message\":\"no\"}}\n"
             }
             _ = Array(reply.utf8).withUnsafeBytes { Darwin.write(client, $0.baseAddress, $0.count) }
             Darwin.close(client)
+        }
+
+        func event() {
+            let client = lock.withLock { subscriber }
+            let line = Array("{\"event\":\"pane.updated\",\"data\":{}}\n".utf8)
+            _ = line.withUnsafeBytes { Darwin.write(client, $0.baseAddress, $0.count) }
         }
 
         func stop() {
@@ -168,6 +181,29 @@ final class MovedRuntimeTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(1))
         XCTAssertFalse((old.methods + new.methods).contains("agent.prompt"))
         pool.closeAll()
+    }
+
+    /// 17. At rest hardly anything is asked, and an event still is answered at once.
+    func testAtRestTheRuntimeIsHardlyAsked() throws {
+        let directory = "/tmp/mp\(getpid())"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let runtime = Runtime(directory + "/orchestrator.sock", terminal: "one")
+        runtime.keepsEvents = true
+        defer { runtime.stop() }
+        let store = SessionStore(location: RuntimeLocation(directory: URL(fileURLWithPath: directory)), launcher: ServerLauncher(binary: nil))
+        store.start()
+        defer { store.stop() }
+        let end = Date().addingTimeInterval(5)
+        while Date() < end, store.phase != .live { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertEqual(store.phase, .live)
+        RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+        let before = runtime.methods.count
+        RunLoop.main.run(until: Date().addingTimeInterval(6))
+        XCTAssertEqual(runtime.methods.count, before, "\(runtime.methods)")
+        runtime.event()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        XCTAssertGreaterThan(runtime.methods.count, before, "an event is answered")
     }
 
     /// A runtime that only restarts is waited for, where nothing else answers.

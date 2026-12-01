@@ -50,13 +50,13 @@ enum IdleInput {
     private static let hints: Set<String> = ["? for shortcuts"]
 
     /// `line` is a row without what is blank at its ends.
-    static func find(rows: Int, line: (Int) -> String) -> Set<Int> {
+    static func find(rows: Int, isShort: (Int) -> Bool = { _ in true }, line: (Int) -> String) -> Set<Int> {
         func isRule(_ row: Int) -> Bool {
             let text = line(row)
             return text.count >= 20 && text.allSatisfy { $0 == "\u{2500}" }
         }
         // The last one on the screen. Above it there may be a picture of one.
-        guard rows > 2, let input = (1..<(rows - 1)).last(where: { line($0) == "\u{276F}" || line($0) == ">" }),
+        guard rows > 2, let input = (1..<(rows - 1)).last(where: { row in isShort(row) && ["\u{276F}", ">"].contains(line(row)) }),
             isRule(input - 1), isRule(input + 1)
         else { return [] }
         var found: Set<Int> = [input - 1, input, input + 1]

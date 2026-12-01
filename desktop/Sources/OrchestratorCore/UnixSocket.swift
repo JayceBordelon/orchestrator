@@ -9,7 +9,13 @@ public final class UnixSocket: @unchecked Sendable {
 
     private init(descriptor: Int32) { self.descriptor = descriptor }
 
-    deinit { close() }
+    public static let most = 256 * 1024
+    private var buffer: UnsafeMutableRawPointer?
+
+    deinit {
+        close()
+        buffer?.deallocate()
+    }
 
     /// Whether anything listens there. Nothing is sent.
     public static func accepts(_ path: String) -> Bool { (try? connect(path: path)) != nil }
@@ -80,12 +86,13 @@ public final class UnixSocket: @unchecked Sendable {
     }
 
     /// Empty data never comes back: the end of the stream is `.closed`.
-    public func read(upTo limit: Int = 256 * 1024) throws -> Data {
+    public func read(upTo limit: Int = UnixSocket.most) throws -> Data {
         let fd = try current()
-        var buffer = [UInt8](repeating: 0, count: limit)
+        // One buffer for the connection, not zeroed for each read. It has one reader.
+        if buffer == nil { buffer = .allocate(byteCount: Self.most, alignment: 16) }
         while true {
-            let count = Darwin.read(fd, &buffer, limit)
-            if count > 0 { return Data(buffer[0..<count]) }
+            let count = Darwin.read(fd, buffer!, min(limit, Self.most))
+            if count > 0 { return Data(bytes: buffer!, count: count) }
             if count == 0 { throw WireError.closed }
             if errno == EINTR { continue }
             throw WireError.io(errno)

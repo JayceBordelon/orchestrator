@@ -49,7 +49,8 @@ public final class TerminalStream: @unchecked Sendable {
 
     static let queuedInputLimit = 64 * 1024
     /// Older keys were typed for a screen nobody sees any more.
-    static let queuedInputAge: TimeInterval = 20
+    static let queuedInputAge: TimeInterval = 1
+    public static let dropped = "The connection was away, so what you typed into the terminal was not sent."
 
     private let path: String
     private let target: String
@@ -98,14 +99,20 @@ public final class TerminalStream: @unchecked Sendable {
         }
     }
 
-    public func input(_ data: Data) {
+    /// Keys wait for a connection that is away for a moment, unless they mean
+    /// something only on the screen that is there now.
+    public func input(_ data: Data, waits: Bool = true) {
         if isWatched { return }
         condition.lock()
         if !live {
             if queuedFor == nil { queuedFor = lastIdentity ?? ServerIdentity.of(socket: path) }
-            if queuedSince == nil { queuedSince = Date() }
-            if keepsInput, queued.count + data.count <= Self.queuedInputLimit { queued.append(data) }
+            let isFirst = queuedSince == nil
+            if isFirst { queuedSince = Date() }
+            let kept = keepsInput && waits && queued.count + data.count <= Self.queuedInputLimit
+            if kept { queued.append(data) }
             condition.unlock()
+            if !kept { onEvents([.notice(Self.dropped)]) }
+            if isFirst { writer.asyncAfter(deadline: .now() + Self.queuedInputAge) { [weak self] in self?.dropOld() } }
             return
         }
         condition.unlock()
@@ -116,6 +123,20 @@ public final class TerminalStream: @unchecked Sendable {
             send(.input(data.subdata(in: offset..<end)))
             offset = end
         }
+    }
+
+    /// What was typed a second ago was typed for another screen.
+    private func dropOld() {
+        condition.lock()
+        let old = !live && queuedSince.map { Date().timeIntervalSince($0) >= Self.queuedInputAge - 0.01 } ?? false
+        let had = old && !queued.isEmpty
+        if old {
+            queued = Data()
+            queuedSince = nil
+            queuedFor = nil
+        }
+        condition.unlock()
+        if had { onEvents([.notice(Self.dropped)]) }
     }
 
     public func resize(_ new: TerminalSize) {
@@ -156,7 +177,16 @@ public final class TerminalStream: @unchecked Sendable {
         while !isClosed {
             do {
                 let again = try session()
-                if !again { return }
+                if !again {
+                    // Nothing more goes there, and whoever has it says so.
+                    condition.lock()
+                    live = false
+                    let socket = self.socket
+                    self.socket = nil
+                    condition.unlock()
+                    socket?.shutdown()
+                    return
+                }
                 delay = 0.05
             } catch {
                 Log.shared.info("terminal \(target): \(error)")

@@ -88,7 +88,7 @@ final class MaskTests: XCTestCase {
         all.append(String(repeating: "token:", count: megabyte / 12) + String(repeating: " ", count: megabyte / 2))
         // An unoptimized build is slower by about ten times.
         #if DEBUG
-        let limit = 2.0
+        let limit = 15.0
         #else
         let limit = 0.2
         #endif

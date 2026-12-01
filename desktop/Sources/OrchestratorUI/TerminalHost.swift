@@ -99,6 +99,11 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     /// A click in a pane that takes no keys is over.
     var onReleased: (() -> Void)?
     var onNotice: ((String) -> Void)?
+    static let clipboardMost = 100 * 1024
+    private static var lastBell = -1.0
+    /// Tests have their own.
+    var pasteboard = NSPasteboard.general
+    var beep: () -> Void = { NSSound.beep() }
     /// Time from a key to the first frame after it, for the latency test.
     var onEcho: ((TimeInterval) -> Void)?
     private var keySent: CFAbsoluteTime?
@@ -160,41 +165,71 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         stream.start()
     }
 
+    /// Why nothing comes from the program any more. Nil while it does.
+    private(set) var ended: String?
+
+    /// The person wants it here again.
+    func takeBack() {
+        guard stream == nil else { return }
+        ended = nil
+        connect()
+    }
+
     func disconnect() {
         stream?.close()
         stream = nil
     }
 
     func handle(_ events: [TerminalStream.Event]) {
+        // Once for a batch, however many frames are in it.
+        var isNew = false
+        defer { if isNew { showSaid() } }
         for event in events {
             switch event {
             case .connected:
                 connected = true
+                ended = nil
+                onEnded?(nil)
                 onState?(true)
             case .disconnected:
                 connected = false
                 onState?(false)
-            case let .ended(reason): onEnded?(reason)
+            case let .ended(reason):
+                connected = false
+                stream?.close()
+                stream = nil
+                ended = Text.clean(reason ?? "It ended.")
+                onState?(false)
+                onEnded?(ended)
             case let .frame(_, data):
-                show(data)
+                feed(data)
+                isNew = true
                 if let sent = keySent {
                     keySent = nil
                     onEcho?(CFAbsoluteTimeGetCurrent() - sent)
                 }
             case let .keyboard(flags, _):
                 // The screen encodes keys, so it has to know the mode.
-                show(Data("\u{1b}[=\(flags);1u".utf8))
+                feed(Data("\u{1b}[=\(flags);1u".utf8))
             case let .mouse(captured):
                 mouseCaptured = captured
-            case .bell: if !location.isWatched { NSSound.beep() }
+            case .bell:
+                // Only the orchestrator's, and not more than one a second.
+                let now = CACurrentMediaTime()
+                if isMaster, !location.isWatched, now - Self.lastBell >= 1 {
+                    Self.lastBell = now
+                    beep()
+                }
             case let .clipboard(base64):
                 // Where it runs now has already done it.
                 if location.isWatched { continue }
-                if let data = Data(base64Encoded: base64),
+                // An agent could put a command there that is pasted elsewhere.
+                guard isMaster, base64.utf8.count <= Self.clipboardMost / 3 * 4 + 4 else { continue }
+                if let data = Data(base64Encoded: base64), data.count <= Self.clipboardMost,
                     let text = String(data: data, encoding: .utf8)
                 {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
+                    pasteboard.clearContents()
+                    pasteboard.setString(text, forType: .string)
                 }
             case let .notice(text): onNotice?(Text.clean(text))
             case let .versionMismatch(server): onMismatch?(server)
@@ -203,12 +238,16 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     }
 
     func show(_ data: Data) {
+        feed(data)
+        showSaid()
+    }
+
+    private func feed(_ data: Data) {
         screen.feeding = true
         data.withUnsafeBytes { raw in
             screen.feed(byteArray: ArraySlice(raw.bindMemory(to: UInt8.self)))
         }
         screen.feeding = false
-        showSaid()
     }
 
     /// Down to the last row with anything on it, or the cursor.
@@ -229,6 +268,8 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         }
     }
 
+    /// How often it looked, for tests.
+    private(set) var looks = 0
     private var isCaretHidden = false
 
     private func showCaret() {
@@ -242,6 +283,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     /// Finds the person's own lines on the screen and draws them as what they
     /// are. A selection shows the rows as they came.
     func showSaid() {
+        looks += 1
         let terminal = screen.getTerminal()
         let found = isMaster && screen.getSelection()?.isEmpty != false
             ? SaidLines.find(rows: terminal.rows) { row, column in
@@ -257,8 +299,10 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
                     <= CGFloat(item.rows.count) * screen.cellHeight + 2 * SaidView.top + 1
             } : []
         let idle = isMaster && !keepsInput() && screen.getSelection()?.isEmpty != false
-            ? IdleInput.find(rows: terminal.rows) { terminal.getLine(row: $0)?.translateToString(trimRight: true)
-                .trimmingCharacters(in: .whitespaces) ?? "" } : []
+            ? IdleInput.find(rows: terminal.rows, isShort: {
+                // The mark alone, with what may stand before it.
+                terminal.getLine(row: $0).map { $0.getTrimmedLength() <= 8 } ?? false
+            }) { terminal.getLine(row: $0)?.translateToString(trimRight: true).trimmingCharacters(in: .whitespaces) ?? "" } : []
         screen.hiddenRows = idle.union(found.flatMap { Array($0.rows) })
         let hidesCaret = idle.contains(terminal.getCursorLocation().y)
         if hidesCaret != isCaretHidden {
@@ -309,6 +353,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
 
     private func type(_ data: Data) {
         guard mayInput() else { return toMessage?(Self.plain(data)) ?? () }
+        guard stream != nil else { return onNotice?(TerminalStream.dropped) ?? () }
         keySent = CFAbsoluteTimeGetCurrent()
         screen.selectNone()
         stream?.input(data)
@@ -322,7 +367,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     }
 
     /// A single key from the message bar, such as Escape.
-    func send(key: String) { stream?.input(Data(key.utf8)) }
+    func send(key: String) { stream?.input(Data(key.utf8), waits: false) }
 
     /// Puts an image where the focus is, if that is master.
     func paste(image: Data) {

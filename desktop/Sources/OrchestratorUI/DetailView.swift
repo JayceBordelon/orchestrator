@@ -49,6 +49,7 @@ struct DetailView: View {
                 TerminalSurface(pool: model.pool, paneID: row.id)
                     .opacity(tab == .terminal ? 1 : 0)
                     .accessibilityHidden(tab != .terminal)
+                if tab == .terminal { LostView(model: model, pane: row.id) }
                 if tab == .history {
                     HistoryView(model: model, store: store, now: now, only: row.id)
                 } else if tab == .assignments, let progress = row.progress {

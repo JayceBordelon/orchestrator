@@ -193,9 +193,21 @@ public final class AppModel: ObservableObject {
         host.onState = { [weak self] connected in
             if pane == self?.store.master?.paneID { self?.masterConnected = connected }
         }
+        host.onEnded = { [weak self] why in
+            if self?.lost[pane] != why { self?.lost[pane] = why }
+        }
         host.onMismatch = { [weak self] in self?.store.reportMismatch(server: $0) }
         host.onEcho = { FrameMeter.shared.echo($0) }
         host.onNotice = { [weak self] in self?.notice = $0 }
+    }
+
+    /// Panes whose terminal is elsewhere now, and why.
+    @Published public private(set) var lost: [String: String] = [:]
+
+    public func takeBack(_ pane: String) {
+        lost[pane] = nil
+        pool.existing(pane)?.takeBack()
+        focusMessage()
     }
 
     // MARK: Search
@@ -275,7 +287,9 @@ public final class AppModel: ObservableObject {
     }
 
     private func keepTerminals() {
-        pool.keep(only: Set(open).union([store.master?.paneID].compactMap { $0 }))
+        let wanted = Set(open).union([store.master?.paneID].compactMap { $0 })
+        pool.keep(only: wanted)
+        if !lost.keys.allSatisfy(wanted.contains) { lost = lost.filter { wanted.contains($0.key) } }
     }
 
     /// Shows an agent over the orchestrator.

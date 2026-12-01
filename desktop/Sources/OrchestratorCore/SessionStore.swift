@@ -102,19 +102,39 @@ public final class SessionStore: ObservableObject {
 
     public func start() {
         guard timer == nil else { return }
+        tick(first: true)
+    }
+
+    /// Events come first. This only catches what they can not say: what a working
+    /// agent prints, and at rest hardly anything.
+    private func tick(first: Bool) {
+        timer?.cancel()
         timer = Task { [weak self] in
+            if !first { try? await Task.sleep(for: .milliseconds(self?.pace ?? 1000)) }
             while !Task.isCancelled {
                 await self?.refresh()
-                // Events come first. This only catches what they can not say.
-                let live = self?.phase == .live
-                try? await Task.sleep(for: .milliseconds(live ? 1000 : 300))
+                guard !Task.isCancelled, let pace = self?.pace else { return }
+                self?.ticked = pace
+                try? await Task.sleep(for: .milliseconds(pace))
             }
         }
     }
 
+    /// Milliseconds to the next look.
+    private var pace: Int {
+        guard phase == .live else { return 300 }
+        guard events != nil else { return 1000 }
+        let busy = masterState == .working || rows.contains { $0.state == .working } || settling.values.contains { $0.reads > 0 }
+        return busy ? 1000 : Self.restPace
+    }
+
+    static let restPace = 10_000
+    private var ticked = 0
+
     public func stop() {
         timer?.cancel()
         timer = nil
+        ticked = 0
         events?.stop()
         events = nil
     }
@@ -145,6 +165,8 @@ public final class SessionStore: ObservableObject {
             await refreshOnce()
         } while refreshAgain
         refreshing = false
+        // It went to work, or to rest, or away.
+        if timer != nil, ticked > 0, pace < ticked { tick(first: false) }
     }
 
     private func refreshOnce() async {

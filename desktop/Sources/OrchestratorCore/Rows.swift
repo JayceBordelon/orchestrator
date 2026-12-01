@@ -190,15 +190,16 @@ public struct Place: Equatable, Sendable {
             if FileManager.default.fileExists(atPath: dot.path, isDirectory: &isDirectory) {
                 var git = dot
                 if !isDirectory.boolValue {
-                    guard let text = try? String(contentsOf: dot, encoding: .utf8),
+                    guard case let .text(text) = SafeFiles.read(dot, limit: 4096),
                         let path = text.split(separator: "\n").first?.dropFirst("gitdir: ".count)
                     else { return nil }
                     git = URL(
                         fileURLWithPath: String(path), relativeTo: directory
                     ).standardizedFileURL
                 }
-                let head = try? String(
-                    contentsOf: git.appendingPathComponent("HEAD"), encoding: .utf8)
+                // An agent's folder may hold a pipe of that name, which is not waited for.
+                var head: String?
+                if case let .text(text) = SafeFiles.read(git.appendingPathComponent("HEAD"), limit: 4096) { head = text }
                 let line = head?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let branch = line.map {
                     $0.hasPrefix("ref: refs/heads/")
