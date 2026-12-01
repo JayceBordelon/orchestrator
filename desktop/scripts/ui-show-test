@@ -1,0 +1,43 @@
+#!/bin/bash
+# `ui show` end to end: a runtime of its own, the hidden app, and the command run
+# in the orchestrator's pane, in an agent's pane and outside of the runtime.
+#   ui-show-test <Orchestrator.app made without --preview>
+set -euo pipefail
+app=${1:?app}
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+export DEV_HOME=/tmp/orch-show DEV_BINARY=${DEV_BINARY:-$root/target/gate/release/orchestrator}
+run="$root/desktop/scripts/dev-runtime" server=0 pid=0 bad=0
+[ ! -e "$DEV_HOME" ] || { echo "refused: $DEV_HOME exists" >&2; exit 1; }
+clean() {
+    [ $pid -gt 1 ] && kill $pid 2>/dev/null
+    "$run" server stop >/dev/null 2>&1
+    [ $server -gt 1 ] && { sleep 1; kill $server 2>/dev/null; }
+    /bin/rm -r "$DEV_HOME"
+}
+trap clean EXIT
+check() { if eval "$2"; then echo "ok $1"; else echo "FAULT $1"; bad=1; fi; }
+dir=$("$run" dir)
+"$run" serve >/dev/null 2>&1 & server=$!
+for _ in $(seq 60); do "$run" api snapshot >/dev/null 2>&1 && break; sleep 0.2; done
+"$run" workspace create --cwd /tmp >/dev/null; sleep 1
+agent=$("$run" pane split w1:p1 --direction right --cwd /tmp --no-focus | sed -n 's/.*"pane_id":"\([^"]*\)".*/\1/p')
+"$run" env "$app/Contents/MacOS/orchestrator-desktop" >/dev/null 2>&1 & pid=$!
+for _ in $(seq 60); do [ -S "$dir/orchestrator-app.sock" ] && break; sleep 0.2; done
+check "the app made its socket" '[ -S "$dir/orchestrator-app.sock" ]'
+check "for this user alone" '[ "$(stat -f %Lp "$dir/orchestrator-app.sock")" = 600 ]'
+ask() { # pane, file, words
+    "$run" pane run "$1" "\$HOME/bin/orchestrator ui show settings $3 > \$HOME/$2 2>&1; echo \"exit \$?\" >> \$HOME/$2" >/dev/null
+    for _ in $(seq 50); do grep -q "^exit" "$DEV_HOME/$2" 2>/dev/null && return; sleep 0.2; done
+}
+ask w1:p1 master "memories"; cat "$DEV_HOME/master" | cut -c1-200
+check "the orchestrator is shown a page" 'grep -q ui_shown "$DEV_HOME/master" && grep -q "exit 0" "$DEV_HOME/master"'
+ask w1:p1 nopage "nonsense"; check "a page there is not is said" 'grep -q unknown_page "$DEV_HOME/nopage"'
+ask w1:p1 noname "memories not-there-at-all"; check "a name there is not is said" 'grep -q "\"found\":false" "$DEV_HOME/noname"'
+ask "$agent" agent "memories"; cat "$DEV_HOME/agent" | cut -c1-200
+check "another pane is refused" 'grep -q not_master "$DEV_HOME/agent"'
+"$run" ui show settings memories > "$DEV_HOME/out" 2>&1 || true
+check "outside of the runtime it is refused" 'grep -q not_master "$DEV_HOME/out"'
+kill $pid; wait $pid 2>/dev/null || true; pid=0; sleep 1
+# A killed app leaves the file, which nothing answers on. The next one replaces it.
+ask w1:p1 gone "memories"; check "without the app the command says so" 'grep -q "not running" "$DEV_HOME/gone"'
+exit $bad
