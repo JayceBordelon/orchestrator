@@ -30,6 +30,16 @@ fn grace_ms() -> u64 {
 }
 
 pub(crate) const WAKE_EVERY_MS: u64 = 20 * 60_000;
+
+fn wake_every_ms() -> u64 {
+    // For tests on a real runtime.
+    #[cfg(debug_assertions)]
+    if let Ok(Ok(every)) = std::env::var("ORCHESTRATOR_RT_TASK_EVERY_MS").map(|text| text.parse()) {
+        return every;
+    }
+    WAKE_EVERY_MS
+}
+
 pub(crate) const MAX_WAKES: u32 = 6;
 /// The orchestrator is told this often at once of one agent, then as seldom as an
 /// agent is woken. Nothing the agent says wins more.
@@ -58,7 +68,11 @@ pub(crate) enum Act {
     /// A prompt to the orchestrator.
     Tell { key: String, text: String },
     /// A notification to the person, after all wakes.
-    Notify { agent: String, body: String },
+    Notify {
+        agent: String,
+        pane_id: String,
+        body: String,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -212,6 +226,7 @@ impl Book {
         }
         if further {
             self.stored.tells.remove(agent);
+            self.forget(agent, "stands");
         }
         self.save();
         Ok(progress)
@@ -495,7 +510,7 @@ impl Book {
             }
             if task
                 .last_wake_ms
-                .is_some_and(|last| now.saturating_sub(last) < WAKE_EVERY_MS)
+                .is_some_and(|last| now.saturating_sub(last) < wake_every_ms())
             {
                 continue;
             }
@@ -505,9 +520,20 @@ impl Book {
                     pane_id: live.pane_id.clone(),
                     text: wake_text(name, progress, task.wait.as_ref()),
                 });
-            } else if !task.notified {
+            } else {
+                // Told once, as what it must know. It is no wake.
+                acts.extend(self.tell(
+                    name,
+                    "stands",
+                    &format!("{}/{}", progress.done, progress.total),
+                    now,
+                    format!("{name} was woken six times and did not move"),
+                ));
+            }
+            if task.wakes >= MAX_WAKES && !task.notified {
                 acts.push(Act::Notify {
                     agent: name.clone(),
+                    pane_id: live.pane_id.clone(),
                     body: format!(
                         "{}/{} and no sign of life: {}",
                         progress.done, progress.total, progress.now
@@ -535,7 +561,7 @@ impl Book {
             return None;
         }
         let (count, last) = self.stored.tells.get(agent).copied().unwrap_or_default();
-        if count >= MAX_TELLS && now.saturating_sub(last) < WAKE_EVERY_MS {
+        if count >= MAX_TELLS && now.saturating_sub(last) < wake_every_ms() {
             return None;
         }
         Some(Act::Tell {

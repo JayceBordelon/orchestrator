@@ -440,6 +440,14 @@ impl ClientShellState {
     }
 
     pub(crate) fn receive_endpoint_error(&mut self, message: String) -> bool {
+        if let Some(why) = message.strip_prefix(crate::protocol::NOT_ANSWERED) {
+            return self.push_endpoint_notice(
+                ClientEndpointNoticeKind::Rejected,
+                "not_answered",
+                crate::protocol::NOT_ANSWERED,
+                why.trim_start_matches(": ").to_owned(),
+            );
+        }
         self.push_endpoint_notice(
             ClientEndpointNoticeKind::Rejected,
             "paste_rejected",

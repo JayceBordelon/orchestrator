@@ -158,6 +158,7 @@ fn an_agent_that_stands_is_woken_every_twenty_minutes_at_most_six_times_then_one
     let idle = [live("a", AgentStatus::Idle)];
     let mut at = Vec::new();
     let mut notified = Vec::new();
+    let mut told = Vec::new();
     let mut now = 0;
     while now < 10 * 60 * MIN {
         for act in look(&mut book, &idle, now) {
@@ -167,13 +168,16 @@ fn an_agent_that_stands_is_woken_every_twenty_minutes_at_most_six_times_then_one
                     at.push(now / MIN);
                 }
                 Act::Notify { .. } => notified.push(now / MIN),
-                Act::Tell { .. } => panic!("{act:?}"),
+                // Nothing more than that one.
+                Act::Tell { text, .. } => told.push((now / MIN, text)),
             }
         }
         now += MIN / 12;
     }
     assert_eq!(at, [1, 21, 41, 61, 81, 101]);
     assert_eq!(notified, [121]);
+    let need = "[Orchestrator] a was woken six times and did not move";
+    assert_eq!(told, [(121, need.to_owned())]);
     // Progress starts it anew, the same number again does not.
     book.report("a", "w1:p2", said(2, 5, "tests"), now).unwrap();
     assert!(look(&mut book, &idle, now + 2 * MIN).is_empty());

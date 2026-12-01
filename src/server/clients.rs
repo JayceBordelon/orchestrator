@@ -146,6 +146,8 @@ pub(crate) struct ClientConnection {
     pub(crate) mode: ClientConnectionMode,
     /// Who is at the other end.
     pub(crate) peer: ClientPeer,
+    /// When it was told last that what it typed was dropped.
+    pub(crate) not_answered_said: Option<std::time::Instant>,
     /// The client's terminal size after clamping.
     pub(crate) terminal_size: (u16, u16),
     /// Pixel size of one client terminal cell.
@@ -239,6 +241,7 @@ impl ClientConnection {
         Self {
             mode,
             peer: ClientPeer::default(),
+            not_answered_said: None,
             terminal_size,
             cell_size,
             last_activity,

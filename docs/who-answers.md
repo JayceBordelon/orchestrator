@@ -8,10 +8,13 @@ runtime asks the kernel who a caller is and never believes a request.
   belongs to the pane when it is in the pane's session.
 - A caller in no pane is the person when the program at the top of its parents was
   started by launchd itself (its session is 1) and is an app in `/Applications` or
-  `/System/Applications`, or the login over ssh. On Linux it, or a parent, must have
+  `/System/Applications`, also in Utilities and by the path of its volume, or the login
+  over ssh. An app anywhere else, as a build of our own or one in `~/Applications`, is
+  nobody. On Linux it, or a parent, must have
   a terminal. What an agent leaves behind with a double fork is nobody.
 - tmux or screen started outside of Orchestrator counts as nobody, because an agent
   can start one too.
+- An answer that is dropped is said at the client that typed it, with why.
 - An agent reports only its own state. A report counts from a process in its pane.
 
 ## What this does not stop

@@ -121,6 +121,10 @@ impl Home {
     }
 
     fn start_server(&mut self, session: Option<&str>) -> u32 {
+        self.start_server_with(session, &[])
+    }
+
+    fn start_server_with(&mut self, session: Option<&str>, extra: &[(&str, &str)]) -> u32 {
         let mut args = Vec::new();
         if let Some(name) = session {
             args.extend(["--session", name]);
@@ -135,6 +139,9 @@ impl Home {
                 "ORCHESTRATOR_RT_TEST_PERSON",
                 std::process::id().to_string(),
             )
+            // No notification of a test is on anyone's screen.
+            .env("ORCHESTRATOR_RT_TEST_NOTIFIED", self.file("notified"))
+            .envs(extra.iter().copied())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -1839,7 +1846,7 @@ end = time.time() + 8
 sent = False
 while time.time() < end:
     if select.select([fd], [], [], 0.1)[0]:
-        try: os.read(fd, 65536)
+        try: open(home + '/cut-off.shown', 'ab').write(os.read(fd, 65536))
         except OSError: break
     if not sent and time.time() > end - 4:
         try: os.write(fd, b'1')
@@ -1902,6 +1909,13 @@ fn a_client_that_is_cut_off_answers_nothing_and_every_client_is_recorded() {
     }
     assert_eq!(heard().matches('1').count(), 3, "nothing was answered");
     assert!(steps("answered").is_empty());
+    // Who typed it was told, and how it would count.
+    let shown = fs::read(home.file("cut-off.shown")).unwrap();
+    let shown = String::from_utf8_lossy(&shown);
+    assert!(
+        shown.contains("Not answered: this terminal is not known as yours"),
+        "{shown}"
+    );
     let came = steps("attached");
     assert_eq!(came.len(), 6, "{came:?}");
     for step in &came {
@@ -1921,6 +1935,55 @@ fn a_client_that_is_cut_off_answers_nothing_and_every_client_is_recorded() {
     let answered = steps("answered");
     assert_eq!(answered[0]["source"], "terminal");
     assert!(answered[0]["text"].as_str().unwrap().starts_with("Enter\n"));
+}
+
+/// Six wakes and then the person is told once, though notifications are off, as they
+/// are by default, and nobody is attached.
+#[test]
+fn after_all_wakes_the_person_is_told_once() {
+    let mut home = Home::new();
+    home.start_server_with(None, &[("ORCHESTRATOR_RT_TASK_EVERY_MS", "100")]);
+    let panes = panes(&home, 1);
+    fs::write(
+        home.file("claude.pl"),
+        FAKE_CLAUDE
+            .replace("/master\"", "/pid-$ENV{WHO}\"")
+            .replace("/heard\"", "/heard-$ENV{WHO}\""),
+    )
+    .unwrap();
+    fake_claude_command(&home);
+    for (pane, who) in panes.iter().zip(["master", "one"]) {
+        start_agent(&home, pane, who);
+    }
+    home.api(
+        None,
+        "task.open",
+        json!({ "agent": "one", "goal": "fix it" }),
+    );
+    fs::write(home.file("say-one"), format!("{BIN} progress 2 5 tests")).unwrap();
+    let told = || fs::read_to_string(home.file("notified")).unwrap_or_default();
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while told().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let heard =
+        |who: &str| fs::read_to_string(home.file(&format!("heard-{who}"))).unwrap_or_default();
+    wait_until("the orchestrator", || {
+        heard("master").contains("one was woken six times and did not move")
+    });
+    // Longer than the book needs to come to it again, twice.
+    std::thread::sleep(Duration::from_secs(12));
+    assert_eq!(told(), "one stands still: 2/5 and no sign of life: tests\n");
+    assert_eq!(heard("one").matches("you stand still").count(), 6);
+    assert_eq!(heard("master").matches("did not move").count(), 1);
+    let history = home.api(None, "orchestration.history", json!({}));
+    let steps = history["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["kind"] == "stands")
+        .count();
+    assert_eq!(steps, 1, "{history}");
 }
 
 #[test]

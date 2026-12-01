@@ -1292,6 +1292,7 @@ impl HeadlessServer {
                 };
                 let terminal_id = &terminal_id.clone();
                 if self.may_not_answer(client_id, terminal_id) {
+                    self.say_not_answered(client_id);
                     return false;
                 }
                 self.note_typed_at(client_id, terminal_id, &Typed::named("a picture"));
@@ -1319,6 +1320,7 @@ impl HeadlessServer {
                 let popup_blocks_input = self.app.state.popup_pane.is_some()
                     && self.popup_owner_tab_id == self.shell_tab_id_for_client(client_id);
                 if self.may_not_answer_pane(client_id, workspace_index, runtime_pane_id) {
+                    self.say_not_answered(client_id);
                     return false;
                 }
                 if popup_blocks_input
@@ -1478,6 +1480,9 @@ impl HeadlessServer {
         };
         let terminal_id = &terminal_id.clone();
         if self.may_not_answer(client_id, terminal_id) {
+            if matches!(source, AttachScrollSource::PageKey { .. }) {
+                self.say_not_answered(client_id);
+            }
             return false;
         }
         if let AttachScrollSource::PageKey { input } = &source {
@@ -1673,6 +1678,35 @@ impl HeadlessServer {
         }
     }
 
+    /// An answer that is dropped is said to who typed it, and not at each key.
+    fn say_not_answered(&mut self, client_id: u64) {
+        let now = Instant::now();
+        let Some(client) = self.clients.get_mut(&client_id) else {
+            return;
+        };
+        if client
+            .not_answered_said
+            .is_some_and(|at| now.duration_since(at) < Duration::from_secs(5))
+        {
+            return;
+        }
+        client.not_answered_said = Some(now);
+        let shell = client.is_shell_client();
+        let body = protocol::NOT_ANSWERED_WHY.to_owned();
+        let message = if shell {
+            ServerMessage::ClientShellError {
+                message: format!("{}: {body}", protocol::NOT_ANSWERED),
+            }
+        } else {
+            ServerMessage::Notify {
+                kind: protocol::NotifyKind::Toast,
+                message: protocol::NOT_ANSWERED.to_owned(),
+                body: Some(body),
+            }
+        };
+        self.send_to_client(client_id, message);
+    }
+
     fn may_not_answer_pane(
         &self,
         client_id: u64,
@@ -1723,6 +1757,9 @@ impl HeadlessServer {
         };
         let terminal_id = terminal_id.clone();
         if self.may_not_answer(client_id, &terminal_id) {
+            if matches!(kind, protocol::ClientMouseKind::Down(_)) {
+                self.say_not_answered(client_id);
+            }
             return false;
         }
         let terminal_size = client.terminal_size;
@@ -2455,6 +2492,9 @@ impl HeadlessServer {
                 let terminal_id = terminal_id.clone();
                 if self.may_not_answer(client_id, &terminal_id) {
                     warn!(client_id, terminal_id = %terminal_id, "input of no person into a question dropped");
+                    if crate::draft::says_something(&data) {
+                        self.say_not_answered(client_id);
+                    }
                     return false;
                 }
                 if crate::draft::says_something(&data) {
@@ -2795,6 +2835,9 @@ impl HeadlessServer {
                         client_id,
                         pane_id, "input of no person into a question dropped"
                     );
+                    if Typed::events(&events).is_some() {
+                        self.say_not_answered(client_id);
+                    }
                     return false;
                 }
                 if let Some(typed) = Typed::events(&events) {
