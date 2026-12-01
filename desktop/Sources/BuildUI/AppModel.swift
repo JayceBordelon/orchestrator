@@ -298,5 +298,8 @@ public final class AppModel: ObservableObject {
 
     // MARK: Fixed content for tests and pictures.
 
-    public func show(open: [String]) { self.open = open }
+    public func show(open: [String]) {
+        self.open = open
+        keepTerminals()
+    }
 }

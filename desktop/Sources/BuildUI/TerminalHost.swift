@@ -672,7 +672,12 @@ public final class TerminalPool {
         return host
     }
 
+    /// A view that goes is updated once more, and must not make its terminal again.
+    private var wanted: Set<String>?
+    func isWanted(_ id: String) -> Bool { wanted?.contains(id) ?? true || id == masterID }
+
     func keep(only wanted: Set<String>) {
+        self.wanted = wanted
         for (id, host) in hosts where !wanted.contains(id) {
             host.disconnect()
             host.removeFromSuperview()
@@ -703,6 +708,7 @@ struct TerminalSurface: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { NSView() }
 
     func updateNSView(_ view: NSView, context: Context) {
+        guard pool.isWanted(paneID) else { return }
         let host = pool.host(paneID)
         guard host.superview !== view else { return }
         view.subviews.forEach { $0.removeFromSuperview() }
