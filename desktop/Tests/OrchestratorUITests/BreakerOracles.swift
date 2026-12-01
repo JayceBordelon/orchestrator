@@ -352,10 +352,36 @@ enum Oracles {
                 // A name may lose its middle in one line forms, and on a card only
                 // past three lines at the smallest size. Nothing else ever does.
                 let mayShorten = index == 0 && (card.card.form == .chips || BreakerReader.linesNeeded(text, 11, room, bold: true) > 3)
-                if mayShorten { continue }
+                // Three lines at most, then its middle is cut, always. Letters with
+                // marks of their own over them are not counted, they are no lines.
+                if index == 0, card.card.form != .chips, row.name.count > 20, !row.name.unicodeScalars.contains(where: { $0.properties.canonicalCombiningClass != .notReordered }),
+                    let pixels = rig.ink(card.host, 2), let lines = BreakerReader.linesOfTheName(pixels, card.host.bounds.size), lines > 3
+                {
+                    out.append(Violation(kind: "a name on more than three lines", detail: "\(lines) lines, '\(row.name.prefix(30))', \(Int(card.card.width)) wide"))
+                }
+                if mayShorten {
+                    continue
+                }
                 if shown.filter({ $0 == "…" }).count > text.filter({ $0 == "…" }).count {
                     out.append(Violation(kind: "the app's own ellipsis in a \(what)", detail: "'\(shown.suffix(50))' of '\(text.prefix(80))', \(row.name.prefix(20))"))
                 } else if plain(shown) != plain(text) {
+                    // What is drawn counts, not what this function lays out: a note may be
+                    // drawn smaller than it is laid out here, and then more of it is seen.
+                    var tries = [shown]
+                    if index == 2 {
+                        // The last line that was read of it. The note stands below it.
+                        let read = BreakerReader.lines(card, rig)
+                        if let drawn = read.reversed().lazy.map({ BreakerReader.drawnStarts(of: text, last: $0) }).first(where: { !$0.isEmpty }) { tries = [drawn[0]] }
+                    }
+                    if index == 3 {
+                        // Words that occur twice end where the whole of what was read ends.
+                        let read = BreakerReader.lines(card, rig), seen = read.reduce(0) { $0 + BreakerReader.core($1).count }
+                        let before = BreakerReader.core(row.name + BreakerReader.stateWords(row)).count
+                        let drawn = read.last.map { BreakerReader.drawnStarts(of: text, last: $0) } ?? []
+                        if let nearest = drawn.min(by: { abs(before + BreakerReader.core($0).count - seen) < abs(before + BreakerReader.core($1).count - seen) }) { tries = [nearest] }
+                    }
+                    if plain(tries[0]) == plain(text) { continue }
+                    let isBad = { (shown: String) -> Bool in
                     // Japanese may end at any character.
                     let isWide = shown.last?.unicodeScalars.first.map { $0.value > 0x2E80 && $0.value < 0xFFF0 } == true
                     let ends = isWide || shown.last.map { ".!?,:;".contains($0) } == true || plain(text).dropFirst(plain(shown).count).first.map { "(,;:.!?".contains($0) } == true
@@ -368,9 +394,21 @@ enum Oracles {
                     let first = plain(BreakerReader.clauses(text).first ?? text)
                     let wholeWords = text.split(separator: " ").reduce(into: [""]) { $0.append($0.last! + plain(String($1))) }
                     let isWord = wholeWords.contains(plain(shown)) || plain(shown).last.map { "/_-.".contains($0) } == true
+                    // A single word wider than the card may be cut at the end of a note's
+                    // last line.
+                    var rest = plain(shown)
+                    let cut = text.split(separator: " ").first { word in
+                        let whole = plain(String(word))
+                        if rest.count < whole.count { return true }
+                        rest = String(rest.dropFirst(whole.count))
+                        return false
+                    }
+                    let isCutWord = index == 3 && !rest.isEmpty && cut.map { plain(String($0)).hasPrefix(rest) && BreakerReader.width(String($0), 11, bold: false) > room } == true && BreakerReader.isFull(card, rig)
                     let isEarly = index == 3 && plain(shown).count < first.count + 1 && isWord && BreakerReader.isFull(card, rig)
-                    if !plain(text).hasPrefix(plain(shown)) || !ends && !isEndless && !isPlain && !isEarly {
-                        out.append(Violation(kind: "a \(what) stops inside a clause", detail: "'\(shown.suffix(50))' of '\(text.prefix(80))'"))
+                        return !plain(text).hasPrefix(plain(shown)) || !ends && !isEndless && !isPlain && !isEarly && !isCutWord
+                    }
+                    if tries.allSatisfy(isBad) {
+                        out.append(Violation(kind: "a \(what) stops inside a clause", detail: "'\(tries[0].suffix(50))' of '\(text.prefix(80))'"))
                     }
                 }
             }
@@ -409,6 +447,28 @@ enum Oracles {
     /// A smaller form of the row only where a richer one can not fit, by numbers
     /// of my own with room on the safe side. A window at rest, sized from larger.
     static func form(_ rig: BreakerRig) -> [Violation] {
+        var found = formNow(rig)
+        guard !found.isEmpty else { return [] }
+        // On a busy Mac the app may not have had its turn. Then it gets it, and what
+        // is still poorer after three seconds stays so.
+        let began = Date(), first = found[0]
+        while !found.isEmpty, Date().timeIntervalSince(began) < 3 {
+            _ = rig.frame()
+            rig.turn(1)
+            found = formNow(rig)
+        }
+        // What it changes to has its motion, and ends it before anything else is judged.
+        var left = 200
+        while left > 0 {
+            if !rig.frame(0.05) { rig.turn(5); if !rig.frame(0.05) { break } }
+            left -= 1
+        }
+        if found.isEmpty { found = formNow(rig) }
+        if found.isEmpty { print("late: \(first.kind) for \(Int(Date().timeIntervalSince(began) * 1000)) ms") }
+        return found
+    }
+
+    private static func formNow(_ rig: BreakerRig) -> [Violation] {
         guard let layout = rig.stage.settings.layout, !rig.model.store.rows.isEmpty else { return [] }
         let scale = rig.scale, size = rig.size, count = CGFloat(rig.model.store.rows.count)
         // Between the classes the one that leaves less room, so as to be sure.

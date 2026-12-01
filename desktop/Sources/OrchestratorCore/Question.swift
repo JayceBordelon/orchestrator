@@ -211,15 +211,33 @@ public enum Text {
         return last.isEmpty ? found : found + [last]
     }
 
+    /// The text up to each end of a sentence in it, the whole of it last. Its own
+    /// spaces stay: Japanese has none between its sentences.
+    public static func sentencePrefixes(_ text: String) -> [String] { prefixes(text, ".?!", "。！？") }
+
+    /// The text up to each end of a clause or a sentence in it, the whole of it last.
+    public static func clausePrefixes(_ text: String) -> [String] { prefixes(text, ".?!,;:", "。！？、") }
+
+    /// A Western mark ends where a space follows, a Japanese one by itself, with the
+    /// quotes that close after it.
+    private static func prefixes(_ text: String, _ western: String, _ wide: String) -> [String] {
+        var found: [String] = [], now = "", rest = text[...]
+        while let character = rest.popFirst() {
+            now.append(character)
+            let isWide = wide.contains(character) || "」』）".contains(character) && now.dropLast().last.map(wide.contains) == true
+            if rest.isEmpty { break }
+            if isWide ? !"」』）".contains(rest.first!) && !wide.contains(rest.first!) : western.contains(character) && rest.first!.isWhitespace {
+                found.append(now.trimmingCharacters(in: .whitespaces))
+            }
+        }
+        let last = now.trimmingCharacters(in: .whitespaces)
+        return last.isEmpty ? found : found + [last]
+    }
+
     /// As many whole sentences as are short, and the first in any case.
     static func opening(_ text: String, most: Int = 160) -> String {
-        var found = ""
-        for sentence in sentences(text) {
-            let longer = found.isEmpty ? sentence : found + " " + sentence
-            if !found.isEmpty, longer.count > most { break }
-            found = longer
-        }
-        return found
+        let all = sentencePrefixes(text)
+        return all.last { $0.count <= most } ?? all.first ?? ""
     }
 
     /// Untrusted text for the interface: no control, format or bidi override

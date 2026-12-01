@@ -73,4 +73,163 @@ final class OpenFindingsTests: XCTestCase {
             XCTAssertEqual(Oracles.pane(rig, hasContent: true) + Oracles.field(rig), [], "\(size), text \(scale), \(dropped) dropped, at rest")
         } }
     }
+
+    /// B47. Every ink of Settings on the ground that is worst for it: the brightest
+    /// in the dark look and the darkest in the light one, over every size a window
+    /// can have and wherever the lights drift. By the renderer's pixels, 4.5 each.
+    func testB47TheInksOfSettingsOnTheirWorstGround() throws {
+        let renderer = try XCTUnwrap(BreakerRig.renderer)
+        typealias Tone = SIMD3<Double>
+        func lum(_ c: Tone) -> Double { Pixels.luminance((c.x, c.y, c.z, 1)) }
+        func ratio(_ a: Tone, _ b: Tone) -> Double { (max(lum(a), lum(b)) + 0.05) / (min(lum(a), lum(b)) + 0.05) }
+        func over(_ under: Tone, _ color: Tone, _ a: Double) -> Tone { color * a + under * (1 - a) }
+        func tone(_ color: NSColor, _ dark: Bool) -> (Tone, Double) {
+            var found = color
+            NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance { found = color.usingColorSpace(.sRGB)! }
+            return (Tone(Double(found.redComponent), Double(found.greenComponent), Double(found.blueComponent)), Double(found.alphaComponent))
+        }
+        var worst: [String: (ratio: Double, at: String)] = [:]
+        let widths: [CGFloat] = [440, 480, 667, 900, 1402, 1728, 2560, 5120], heights: [CGFloat] = [330, 520, 640, 900, 1595, 2459, 2880]
+        for dark in [true, false] { for width in widths { for height in heights { for (scale, drift) in [(1, 0), (0.8, 3.1), (2, 9.4)] as [(CGFloat, Double)] {
+            let size = CGSize(width: width, height: height)
+            let layout = SettingsLayout(size: size, scale: scale)
+            guard layout.panel.width > 40, layout.panel.height > 40 else { continue }
+            // A fourth of the points shows a field of light whole.
+            let part = SettingsWorld.part(layout.panel, dark: dark, solid: false)
+            let found = try XCTUnwrap(renderer.image([part], .init(size: size, scale: 0.25, dark: dark, drift: drift)))
+            // Its bytes are in another order than `Pixels` reads.
+            let plain = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: found.width, pixelsHigh: found.height, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            try XCTUnwrap(NSGraphicsContext(bitmapImageRep: plain)).cgContext.draw(found, in: CGRect(x: 0, y: 0, width: found.width, height: found.height))
+            let pixels = Pixels(plain, 0.25)
+            func extreme(_ box: CGRect) -> Tone? {
+                var best: Tone?
+                for y in stride(from: Int(box.minY / 4) + 1, to: min(Int(box.maxY / 4) - 1, pixels.height), by: 2) {
+                    for x in stride(from: Int(box.minX / 4) + 1, to: min(Int(box.maxX / 4) - 1, pixels.width), by: 2) {
+                        let c = pixels.at(x, y), t = Tone(c.r, c.g, c.b)
+                        if best == nil || (dark ? lum(t) > lum(best!) : lum(t) < lum(best!)) { best = t }
+                    }
+                }
+                return best
+            }
+            func judge(_ ground: Tone, _ place: String, _ inks: [(String, NSColor)]) {
+                for (name, ink) in inks {
+                    let r = ratio(tone(ink, dark).0, ground), key = "\(dark ? "dark" : "light") \(name) on \(place)"
+                    if r < (worst[key]?.ratio ?? .infinity) { worst[key] = (r, "\(Int(width))x\(Int(height)) text \(scale) drift \(drift)") }
+                }
+            }
+            let text = ("text", Theme.textNS), muted = ("muted", Theme.mutedNS), warm = ("warm", Theme.warmNS), accent = ("accent", Theme.tealNS), working = ("working", Theme.workingNS)
+            let white = Tone(1, 1, 1), mark = tone(Theme.textNS, dark).0
+            let inner = layout.panel.insetBy(dx: 12, dy: 12)
+            if let panel = extreme(inner) {
+                judge(panel, "panel", [text, muted, warm, accent])
+                judge(over(panel, mark, 0.09), "a chip that is on", [text])
+                judge(over(panel, white, 0.08), "card", [text, muted, warm, accent, working])
+                judge(over(over(panel, white, 0.08), white, 0.08), "a button on a card", [text, muted])
+            }
+            if !layout.isNarrow, let side = extreme(CGRect(x: layout.edge, y: layout.panel.minY, width: layout.side, height: layout.panel.height)) {
+                judge(side, "side", [text, muted])
+                judge(over(side, mark, 0.09), "the page that is on", [text])
+            }
+        } } } }
+        let report = worst.sorted { $0.value.ratio < $1.value.ratio }.map { String(format: "%.2f %@, %@", $0.value.ratio, $0.key, $0.value.at) }
+        print("b47:\n" + report.joined(separator: "\n"))
+        XCTAssertGreaterThan(worst.count, 20, "nothing was judged")
+        for (key, found) in worst where found.ratio < 4.6 { XCTFail(String(format: "%.2f %@, %@", found.ratio, key, found.at)) }
+    }
+
+    /// B50. What nobody known did stands over everything else until it is closed by
+    /// hand, one at a time with how many more there are, and a long one keeps its button.
+    func testB50TheUnknownOneIsOnTopUntilItIsClosed() throws {
+        func entry(_ seq: UInt64, _ source: String?, by: String? = nil, kind: String = "answered", text: String = "2\n ❯ 1. Yes\n   2. No") throws -> JournalEntry {
+            var object: [String: Any] = ["seq": seq, "at_ms": 1, "kind": kind, "pane_id": "w1:p2", "text": text]
+            object["source"] = source
+            object["by"] = by
+            return try JSONDecoder().decode(JournalEntry.self, from: JSONSerialization.data(withJSONObject: object))
+        }
+        for (size, scale) in [(CGSize(width: 1440, height: 900), 1), (CGSize(width: 900, height: 600), 1), (CGSize(width: 900, height: 600), 1.6)] as [(CGSize, CGFloat)] { for dark in [true, false] {
+            let rig = try BreakerRig(size: size, scale: scale, dark: dark, moves: false)
+            defer { rig.close() }
+            var world = BreakerWorld()
+            for (name, prompt) in BreakerSceneTests.day.prefix(3) { world.apply(.join(name, prompt)) }
+            rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .idle)
+            rig.turn(5)
+            func read() throws -> String {
+                rig.turn(8)
+                return try BreakerEye.lines(XCTUnwrap(BreakerEye.ink(rig.root, dark: dark)), dark: dark, keepsCut: true).map(\.text).joined(separator: " ")
+            }
+            func has(_ want: String, _ what: String) throws {
+                let all = try read()
+                XCTAssertGreaterThanOrEqual(BreakerReader.share(of: want, in: all), 0.8, "\(size), text \(scale), \(dark ? "dark" : "light"), \(what): no '\(want)' in \(all.prefix(500))")
+            }
+            let store = rig.model.store
+            store.onTraffic([try entry(1, "unknown", by: "first (pid 811)")])
+            store.onTraffic([try entry(2, "unknown", by: "second (pid 812)")])
+            // Neither the orchestrator nor an agent that stands still pushes it away.
+            for seq in 3...8 as ClosedRange<UInt64> {
+                store.onTraffic([try entry(seq, "orchestrator")])
+                store.onTraffic([try entry(seq + 20, nil, kind: "stands", text: "It waits for a limit.")])
+            }
+            XCTAssertEqual(rig.model.held.first?.id, 2)
+            try has("It came from second", "two unknown")
+            try has("and 7 more", "two unknown and six that stand")
+            rig.model.dismissPassed(2)
+            try has("It came from first", "one closed")
+            rig.model.dismissPassed(1)
+            try has("does not go on", "both closed")
+            XCTAssertEqual(rig.model.held.filter(\.isForeign).count, 0)
+            store.onTraffic([try entry(40, "unknown", by: String(repeating: "a very long name of who it was ", count: 40))])
+            try has("Something else answered", "a long one")
+            try has("and 6 more", "a long one")
+            try has("Dismiss", "a long one")
+            XCTAssertGreaterThan(rig.stage.frames.pane.height, 100)
+        } }
+    }
+
+    /// B44. A note that is too long ends where a sentence or a clause does, also a
+    /// Japanese one in the middle of a run without spaces, and not at some word past it.
+    func testB44ANoteEndsAtAJapaneseSentenceToo() {
+        let japanese = "すべてのテストが成功しました。次はドキュメントを更新します。"
+        let note = "Implementing the authentication middleware x claude-opus-5-5 \(japanese) shipped I rewrote `TerminalHost.layout` in desktop/Sources/OrchestratorUI/TerminalHost.swift:355 and reran the gate, everything passes now."
+        func plain(_ text: String) -> String { text.filter { !$0.isWhitespace } }
+        for scale in [1, 1.6] as [CGFloat] { for room in [96, 150, 296] as [CGFloat] {
+            var seen = 0
+            for most in 1...14 {
+                let found = Lines.layout(note, style: .small, scale: scale, room: room, most: most)
+                let shown = plain(found.lines.joined())
+                XCTAssertLessThanOrEqual(found.lines.count, most)
+                guard shown != plain(note) else { continue }
+                let first = plain("Implementing the authentication middleware x claude-opus-5-5 すべてのテストが成功しました。")
+                if shown.count >= first.count {
+                    XCTAssertTrue(shown.last == "。" || shown.last == ",", "\(most) lines in \(room), text \(scale): '\(shown.suffix(30))'")
+                    seen += 1
+                }
+            }
+            XCTAssertGreaterThan(seen, 0, "nothing past the first sentence at \(room), text \(scale)")
+        } }
+        // What is taken from the screen keeps its own spaces.
+        XCTAssertEqual(OrchestratorCore.Text.sentencePrefixes(japanese), ["すべてのテストが成功しました。", japanese])
+        XCTAssertEqual(OrchestratorCore.Text.sentencePrefixes("はい。 次へ"), ["はい。", "はい。 次へ"])
+        XCTAssertEqual(OrchestratorCore.Text.sentencePrefixes("彼は「はい。」と言った。次"), ["彼は「はい。」", "彼は「はい。」と言った。", "彼は「はい。」と言った。次"])
+        XCTAssertEqual(OrchestratorCore.Text.sentencePrefixes("Done. Two of 4.060 failed! Why?"), ["Done.", "Done. Two of 4.060 failed!", "Done. Two of 4.060 failed! Why?"])
+        XCTAssertEqual(OrchestratorCore.Text.clausePrefixes("a, b: c.swift:35 d、e"), ["a,", "a, b:", "a, b: c.swift:35 d、", "a, b: c.swift:35 d、e"])
+    }
+
+    /// B49. A name stands on three lines at most, whatever it is made of, and then
+    /// loses its middle.
+    func testB49ANameHasThreeLinesAtMost() {
+        var shortened = 0
+        for name in [String(repeating: "W", count: 30), String(repeating: "日", count: 30), String(repeating: "long-name-", count: 5), String(repeating: "n", count: 60), "a b c d e f g h i j k l m n o p q r s t u v w x y z"] {
+            for scale in [0.85, 1, 1.3, 1.6, 2] as [CGFloat] { for room in stride(from: CGFloat(64), through: 296, by: 8) {
+                for lines in [1, 2, 3] as [CGFloat] {
+                    let tall = lines * Lines.lineHeight(.title) * scale
+                    let found = Lines.layout(name, style: .title, scale: scale, room: room, tall: tall)
+                    XCTAssertLessThanOrEqual(found.lines.count, 3, "'\(name.prefix(12))' at \(room), text \(scale), \(Int(lines)) lines of height: \(found.lines)")
+                    if found.lines.joined().contains("…") { shortened += 1 }
+                }
+            } }
+        }
+        XCTAssertGreaterThan(shortened, 20, "no name was long enough")
+    }
 }

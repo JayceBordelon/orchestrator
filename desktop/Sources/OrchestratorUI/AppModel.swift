@@ -242,6 +242,8 @@ public final class AppModel: ObservableObject {
         public let sentence: String
         /// Until it is closed by hand: it was neither the person nor the orchestrator.
         public var stays = false
+        /// Nobody known did it.
+        public var isForeign = false
     }
 
     static func isShown(_ entry: JournalEntry) -> Bool {
@@ -275,7 +277,7 @@ public final class AppModel: ObservableObject {
         }
         var sentence = foreign ? "Something unknown \(whole)." : "You \(whole) in another client."
         if foreign { sentence += by(entry) }
-        return PassedAnswer(id: entry.seq, pane: entry.paneID, sentence: sentence, stays: foreign)
+        return PassedAnswer(id: entry.seq, pane: entry.paneID, sentence: sentence, stays: foreign, isForeign: foreign)
     }
 
     private static func by(_ entry: JournalEntry) -> String {
@@ -300,8 +302,12 @@ public final class AppModel: ObservableObject {
         }
         if let asked = question?.text.last(where: { !$0.isEmpty }) { sentence += " It asked: \(asked)" }
         if source.isForeign { sentence += by(entry) }
-        return PassedAnswer(id: entry.seq, pane: entry.paneID, sentence: sentence, stays: source.isForeign)
+        return PassedAnswer(id: entry.seq, pane: entry.paneID, sentence: sentence, stays: source.isForeign, isForeign: source.isForeign)
     }
+
+    /// Those that stay until they are closed. What nobody known did comes first,
+    /// so nothing the orchestrator or an agent does can push it out of sight.
+    var held: [PassedAnswer] { passed.filter { $0.stays && $0.isForeign } + passed.filter { $0.stays && !$0.isForeign } }
 
     public func dismissPassed(_ id: UInt64) { passed.removeAll { $0.id == id } }
 

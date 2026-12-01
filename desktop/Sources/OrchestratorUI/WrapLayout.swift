@@ -50,11 +50,17 @@ struct WrapLayout: Layout {
 /// text that is taller than its pane can be shown.
 struct Tall: ViewModifier {
     let limit: CGFloat
+    /// What is more than there is room for goes out softly at the foot.
+    var fades = false
 
     func body(content: Content) -> some View {
         ViewThatFits(in: .vertical) {
             content
-            ScrollView { content }
+            if fades {
+                ScrollView { content.padding(.bottom, Theme.fade) }.modifier(FootFade(over: Theme.fade))
+            } else {
+                ScrollView { content }
+            }
         }
         .frame(maxHeight: limit)
         .fixedSize(horizontal: false, vertical: true)

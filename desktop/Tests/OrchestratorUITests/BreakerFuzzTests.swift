@@ -192,10 +192,9 @@ final class BreakerFuzzTests: XCTestCase {
                 }
                 if found.isEmpty { passed += 1 }
                 for fault in found {
-                    if let known = kinds[fault.kind] { kinds[fault.kind] = (known.count + 1, known.seed, known.detail) } else {
-                        kinds[fault.kind] = (1, seed, fault.detail)
-                        print("breaker: seed \(seed): \(fault.kind): \(fault.detail)")
-                    }
+                    // Every seed, not the first of its kind alone.
+                    print("breaker: seed \(seed): \(fault.kind): \(fault.detail)")
+                    if let known = kinds[fault.kind] { kinds[fault.kind] = (known.count + 1, known.seed, known.detail) } else { kinds[fault.kind] = (1, seed, fault.detail) }
                 }
             }
             if seed % 100 == 99 {
