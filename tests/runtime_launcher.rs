@@ -49,6 +49,8 @@ fn alive(pid: u32) -> bool {
 struct Home {
     dir: PathBuf,
     server_pids: BTreeSet<u32>,
+    /// For servers that this test starts.
+    server_env: Vec<(&'static str, &'static str)>,
 }
 
 impl Home {
@@ -65,6 +67,7 @@ impl Home {
         let home = Self {
             dir,
             server_pids: BTreeSet::new(),
+            server_env: Vec::new(),
         };
         fs::create_dir_all(home.config_dir()).unwrap();
         fs::write(
@@ -135,6 +138,7 @@ impl Home {
                 "ORCHESTRATOR_RT_TEST_PERSON",
                 std::process::id().to_string(),
             )
+            .envs(self.server_env.iter().copied())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -1801,6 +1805,44 @@ fn a_killed_runtime_holds_nothing_and_the_next_one_goes_on() {
     wait_until("the hold again", || keeps_awake(next));
     home.api(None, "awake.set", json!({ "mode": "off" }));
     wait_until("the release", || !keeps_awake(next));
+}
+
+/// The runtime is stopped for longer than it ever rests, as a sleep does.
+#[test]
+fn an_agent_that_a_sleep_cut_off_goes_on_and_the_orchestrator_hears_of_it() {
+    let mut home = Home::new();
+    home.server_env
+        .push(("ORCHESTRATOR_RT_SLEEP_GAP_MS", "8000"));
+    let server = home.start_server(None);
+    let panes = panes(&home, 2);
+    fs::write(
+        home.file("claude.pl"),
+        FAKE_CLAUDE
+            .replace("/master\"", "/pid-$ENV{WHO}\"")
+            .replace("/heard\"", "/heard-$ENV{WHO}\""),
+    )
+    .unwrap();
+    fake_claude_command(&home);
+    for (pane, who) in panes.iter().zip(["master", "cut", "idle"]) {
+        start_agent(&home, pane, who);
+    }
+    let heard =
+        |who: &str| fs::read_to_string(home.file(&format!("heard-{who}"))).unwrap_or_default();
+    report(&home, &panes[1], "working");
+    // It must have been seen at work.
+    std::thread::sleep(Duration::from_secs(6));
+    // SAFETY: our own server.
+    unsafe { libc::kill(server as libc::pid_t, libc::SIGSTOP) };
+    std::thread::sleep(Duration::from_secs(10));
+    unsafe { libc::kill(server as libc::pid_t, libc::SIGCONT) };
+    report(&home, &panes[1], "idle");
+    wait_until("the prompt", || {
+        heard("cut").contains("your work was cut off")
+    });
+    wait_until("the word to the orchestrator", || {
+        heard("master").contains("continued: cut")
+    });
+    assert!(!heard("idle").contains("cut off"), "it did not work");
 }
 
 /// An agent, and the orchestrator too, only reads it.

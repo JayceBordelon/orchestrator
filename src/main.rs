@@ -11,6 +11,7 @@ const NESTED_MESSAGES: [&str; 6] = [
     "recursion detected. base case not found. aborting.",
 ];
 
+mod after_sleep;
 mod agent_bypass;
 mod agent_resume;
 mod agent_view_eval;

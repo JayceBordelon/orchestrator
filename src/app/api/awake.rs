@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use crate::after_sleep::Seen;
 use crate::api::schema::{AgentStatus, AwakeInfo, AwakeMode, AwakeSetParams, ResponseResult};
 use crate::app::App;
 use crate::awake::{Event, Mode, Settings};
@@ -70,6 +71,33 @@ impl App {
         }
     }
 
+    fn seen_by_after_sleep(&self) -> Vec<Seen> {
+        let master = self.master_public_pane();
+        let now = now_ms();
+        self.collect_agent_infos()
+            .into_iter()
+            .map(|info| {
+                let name = info.name.unwrap_or_else(|| info.pane_id.clone());
+                let rests = self.tasks.get(&name).is_some_and(|task| {
+                    task.question.is_some()
+                        || task.waiting_for_user.is_some()
+                        || task.wait.as_ref().is_some_and(|wait| wait.until_ms > now)
+                        || task
+                            .progress
+                            .as_ref()
+                            .is_some_and(|progress| progress.done == progress.total)
+                });
+                Seen {
+                    master: Some(&info.pane_id) == master.as_ref(),
+                    pane_id: info.pane_id,
+                    name,
+                    status: info.agent_status,
+                    rests,
+                }
+            })
+            .collect()
+    }
+
     pub(crate) fn next_awake_look(&self, now: Instant) -> Instant {
         let held = self.awake.held() != crate::awake::Hold::default();
         let every = if held { LOOK_EVERY } else { REST_EVERY };
@@ -81,10 +109,15 @@ impl App {
             return Vec::new();
         }
         self.last_awake_look = Some(now);
-        let works = self
-            .collect_agent_infos()
+        let seen = self.seen_by_after_sleep();
+        for prompt in self.after_sleep.look(&seen, now_ms()) {
+            if self.prompt_pane(prompt.pane_id.clone(), prompt.text.clone()) {
+                self.after_sleep.did(&prompt, &seen);
+            }
+        }
+        let works = seen
             .iter()
-            .any(|info| info.agent_status == AgentStatus::Working);
+            .any(|agent| agent.status == AgentStatus::Working);
         let events = self.awake.look(works, now_ms());
         if events.contains(&Event::LetGo) {
             // The Mac may sleep from here on.

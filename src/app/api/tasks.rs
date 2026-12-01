@@ -274,7 +274,7 @@ impl App {
 
     /// Not over a half typed message, because Enter would send it, and not into a
     /// question, because Enter would answer it.
-    fn prompt_pane(&mut self, pane: String, text: String) -> bool {
+    pub(super) fn prompt_pane(&mut self, pane: String, text: String) -> bool {
         let Some((ws_idx, pane_id)) = self.parse_pane_id(&pane) else {
             return false;
         };
