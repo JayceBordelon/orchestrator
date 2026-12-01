@@ -305,6 +305,12 @@ def stage_is_two(home):
     return os.path.islink(home.at(".config/build")) and os.path.isdir(home.at(".config/orchestrator"))
 
 
+def wakes(run, binary):
+    """The Stop hook reminds nobody any more, so the runtime must wake every agent."""
+    if run.run([binary, "task", "stop-hook", "--who-wakes"]).strip() != "runtime":
+        raise Refused(f"{binary} does not wake the agents it starts, so an agent that stops would stay stopped")
+
+
 # Stage 1
 
 
@@ -315,6 +321,7 @@ def stage_runtime(run):
     version = run.run([run.binary, "--version"]).strip()
     if not version.startswith("Orchestrator "):
         raise Refused(f"{run.binary} says it is {version!r}")
+    wakes(run, run.binary)
     old = home.at(".local/bin/build")
     run.install(run.binary, ".local/bin/orchestrator")
     if not os.path.islink(old):
@@ -384,9 +391,11 @@ def hooks(run):
     named = [hook for hook in stop if "build-task stop-hook" in hook.get("command", "")]
     if len(named) > 1:
         raise Refused(f"~/{path} has {len(named)} Stop hooks of build-task")
-    if named:
-        run.write(path, text.replace(".local/bin/build-task stop-hook", ".local/bin/orchestrator task stop-hook"))
     binary = run.home.at(".local/bin/orchestrator")
+    if named:
+        if os.path.exists(binary):
+            wakes(run, binary)
+        run.write(path, text.replace(".local/bin/build-task stop-hook", ".local/bin/orchestrator task stop-hook"))
     if "build-agent-state" in text:
         run.keep(path)
         run.keep(".claude/hooks")

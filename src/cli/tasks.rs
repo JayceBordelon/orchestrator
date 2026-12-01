@@ -282,7 +282,14 @@ pub(super) fn run_task_command(args: &[String]) -> std::io::Result<i32> {
     match args.first().map(String::as_str) {
         None => return list(false, false),
         // What the script of before needed. The runtime wakes and reminds by itself.
-        Some("stop-hook") => return Ok(0),
+        Some("stop-hook") => {
+            // The rename takes the old reminder away only from a runtime that wakes
+            // agents it started itself, which the ones before it did not.
+            if args.get(1).map(String::as_str) == Some("--who-wakes") {
+                println!("runtime");
+            }
+            return Ok(0);
+        }
         Some("watch") => {
             println!(
                 "Do not start this again. The runtime watches by itself and prompts you when an agent needs you."
