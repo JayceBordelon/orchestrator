@@ -50,9 +50,11 @@ public struct MainView: View {
     }
 }
 
+/// It goes by itself after a while, but not while it is read.
 struct Banner: View {
     let text: String
     let dismiss: () -> Void
+    @State private var isRead = false
 
     var body: some View {
         Flow { Fit(text) } trailing: { Button("Dismiss", action: dismiss).buttonStyle(GlassButton()) }
@@ -60,6 +62,11 @@ struct Banner: View {
         .padding(.vertical, Theme.unit)
         .modifier(Card())
         .padding(.horizontal, Theme.unit).padding(.bottom, Theme.unit)
+        .onHover { isRead = $0 }
+        .task(id: isRead) {
+            guard !isRead, (try? await Task.sleep(for: .seconds(Theme.Motion.banner))) != nil else { return }
+            dismiss()
+        }
     }
 }
 
@@ -139,7 +146,7 @@ struct PhaseView: View {
     }
 }
 
-/// Cmd K: agents, commands, and a request to master.
+/// Cmd K: agents, and sentences for the orchestrator.
 struct PaletteView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var store: SessionStore
@@ -183,16 +190,6 @@ struct PaletteView: View {
                 model.putInMessage("Close the agents that are done: \(names).")
             })
         }
-        let commands: [(String, String, @MainActor () -> Void)] = [
-            ("Go to the orchestrator", "⌘1", { model.closeAll() }),
-            ("Show history", "⌘Y", { model.showsHistory = true }),
-            ("Next agent that needs you", "⌘J", { model.selectNextWaiting() }),
-            ("Larger text", "⌘+", { model.changeFont(by: 1) }),
-            ("Smaller text", "⌘-", { model.changeFont(by: -1) }),
-        ]
-        for (title, keys, run) in commands where matches(title) {
-            items.append(Item(id: title, title: title, detail: keys, run: run))
-        }
         if !needle.isEmpty {
             items.append(Item(id: "ask", title: "Write a message", detail: query) { model.putInMessage(query) })
         }
@@ -202,7 +199,7 @@ struct PaletteView: View {
     var body: some View {
         let items = Self.items(query, model: model, store: store)
         VStack(spacing: 0) {
-            TextField("Find an agent or a command", text: $query)
+            TextField("Find an agent, or write a message", text: $query)
                 .textFieldStyle(.plain).font(TextStyle.field.font(1))
                 .padding(2 * Theme.unit)
                 .focused($focused)

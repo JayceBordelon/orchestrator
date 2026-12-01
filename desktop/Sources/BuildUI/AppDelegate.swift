@@ -201,7 +201,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     /// The menu bar item lights for a moment, and VoiceOver hears what matters.
     private func showPulse(_ pulse: Pulse) {
-        guard Preferences.strands else { return }
+        guard Preferences.lights else { return }
         if !pulse.isFaint {
             statusItem?.button?.contentTintColor = Theme.signal(pulse.kind, dark: true)
             glyphRest?.cancel()
@@ -257,7 +257,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private func refreshCounts() {
         let waiting = store.count(.needsYou)
         let working = store.count(.working)
-        NSApp.dockTile.badgeLabel = waiting > 0 ? "\(waiting)" : nil
+        NSApp.dockTile.badgeLabel = Preferences.badge && waiting > 0 ? "\(waiting)" : nil
         let counts = waiting > 0 ? " \(waiting)" : working > 0 ? " \(working)" : ""
         statusItem?.button?.title = (TestRun.isOn ? " TEST" : "") + counts
         statusItem?.button?.setAccessibilityLabel(
@@ -316,13 +316,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         model.selectNextWaiting()
     }
     @objc func selectNumber(_ sender: NSMenuItem) { model.selectNumber(sender.tag) }
-    @objc func hideDetail(_ sender: Any?) {
-        if model.showsHistory {
-            model.showsHistory = false
-        } else if let last = model.open.last {
-            model.dismiss(last)
-        }
-    }
+    /// Only there when the orchestrator can not be reached.
+    @objc func emergencyMenu(_ sender: Any?) {}
     @objc func emergencyStop(_ sender: Any?) {
         guard model.masterIsOut, let row = model.openRows.last else { return }
         Task { await store.interrupt(row) }
@@ -357,8 +352,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         switch item.action {
         case #selector(nextWaiting(_:)): !store.waiting.isEmpty
         case #selector(keysToTerminal(_:)): { item.state = model.wantsTerminal ? .on : .off; return true }()
-        case #selector(hideDetail(_:)): !model.open.isEmpty || model.showsHistory
         // Only while master can not be talked to.
+        case #selector(emergencyMenu(_:)): { item.isHidden = !model.masterIsOut; return model.masterIsOut }()
         case #selector(emergencyStop(_:)): model.masterIsOut && model.openRows.last?.state == .working
         case #selector(emergencyType(_:)): model.masterIsOut && !model.open.isEmpty
         default: true
@@ -377,9 +372,7 @@ extension AppDelegate: NSMenuDelegate {
         switch store.phase {
         case .live:
             if store.rows.isEmpty { line("No agents") }
-            for state in RowState.allCases where store.count(state) > 0 {
-                line("\(store.count(state)) \(state.word)")
-            }
+            if store.count(.working) > 0 { line("\(store.count(.working)) working") }
         case .starting, .upgrading: line("Starting")
         case .reconnecting: line("Reconnecting")
         case .offline: line("The server is not running")
@@ -387,7 +380,7 @@ extension AppDelegate: NSMenuDelegate {
         }
         for row in store.waiting.prefix(8) {
             let item = NSMenuItem(
-                title: "Answer \(row.name)", action: #selector(openAgent(_:)), keyEquivalent: "")
+                title: "\(row.name) needs you", action: #selector(openAgent(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = row.id
             menu.addItem(item)
@@ -460,18 +453,19 @@ enum MenuBuilder {
         ])
         var agents = [
             item("Next That Needs You", #selector(AppDelegate.nextWaiting(_:)), "j"),
-            item("Hide Agent", #selector(AppDelegate.hideDetail(_:)), "w", [.command, .shift]),
             .separator(),
             item("Orchestrator", #selector(AppDelegate.selectNumber(_:)), "1", tag: 1),
         ]
         agents += (2...9).map {
             item("Agent \($0 - 1)", #selector(AppDelegate.selectNumber(_:)), "\($0)", tag: $0)
         }
-        agents += [
-            .separator(),
-            item("Emergency: Stop Open Agent", #selector(AppDelegate.emergencyStop(_:))),
-            item("Emergency: Type into Open Agent", #selector(AppDelegate.emergencyType(_:))),
-        ]
+        let emergency = NSMenuItem(title: "Emergency", action: #selector(AppDelegate.emergencyMenu(_:)), keyEquivalent: "")
+        emergency.target = target
+        let inside = NSMenu(title: "Emergency")
+        inside.addItem(item("Stop Open Agent", #selector(AppDelegate.emergencyStop(_:))))
+        inside.addItem(item("Type into Open Agent", #selector(AppDelegate.emergencyType(_:))))
+        emergency.submenu = inside
+        agents += [.separator(), emergency]
         menu("Agents", agents)
         menu("Window", [
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m", own: false),

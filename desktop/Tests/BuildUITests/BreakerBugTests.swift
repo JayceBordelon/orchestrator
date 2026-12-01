@@ -300,6 +300,10 @@ final class BreakerBugTests: XCTestCase {
             defer { rig.close() }
             XCTAssertEqual(Oracles.shortened(rig).first, nil, "\(size)")
         }
+        // Without spaces: Japanese is broken between its characters, and an endless word where it has to be.
+        let (wide, _) = try rig(BreakerSceneTests.day.map { .join($0.0, $0.1) } + [.say(0, "すべてのテストが成功しました。次はドキュメントを更新します。"), .idle(0), .say(1, String(repeating: "x", count: 60)), .idle(1)])
+        defer { wide.close() }
+        XCTAssertEqual(Oracles.shortened(wide).first, nil)
     }
 
     /// B24. A click on the count moves the row, and no card stays where it was.
@@ -340,5 +344,18 @@ final class BreakerBugTests: XCTestCase {
                 XCTAssertEqual(rig.ghosts, [], "at \(width), \(moves ? "with motion" : "without")")
             }
         }
+    }
+
+    /// B25. Send stands in the middle of a field of one line, at every text size.
+    func testB25SendStandsInTheMiddleOfItsField() throws {
+        for scale in [0.8, 1, 1.3, 1.6, 2] as [CGFloat] { for size in [CGSize(width: 900, height: 600), CGSize(width: 1440, height: 900), CGSize(width: 520, height: 1200)] {
+            let rig = try BreakerRig(size: size, scale: scale, dark: true, moves: false)
+            defer { rig.close() }
+            rig.turn(4)
+            let send = try XCTUnwrap(rig.stage.shownPanes.last).frame, field = rig.stage.shownPanes[rig.stage.shownPanes.count - 2].frame
+            let top = send.minY - field.minY, foot = field.maxY - send.maxY
+            XCTAssertLessThanOrEqual(abs(top - foot), 3, "text \(scale), \(size): \(top) over it, \(foot) under it")
+            XCTAssertGreaterThanOrEqual(min(top, foot), 5, "text \(scale), \(size)")
+        } }
     }
 }

@@ -10,6 +10,14 @@ struct MessageBar: View {
         ("Send" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 15 * scale)]).width.rounded(.up) + 30
     }
 
+    /// The height of Send and its place over the foot of the field, in the middle
+    /// of one line of text.
+    static func send(_ scale: CGFloat, tight: Bool) -> (height: CGFloat, foot: CGFloat) {
+        let field = max(tight ? WindowLayout.field(scale) : least, 22.5 * scale + (tight ? 18 : 30))
+        let height = min((tight ? 26 : 32.5) * max(scale, 1), field - 14)
+        return (height, scale <= 1 && !tight ? 11 : (field - height) / 2)
+    }
+
     @ObservedObject var model: AppModel
     @ObservedObject var store: SessionStore
     @Environment(\.textScale) private var scale
@@ -78,13 +86,14 @@ struct MessageBar: View {
                 .frame(height: fieldHeight)
             Button { model.sendMessage() } label: {
                 Fit("Send", whole: true)
-                    .frame(width: Self.sendWidth(scale), height: isTight ? 26 * max(scale, 1) : 32.5 * max(scale, 1))
+                    .frame(width: Self.sendWidth(scale), height: Self.send(scale, tight: isTight).height)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .opacity(model.canSend ? 1 : 0.35)
             .allowsHitTesting(model.canSend)
-            .padding(.leading, isTight ? 10 : 18).padding([.trailing, .bottom], isTight ? 7.5 : 11)
+            .padding(.leading, isTight ? 10 : 18).padding(.trailing, isTight ? 7.5 : 11)
+            .padding(.bottom, Self.send(scale, tight: isTight).foot)
         }
     }
 

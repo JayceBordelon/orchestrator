@@ -115,15 +115,16 @@ final class LayoutTests: XCTestCase {
                     "\(card) leaves the row in \(context)", line: line)
             }
         }
-        checkTexts(found, context, line: line)
+        checkTexts(found, context, rowShows: stage.settings.layout?.row != .strip, line: line)
     }
 
     /// Nothing leaves its host sideways, and no word of state is under a text.
     private func checkTexts(
         _ found: (row: CGRect, pane: CGRect, program: CGRect, bar: CGRect, cards: [String: CGRect]), _ context: String,
-        line: UInt
+        rowShows: Bool = true, line: UInt
     ) {
-        for (host, probes) in Probes.hosts {
+        // In the strip no card is drawn.
+        for (host, probes) in Probes.hosts where rowShows || found.cards[host] == nil {
             let width = found.cards[host]?.width ?? found.pane.width
             for probe in probes where probe.name != "panel" {
                 XCTAssertTrue(

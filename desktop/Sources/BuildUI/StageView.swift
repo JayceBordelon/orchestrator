@@ -403,8 +403,8 @@ final class StageView: NSView {
         panes.append(PanePart(
             frame: field, look: Theme.Glass.bar(dark: dark, solid: solid, focus: barLook.selected, waits: barLook.ask)))
         var send = Theme.Glass.send(dark: dark, enabled: model.canSend)
-        let tight = layoutNow?.isTight ?? false, tall = (tight ? 26 : 32.5) * max(settings.scale, 1), off: CGFloat = tight ? 7.5 : 11
-        send.frame = CGRect(x: field.maxX - off - sendWidth, y: field.maxY - off - tall, width: sendWidth, height: tall)
+        let tight = layoutNow?.isTight ?? false, found = MessageBar.send(settings.scale, tight: tight), off: CGFloat = tight ? 7.5 : 11
+        send.frame = CGRect(x: field.maxX - off - sendWidth, y: field.maxY - found.foot - found.height, width: sendWidth, height: found.height)
         panes.append(send)
         shownPanes = panes
         world.show(panes, flat: solid)

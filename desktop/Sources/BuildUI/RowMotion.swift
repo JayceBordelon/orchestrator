@@ -50,7 +50,7 @@ struct RowMotion {
         var opacity: Double
     }
 
-    static let pull = 2.76
+    static let pull = 2.8
 
     private(set) var items: [Item] = []
     private(set) var width = Spring(Double(Stage.widest), pull: pull)

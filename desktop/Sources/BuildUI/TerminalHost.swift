@@ -7,36 +7,25 @@ import SwiftUI
 public enum Preferences {
     nonisolated(unsafe) public static var defaults = UserDefaults.standard
 
-    static var fontSize: CGFloat {
-        get {
-            let size = defaults.double(forKey: "terminalFontSize")
-            return size == 0 ? 14 : min(max(size, 8), 32)
-        }
-        set { defaults.set(Double(min(max(newValue, 8), 32)), forKey: "terminalFontSize") }
+    /// One size for all text. The terminal's own gives way where it must.
+    static var fontSize: CGFloat { (14 * textScale * 2).rounded() / 2 }
+
+    /// Light on strands when agents talk, and around what works.
+    static var lights: Bool {
+        get { defaults.object(forKey: "lights") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "lights") }
     }
 
-    /// Light on strands when master and its agents talk.
-    static var strands: Bool {
-        get { defaults.object(forKey: "strands") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "strands") }
+    /// The Dock's badge, off unless it is wanted.
+    static var badge: Bool {
+        get { defaults.bool(forKey: "badge") }
+        set { defaults.set(newValue, forKey: "badge") }
     }
 
-    /// The light that circles what works.
-    static var glow: Bool {
-        get { defaults.object(forKey: "glow") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "glow") }
-    }
+    /// The longest line of text the orchestrator's pane gives its program.
+    static let maxColumns = 110
 
-    /// The longest line master's pane gives its program.
-    static var maxColumns: Int {
-        get {
-            let value = defaults.integer(forKey: "maxColumns")
-            return value == 0 ? 110 : min(max(value, 60), 400)
-        }
-        set { defaults.set(min(max(newValue, 60), 400), forKey: "maxColumns") }
-    }
-
-    /// The text of the interface, not of terminals.
+    /// The size of all text, 1 is the design's own.
     static var textScale: CGFloat {
         get {
             let scale = defaults.double(forKey: "textScale")

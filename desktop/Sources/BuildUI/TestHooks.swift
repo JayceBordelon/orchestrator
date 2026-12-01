@@ -70,15 +70,6 @@ enum TestHooks {
             await snap("02-text-largest")
             Preferences.textScale = scale; apply()
             await snap("02-text-back")
-            let font = Preferences.fontSize
-            Preferences.fontSize = font + 5; apply()
-            await snap("03-font-larger")
-            Preferences.fontSize = font; apply()
-            await snap("03-font-back")
-            Preferences.defaults.set(true, forKey: "opaque"); apply()
-            await snap("05-solid")
-            Preferences.defaults.set(false, forKey: "opaque"); apply()
-            await snap("05-solid-back")
             // A drag both ways, with pictures while it moves.
             for step in 0..<24 {
                 let t = step < 12 ? CGFloat(step) : CGFloat(24 - step)

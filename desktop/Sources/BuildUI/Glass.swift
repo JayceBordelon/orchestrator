@@ -123,8 +123,7 @@ final class MainWindow: NSWindow {
 struct SolidSurfaces: Equatable {
     var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     var moreContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-    var chosen = Preferences.defaults.bool(forKey: "opaque")
-    var isSolid: Bool { reduceTransparency || moreContrast || chosen || TestRun.solid }
+    var isSolid: Bool { reduceTransparency || moreContrast || TestRun.solid }
     static let changed = Notification.Name("dev.build.desktop.surfaces")
 }
 

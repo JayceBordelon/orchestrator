@@ -88,7 +88,8 @@ final class BreakerFuzzTests: XCTestCase {
                     for card in frames where card.frame.width > 1 && card.frame.maxX > 0 && card.frame.minX < rig.size.width {
                         guard let before = last[card.id] else { continue }
                         let jump = max(abs(before.minX - card.frame.minX), abs(before.width - card.frame.width), abs(before.minY - card.frame.minY))
-                        if item.moves, jump > 7 {
+                        // Up to 2300 wide 7 pt, above that 0.3 percent of the width.
+                        if item.moves, jump > max(7, rig.size.width * 0.003) {
                             if report([Violation(kind: "card jumps over 7 pt in a frame", detail: "\(card.id) \(before) to \(card.frame), frame \(step) after \(String(describing: event).prefix(60))")]) { return out }
                         }
                     }

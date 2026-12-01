@@ -321,10 +321,21 @@ enum Oracles {
             let row = card.card.row, scale = card.card.scale, inset = AgentCard.inset(card.card.width, scale)
             let room = card.card.width - inset.leading - inset.trailing
             let all = texts(card.card)
-            // As the card itself shares its lines out.
-            let shares = AgentCardText(
-                row: row, width: card.card.width, scale: scale, hasNote: card.card.form == .cards, height: card.card.height).shares
-            let most = [shares.name, Int.max, shares.task, shares.note]
+            func lines(_ index: Int) -> Int {
+                all[index].0.isEmpty ? 0 : Lines.layout(all[index].0, style: all[index].1, scale: scale, room: room).lines.count
+            }
+            let line = Lines.lineHeight(.body) * scale, small = Lines.lineHeight(.small) * scale
+            var most = [Int.max, .max, .max, .max]
+            if let height = card.card.height {
+                var left = height - inset.top - inset.bottom + 1 - CGFloat(lines(1)) * line
+                // Four lines of what it says come before a long name.
+                let says = CGFloat(min(lines(3), 4)) * small
+                most[0] = max(1, min(lines(0), Int((left - says) / line)))
+                left -= CGFloat(most[0]) * line
+                most[3] = max(0, min(lines(3), Int(left / small)))
+                left -= CGFloat(most[3]) * small + 2
+                most[2] = max(0, min(lines(2), Int(left / line)))
+            }
             for (index, what) in ["name", "state", "task", "note"].enumerated() where !all[index].0.isEmpty && most[index] > 0 {
                 let text = all[index].0
                 let shown = Lines.layout(text, style: all[index].1, scale: scale, room: room, most: most[index]).lines.joined(separator: " ")

@@ -138,7 +138,7 @@ public final class StrandField {
     /// Moves every light by one step. A change of size moves none of them.
     private func circle(_ step: Double) -> Bool {
         var wanted: [String: (card: CGRect, radius: CGFloat, speed: Double)] = [:]
-        if Preferences.glow {
+        if Preferences.lights {
             for (id, state) in states where state == .working {
                 if let card = ends[id] { wanted[id] = (card, Theme.Radius.card, Theme.Orbit.card) }
             }

@@ -267,6 +267,8 @@ struct Lines: View {
     let room: CGFloat
     /// The lines there are for it. The last one says if there is more.
     var most = Int.max
+    /// For a name, the height there is for it in place of a number of lines.
+    var tall: CGFloat?
     @Environment(\.textScale) private var scale
 
     static func lineHeight(_ style: TextStyle) -> CGFloat { (style == .small ? 14 : 15) * 1.5 }
@@ -311,7 +313,7 @@ struct Lines: View {
 
     /// The lines as they are drawn, and the size of the text in them.
     static func layout(
-        _ text: String, style: TextStyle, scale: CGFloat, room: CGFloat, most: Int = .max
+        _ text: String, style: TextStyle, scale: CGFloat, room: CGFloat, most: Int = .max, tall: CGFloat? = nil
     ) -> (lines: [String], size: CGFloat) {
         let whole = style.nsFont(scale)
         func lines(_ size: CGFloat) -> ([String], NSFont, Bool) {
@@ -325,33 +327,29 @@ struct Lines: View {
             size = max(TextStyle.least, size - 0.5)
             found = lines(size)
         }
-        func fitted(_ lines: [String]) -> [String] {
-            style == .title ? lines.map { cut($0, found.1, room) } : lines.flatMap { split($0, found.1, room) }
-        }
+        func fitted(_ lines: [String]) -> [String] { lines.flatMap { split($0, found.1, room) } }
         var shown = found.2 ? found.0 : fitted(found.0)
-        if shown.count > max(most, 1) {
+        let overflows = tall.map { CGFloat(shown.count) * lineHeight(style) * scale > $0 + 0.5 } ?? (shown.count > max(most, 1))
+        if overflows {
             // As much as has room and can be read by itself. The rest is in full
             // under the pointer and when it is opened.
-            if style == .title { return (shortName(text, found.1, room, most), size) }
+            // A name of too many lines gets smaller, and only one that is still too
+            // long loses its middle.
+            if style == .title {
+                let height = tall ?? CGFloat(most) * lineHeight(style) * scale
+                var small = size
+                while small > TextStyle.least {
+                    small = max(TextStyle.least, small - 0.5)
+                    found = lines(small)
+                    shown = fitted(found.0)
+                    if CGFloat(shown.count) * small * 1.5 <= height + 0.5 { return (shown, small) }
+                }
+                return (shortName(text, found.1, room, max(most == 1 ? 1 : 3, Int(height / (small * 1.5)))), small)
+            }
             let whole = broken(opening(text, font: found.1, room: room, most: most), font: found.1, room: room)
             shown = Array(fitted(whole).prefix(max(most, 1)))
         }
         return (shown, size)
-    }
-
-    /// Too wide even when small. A name shows its start and its end, and is in
-    /// full under the pointer. Anything else goes on in the next line.
-    private static func cut(_ line: String, _ font: NSFont, _ room: CGFloat) -> String {
-        func fits(_ text: String) -> Bool { (text as NSString).size(withAttributes: [.font: font]).width <= room }
-        guard !fits(line) else { return line }
-        let mark = "…"  // names only
-        var keep = line.count - 1
-        while keep > 2 {
-            let shown = String(line.prefix((keep + 1) / 2)) + mark + String(line.suffix(keep / 2))
-            if fits(shown) { return shown }
-            keep -= 1
-        }
-        return mark
     }
 
     /// A name of more lines than there are, without its middle.
@@ -361,10 +359,19 @@ struct Lines: View {
         while keep > 2 {
             let short = String(name.prefix((keep + 1) / 2)) + mark + String(name.suffix(keep / 2))
             let lines = broken(short, font: font, room: room)
-            if lines.count <= max(most, 1) { return lines.map { cut($0, font, room) } }
+            let fitted = lines.flatMap { split($0, font, room) }
+            if fitted.count <= max(most, 1) { return fitted }
             keep -= 1
         }
         return [mark]
+    }
+
+    /// The height of one line. One of a name that got smaller for its height is
+    /// lower.
+    static func drawnHeight(_ found: (lines: [String], size: CGFloat), _ style: TextStyle, _ scale: CGFloat, _ tall: CGFloat?) -> CGFloat {
+        let whole = lineHeight(style) * scale
+        guard let tall, CGFloat(found.lines.count) * whole > tall + 0.5 else { return whole }
+        return found.size * 1.5
     }
 
     /// In pieces of whole characters that fit.
@@ -403,12 +410,12 @@ struct Lines: View {
     }
 
     var body: some View {
-        let found = Self.layout(text, style: style, scale: scale, room: room, most: most)
+        let found = Self.layout(text, style: style, scale: scale, room: room, most: most, tall: tall)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(found.lines.enumerated()), id: \.offset) { line in
                 Text(line.element).font(style.font(scale, size: found.size)).foregroundStyle(color)
                     .fixedSize()
-                    .frame(height: Self.lineHeight(style) * scale)
+                    .frame(height: Self.drawnHeight(found, style, scale, tall))
                     .transition(.opacity)
             }
         }

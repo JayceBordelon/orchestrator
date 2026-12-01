@@ -63,8 +63,8 @@ final class StrandTests: XCTestCase {
     func testItSleepsWhenNothingMoves() {
         let field = field()
         // What circles has its own test.
-        Preferences.glow = false
-        defer { Preferences.glow = true }
+        Preferences.lights = false
+        defer { Preferences.lights = true }
         let now = StrandField.now
         for _ in 0..<600 where field.advance(now) {}
         XCTAssertFalse(field.advance(now))

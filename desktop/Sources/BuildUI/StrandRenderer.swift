@@ -110,7 +110,7 @@ final class StrandRenderer {
         pass.colorAttachments[0].storeAction = .store
         pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
-        let vertices = Preferences.strands
+        let vertices = Preferences.lights
             ? StrandScene.vertices(field, now: frame.now, dark: frame.dark, still: frame.still) : []
         if !vertices.isEmpty, let data = room(for: vertices) {
             encoder.setRenderPipelineState(strandPipeline)

@@ -1,7 +1,7 @@
 import BuildCore
 import SwiftUI
 
-/// One agent beside master: what it was asked, its terminal, what it changed.
+/// One agent over the orchestrator: its terminal, what it changed, what happened.
 struct DetailView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var store: SessionStore
@@ -11,9 +11,7 @@ struct DetailView: View {
     @State private var tab = Tab.terminal
     @State private var changes: [String]?
 
-    enum Tab: String, CaseIterable { case terminal = "Terminal", prompt = "Prompt", changes = "Changes", timeline = "Timeline" }
-
-    private var steps: [JournalEntry] { store.journal.filter { $0.paneID == row.id || $0.fromPaneID == row.id } }
+    enum Tab: String, CaseIterable { case terminal = "Terminal", changes = "Changes", history = "History" }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -48,7 +46,9 @@ struct DetailView: View {
                 TerminalSurface(pool: model.pool, paneID: row.id)
                     .opacity(tab == .terminal ? 1 : 0)
                     .accessibilityHidden(tab != .terminal)
-                if tab != .terminal {
+                if tab == .history {
+                    HistoryView(model: model, store: store, now: now, only: row.id)
+                } else if tab == .changes {
                     ScrollView {
                         content.padding(1.5 * Theme.unit)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -62,17 +62,7 @@ struct DetailView: View {
         .accessibilityLabel("\(row.name), \(row.state.word)")
     }
 
-    @ViewBuilder private var content: some View {
-        switch tab {
-        case .terminal: EmptyView()
-        case .prompt:
-            Text(row.prompt.map { prompt in
-                prompt.split(separator: "\n", omittingEmptySubsequences: false)
-                    .map { Text_clean(String($0)) }.joined(separator: "\n")
-            } ?? "The prompt was not recorded.")
-                .font(TextStyle.body.font(scale)).foregroundStyle(row.prompt == nil ? Theme.muted : Theme.text)
-                .textSelection(.enabled)
-        case .changes:
+    private var content: some View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Uncommitted in \(row.place.isEmpty ? "its directory" : row.place)")
                     .font(TextStyle.small.font(scale)).foregroundStyle(Theme.muted)
@@ -88,28 +78,7 @@ struct DetailView: View {
                     Text("Reading").font(TextStyle.body.font(scale)).foregroundStyle(Theme.muted)
                 }
             }
-        case .timeline:
-            if steps.isEmpty {
-                Text("Nothing yet").font(TextStyle.body.font(scale)).foregroundStyle(Theme.muted)
-            } else {
-                VStack(alignment: .leading, spacing: Theme.unit) {
-                    ForEach(steps) { entry in
-                        Button { model.showInHistory(entry) } label: {
-                            StepLine(
-                                entry: entry,
-                                name: entry.paneID == row.id
-                                    ? nil : store.rows.first { $0.id == entry.paneID }?.name,
-                                now: now)
-                        }
-                        .buttonStyle(.plain)
-                        .onHover { if $0 { model.replay(entry) } }
-                    }
-                }
-            }
-        }
     }
-
-    private func Text_clean(_ text: String) -> String { BuildCore.Text.clean(text) }
 
     /// Files that differ from the last commit. `git` may not write anything.
     nonisolated static func changes(in cwd: String?) async -> [String] {

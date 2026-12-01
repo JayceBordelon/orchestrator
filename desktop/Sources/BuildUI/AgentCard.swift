@@ -26,8 +26,8 @@ struct AgentCardText: View {
 
     /// How many lines each text gets. The name and the state come first, then
     /// what it says, then its task. Only whole lines are shown.
-    var shares: (name: Int, task: Int, note: Int) {
-        guard let height else { return (.max, showsTask ? .max : 0, .max) }
+    private var shares: (name: CGFloat?, task: Int, note: Int) {
+        guard let height else { return (nil, showsTask ? .max : 0, .max) }
         let inset = AgentCard.inset(width, scale)
         let line = Lines.lineHeight(.body) * scale, small = Lines.lineHeight(.small) * scale
         func count(_ text: String, _ style: TextStyle) -> Int {
@@ -35,10 +35,11 @@ struct AgentCardText: View {
         }
         var left = height - inset.top - inset.bottom + 1
         left -= CGFloat(count(word, .body)) * line
-        // Two lines of what it says come before a long name.
-        let says = min(CGFloat(count(self.note, .small)), 2) * small
-        let name = max(1, min(count(row.name, .title), Int((left - says) / line)))
-        left -= CGFloat(name) * line
+        // Four lines of what it says come before a long name.
+        let says = min(CGFloat(count(self.note, .small)), 4) * small
+        let name = max(left - says, line)
+        let drawn = Lines.layout(row.name, style: .title, scale: scale, room: room, tall: name)
+        left -= CGFloat(drawn.lines.count) * Lines.drawnHeight(drawn, .title, scale, name)
         let note = max(0, min(count(self.note, .small), Int(left / small)))
         left -= CGFloat(note) * small + 2
         let task = showsTask ? max(0, min(count(row.task, .body), Int(left / line))) : 0
@@ -50,7 +51,7 @@ struct AgentCardText: View {
     var body: some View {
         let shares = shares
         VStack(alignment: .leading, spacing: 0) {
-            Lines(text: row.name, style: .title, room: room, most: shares.name)
+            Lines(text: row.name, style: .title, room: room, tall: shares.name)
             StateLabel(state: row.state, word: isNew ? "starting" : nil, room: room)
             if shares.task > 0, !row.task.isEmpty { Lines(text: row.task, room: room, most: shares.task).padding(.top, 2) }
             if shares.note > 0, !note.isEmpty {
@@ -159,7 +160,6 @@ struct AgentCard: View {
         .buttonStyle(.plain)
         .help(hint)
         .onHover { model.hovered = $0 ? row.id : (model.hovered == row.id ? nil : model.hovered) }
-        .contextMenu { Button("Show terminal") { model.select(row.id) } }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(spoken)
@@ -168,7 +168,8 @@ struct AgentCard: View {
 
     /// In full, also what had no room.
     private var hint: String {
-        let parts: [String] = [row.name, row.task, AgentCardText.note(row, showsTask: true)]
+        let time = Clock.short((now ?? Date()).timeIntervalSince(row.since))
+        let parts: [String] = [row.name, "\(row.state.word) for \(time)", row.task, AgentCardText.note(row, showsTask: true)]
         return parts.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 

@@ -31,6 +31,8 @@ struct StepLine: View {
     let entry: JournalEntry
     let name: String?
     var now: Date?
+    /// What was asked is there in full.
+    var isWhole = false
     @Environment(\.textScale) private var scale
 
     private static let time: DateFormatter = {
@@ -48,7 +50,14 @@ struct StepLine: View {
             VStack(alignment: .leading, spacing: 2) {
                 Fit([name, entry.kind.sentence].compactMap { $0 }.joined(separator: " "))
                 if let text = entry.text, entry.kind == .prompted || entry.kind == .spawned {
-                    Fit(BuildCore.Text.sentence(text), color: Theme.muted)
+                    if isWhole {
+                        ForEach(Array(text.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) {
+                            Fit(BuildCore.Text.clean(String($0.element)), color: Theme.muted)
+                        }
+                        .textSelection(.enabled)
+                    } else {
+                        Fit(BuildCore.Text.sentence(text), color: Theme.muted)
+                    }
                 }
             }
             Spacer(minLength: 0)
@@ -62,10 +71,14 @@ struct HistoryView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var store: SessionStore
     var now: Date?
+    /// Only what one agent did and was told, with nothing to close.
+    var only: String?
 
     private var shown: [JournalEntry] {
         let master = store.master?.paneID
-        return Self.story(store.journal.filter { $0.paneID != master })
+        return Self.story(store.journal.filter { entry in
+            only.map { entry.paneID == $0 || entry.fromPaneID == $0 } ?? (entry.paneID != master)
+        })
     }
 
     /// Opening an agent and giving it its task is one decision, so it is one
@@ -100,6 +113,7 @@ struct HistoryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if only == nil {
             HStack {
                 Spacer()
                 CloseButton("Close history") { model.showsHistory = false }
@@ -107,6 +121,7 @@ struct HistoryView: View {
             .padding(.horizontal, Theme.unit)
             .frame(minHeight: 5 * Theme.unit)
             .fixedSize(horizontal: false, vertical: true)
+            }
             if !store.hasHistory {
                 message("This runtime keeps no history yet. It starts with the next version.")
             } else if shown.isEmpty {
@@ -117,13 +132,13 @@ struct HistoryView: View {
                     LazyVStack(alignment: .leading, spacing: Theme.unit) {
                         ForEach(shown) { entry in
                             Button { model.select(entry.paneID) } label: {
-                                StepLine(entry: entry, name: name(entry), now: now)
+                                StepLine(entry: entry, name: only == entry.paneID ? nil : name(entry), now: now, isWhole: only != nil)
                                     .padding(1.25 * Theme.unit).modifier(Card())
                             }
                             .buttonStyle(.plain)
                             .id(entry.seq)
                             .onHover { if $0 { model.replay(entry) } }
-                            .disabled(!store.rows.contains { $0.id == entry.paneID })
+                            .disabled(only != nil || !store.rows.contains { $0.id == entry.paneID })
                         }
                     }
                     .padding(2 * Theme.unit)
