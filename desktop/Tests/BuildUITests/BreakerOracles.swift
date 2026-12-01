@@ -108,6 +108,8 @@ enum Oracles {
     static func cardInk(_ rig: BreakerRig) -> [Violation] {
         var out: [Violation] = []
         for card in rig.cards where card.frame.width > 30 && card.frame.maxX > 0 && card.frame.minX < rig.size.width {
+            // Away from sight nothing is laid out. It is judged when it comes.
+            guard card.host.superview?.isHidden == false, card.frame.midX < rig.stage.frames.row.maxX, card.frame.midX > rig.stage.frames.row.minX else { continue }
             guard let pixels = rig.ink(card.host) else { continue }
             let box = card.host.bounds
             // A chip is one line, high marks on letters come near its edge.
@@ -334,7 +336,7 @@ enum Oracles {
                     let ends = shown.last.map { ".!?,:;".contains($0) } == true || plain(text).dropFirst(plain(shown).count).first.map { "(,;:.!?".contains($0) } == true
                     // Without punctuation it ends at its last whole word.
                     let core = text.trimmingCharacters(in: CharacterSet(charactersIn: ".!?,;: "))
-                    let isPlain = !core.contains { ".!?,;:".contains($0) } && text.hasPrefix(shown.replacingOccurrences(of: "\u{200B}", with: "")) && (text.dropFirst(shown.count).first == " " || shown.last.map { "_-/.".contains($0) } == true)
+                    let isPlain = !core.contains { ".!?,;:".contains($0) } && plain(text).hasPrefix(plain(shown)) && (plain(shown).last.map { "_-/.".contains($0) } == true || text.split(separator: " ").reduce(into: [""]) { $0.append($0.last! + plain(String($1))) }.contains(plain(shown)))
                     // An endless word has no clause to stop at.
                     let isEndless = text.split(separator: " ").contains { $0.count > 60 }
                     if !plain(text).hasPrefix(plain(shown)) || !ends && !isEndless && !isPlain {

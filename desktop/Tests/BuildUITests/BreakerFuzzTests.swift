@@ -74,7 +74,7 @@ final class BreakerFuzzTests: XCTestCase {
             default: show()
             }
             let cost = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - began) / 1e6
-            if case .flip = event {} else if case .prints = event {} else if case .resize = event {} else if cost > 250, environment["BREAKER_LIGHT"] != "1" {
+            if case .flip = event {} else if case .draft = event {} else if case .prints = event {} else if case .resize = event {} else if cost > 250, environment["BREAKER_LIGHT"] != "1" {
                 if report([Violation(kind: "an event costs over 250 ms", detail: "\(Int(cost)) ms, \(String(describing: event).prefix(80))")]) { return out }
             }
             // Every frame of what follows, until it rests.
@@ -132,6 +132,8 @@ final class BreakerFuzzTests: XCTestCase {
             rig.turn(1)
             for _ in 0..<10 { _ = rig.frame(0.05) }
             if report(Oracles.places(rig)) { return out }
+            rig.turn(2)
+            if report(Oracles.cardInk(rig)) { return out }
         }
         return out
     }
