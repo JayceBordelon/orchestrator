@@ -21,10 +21,25 @@ fn end_with_the_test() {
     }
 }
 
+/// A start as slow as one whose new binary macOS looks through first: nothing is served
+/// before this file is there.
+#[cfg(all(unix, debug_assertions))]
+fn be_slow_for_the_test() {
+    let Some(file) = std::env::var_os("ORCHESTRATOR_RT_TEST_START_WHEN") else {
+        return;
+    };
+    while !std::path::Path::new(&file).exists() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 pub fn run_server() -> io::Result<()> {
-    #[cfg(all(unix, debug_assertions))]
-    end_with_the_test();
     let launcher_warning = crate::platform::leave_launcher_job();
+    #[cfg(all(unix, debug_assertions))]
+    {
+        end_with_the_test();
+        be_slow_for_the_test();
+    }
     crate::platform::ignore_server_hangup();
     let args: Vec<String> = std::env::args().collect();
     let handoff_import = args.get(2).map(String::as_str) == Some("--handoff-import");

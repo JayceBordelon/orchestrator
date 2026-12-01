@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -983,6 +983,120 @@ fn the_desktop_start_ends_nothing_and_restores() {
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "started");
     assert!(UnixStream::connect(home.socket(None)).is_ok());
     home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+/// The servers of this home that run, whether they serve or not.
+fn servers_of(home: &Home) -> Vec<u32> {
+    let output = Command::new("ps")
+        .args(["-axwwEo", "pid=,command="])
+        .output()
+        .unwrap();
+    let mark = format!("ORCHESTRATOR_RT_TEST_START_WHEN={}", home.dir.display());
+    let server = format!("{BIN} server ");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| line.contains(&mark) && line.contains(&server))
+        .filter_map(|line| line.split_whitespace().next()?.parse().ok())
+        .collect()
+}
+
+/// macOS looks through a new binary before its first start, one after the other.
+/// Eight seconds were measured with the machine busy.
+#[test]
+fn a_start_waits_for_a_slow_server() {
+    let mut home = Home::new();
+    let go = home.file("go");
+    let start = home
+        .command(&["runtime", "start"])
+        .env("ORCHESTRATOR_RT_TEST_START_WHEN", &go)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(18));
+    fs::write(&go, "").unwrap();
+    let output = start.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "started",
+        "{said}"
+    );
+    assert!(said.contains("still starting"), "{said}");
+    let server = home.server_pid(None).unwrap();
+    home.owns(server);
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+/// The app shows what is said here as it is.
+#[test]
+fn a_start_that_fails_says_why_in_words() {
+    let home = Home::new();
+    let place = home.config_dir();
+    if place.exists() {
+        fs::rename(&place, home.file("aside")).unwrap();
+    }
+    fs::create_dir_all(place.parent().unwrap()).unwrap();
+    fs::write(&place, "").unwrap();
+    let output = home.run(&["runtime", "start"]);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(
+        said.starts_with("Orchestrator: ") && !said.contains("{ "),
+        "{said}"
+    );
+}
+
+/// Who waited in vain starts again, and both servers go on at the same moment.
+#[test]
+fn of_servers_that_start_at_once_one_stays() {
+    for _ in 0..8 {
+        let mut home = Home::new();
+        let go = home.file("go");
+        // What one that crashed left.
+        fs::create_dir_all(home.config_dir()).unwrap();
+        for name in ["orchestrator.sock", "orchestrator-client.sock"] {
+            drop(UnixListener::bind(home.config_dir().join(name)).unwrap());
+        }
+        let mut servers: Vec<_> = (0..6)
+            .map(|_| {
+                let child = home
+                    .command(&["server"])
+                    .env("ORCHESTRATOR_RT_TEST_START_WHEN", &go)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .unwrap();
+                home.owns(child.id());
+                child
+            })
+            .collect();
+        wait_until("all to wait", || servers_of(&home).len() == servers.len());
+        std::thread::sleep(Duration::from_millis(200));
+        fs::write(&go, "").unwrap();
+        let left = |servers: &mut Vec<Child>| {
+            servers
+                .iter_mut()
+                .filter_map(|child| child.try_wait().unwrap().is_none().then_some(()))
+                .count()
+        };
+        wait_until("all but one to end", || left(&mut servers) <= 1);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(left(&mut servers), 1);
+        let left = servers
+            .iter_mut()
+            .find_map(|child| child.try_wait().unwrap().is_none().then(|| child.id()))
+            .unwrap();
+        wait_until("it to serve", || home.server_pid(None) == Some(left));
+        let client = home.config_dir().join("orchestrator-client.sock");
+        wait_until("its clients to be taken", || {
+            UnixStream::connect(&client).is_ok_and(|stream| peer_pid(&stream) == Some(left))
+        });
+        home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+        for mut child in servers {
+            child.wait().unwrap();
+        }
+    }
 }
 
 #[test]

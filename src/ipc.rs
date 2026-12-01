@@ -125,16 +125,36 @@ pub(crate) fn bind_local_listener(path: &Path) -> io::Result<LocalListener> {
     }
 }
 
+/// A socket's place, held until its listener is bound. Of two servers that start at once
+/// the second would otherwise take the first one's new socket for a dead one and remove it.
+#[must_use = "the place is held until the listener is bound"]
+#[derive(Debug)]
+pub(crate) struct SocketPlace(#[allow(dead_code)] Option<fs::File>);
+
+impl SocketPlace {
+    fn held(dir: &Path) -> Self {
+        // A system that can not lock a folder starts as before.
+        #[cfg(unix)]
+        let dir = fs::File::open(dir).ok().filter(|dir| dir.lock().is_ok());
+        #[cfg(not(unix))]
+        let dir = {
+            let _ = dir;
+            None
+        };
+        Self(dir)
+    }
+}
+
 pub(crate) fn prepare_socket_path(
     path: &Path,
     busy_message: impl FnOnce(&Path) -> String,
-) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+) -> io::Result<SocketPlace> {
+    let parent = path.parent().unwrap_or_else(|| Path::new(""));
+    fs::create_dir_all(parent)?;
+    let place = SocketPlace::held(parent);
 
     if !path.exists() {
-        return Ok(());
+        return Ok(place);
     }
 
     match connect_local_stream(path) {
@@ -151,7 +171,7 @@ pub(crate) fn prepare_socket_path(
         }
     }
 
-    Ok(())
+    Ok(place)
 }
 
 fn stale_socket_connect_error(kind: io::ErrorKind) -> bool {
@@ -373,6 +393,42 @@ pub(crate) fn restrict_socket_permissions(_path: &Path, _mode: u32) -> io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn of_those_that_take_a_dead_socket_at_once_one_gets_it() {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        for _ in 0..200 {
+            let dir = std::env::temp_dir().join(format!(
+                "op-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("s");
+            drop(bind_local_listener(&path).unwrap());
+            let start = std::sync::Barrier::new(8);
+            let taken: Vec<_> = std::thread::scope(|scope| {
+                let all: Vec<_> = (0..8)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            start.wait();
+                            let _place = prepare_socket_path(&path, |_| "busy".into()).ok()?;
+                            bind_local_listener(&path).ok()
+                        })
+                    })
+                    .collect();
+                all.into_iter()
+                    .filter_map(|one| one.join().unwrap())
+                    .collect()
+            });
+            let served = connect_local_stream(&path).is_ok();
+            let count = taken.len();
+            fs::remove_file(&path).unwrap();
+            fs::remove_dir(&dir).unwrap();
+            assert!(served && count == 1, "{count} have it, served {served}");
+        }
+    }
+
     #[cfg(windows)]
     use interprocess::local_socket::traits::Listener as _;
     #[cfg(windows)]

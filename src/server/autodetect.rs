@@ -2,7 +2,7 @@
 //!
 //! When the user runs `orchestrator` with no subcommand:
 //! 1. Check if a server is already listening on the client socket
-//! 2. If no server → spawn one as a background daemon → wait for socket readiness (up to 15s)
+//! 2. If no server → spawn one as a background daemon → wait for socket readiness (up to 30s)
 //! 3. Attach as a client to the server
 
 use std::io;
@@ -16,8 +16,13 @@ use tracing::info;
 use super::socket_paths::client_socket_path;
 
 /// Maximum time to wait for the server's client socket to become ready
-/// after spawning the server process.
-const SERVER_READY_TIMEOUT: Duration = Duration::from_secs(15);
+/// after spawning the server process. macOS looks through a new binary before its first
+/// start (XProtect), one after the other: 0.4 s for one of 24 MB alone, 8 s were measured
+/// while others were new too. As long as a handoff waits.
+pub(crate) const SERVER_READY_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// After this the person is told that it goes on.
+const SERVER_SLOW_AFTER: Duration = Duration::from_secs(3);
 
 /// Poll interval when waiting for the server socket to appear.
 const SOCKET_POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -263,9 +268,17 @@ fn build_server_daemon_command(exe: PathBuf) -> Command {
 /// or the timeout elapses. Returns an error if the server doesn't become
 /// ready within the timeout.
 pub fn wait_for_server_socket(socket_path: &Path, timeout: Duration) -> io::Result<()> {
-    let deadline = std::time::Instant::now() + timeout;
+    let began = std::time::Instant::now();
+    let mut told = false;
 
-    while std::time::Instant::now() < deadline {
+    while began.elapsed() < timeout {
+        if !told && began.elapsed() >= SERVER_SLOW_AFTER {
+            told = true;
+            eprintln!(
+                "{}: the server is still starting. The first start of a new version takes longer.",
+                crate::fork_identity::PRODUCT_NAME
+            );
+        }
         #[cfg(windows)]
         if client_protocol_accepts_hello(socket_path)? {
             info!(path = %socket_path.display(), "server client protocol ready");

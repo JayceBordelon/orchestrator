@@ -297,7 +297,11 @@ pub(crate) fn run_runtime_command(args: &[String]) -> io::Result<i32> {
             }
         },
         Some((command, [])) if command == "pickup" => pickup(),
-        Some((command, [])) if command == "start" => start(),
+        Some((command, [])) if command == "start" => start().or_else(|err| {
+            // The app shows this to the person.
+            eprintln!("{PRODUCT_NAME}: {err}");
+            Ok(1)
+        }),
         _ => {
             eprintln!("{USAGE}");
             Ok(2)
