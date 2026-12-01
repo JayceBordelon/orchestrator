@@ -356,4 +356,20 @@ final class ReviewTests: XCTestCase {
             }
         }
     }
+
+    /// A client that is not ours. The person's own is in History, nobody's is loud.
+    func testAForeignClientIsLoud() throws {
+        func entry(_ source: String, _ text: String) throws -> JournalEntry {
+            try JSONDecoder().decode(JournalEntry.self, from: JSONSerialization.data(withJSONObject: ["seq": 1, "at_ms": 1, "kind": "attached", "pane_id": "w1:p4", "text": text, "source": source, "by": "sh (7) of evil"]))
+        }
+        let loud = AppModel.told(try entry("unknown", "took the terminal over"), name: "tests")
+        XCTAssertEqual(loud.sentence, "Something unknown took the terminal of tests over. It came from sh (7) of evil.")
+        XCTAssertTrue(loud.stays)
+        XCTAssertTrue(AppModel.isShown(try entry("unknown", "opened the board")))
+        XCTAssertTrue(AppModel.isShown(try entry("newer", "opened the board")))
+        XCTAssertFalse(AppModel.isShown(try entry("terminal", "opened the board")))
+        XCTAssertEqual(HistoryView.story([try entry("terminal", "attached to the terminal")]).count, 1)
+        // It is no work of the agent's.
+        XCTAssertEqual(RowBuilder.state(agent: nil, steps: [JournalEntry(seq: 1, atMs: 1, kind: .finished, paneID: "w1:p4"), try entry("unknown", "attached to the terminal")]), .done)
+    }
 }

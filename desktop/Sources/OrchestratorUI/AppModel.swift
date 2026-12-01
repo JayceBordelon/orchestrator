@@ -158,9 +158,9 @@ public final class AppModel: ObservableObject {
             guard let self else { return }
             let failed = Set(self.store.rows.filter { $0.state == .failed }.map(\.id))
             // What the person did themselves is in History only.
-            for entry in entries where entry.kind == .answered && entry.source != .terminal && entry.source != .appStop {
+            for entry in entries where Self.isShown(entry) {
                 let name = self.store.rows.first { $0.id == entry.paneID }?.name ?? entry.paneID
-                self.passed.insert(Self.passedAnswer(entry, name: name), at: 0)
+                self.passed.insert(Self.told(entry, name: name), at: 0)
             }
             for entry in entries {
                 if let pulse = Traffic.pulse(entry, master: self.store.master?.paneID, failed: failed) {
@@ -244,6 +244,37 @@ public final class AppModel: ObservableObject {
         public var stays = false
     }
 
+    static func isShown(_ entry: JournalEntry) -> Bool {
+        switch entry.kind {
+        case .answered: entry.source != .terminal && entry.source != .appStop
+        // Another client of the person is nothing to say, one of nobody known is.
+        case .attached: entry.source?.isForeign ?? true
+        default: false
+        }
+    }
+
+    static func told(_ entry: JournalEntry, name: String) -> PassedAnswer {
+        entry.kind == .attached ? attached(entry, name: name) : passedAnswer(entry, name: name)
+    }
+
+    private static func attached(_ entry: JournalEntry, name: String) -> PassedAnswer {
+        let foreign = entry.source?.isForeign ?? true
+        let what = Text.clean(entry.text ?? "attached to the terminal")
+        let whole = switch what {
+        case "opened the board": what
+        case "took the terminal over": "took the terminal of \(name) over"
+        default: "\(what) of \(name)"
+        }
+        var sentence = foreign ? "Something unknown \(whole)." : "You \(whole) in another client."
+        if foreign { sentence += by(entry) }
+        return PassedAnswer(id: entry.seq, pane: entry.paneID, sentence: sentence, stays: foreign)
+    }
+
+    private static func by(_ entry: JournalEntry) -> String {
+        let by = Text.clean(entry.by ?? "")
+        return by.isEmpty ? " The runtime does not know who." : " It came from \(by)."
+    }
+
     static func passedAnswer(_ entry: JournalEntry, name: String) -> PassedAnswer {
         let parts = (entry.text ?? "").split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
         let option = parts.first.map { Text.clean(String($0)) } ?? "?"
@@ -260,10 +291,7 @@ public final class AppModel: ObservableObject {
         case .unknown, .other: "Something else answered for \(name) with \(sent)."
         }
         if let asked = question?.text.last(where: { !$0.isEmpty }) { sentence += " It asked: \(asked)" }
-        if source.isForeign {
-            let by = Text.clean(entry.by ?? "")
-            sentence += by.isEmpty ? " The runtime does not know who." : " It came from \(by)."
-        }
+        if source.isForeign { sentence += by(entry) }
         return PassedAnswer(id: entry.seq, pane: entry.paneID, sentence: sentence, stays: source.isForeign)
     }
 

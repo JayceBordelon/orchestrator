@@ -84,7 +84,7 @@ public enum RowBuilder {
         for pane in snapshot.panes where pane.paneID != master {
             let steps = byPane[pane.paneID] ?? []
             let agent = agents[pane.paneID]
-            let wasAgent = agent != nil || steps.contains { $0.kind != .spawned && $0.kind != .closed }
+            let wasAgent = agent != nil || steps.contains { $0.kind != .spawned && $0.kind != .closed && $0.kind != .attached }
             // A bare shell that master opened for a command is not an agent.
             guard wasAgent else { continue }
             let screen = screens[pane.paneID] ?? ""
@@ -125,7 +125,7 @@ public enum RowBuilder {
     static func state(agent: AgentInfo?, steps: [JournalEntry]) -> RowState {
         guard let agent else {
             // The program is gone. It failed if that was in the middle of work.
-            let last = steps.last { $0.kind != .spawned && $0.kind != .closed && $0.kind != .progress }?.kind
+            let last = steps.last { $0.kind != .spawned && $0.kind != .closed && $0.kind != .progress && $0.kind != .attached }?.kind
             return last == .working || last == .asked ? .failed : .done
         }
         switch agent.agentStatus {
@@ -134,7 +134,7 @@ public enum RowBuilder {
         case .done: return .done
         case .idle, .unknown:
             if agent.completionSeq != nil { return .done }
-            let last = steps.last { $0.kind != .other && $0.kind != .progress }?.kind
+            let last = steps.last { $0.kind != .other && $0.kind != .progress && $0.kind != .attached }?.kind
             return last == .finished ? .done : .idle
         }
     }

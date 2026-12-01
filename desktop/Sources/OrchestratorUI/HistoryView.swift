@@ -13,6 +13,7 @@ extension JournalEntry.Kind {
         case .finished: "finished"
         case .closed: "closed"
         case .progress: "moved on"
+        case .attached: "was opened by another client"
         case .other: "started"
         }
     }
@@ -22,7 +23,7 @@ extension JournalEntry.Kind {
         case .asked: Theme.color(.needsYou)
         case .finished: Theme.color(.done)
         case .working, .prompted: Theme.color(.working)
-        case .answered, .read, .spawned, .closed, .progress, .other: Theme.muted
+        case .answered, .read, .spawned, .closed, .progress, .attached, .other: Theme.muted
         }
     }
 }
@@ -61,8 +62,8 @@ struct StepLine: View {
                     }
                 }
                 // What was answered for the person: who asked, what, and what was sent.
-                if entry.kind == .answered, entry.text != nil {
-                    Fit(AppModel.passedAnswer(entry, name: name ?? entry.name ?? "an agent").sentence, color: Theme.muted)
+                if entry.kind == .answered || entry.kind == .attached, entry.text != nil {
+                    Fit(AppModel.told(entry, name: name ?? entry.name ?? "an agent").sentence, color: Theme.muted)
                         .textSelection(.enabled)
                 }
             }
@@ -105,7 +106,7 @@ struct HistoryView: View {
                     told.append(entry)
                 }
             case .working, .read, .other: continue
-            case .asked, .answered, .finished, .closed, .progress: told.append(entry)
+            case .asked, .answered, .finished, .closed, .progress, .attached: told.append(entry)
             }
         }
         return told

@@ -167,7 +167,7 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
 /// One entry of the server's orchestration journal.
 public struct JournalEntry: Codable, Equatable, Sendable, Identifiable {
     public enum Kind: String, Codable, Sendable {
-        case spawned, prompted, asked, answered, working, finished, closed, read, progress, other
+        case spawned, prompted, asked, answered, working, finished, closed, read, progress, attached, other
 
         public init(from decoder: Decoder) throws {
             let raw = try decoder.singleValueContainer().decode(String.self)

@@ -34,7 +34,8 @@ case "${1:-}" in
     "") echo "usage: dev-runtime serve | dir | env <program> | <build command>" >&2; exit 2 ;;
     dir) echo "$directory" ;;
     # `server` runs in this process. The auto start path would register a job.
-    serve) exec "${clean[@]}" "$binary" server ;;
+    # For a debug server, whoever runs this stands for the person at the Mac.
+    serve) exec "${clean[@]}" "ORCHESTRATOR_RT_TEST_PERSON=${DEV_PERSON:-$PPID}" "$binary" server ;;
     env)
         shift
         exec "${clean[@]}" "ORCHESTRATOR_RT_DESKTOP_DIR=$directory" ORCHESTRATOR_RT_DESKTOP_QUIET=1 "$@"
