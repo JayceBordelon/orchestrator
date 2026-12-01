@@ -10,6 +10,7 @@ struct DetailView: View {
     @Environment(\.textScale) private var scale
     @State private var tab = Tab.terminal
     @State private var changes: [String]?
+    @State private var wasRead = false
 
     enum Tab: String, CaseIterable { case terminal = "Terminal", changes = "Changes", history = "History" }
 
@@ -57,7 +58,7 @@ struct DetailView: View {
                 }
             }
         }
-        .task(id: tab) { if tab == .changes { changes = await Self.changes(in: row.cwd) } }
+        .task(id: tab) { if tab == .changes { changes = await Self.changes(in: row.cwd); wasRead = true } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(row.name), \(row.state.word)")
     }
@@ -70,37 +71,58 @@ struct DetailView: View {
                     if changes.isEmpty {
                         Text("Nothing").font(TextStyle.body.font(scale)).foregroundStyle(Theme.muted)
                     }
-                    ForEach(changes, id: \.self) {
-                        Text(Fit.breakable($0)).font(TextStyle.mono.font(scale))
+                    ForEach(Array(changes.enumerated()), id: \.offset) { _, line in
+                        Text(Fit.breakable(line)).font(TextStyle.mono.font(scale))
                             .foregroundStyle(Theme.text).textSelection(.enabled)
                     }
+                } else if wasRead {
+                    Text("Not a repository, or it could not be read").font(TextStyle.body.font(scale)).foregroundStyle(Theme.muted)
                 } else {
                     Text("Reading").font(TextStyle.body.font(scale)).foregroundStyle(Theme.muted)
                 }
             }
     }
 
-    /// Files that differ from the last commit. `git` may not write anything.
-    nonisolated static func changes(in cwd: String?) async -> [String] {
+    /// Files that differ from the last commit. `git` may not write anything, and no
+    /// command a repository names for itself may run.
+    nonisolated static func changes(in cwd: String?) async -> [String]? {
         guard let cwd else { return [] }
         return await Task.detached {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-            process.arguments = ["-C", cwd, "status", "--porcelain=v1", "-z", "--untracked-files=normal"]
+            process.arguments = [
+                "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", cwd, "status", "--porcelain=v1", "-z",
+                "--untracked-files=normal", "--ignore-submodules=all",
+            ]
             process.environment = [
-                "PATH": "/usr/bin:/bin", "GIT_OPTIONAL_LOCKS": "0",
+                "PATH": "/usr/bin:/bin", "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0",
                 "HOME": FileManager.default.homeDirectoryForCurrentUser.path,
             ]
             let output = Pipe()
             process.standardOutput = output
             process.standardError = FileHandle.nullDevice
             process.standardInput = FileHandle.nullDevice
-            guard (try? process.run()) != nil else { return [] }
+            guard (try? process.run()) != nil else { return nil }
+            // A folder on a disk that does not answer is not waited for.
+            let end = DispatchWorkItem { if process.isRunning { process.terminate() } }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: end)
             let data = output.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
-            return data.split(separator: 0).prefix(500).map {
-                BuildCore.Text.clean(String(decoding: $0, as: UTF8.self))
-            }
+            end.cancel()
+            return process.terminationStatus == 0 ? listed(data) : nil
         }.value
+    }
+
+    /// A rename is one line: where it is now, and where it was.
+    nonisolated static func listed(_ data: Data) -> [String] {
+        var parts = data.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }[...], lines: [String] = []
+        while let part = parts.popFirst(), lines.count < 500 {
+            if part.hasPrefix("R") || part.hasPrefix("C") || part.dropFirst().hasPrefix("R"), let from = parts.popFirst() {
+                lines.append(BuildCore.Text.clean("\(part), was \(from)"))
+            } else {
+                lines.append(BuildCore.Text.clean(part))
+            }
+        }
+        return lines
     }
 }
