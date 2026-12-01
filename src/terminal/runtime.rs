@@ -356,12 +356,17 @@ impl TerminalRuntime {
         self.0.synchronized_output_active()
     }
 
-    pub(crate) fn typed_within(&self, span: std::time::Duration) -> bool {
-        self.0.typed_within(span)
+    pub(crate) fn is_being_typed_into(&self) -> bool {
+        self.0.is_being_typed_into()
     }
 
-    pub(crate) fn may_hold_draft(&self) -> bool {
-        self.0.may_hold_draft()
+    pub(crate) fn note_status(&self, status: crate::api::schema::AgentStatus) {
+        self.0.note_status(status);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn prompt_shown(&self) -> crate::draft::Prompt {
+        self.0.prompt_shown()
     }
 
     pub(crate) fn host_default_pair(
@@ -490,6 +495,20 @@ impl TerminalRuntime {
 
     pub fn try_send_bytes(&self, bytes: Bytes) -> Result<(), mpsc::error::TrySendError<Bytes>> {
         self.0.try_send_bytes(bytes)
+    }
+
+    pub(crate) fn try_send_own_bytes(
+        &self,
+        bytes: Bytes,
+    ) -> Result<(), mpsc::error::TrySendError<Bytes>> {
+        self.0.try_send_own_bytes(bytes)
+    }
+
+    pub(crate) fn try_send_own_line(
+        &self,
+        bytes: Bytes,
+    ) -> Result<(), mpsc::error::TrySendError<Bytes>> {
+        self.0.try_send_own_line(bytes)
     }
 
     pub(crate) fn validate_input_submission(&self, bytes: &[u8]) -> std::io::Result<()> {

@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io;
 use std::path::Path;
 use std::sync::{
@@ -1523,9 +1523,7 @@ pub struct PaneRuntime {
     detect_reset_notify: Arc<Notify>,
     pending_release: Arc<Mutex<Option<PendingAgentRelease>>>,
     preserve_processes_on_drop: bool,
-    /// Whether something typed may stand unsent in the program's input.
-    draft: Cell<bool>,
-    last_typed: Cell<Option<std::time::Instant>>,
+    draft: RefCell<crate::draft::Draft>,
     // Task handles for deterministic shutdown
     compression: TerminalCompressionTask,
     detect_handle: Option<tokio::task::AbortHandle>,
@@ -2321,6 +2319,7 @@ impl PaneRuntime {
             terminal_title: self.terminal_title(),
             initial_history_ansi: None,
             agent_state: None,
+            draft: self.draft.borrow().stands(),
         }
     }
 
@@ -2532,6 +2531,7 @@ impl PaneRuntime {
             terminal_title,
             initial_history_ansi,
             agent_state: _,
+            draft,
         } = state;
         let pane_id = PaneId::from_raw(pane_id);
         use std::os::fd::FromRawFd;
@@ -2668,6 +2668,10 @@ impl PaneRuntime {
             events,
         );
 
+        let draft = RefCell::new(crate::draft::Draft::taken_over(
+            draft,
+            content_seq.load(Ordering::Acquire),
+        ));
         Ok(Self {
             pane_id,
             terminal,
@@ -2687,8 +2691,7 @@ impl PaneRuntime {
             detect_reset_notify,
             pending_release,
             preserve_processes_on_drop: true,
-            draft: Cell::new(false),
-            last_typed: Cell::new(None),
+            draft,
             compression,
             detect_handle: Some(detect_handle),
         })
@@ -3303,8 +3306,7 @@ impl PaneRuntime {
             detect_reset_notify,
             pending_release,
             preserve_processes_on_drop: false,
-            draft: Cell::new(false),
-            last_typed: Cell::new(None),
+            draft: RefCell::default(),
             compression,
             detect_handle,
         })
@@ -3691,22 +3693,50 @@ impl PaneRuntime {
         self.terminal.encode_terminal_key(key)
     }
 
+    /// What a person types, or a client for them. What the runtime writes by
+    /// itself goes through `try_send_own_bytes` or `try_send_own_line`.
     pub fn try_send_bytes(&self, bytes: Bytes) -> Result<(), mpsc::error::TrySendError<Bytes>> {
-        if crate::orchestration::is_typing(&bytes) {
-            self.last_typed.set(Some(std::time::Instant::now()));
-        }
         self.draft
-            .set(crate::orchestration::draft_after(self.draft.get(), &bytes));
+            .borrow_mut()
+            .typed(&bytes, std::time::Instant::now(), self.content_seq());
         self.io.try_send_bytes(bytes)
     }
 
-    pub(crate) fn typed_within(&self, span: std::time::Duration) -> bool {
-        self.last_typed.get().is_some_and(|at| at.elapsed() < span)
+    /// The runtime's own bytes, which are nobody's draft.
+    pub(crate) fn try_send_own_bytes(
+        &self,
+        bytes: Bytes,
+    ) -> Result<(), mpsc::error::TrySendError<Bytes>> {
+        self.io.try_send_bytes(bytes)
     }
 
-    /// Whether text the user typed may stand unsent in the program's input.
-    pub(crate) fn may_hold_draft(&self) -> bool {
-        self.draft.get()
+    /// A line of the runtime's own with its Enter, which sends what stood there.
+    pub(crate) fn try_send_own_line(
+        &self,
+        bytes: Bytes,
+    ) -> Result<(), mpsc::error::TrySendError<Bytes>> {
+        self.io.try_send_bytes(bytes)?;
+        self.draft.borrow_mut().submitted();
+        Ok(())
+    }
+
+    /// Whether someone typed here a moment ago or left text unsent.
+    pub(crate) fn is_being_typed_into(&self) -> bool {
+        let now = std::time::Instant::now();
+        let mut draft = self.draft.borrow_mut();
+        draft.typed_within(crate::draft::QUIET, now)
+            || draft.held(now, self.content_seq(), || self.prompt_shown())
+    }
+
+    pub(crate) fn note_status(&self, status: crate::api::schema::AgentStatus) {
+        self.draft
+            .borrow_mut()
+            .status(status, std::time::Instant::now(), || self.prompt_shown());
+    }
+
+    pub(crate) fn prompt_shown(&self) -> crate::draft::Prompt {
+        let (rows, ..) = self.current_size.get();
+        crate::draft::prompt_on_screen(&self.recent_ansi_snapshot(usize::from(rows).max(1)).text)
     }
 
     /// Preflight a complete API command without changing input queue semantics.
@@ -3731,8 +3761,11 @@ impl PaneRuntime {
         delay: std::time::Duration,
         deadline: Option<std::time::Instant>,
     ) -> std::io::Result<std::sync::mpsc::Receiver<std::io::Result<()>>> {
-        self.io
-            .queue_user_input_submission(text, enter, delay, deadline)
+        let queued = self
+            .io
+            .queue_user_input_submission(text, enter, delay, deadline)?;
+        self.draft.borrow_mut().submitted();
+        Ok(queued)
     }
 
     pub fn try_send_paste(&self, text: String) -> Result<(), mpsc::error::TrySendError<Bytes>> {
@@ -3758,7 +3791,7 @@ impl PaneRuntime {
         let Ok(bytes) = crate::ghostty::encode_focus(event) else {
             return false;
         };
-        if let Err(err) = self.try_send_bytes(Bytes::from(bytes)) {
+        if let Err(err) = self.try_send_own_bytes(Bytes::from(bytes)) {
             warn!(err = %err, ?event, "failed to forward pane focus event");
         }
         true
@@ -4119,8 +4152,7 @@ impl PaneRuntime {
                 detect_reset_notify: Arc::new(Notify::new()),
                 pending_release: Arc::new(Mutex::new(None)),
                 preserve_processes_on_drop: true,
-                draft: Cell::new(false),
-                last_typed: Cell::new(None),
+                draft: RefCell::default(),
                 compression,
                 detect_handle: Some(tokio::spawn(async {}).abort_handle()),
             },
@@ -5300,6 +5332,31 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
+    async fn handoff_takes_a_draft_along_and_own_writes_are_none() {
+        let (runtime, _rx) = PaneRuntime::test_with_channel(80, 24);
+        let draft = || runtime.handoff_runtime_state(1).draft;
+        runtime
+            .try_send_own_bytes(Bytes::from_static(b"1"))
+            .unwrap();
+        assert!(!draft() && !runtime.is_being_typed_into());
+        runtime
+            .try_send_own_line(Bytes::from_static(b"claude\r"))
+            .unwrap();
+        assert!(!draft() && !runtime.is_being_typed_into());
+        runtime.try_send_bytes(Bytes::from_static(b"half")).unwrap();
+        assert!(draft() && runtime.is_being_typed_into());
+        runtime
+            .try_send_own_line(Bytes::from_static(b"claude\r"))
+            .unwrap();
+        assert!(!draft());
+        let state = serde_json::to_value(runtime.handoff_runtime_state(1)).unwrap();
+        let mut old = state.clone();
+        old.as_object_mut().unwrap().remove("draft");
+        assert!(serde_json::from_value::<crate::handoff_runtime::HandoffRuntimeState>(old).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
     async fn handoff_runtime_state_captures_terminal_input_and_title_state() {
         let runtime = PaneRuntime::test_with_screen_bytes(
             80,
@@ -5476,8 +5533,7 @@ mod tests {
             detect_reset_notify: Arc::new(Notify::new()),
             pending_release: Arc::new(Mutex::new(None)),
             preserve_processes_on_drop: true,
-            draft: Cell::new(false),
-            last_typed: Cell::new(None),
+            draft: RefCell::default(),
             compression,
             detect_handle: Some(tokio::spawn(async {}).abort_handle()),
         };
@@ -5518,8 +5574,7 @@ mod tests {
             detect_reset_notify: Arc::new(Notify::new()),
             pending_release: Arc::new(Mutex::new(None)),
             preserve_processes_on_drop: true,
-            draft: Cell::new(false),
-            last_typed: Cell::new(None),
+            draft: RefCell::default(),
             compression,
             detect_handle: Some(tokio::spawn(async {}).abort_handle()),
         };

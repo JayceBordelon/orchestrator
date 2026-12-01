@@ -140,14 +140,18 @@ impl Home {
     }
 
     fn api(&self, session: Option<&str>, method: &str, params: Value) -> Value {
+        let response = self.api_response(session, method, params);
+        assert!(response.get("error").is_none(), "{method}: {response}");
+        response["result"].clone()
+    }
+
+    fn api_response(&self, session: Option<&str>, method: &str, params: Value) -> Value {
         let mut stream = UnixStream::connect(self.socket(session)).unwrap();
         let request = json!({ "id": "t", "method": method, "params": params });
         writeln!(stream, "{request}").unwrap();
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line).unwrap();
-        let response: Value = serde_json::from_str(&line).unwrap();
-        assert!(response.get("error").is_none(), "{method}: {response}");
-        response["result"].clone()
+        serde_json::from_str(&line).unwrap()
     }
 
     /// Opens a workspace and returns its pane.
@@ -1249,6 +1253,41 @@ fn the_rules_are_those_of_the_role_and_outside_there_are_none() {
     assert!(!home.run(&["rules", "agent"]).stdout.is_empty());
 }
 
+/// A `claude` on the path that is the fake one, named by its argument.
+fn fake_claude_command(home: &Home) {
+    let path = home.file("bin/claude");
+    fs::write(
+        &path,
+        "#!/bin/bash\nfor arg; do case $arg in who-*) export WHO=${arg#who-} ;; esac; done\n\
+         exec -a claude perl $HOME/claude.pl\n",
+    )
+    .unwrap();
+    fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+/// The runtime's own way to start an agent, one write with its Enter.
+fn start_agent(home: &Home, pane: &str, who: &str) {
+    let params = json!({
+        "pane_id": pane, "name": who, "kind": "claude", "args": [format!("who-{who}")],
+    });
+    // A shell that still starts is busy.
+    wait_until("the shell", || {
+        let response = home.api_response(None, "agent.start", params.clone());
+        match response["error"]["code"].as_str() {
+            None => true,
+            Some(code) => {
+                assert_eq!(code, "agent_pane_busy", "{response}");
+                false
+            }
+        }
+    });
+    home.wait_for_pid_file(&format!("pid-{who}"));
+    report(home, pane, "idle");
+    wait_until("the agent", || {
+        home.api(None, "agent.get", json!({ "target": pane }))["agent"]["interactive_ready"] == true
+    });
+}
+
 /// Two programs the runtime takes for claude, each writes down what it is told.
 #[test]
 fn an_agent_that_stands_is_woken_and_the_orchestrator_hears_of_questions() {
@@ -1262,26 +1301,10 @@ fn an_agent_that_stands_is_woken_and_the_orchestrator_hears_of_questions() {
             .replace("/heard\"", "/heard-$ENV{WHO}\""),
     )
     .unwrap();
+    fake_claude_command(&home);
     for (pane, who) in panes.iter().zip(["master", "one"]) {
-        home.type_line(
-            None,
-            pane,
-            &format!("(export WHO={who}; exec -a claude perl $HOME/claude.pl)"),
-        );
-        home.wait_for_pid_file(&format!("pid-{who}"));
-        report(&home, pane, "idle");
-        // A line that came in one piece with its Enter counts as half typed.
-        home.api(
-            None,
-            "pane.send_keys",
-            json!({ "pane_id": pane, "keys": ["enter"] }),
-        );
+        start_agent(&home, pane, who);
     }
-    home.api(
-        None,
-        "agent.rename",
-        json!({ "target": panes[1], "name": "one" }),
-    );
     let heard =
         |who: &str| fs::read_to_string(home.file(&format!("heard-{who}"))).unwrap_or_default();
 

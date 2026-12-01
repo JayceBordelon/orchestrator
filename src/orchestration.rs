@@ -17,30 +17,6 @@ const MAX_READS: usize = 64;
 const READ_BATCH_MS: u64 = 2000;
 const FILE_NAME: &str = "orchestration.jsonl";
 
-/// Focus and mouse reports are not typing.
-pub(crate) fn is_typing(bytes: &[u8]) -> bool {
-    !matches!(
-        bytes,
-        [] | b"\x1b[I" | b"\x1b[O" | [0x1b, b'[', b'<', ..] | [0x1b, b'[', b'M', ..]
-    )
-}
-
-/// Whether a draft may stand in a program's input after `bytes` were typed
-/// into it. Errs on the side of a draft: only Enter and control C end one.
-pub(crate) fn draft_after(draft: bool, bytes: &[u8]) -> bool {
-    match bytes {
-        [] => draft,
-        // Focus and mouse reports are not typing.
-        b"\x1b[I" | b"\x1b[O" => draft,
-        [0x1b, b'[', b'<', ..] | [0x1b, b'[', b'M', ..] => draft,
-        [0x03] | b"\x1b[99;5u" => false,
-        b"\r" | b"\x1b[13u" => false,
-        // A key press and its release in the kitty protocol.
-        b"\x1b[13;1:3u" => draft,
-        _ => true,
-    }
-}
-
 /// A short name for a screen, so a question can be named on a command line.
 pub(crate) fn screen_fingerprint(screen: &str) -> String {
     // FNV-1a, which stays the same between builds.
@@ -312,20 +288,6 @@ mod tests {
             .iter()
             .map(|entry| entry.kind)
             .collect()
-    }
-
-    #[test]
-    fn a_draft_ends_with_enter_and_not_before() {
-        let after = |keys: &[&[u8]]| keys.iter().fold(false, |d, k| draft_after(d, k));
-        assert!(!after(&[]));
-        assert!(after(&[b"h", b"i"]));
-        assert!(!after(&[b"h", b"i", b"\r"]));
-        assert!(after(&[b"h", b"\x1b\r"]), "a new line is not a send");
-        assert!(after(&[b"\x1b[A"]), "a recalled message is a draft");
-        assert!(after(&[b"\x1b[200~two\r\x1b[201~"]));
-        assert!(!after(&[b"x", b"\x03"]));
-        assert!(!after(&[b"\x1b[I", b"\x1b[<0;1;1M"]));
-        assert!(after(&[b"x", b"\x1b[O"]));
     }
 
     #[test]
