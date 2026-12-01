@@ -65,19 +65,24 @@ struct Banner: View {
     /// It goes only by hand.
     var stays = false
     var seconds = Theme.Motion.banner
+    /// What there is for its text.
+    var most = CGFloat.infinity
     /// How many more stand behind it.
     var more = 0
     @Environment(\.textScale) private var scale
     @Environment(\.isSeen) private var isSeen
 
     var body: some View {
-        // A long one scrolls by itself, so its button and the count are always there.
-        Flow {
-            Fit(text, color: stays ? Theme.color(.needsYou) : Theme.text).modifier(Tall(limit: 90 * max(scale, 1), fades: true))
-        } trailing: {
-            HStack(spacing: Theme.unit) {
-                if more > 0 { Fit("and \(more) more", .small, color: Theme.color(.needsYou), whole: true) }
-                Button("Dismiss", action: dismiss).buttonStyle(GlassButton())
+        // Its button stands at its top, so it is in sight wherever the text ends. A
+        // long one scrolls by itself.
+        HStack(alignment: .top, spacing: Theme.unit) {
+            Fit(text, color: stays ? Theme.color(.needsYou) : Theme.text)
+                .modifier(Tall(limit: min(90 * max(scale, 1), most), fades: true))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 4)
+            VStack(alignment: .trailing, spacing: 2) {
+                Button("Dismiss", action: dismiss).buttonStyle(GlassButton()).fixedSize()
+                if more > 0 { Fit("and \(more) more", .small, color: Theme.color(.needsYou), whole: true).fixedSize() }
             }
         }
         .padding(.horizontal, 2 * Theme.unit)

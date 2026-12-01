@@ -134,6 +134,9 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         screen.optionAsMetaKey = true
         screen.allowMouseReporting = false
         screen.changeScrollback(0)
+        // Where there is hardly room its screen keeps its size, so the program is not
+        // resized, and does not lie over what stands above it.
+        clipsToBounds = true
         addSubview(screen)
         registerForDraggedTypes([.fileURL, .string])
         applyTheme()
