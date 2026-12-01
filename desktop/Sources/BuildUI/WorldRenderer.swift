@@ -26,8 +26,6 @@ struct PaneLook: Equatable {
     var innerSize: Float = 18
     /// What lies over it, for what is done.
     var veil: SIMD4<Float> = .zero
-    /// How much more color what is behind it gets.
-    var saturation: Float = 1
 }
 
 /// The world behind everything: a field of light, and panes one sees through.
@@ -37,6 +35,11 @@ final class WorldRenderer {
     private let commands: MTLCommandQueue
     private let worldPipeline: MTLRenderPipelineState
     private let panePipeline: MTLRenderPipelineState
+    private let backdropPipeline: MTLRenderPipelineState
+    /// The field as it was drawn last, at a quarter of the window's points.
+    private var field: (texture: MTLTexture, light: Light)?
+    /// How often the field itself was drawn.
+    private(set) var fieldsDrawn = 0
 
     struct Light: Equatable {
         var base: SIMD4<Float>
@@ -64,15 +67,13 @@ final class WorldRenderer {
         var a: SIMD4<Float>
         /// Shadow, halo size, inner size, opacity.
         var b: SIMD4<Float>
-        /// Saturation of what is behind, unused.
-        var c: SIMD4<Float>
     }
 
     static let shader = """
         #include <metal_stdlib>
         using namespace metal;
         struct Light { float4 base, first, second, third, tint, field, numbers, sway; };
-        struct Pane { float4 frame, window, body, border, halo, inner, veil, a, b, c; };
+        struct Pane { float4 frame, window, body, border, halo, inner, veil, a, b; };
         struct V { float4 position [[position]]; float2 at; };
 
         static float3 saturated(float3 c, float k) {
@@ -102,8 +103,14 @@ final class WorldRenderer {
             V o; o.at = c * window.xy; o.position = float4(c.x * 2 - 1, 1 - c.y * 2, 0, 1); return o;
         }
         fragment float4 world_fragment(V in [[stage_in]], constant Light &l [[buffer(0)]]) {
-            // A grain under one step of the display, so the field never bands.
-            return float4(world(in.at, l) + noise(in.position.xy) * 1.2 / 255, 1);
+            return float4(world(in.at, l), 1);
+        }
+        // The field is drawn small and only when it changed. It has no detail, a
+        // grain under one step of the display keeps it from banding.
+        fragment float4 backdrop_fragment(
+            V in [[stage_in]], constant float4 &window [[buffer(0)]], texture2d<float> field [[texture(0)]]) {
+            constexpr sampler smooth_(filter::linear, address::clamp_to_edge);
+            return float4(field.sample(smooth_, in.at / window.xy).rgb + noise(in.position.xy) * 1.2 / 255, 1);
         }
         vertex V pane_vertex(uint i [[vertex_id]], constant Pane &p [[buffer(0)]]) {
             float2 c = float2(i & 1, i >> 1);
@@ -156,11 +163,12 @@ final class WorldRenderer {
             }
             if (inside > 0) {
                 float4 b = float4(0);
-                if (p.c.x != 1) b = over(b, saturated(world(in.at, l), p.c.x), 1);
                 b = over(b, p.body.rgb, p.body.a);
                 float2 way = float2(0.34202, 0.93969);
                 float t = dot(q, way) / (p.frame.z * way.x + p.frame.w * way.y) + 0.5;
                 b = over(b, float3(1), mix(p.a.y, p.a.z, clamp(t / 0.45, 0.0, 1.0)));
+                // Away from the edge there is only the body.
+                if (d < -3 && p.inner.a == 0) return over(b, p.veil.rgb, p.veil.a) * p.b.w;
                 float pad = box(q, half_ - 1, max(r - 1, 0.0));
                 float within = clamp(0.5 - pad * p.window.z, 0.0, 1.0);
                 if (p.inner.a > 0) b = over(b, p.inner.rgb, p.inner.a * (1 - blurred(q, half_ - 1, p.b.z, max(r - 1, 0.0))) * within);
@@ -178,12 +186,14 @@ final class WorldRenderer {
         guard let device, let commands = device.makeCommandQueue(),
             let library = try? device.makeLibrary(source: Self.shader, options: nil)
         else { return nil }
-        func pipeline(_ name: String, blends: Bool) -> MTLRenderPipelineState? {
+        func pipeline(
+            _ name: String, vertex: String? = nil, blends: Bool, format: MTLPixelFormat = .bgra8Unorm
+        ) -> MTLRenderPipelineState? {
             let descriptor = MTLRenderPipelineDescriptor()
-            descriptor.vertexFunction = library.makeFunction(name: name + "_vertex")
+            descriptor.vertexFunction = library.makeFunction(name: (vertex ?? name) + "_vertex")
             descriptor.fragmentFunction = library.makeFunction(name: name + "_fragment")
             let target = descriptor.colorAttachments[0]!
-            target.pixelFormat = .bgra8Unorm
+            target.pixelFormat = format
             target.isBlendingEnabled = blends
             target.sourceRGBBlendFactor = .one
             target.sourceAlphaBlendFactor = .one
@@ -191,7 +201,10 @@ final class WorldRenderer {
             target.destinationAlphaBlendFactor = .oneMinusSourceAlpha
             return try? device.makeRenderPipelineState(descriptor: descriptor)
         }
-        guard let world = pipeline("world", blends: false), let pane = pipeline("pane", blends: true) else { return nil }
+        guard let world = pipeline("world", blends: false, format: .rgba16Float), let pane = pipeline("pane", blends: true),
+            let backdrop = pipeline("backdrop", vertex: "world", blends: false)
+        else { return nil }
+        backdropPipeline = backdrop
         self.device = device
         self.commands = commands
         worldPipeline = world
@@ -239,16 +252,18 @@ final class WorldRenderer {
         _ panes: [PanePart], _ frame: Frame, into texture: MTLTexture, present: (MTLCommandBuffer) -> Void = { _ in }
     ) -> MTLCommandBuffer? {
         guard let buffer = commands.makeCommandBuffer() else { return nil }
+        var light = Self.light(frame)
+        var window = SIMD4<Float>(Float(frame.size.width), Float(frame.size.height), Float(frame.scale), 0)
+        guard let field = backdrop(light, window, frame, buffer) else { return nil }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = texture
         pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
-        var light = Self.light(frame)
-        var window = SIMD4<Float>(Float(frame.size.width), Float(frame.size.height), Float(frame.scale), 0)
-        encoder.setRenderPipelineState(worldPipeline)
+        encoder.setRenderPipelineState(backdropPipeline)
         encoder.setVertexBytes(&window, length: 16, index: 0)
-        encoder.setFragmentBytes(&light, length: MemoryLayout<Light>.stride, index: 0)
+        encoder.setFragmentBytes(&window, length: 16, index: 0)
+        encoder.setFragmentTexture(field, index: 0)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         encoder.setRenderPipelineState(panePipeline)
         encoder.setFragmentBytes(&light, length: MemoryLayout<Light>.stride, index: 1)
@@ -264,6 +279,37 @@ final class WorldRenderer {
         return buffer
     }
 
+    /// The field, drawn again only if a light moved or the window changed.
+    private func backdrop(
+        _ light: Light, _ window: SIMD4<Float>, _ frame: Frame, _ buffer: MTLCommandBuffer
+    ) -> MTLTexture? {
+        let width = max(Int(frame.size.width / 2), 1), height = max(Int(frame.size.height / 2), 1)
+        if let field, field.light == light, field.texture.width == width, field.texture.height == height { return field.texture }
+        var texture = field?.texture
+        if texture?.width != width || texture?.height != height {
+            let options = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false)
+            options.usage = [.renderTarget, .shaderRead]
+            options.storageMode = .private
+            texture = device.makeTexture(descriptor: options)
+        }
+        guard let texture else { return nil }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = texture
+        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].storeAction = .store
+        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        var light = light, window = window
+        encoder.setRenderPipelineState(worldPipeline)
+        encoder.setVertexBytes(&window, length: 16, index: 0)
+        encoder.setFragmentBytes(&light, length: MemoryLayout<Light>.stride, index: 0)
+        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        encoder.endEncoding()
+        field = (texture, light)
+        fieldsDrawn += 1
+        return texture
+    }
+
     private static func uniform(_ pane: PanePart, _ window: SIMD4<Float>) -> PaneUniform {
         let look = pane.look
         return PaneUniform(
@@ -271,8 +317,7 @@ final class WorldRenderer {
                 Float(pane.frame.minX), Float(pane.frame.minY), Float(pane.frame.width), Float(pane.frame.height)),
             window: window, body: look.body, border: look.border, halo: look.halo, inner: look.inner, veil: look.veil,
             a: SIMD4(Float(pane.radius), look.sheen.x, look.sheen.y, look.highlight),
-            b: SIMD4(look.shadow, look.haloSize, look.innerSize, Float(pane.opacity)),
-            c: SIMD4(look.saturation, 0, 0, 0))
+            b: SIMD4(look.shadow, look.haloSize, look.innerSize, Float(pane.opacity)))
     }
 
     /// A picture of the world, drawn off screen.

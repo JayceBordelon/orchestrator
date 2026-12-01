@@ -357,10 +357,11 @@ final class MockupGateTests: XCTestCase {
 
     /// The backdrop and every pane in under a millisecond, on the GPU.
     func testTheWorldIsCheap() throws {
-        let (_, stage) = try Self.shot(Self.scenes[4], dark: true, reference: nil, page: false)
         let renderer = try XCTUnwrap(WorldRenderer(device: MTLCreateSystemDefaultDevice()))
-        for (name, scale) in [("window", CGFloat(2)), ("5K", 3.74)] {
-            let frame = WorldRenderer.Frame(size: Self.window.size, scale: scale, dark: true)
+        let scale: CGFloat = 2
+        for (name, size) in [("window", Self.window.size), ("5K", NSSize(width: 2560, height: 1440))] {
+            let stage = try Composite(Self.model(Self.scenes[4]), size: size, dark: true).stage
+            let frame = WorldRenderer.Frame(size: size, scale: scale, dark: true)
             let texture = try XCTUnwrap(renderer.device.makePicture(Int(frame.size.width * scale), Int(frame.size.height * scale)))
             var times: [Double] = []
             for _ in 0..<40 {
@@ -372,7 +373,8 @@ final class MockupGateTests: XCTestCase {
             // the time. The least is what the work costs.
             let least = times.min()!
             print(String(format: "world %@: least %.2f ms, middle %.2f ms", name, least, times.sorted()[20]))
-            if name == "window" { XCTAssertLessThan(least, 1) }
+            XCTAssertLessThan(least, 1, name)
+            XCTAssertEqual(renderer.fieldsDrawn, name == "window" ? 1 : 2, "the field is drawn once")
         }
     }
 }
