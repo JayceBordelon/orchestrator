@@ -5,13 +5,15 @@
 
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[path = "support/place.rs"]
+mod place;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
@@ -64,13 +66,7 @@ fn started(pid: u32) -> Option<String> {
 
 impl Home {
     fn new() -> Self {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        // Short, because socket paths are limited to about 100 bytes.
-        let dir = PathBuf::from(format!(
-            "/tmp/rl-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let dir = place::new("rl");
         fs::create_dir_all(dir.join("bin")).unwrap();
         fs::create_dir_all(dir.join("tmp")).unwrap();
         let home = Self {
@@ -516,6 +512,69 @@ impl Drop for Bystander {
 fn assert_all_dead(pids: &[u32]) {
     let left: Vec<_> = pids.iter().filter(|pid| alive(**pid)).collect();
     assert!(left.is_empty(), "still alive: {left:?}");
+}
+
+/// A folder that an earlier test left is not taken, however its name is found.
+#[test]
+fn a_left_folder_is_never_taken() {
+    let parent = place::new("rl");
+    let left = parent.join("a");
+    fs::create_dir(&left).unwrap();
+    fs::write(left.join("session.json"), "left").unwrap();
+    // Neither one that is a file or a link to nowhere.
+    fs::write(parent.join("b"), "").unwrap();
+    std::os::unix::fs::symlink("nowhere", parent.join("c")).unwrap();
+
+    let mut names = ["a", "b", "c", "a", "d"].into_iter().map(String::from);
+    let dir = place::make(&parent, || names.next().unwrap());
+    assert_eq!(dir, parent.join("d"));
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    let mode = std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&dir).unwrap().permissions());
+    assert_eq!(mode & 0o777, 0o700);
+    assert_eq!(
+        fs::read_to_string(left.join("session.json")).unwrap(),
+        "left"
+    );
+
+    // No part of it is the number of the process, which comes again.
+    let homes: BTreeSet<_> = (0..50).map(|_| place::new_in(&parent, "x")).collect();
+    assert_eq!(homes.len(), 50);
+    let pid = format!("-{}-", std::process::id());
+    assert!(homes
+        .iter()
+        .all(|dir| !dir.to_string_lossy().contains(&pid)));
+    fs::remove_dir_all(&parent).unwrap();
+}
+
+/// Each test has its folder from `place`, which takes none that is there.
+#[test]
+fn every_test_has_its_folder_from_one_place() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut wrong = Vec::new();
+    for dir in [root.clone(), root.join("cli"), root.join("support")] {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|end| end != "rs") || path.ends_with("place.rs") {
+                continue;
+            }
+            let text = fs::read_to_string(&path).unwrap();
+            // The only other reason for this number in a path is a folder that must not be.
+            let allowed = usize::from(path.ends_with("support/mod.rs"));
+            let made = text.split("process::id()").collect::<Vec<_>>();
+            let used = made[..made.len() - 1]
+                .iter()
+                .filter(|before| {
+                    let near = &before[before.len() - before.len().min(160)..];
+                    near.contains(concat!("PathBuf::from(", "format!("))
+                        || near.contains(concat!(".join(", "format!("))
+                })
+                .count();
+            if used > allowed {
+                wrong.push(format!("{}: {used}", path.display()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]

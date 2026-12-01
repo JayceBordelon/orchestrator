@@ -1,5 +1,8 @@
 #![cfg(windows)]
 
+#[path = "support/place.rs"]
+mod place;
+
 use std::io;
 use std::mem::size_of;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -7,7 +10,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::ptr::null_mut;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use interprocess::os::windows::named_pipe::{pipe_mode::Bytes, DuplexPipeStream};
 use interprocess::ConnectWaitMode;
@@ -87,15 +90,7 @@ fn server_integrity_requires_startup_consent_on_both_endpoints() {
         )
     };
 
-    let directory = std::env::temp_dir().join(format!(
-        "build-server-integrity-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = place::new("server-integrity");
     let mut server = TestServer {
         child: None,
         directory,

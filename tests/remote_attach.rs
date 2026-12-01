@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "support/place.rs"]
+mod place;
+
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
@@ -8,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const CHECK_NOTICE: &str = "# Tailscale SSH requires an additional check.";
 const CHECK_URL: &str = "# To authenticate, visit: https://login.tailscale.com/a/test";
@@ -51,20 +54,12 @@ fn ssh_check_message_is_visible_while_authentication_waits() {
 }
 
 fn check_authentication_output(framed_shell: bool) {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock after Unix epoch")
-        .as_nanos();
-    let temp_dir = std::env::temp_dir().join(format!(
-        "orchestrator-remote-auth-test-{}-{nonce}",
-        std::process::id()
-    ));
+    let temp_dir = place::new_in(&std::env::temp_dir(), "orchestrator-remote-auth-test");
     let mut cleanup = TestCleanup {
         temp_dir: temp_dir.clone(),
         child: None,
         reader: None,
     };
-    fs::create_dir_all(&temp_dir).expect("create test directory");
 
     let started_path = temp_dir.join("ssh-started");
     let approval_path = temp_dir.join("ssh-approved");

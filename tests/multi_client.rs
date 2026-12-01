@@ -23,14 +23,7 @@ use support::{
 };
 
 fn unique_test_dir() -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    PathBuf::from(format!(
-        "/tmp/orchestrator-multi-client-{}-{nanos}",
-        std::process::id()
-    ))
+    support::place::new("omc")
 }
 
 struct SpawnedOrchestrator {

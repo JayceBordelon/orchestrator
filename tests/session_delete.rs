@@ -1,7 +1,9 @@
+#[path = "support/place.rs"]
+mod place;
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Owns a unique configuration directory; only child CLIs receive its environment.
 struct SessionConfig {
@@ -10,22 +12,7 @@ struct SessionConfig {
 
 impl SessionConfig {
     fn new() -> Self {
-        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-        // Keep Unix socket paths below the host's length limit.
-        #[cfg(unix)]
-        let base = PathBuf::from("/tmp");
-        #[cfg(not(unix))]
-        let base = std::env::temp_dir();
-        let root = base.join(format!(
-            "hs-delete-{}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_micros(),
-            NEXT_ID.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&root).unwrap();
+        let root = place::new("hs-delete");
         Self { root }
     }
 

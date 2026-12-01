@@ -4,7 +4,7 @@ pub(super) use std::os::unix::net::{UnixListener, UnixStream};
 pub(super) use std::path::{Path, PathBuf};
 pub(super) use std::process::{Command, Stdio};
 pub(super) use std::thread;
-pub(super) use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+pub(super) use std::time::{Duration, Instant};
 
 pub(super) use crate::support::{
     cleanup_test_base, isolate_orchestrator_test_process, register_runtime_dir,
@@ -13,11 +13,7 @@ pub(super) use crate::support::{
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 
 pub(super) fn unique_test_dir() -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    PathBuf::from(format!("/tmp/hcli-{}-{nanos}", std::process::id()))
+    crate::support::place::new("hcli")
 }
 
 pub(super) fn managed_github_plugin_dir(config_home: &Path) -> PathBuf {
