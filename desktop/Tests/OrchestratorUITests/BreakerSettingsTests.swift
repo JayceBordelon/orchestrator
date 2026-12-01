@@ -49,7 +49,11 @@ enum BreakerEye {
                         let box = line.box.offsetBy(dx: CGFloat(x) / pixels.scale, dy: CGFloat(y) / pixels.scale)
                         // Cut by its tile, the next one has it whole.
                         if x > 0, line.box.minX < 4, !keepsCut { continue }
-                        if found.contains(where: { $0.box.intersection(box).width > min($0.box.width, box.width) * 0.6 && abs($0.box.midY - box.midY) < 6 }) { continue }
+                        if let known = found.firstIndex(where: { $0.box.intersection(box).width > min($0.box.width, box.width) * 0.6 && abs($0.box.midY - box.midY) < 6 }) {
+                            // The one before was cut by its tile, this one is whole.
+                            if box.width > found[known].box.width + 4 { found[known] = Line(text: line.text, box: box) }
+                            continue
+                        }
                         found.append(Line(text: line.text, box: box))
                     }
                 }
@@ -323,6 +327,20 @@ final class BreakerSettingsTests: XCTestCase {
                 XCTAssertEqual(BreakerEye.faint(try rig.picture(2), 2, own), [], "\(palette ? "palette" : "search") \(size) \(scale) \(dark ? "dark" : "light")")
             }
         } }
+    }
+
+    /// A wide page is read in tiles and no line of it is lost at an edge.
+    func testAWidePageIsReadWhole() throws {
+        let rig = try rig()
+        defer { rig.close() }
+        for width in [1700, 2000, 2293, 2560, 3440] as [CGFloat] {
+            rig.model.show(.memories)
+            rig.open(CGSize(width: width, height: 1339), scale: 1.6, dark: true)
+            let all = BreakerEye.lines(try XCTUnwrap(BreakerEye.ink(rig.view!, dark: true)), dark: true).map(\.text)
+            for want in ["Find a memory", "Memories", "The fork is at", "Nothing is named lost-link", "reference"] {
+                XCTAssertTrue(all.contains { BreakerReader.share(of: want, in: $0) > 0.8 }, "\(Int(width)): '\(want)' is not read, \(all.prefix(20))")
+            }
+        }
     }
 
     /// The measure itself, on lines whose contrast is known.
