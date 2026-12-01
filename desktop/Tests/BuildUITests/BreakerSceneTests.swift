@@ -95,12 +95,24 @@ final class BreakerSceneTests: XCTestCase {
         Scene(name: "30-person-and-prose", events: said, screen: "\u{1b}[48;5;237m> " + String(repeating: "日本語と絵文字👩‍👩‍👧‍👦 ", count: 6) + "\u{1b}[0m\n⏺ directly under it\n\u{1b}[48;5;237m> short \u{1b}[0m\n⏺ and under this"),
     ]
 
+    static let told: [Event] = [
+        .progress(0, 3, 8, "Drawing the cards", 2), .progress(1, 0, 10, "", 0), .progress(2, 8, 8, "Finished and checked", 1), .progress(3, 1, 4, "Finding the race in the sync of the watch and the phone, which takes its time", 47),
+        .progress(4, 41, 50, "Batch 07", 16), .progress(5, 999, 1000, "Reading a statement", 0), .progress(6, 0, 1, "", 600), .progress(7, 5, 40, "Running the suite", 0), .progress(8, 0, 0, "", 0), .progress(9, 999_999_999, 1_000_000_000, "Counting", 3),
+    ]
+    static let progressScenes: [Scene] = [
+        Scene(name: "31-progress-cards", events: told), Scene(name: "32-progress-asks", events: told + [asks(3), .finish(2), .fail(4), .idle(5)]),
+        Scene(name: "33-progress-small", size: CGSize(width: 1024, height: 600), events: told), Scene(name: "34-progress-chips", size: CGSize(width: 1400, height: 480), events: told + [.notice("One thing went wrong.")]),
+        Scene(name: "35-progress-strip", size: CGSize(width: 440, height: 326), events: told + [asks(3)]), Scene(name: "36-progress-text-200", scale: 2, events: told),
+        Scene(name: "37-progress-three", agents: Array(day.prefix(3)), events: Array(told.prefix(4))), Scene(name: "38-progress-ten-k-wide", size: CGSize(width: 3440, height: 1440), events: told),
+        Scene(name: "39-progress-long-name", agents: [(longName, "Look into it.")] + day.dropFirst(), events: told),
+    ]
+
     func testThirtyScenes() throws {
         let out = ProcessInfo.processInfo.environment["BREAKER_OUT"]
         let wanted = ProcessInfo.processInfo.environment["BREAKER_SCENE"]
         if let out { try FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true) }
         var report = ""
-        for scene in Self.scenes where wanted.map({ scene.name.contains($0) }) ?? true {
+        for scene in Self.scenes + Self.progressScenes where wanted.map({ scene.name.contains($0) }) ?? true {
             var frames: [String] = []
             for dark in [true, false] {
                 try autoreleasepool {

@@ -174,6 +174,8 @@ struct BreakerWorld {
         var title: String?
         var completed: Int?
         var cwd: String? = "/tmp"
+        /// Done, total, what it does now, and how many minutes ago it said so.
+        var progress: (Int, Int, String, Int)?
     }
 
     /// Everything that can happen, with its data in it, so that a list of these
@@ -183,6 +185,7 @@ struct BreakerWorld {
         case say(Int, String), tool(Int, String), finish(Int), idle(Int), fail(Int), leave(Int), comeBack(Int), child(Int, String)
         case flip(Int), runtimeRestart, reconnecting, live
         case resize(Int, Int), prints(String), draft(String), queue(String), notice(String), masterState(AgentState)
+        case progress(Int, Int, Int, String, Int)
         case open(Int), closeAll, history, palette, passed(Int)
     }
 
@@ -242,12 +245,24 @@ struct BreakerWorld {
             guard !agents.isEmpty else { return }
             note(.closed, agents[index % agents.count])
             agents.remove(at: index % agents.count)
+        case let .progress(index, done, total, now, ago): _ = change(index) { $0.progress = (done, total, now, ago) }
         case let .flip(index): _ = change(index) { $0.state = $0.state == .working ? .idle : .working }
         case .runtimeRestart:
             // Panes come back with their shells, agents are found again later.
             for index in agents.indices { agents[index].state = .unknown }
         default: break
         }
+    }
+
+    /// Progress as the runtime tells it, or nothing where the agent never said.
+    private func told(_ agent: Agent) -> Any {
+        guard let told = agent.progress else { return NSNull() }
+        let at = UInt64(max(0, clock - Double(told.3) * 60) * 1000)
+        var steps: [[String: Any]] = []
+        for index in 0..<max(0, min(told.1, 12)) {
+            steps.append(["text": "part \(index)", "state": index < told.0 ? "done" : index == told.0 ? "current" : "open"])
+        }
+        return ["done": told.0, "total": told.1, "now": told.2, "at_ms": at, "assignments": steps] as [String: Any]
     }
 
     var snapshotData: Data {
@@ -265,6 +280,7 @@ struct BreakerWorld {
                 "name": value($0.name), "agent": "claude", "title": value($0.title), "agent_status": $0.state.rawValue,
                 "state_change_seq": 4, "completion_seq": $0.completed.map { $0 as Any } ?? NSNull(), "revision": 3, "tokens": ["progress": "3/8"],
                 "display_agent": NSNull(),
+                "progress": told($0),
             ]
         }
         let snapshot: [String: Any] = [
@@ -315,6 +331,16 @@ struct BreakerCase {
         events = []
         for _ in 0..<r.pick([0, 1, 2, 5, 8, 10, 10, 14, 25, 40]) { events.append(.join(Sample.name(&r), Sample.prompt(&r))) }
         for _ in 0..<(3 + r.below(6)) { events.append(Self.event(&r)) }
+        // After all that was there before, with numbers of its own, so that no
+        // seed's earlier part changes.
+        var p = Seeded(seed ^ 0x70_726F_6772)
+        if p.chance(0.6) {
+            for _ in 0..<(1 + p.below(6)) {
+                let total = p.pick([0, 1, 3, 8, 8, 12, 40, 200, 1000, 1_000_000_000])
+                let done = p.pick([0, total, total / 2, max(total - 1, 0), total + 1, -1])
+                events.append(.progress(p.below(40), done, total, p.pick(["", "Reading the config", "n", Sample.said(&p), p.pick(Sample.sentences)]), p.pick([0, 1, 14, 15, 16, 47, 600, 100_000, -60])))
+            }
+        }
     }
 
     static func event(_ r: inout Seeded) -> BreakerWorld.Event {
