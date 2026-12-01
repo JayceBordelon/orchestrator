@@ -107,18 +107,22 @@ IOPMCopyAssertionsByProcess), so "Amphetamine is holding" can be shown without A
 
 ## c) Sleep and the agents [seen]
 - Sessions with a background command or watcher went on by themselves at the wake.
-- A turn that the sleep cut off ends with an error, and its agent then stands until something is
-  sent to it. So an error in the first minute after a wake must be tried again by the runtime.
-
+- A turn that the sleep cut off ends with an error, "API Error: Your computer went to sleep
+  mid-response. The response above may be incomplete.", or with one of the connection. Its
+  agent then stands until something is sent to it.
+- So: an agent that stands at such an error after a wake is told to go on by the runtime. The
+  runtime sees it on the agent's own screen and reads no transcript.
+- Cost of 8 hours asleep: one full context written to the cache again for each agent.
 - Sleep and wake are already heard (HostPowerEvent, src/platform/macos/power.rs), but only the
   client uses it, to reconnect. The server does nothing with it, and the app has didWake. The
   server's task watch wakes agents that stand with work left, 60 s after their turn ended and at
   most every 20 minutes, and only agents that reported n/m. (An earlier text here said there was
   no wake handling at all. That was wrong.)
-- Plan: at a clock jump over 60 s (CLOCK_MONOTONIC_RAW against wall) or a wake message, wait for
-  network, look at every agent: idle or ended in an API error while its n/m is below m, or it had
-  been working at sleep: prompt it once, master gets one line of what was continued.
-  Faked sleep test: SIGSTOP of a test runtime and a moved clock.
+- Built: src/after_sleep.rs. A sleep is what the clock that goes on in a sleep gained over the one
+  that stands still, so a loop that hung is no sleep. Only who worked at the sleep and stands at the
+  error is told, never the orchestrator, never after anything was typed there.
+- A wait that an agent declared for its own job counts as work, with n below m, for at most two
+  hours. A forgotten `task resume` holds to the end of that time. Each new wait counts anew.
 
 ## Guards (from brief 3), decided here
 Battery below 20 percent on battery: let go, write every agent's state, tell Jayce. 40 percent
