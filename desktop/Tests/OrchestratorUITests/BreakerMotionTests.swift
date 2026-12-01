@@ -89,15 +89,18 @@ final class BreakerMotionTests: XCTestCase {
             show()
             rig.turn(1)
             let stay = Set(rig.model.store.rows.map(\.id))
-            var worst = 1.0
-            for _ in 0..<60 {
+            var worst = 1.0, counted = 0
+            for step in 0..<60 {
                 _ = rig.frame(1.0 / 60)
+                counted = max(counted, rig.stage.counts.left + rig.stage.counts.right)
+                if ProcessInfo.processInfo.environment["BREAKER_PRINT"] != nil, step % 3 == 0 { print("frame \(step): \(rig.cards.count) cards, counts \(rig.stage.counts), widths \(rig.cards.prefix(3).map { Int($0.frame.width) }), least pane \(rig.stage.shownPanes.map(\.opacity).min() ?? 0), room \(rig.stage.frames.row.width)") }
                 // Only the glass of cards, not of the ones that go.
                 for card in rig.cards where stay.contains(card.id) && card.frame.minX >= room.minX - 1 && card.frame.maxX <= room.maxX + 1 {
-                    guard let host = card.host.superview, host.alphaValue > 0.9, let pane = rig.stage.shownPanes.first(where: { abs($0.frame.midX - card.frame.midX) < 0.5 && abs($0.frame.width - card.frame.width) < 0.5 }) else { continue }
+                    guard let pane = rig.stage.shownPanes.first(where: { abs($0.frame.midX - card.frame.midX) < 0.5 && abs($0.frame.width - card.frame.width) < 0.5 }) else { continue }
                     worst = min(worst, pane.opacity)
                 }
             }
+            XCTAssertEqual(counted, 0, "a count stands at an edge while all fit, \(Int(size.width))")
             print("leave: \(Int(size.width)) least strength of a card that stays \(worst)")
             XCTAssertGreaterThan(worst, 0.99, "a card at the edge fades while another leaves, \(Int(size.width))")
         }
