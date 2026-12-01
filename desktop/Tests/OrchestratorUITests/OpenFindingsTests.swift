@@ -264,6 +264,9 @@ final class OpenFindingsTests: XCTestCase {
             if let out = ProcessInfo.processInfo.environment["BREAKER_OUT"], crowd == 5, dark { try MockupGateTests.write(picture, "\(out)/b52-\(Int(size.width))x\(Int(size.height)).png") }
             let found = lines.filter { BreakerReader.share(of: "Dismiss", in: $0.text) > 0.8 }
             let whole = found.filter { pane.contains($0.box) && (BreakerEye.ratio(picture, 2, $0.box.insetBy(dx: -1, dy: -2)) ?? 0) >= 4.14 }
+            // Since B53 the orchestrator's are one line in a window under 400 pt.
+            let isOne = size.height < 400 && crowd > 1
+            if isOne, whole.count == 1, lines.contains(where: { BreakerReader.share(of: "Show", in: $0.text) > 0.8 && pane.contains($0.box) }) { return }
             if whole.count < 2 {
                 report += "\(Int(size.width))x\(Int(size.height)) text \(scale) \(dark ? "dark" : "light"), \(crowd): \(whole.count) of \(found.map { "\(Int($0.box.minY)) to \(Int($0.box.maxY))" }), pane \(Int(pane.minY)) to \(Int(pane.maxY))\n"
             }
@@ -325,6 +328,50 @@ final class OpenFindingsTests: XCTestCase {
         }
         XCTAssertTrue(places.contains { $0.1.contains("⟦secret") })
         XCTAssertTrue(places.contains { $0.0 == "bubble" }, "no bubble was drawn")
+    }
+
+    /// B53. In a window under 400 pt the orchestrator's answers are one line with their
+    /// number, so where the unknown one came from can be read and the program has 80 pt.
+    func testB53ALowWindowKeepsItsProgram() throws {
+        func entry(_ seq: UInt64, _ source: String, by: String? = nil) throws -> JournalEntry {
+            var object: [String: Any] = ["seq": seq, "at_ms": 1, "kind": "answered", "pane_id": "w1:p2", "source": source]
+            object["text"] = "2\n Do you want to proceed?\n ❯ 1. Yes\n   2. No, and tell Claude what to do differently\n\n Esc to cancel"
+            object["by"] = by
+            return try JSONDecoder().decode(JournalEntry.self, from: JSONSerialization.data(withJSONObject: object))
+        }
+        var report = ""
+        for (size, scale) in [
+            (WindowLayout.least(1), 1), (CGSize(width: 440, height: 345), 1), (CGSize(width: 560, height: 399), 1), (CGSize(width: 900, height: 380), 1),
+            (WindowLayout.least(1.3), 1.3), (CGSize(width: 900, height: 390), 1.6), (WindowLayout.least(1.6), 1.6), (WindowLayout.least(2), 2),
+        ] as [(CGSize, CGFloat)] { for dark in [true, false] { try autoreleasepool {
+            let rig = try BreakerRig(size: CGSize(width: max(size.width, WindowLayout.least(scale).width), height: max(size.height, WindowLayout.least(scale).height)), scale: scale, dark: dark, moves: false)
+            defer { rig.close() }
+            var world = BreakerWorld()
+            for (name, prompt) in BreakerSceneTests.day.prefix(2) { world.apply(.join(name, prompt)) }
+            rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .idle)
+            rig.turn(5)
+            rig.model.store.onTraffic([try entry(1, "unknown", by: "zsh (pid 813) of Terminal")])
+            for seq in 2...6 as ClosedRange<UInt64> { rig.model.store.onTraffic([try entry(seq, "orchestrator")]) }
+            rig.turn(8)
+            let name = "\(Int(rig.size.width))x\(Int(rig.size.height)) text \(scale) \(dark ? "dark" : "light")"
+            let lines = BreakerEye.lines(try XCTUnwrap(BreakerEye.ink(rig.root, dark: dark)), dark: dark, keepsCut: true)
+            let picture = try rig.picture(2), pane = rig.stage.frames.pane
+            if let out = ProcessInfo.processInfo.environment["BREAKER_OUT"] { try MockupGateTests.write(picture, "\(out)/b53-\(Int(rig.size.width))-\(Int(rig.size.height))-\(Int(scale * 100))-\(dark ? "dark" : "light").png") }
+            @MainActor func sees(_ want: String) -> Bool {
+                lines.contains { BreakerReader.share(of: want, in: $0.text) > 0.8 && pane.contains($0.box) && (BreakerEye.ratio(picture, 2, $0.box.insetBy(dx: -1, dy: -2)) ?? 0) >= 4.14 }
+            }
+            // The words of one that stays are warm, on the ground of its banner.
+            for line in lines where line.text.contains("desktop") || line.text.contains("Claude") || line.text.contains("Terminal") {
+                let ratio = BreakerEye.ratio(picture, 2, line.box.insetBy(dx: -1, dy: -2)) ?? 0
+                if pane.contains(line.box), ratio < 4.5 { report += "\(name): \(ratio) '\(line.text)'\n" }
+            }
+            for want in ["Dismiss", "Show", "5 answers"] where !sees(want) { report += "\(name): no '\(want)'\n" }
+            // Larger text has its origin in the scroll of the banner.
+            if scale <= 1, !sees("pid 813"), !sees("It came from zsh") { report += "\(name): where it came from can not be read\n" }
+            let program = rig.terminal?.bounds.height ?? 0
+            if program < 80 { report += "\(name): the program has \(Int(program)) pt\n" }
+        } } }
+        XCTAssertEqual(report, "")
     }
 }
 

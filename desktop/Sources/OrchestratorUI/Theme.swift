@@ -186,13 +186,14 @@ struct GlassButton: ButtonStyle {
 /// A block on a sheet or in a page, a little lighter than what it lies on.
 struct Card: ViewModifier {
     var needsYou = false
+    var isHeld = false
     @Environment(\.surfaces) private var surfaces
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.card)
         content
             .clipShape(shape)
-            .background(shape.fill(surfaces.isSolid ? Theme.panel : Theme.inset))
+            .background(shape.fill(surfaces.isSolid ? Theme.panel : isHeld ? Theme.heldGround : Theme.inset))
             .overlay(shape.strokeBorder(
                 surfaces.moreContrast ? Theme.text : needsYou ? Theme.color(.needsYou) : Theme.line,
                 lineWidth: Theme.Stroke.rim))
