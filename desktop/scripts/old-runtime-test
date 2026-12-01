@@ -1,0 +1,64 @@
+#!/bin/bash
+# The preview against a copy of the old runtime's binary in a home of its own.
+# Run it inside clean-env, whose probes have to be denied. Only the `server` form
+# of the copy is started, everything else goes over its own socket.
+#   clean-env old-runtime-test <copy of the binary> <Orchestrator.app, --preview>
+set -euo pipefail
+binary=${1:?copy} app=${2:?app}
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+home=/tmp/orch-095 server=0 pid=0 bad=0
+[ "$binary" != "$HOME/.local/bin/build" ] || { echo "refused: that is the installed one" >&2; exit 1; }
+"$here/clean-env-proof" >/dev/null 2>&1 || { echo "refused: not in the sandbox" >&2; exit 1; }
+[ ! -e "$home" ] || { echo "refused: $home exists" >&2; exit 1; }
+mkdir -p "$home/.config/build" "$home/tmp" "$home/bin"; chmod 700 "$home"
+cp "$here/fake-claude" "$home/bin/fake-claude"
+printf 'onboarding = false\nmaster_command = ""\n' > "$home/.config/build/config.toml"
+printf 'PS1="$ "\nclaude() { (exec -a claude perl "$HOME/bin/fake-claude" "$@"); }\n' > "$home/.bashrc"
+printf '. "$HOME/.bashrc"\n' > "$home/.bash_profile"
+clean=(env -i HOME="$home" USER="$USER" SHELL=/bin/bash LANG=en_US.UTF-8 PATH=/usr/bin:/bin:/usr/sbin:/sbin TERM=xterm-256color TMPDIR="$home/tmp" SSH_CONNECTION=isolated-test BASH_SILENCE_DEPRECATION_WARNING=1)
+clean_up() {
+    [ $pid -gt 1 ] && kill $pid 2>/dev/null
+    [ $server -gt 1 ] && { kill $server 2>/dev/null; wait $server 2>/dev/null; }
+    rm -rf "$home"
+}
+trap clean_up EXIT
+check() { if eval "$2"; then echo "ok $1"; else echo "FAULT $1"; bad=1; fi; }
+"${clean[@]}" "$binary" server >"$home/server.out" 2>&1 & server=$!
+sock="$home/.config/build/build.sock"
+for _ in $(seq 60); do [ -S "$sock" ] && break; sleep 0.2; done
+[ -S "$sock" ] || { echo "the copy made no socket of its own"; head -5 "$home/server.out"; exit 1; }
+call() { python3 -I - "$sock" "$1" "${2-}" <<'P'
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect(sys.argv[1])
+s.sendall((json.dumps({"id": "t", "method": sys.argv[2], "params": json.loads(sys.argv[3] or "{}")}) + "\n").encode())
+b = b""
+while b"\n" not in b:
+    c = s.recv(65536)
+    if not c: break
+    b += c
+print(b.decode().strip())
+P
+}
+state() { call session.snapshot | python3 -I -c 'import json,sys
+s=json.load(sys.stdin)["result"]; s=s.get("snapshot",s)
+print(s["version"], s["protocol"], sorted((p["pane_id"],p.get("terminal_id")) for p in s["panes"]), s.get("focused_pane_id"), [(p["pane_id"],p["rect"]["width"],p["rect"]["height"]) for l in s["layouts"] for p in l["panes"]])'; cat "$home/size" 2>/dev/null || true; }
+call workspace.create '{"cwd":"/tmp"}' | cut -c1-120; sleep 2
+first=$(call session.snapshot | python3 -I -c 'import json,sys
+s=json.load(sys.stdin)["result"]; s=s.get("snapshot",s); print(s["panes"][0]["pane_id"])')
+call pane.send_text "{\"pane_id\":\"$first\",\"text\":\"while :; do stty size | tee \$HOME/size; sleep 0.3; done\\n\"}" | cut -c1-160
+call pane.send_keys "{\"pane_id\":\"$first\",\"keys\":[\"enter\"]}" | cut -c1-160; sleep 3
+before=$(state); echo "before: $before"
+check "the program runs" '[ -s "$home/size" ]'
+"${clean[@]}" ORCHESTRATOR_RT_DESKTOP_DIR="$home/.config/build" ORCHESTRATOR_RT_DESKTOP_QUIET=1 "$app/Contents/MacOS/orchestrator-desktop" >"$home/app.out" 2>&1 & pid=$!
+sleep 12
+check "the app is up" 'kill -0 $pid'
+check "nothing changed while it watches" '[ "$(state)" = "$before" ]'
+kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true; pid=0; sleep 1
+check "nothing changed after it" '[ "$(state)" = "$before" ]'
+logs=$(find "$home/.config/build" -name '*.log' -not -path '*desktop-logs*')
+check "it observed" 'grep -qh "observe client connected" $logs'
+check "it took no control" '! grep -qhE "terminal (attach|control) client connected" $logs'
+check "the server is the same process" 'kill -0 $server'
+grep -h "observe client connected" $logs | sed 's/.*client connected/observed/' || true
+cat "$home/.config/build/desktop-logs/desktop.log" 2>/dev/null | tail -5 || true
+exit $bad
