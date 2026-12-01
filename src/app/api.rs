@@ -1257,7 +1257,7 @@ impl App {
             Method::PaneRead(params) => return self.handle_pane_read(request.id, params),
             Method::PaneReportAgent(params) => {
                 if let Some(refused) =
-                    self.refuse_report(&request.id, &params.pane_id, params.sender, false)
+                    self.refuse_report(&request.id, &params.pane_id, params.sender.clone(), false)
                 {
                     return refused;
                 }
@@ -1265,7 +1265,7 @@ impl App {
             }
             Method::PaneReportAgentSession(params) => {
                 if let Some(refused) =
-                    self.refuse_report(&request.id, &params.pane_id, params.sender, false)
+                    self.refuse_report(&request.id, &params.pane_id, params.sender.clone(), false)
                 {
                     return refused;
                 }
@@ -1273,7 +1273,7 @@ impl App {
             }
             Method::PaneReportMetadata(params) => {
                 if let Some(refused) =
-                    self.refuse_report(&request.id, &params.pane_id, params.sender, true)
+                    self.refuse_report(&request.id, &params.pane_id, params.sender.clone(), true)
                 {
                     return refused;
                 }
@@ -1281,7 +1281,7 @@ impl App {
             }
             Method::PaneClearAgentAuthority(params) => {
                 if let Some(refused) =
-                    self.refuse_report(&request.id, &params.pane_id, params.sender, false)
+                    self.refuse_report(&request.id, &params.pane_id, params.sender.clone(), false)
                 {
                     return refused;
                 }
@@ -1289,7 +1289,7 @@ impl App {
             }
             Method::PaneReleaseAgent(params) => {
                 if let Some(refused) =
-                    self.refuse_report(&request.id, &params.pane_id, params.sender, false)
+                    self.refuse_report(&request.id, &params.pane_id, params.sender.clone(), false)
                 {
                     return refused;
                 }

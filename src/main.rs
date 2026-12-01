@@ -44,6 +44,7 @@ mod old_name;
 mod orchestration;
 mod pane;
 use ghostty_vt::pane_graphics_files;
+mod peer;
 mod persist;
 mod platform;
 mod plugin_command;

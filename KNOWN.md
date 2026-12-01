@@ -42,3 +42,7 @@ They are marked `#[ignore]` with their letter (master's choice), so any other fa
 | `remote::attach::tests::resolve_install_source_uses_override_binary_without_temporary_cleanup` | C | It installs on a remote host. With `DISTRIBUTION_ENABLED` true it passes (tried). |
 | `client_mode federated_client_starts_without_local_and_survives_its_restart` | A | It waits for a workspace's label on screen, which stood in the list. Everything before passes. |
 | `machine_setup machine_setup_old_install_requires_one_explicit_stop_approval` | C | It installs on a remote host. With `DISTRIBUTION_ENABLED` true it passes (tried). |
+
+# What is known and stays
+
+A connection that its opener gives to another process can count as the opener's, when every end is shut before the runtime looks or the opener uses it right after (`src/peer.rs`, `docs/who-answers.md`). The kernel names only who used the other end last. It stays because it needs the opener to help, and whoever helps could send the request itself. Both ends are looked at for every request and for every message of a client, and what is seen of it is refused (`a_connection_that_was_handed_over_has_the_rights_of_neither_alone`, `a_client_connection_that_another_process_speaks_on_is_closed`).

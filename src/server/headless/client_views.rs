@@ -920,15 +920,18 @@ impl HeadlessServer {
         let sender = match &peer {
             Some(peer) if peer.person => api::schema::Sender::Attached,
             Some(peer) => peer
-                .pid
-                .map_or(api::schema::Sender::Nobody, api::schema::Sender::Process),
+                .seen
+                .clone()
+                .map_or(api::schema::Sender::Nobody, |seen| {
+                    api::schema::Sender::Process(crate::peer::Peer::new(seen, None))
+                }),
             None => api::schema::Sender::Nobody,
         };
         match &mut msg.request.method {
-            api::schema::Method::PaneSendText(params) => params.sender = sender,
-            api::schema::Method::PaneSendInput(params) => params.sender = sender,
-            api::schema::Method::PaneSendKeys(params) => params.sender = sender,
-            api::schema::Method::AgentSendKeys(params) => params.sender = sender,
+            api::schema::Method::PaneSendText(params) => params.sender = sender.clone(),
+            api::schema::Method::PaneSendInput(params) => params.sender = sender.clone(),
+            api::schema::Method::PaneSendKeys(params) => params.sender = sender.clone(),
+            api::schema::Method::AgentSendKeys(params) => params.sender = sender.clone(),
             _ => {}
         }
         let typed = match &msg.request.method {

@@ -257,12 +257,12 @@ pub(crate) fn default_true() -> bool {
 }
 
 /// Who types into a pane, as the runtime itself knows it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Sender {
     #[default]
     Nobody,
-    /// A process that asked over the socket, as the kernel names it.
-    Process(u32),
+    /// Who asked over the socket, as the kernel names them.
+    Process(crate::peer::Peer),
     /// The person at a client that shows this runtime's terminals.
     Attached,
     /// A test that is about something else.

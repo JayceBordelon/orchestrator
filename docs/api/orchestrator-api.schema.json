@@ -8313,7 +8313,7 @@
               "type": "integer"
             },
             "by": {
-              "description": "The process of that source and what it descends from. Since 0.9.6.",
+              "description": "The process of that source and what it descends from, or both ends of a\nconnection that are not in one pane. Since 0.9.6.",
               "type": [
                 "string",
                 "null"

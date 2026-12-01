@@ -42,7 +42,7 @@ pub struct AgentProgressParams {
     pub assignments: Vec<Assignment>,
     /// The process that asks, as the kernel names it. Never from the wire.
     #[serde(skip)]
-    pub caller_pid: Option<u32>,
+    pub caller_pid: Option<crate::peer::Peer>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -65,7 +65,7 @@ pub struct AgentRoleParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
     #[serde(skip)]
-    pub caller_pid: Option<u32>,
+    pub caller_pid: Option<crate::peer::Peer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -169,7 +169,7 @@ pub struct TaskOpenParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
     #[serde(skip)]
-    pub caller_pid: Option<u32>,
+    pub caller_pid: Option<crate::peer::Peer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -188,7 +188,7 @@ pub struct TaskUpdateParams {
     pub agent: String,
     pub change: TaskChange,
     #[serde(skip)]
-    pub caller_pid: Option<u32>,
+    pub caller_pid: Option<crate::peer::Peer>,
 }
 
 /// Closes the agent's pane too when it is finished, and refuses when it is not.
@@ -200,7 +200,7 @@ pub struct TaskCloseParams {
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub drop: bool,
     #[serde(skip)]
-    pub caller_pid: Option<u32>,
+    pub caller_pid: Option<crate::peer::Peer>,
 }
 
 #[cfg(test)]

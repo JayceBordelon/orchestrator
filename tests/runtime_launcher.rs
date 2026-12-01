@@ -1852,6 +1852,345 @@ fn an_agent_is_the_parent_only_of_whom_it_made() {
     assert!(said.contains("not_your_task"), "{said}");
 }
 
+/// Hooks do not read the answer. One that sent its report while the runtime had no
+/// time for it, and ended, is known by what was seen when it connected.
+#[test]
+fn a_report_counts_though_its_process_has_ended() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    let panes = panes(&home, 1);
+    fs::write(
+        home.file("gone.pl"),
+        r#"
+use IO::Socket::UNIX;
+my $to = IO::Socket::UNIX->new(Peer => $ARGV[0]) or die;
+open F, '>', "$ENV{HOME}/connected"; print F $$; close F;
+select undef, undef, undef, 0.05 until -e "$ENV{HOME}/go";
+print $to qq({"id":"p","method":"agent.progress","params":{"done":3,"total":4,"now":"n"}}\n);
+$to->flush;
+"#,
+    )
+    .unwrap();
+    home.type_line(
+        None,
+        &panes[1],
+        &format!("perl $HOME/gone.pl {}", home.socket(None).display()),
+    );
+    let hook = home.wait_for_pid_file("connected");
+    std::thread::sleep(Duration::from_millis(500));
+    // SAFETY: our own server, which goes on below.
+    unsafe { libc::kill(server as libc::pid_t, libc::SIGSTOP) };
+    fs::write(home.file("go"), "").unwrap();
+    // It is the pane's, so nobody waits for it but the pane's shell.
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while alive(hook) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let ended = !alive(hook);
+    unsafe { libc::kill(server as libc::pid_t, libc::SIGCONT) };
+    assert!(ended, "the hook had not ended before it was looked at");
+    wait_until("its report", || {
+        let history = home.api(None, "orchestration.history", json!({}));
+        let entries = history["entries"].as_array().unwrap().clone();
+        entries
+            .iter()
+            .any(|entry| entry["kind"] == "progress" && entry["pane_id"] == panes[1].as_str())
+    });
+}
+
+/// Opens a connection and gives it to another pane, or takes one and asks with it.
+const HAND_OVER: &str = r#"
+import json, os, socket, sys, time
+home = os.environ['HOME']
+way, server, at, asks, told = sys.argv[1:6]
+lines = open(asks).read().splitlines()
+def meet():
+    while True:
+        try:
+            s = socket.socket(socket.AF_UNIX); s.connect(at); return s
+        except OSError: time.sleep(0.05)
+if way == 'open':
+    for line in lines:
+        held = socket.socket(socket.AF_UNIX); held.connect(server)
+        time.sleep(0.2)
+        hand = meet()
+        socket.send_fds(hand, [b'x'], [held.fileno()])
+        hand.recv(1)
+else:
+    door = socket.socket(socket.AF_UNIX); door.bind(at); door.listen(1)
+    out = open(told + '.part', 'w')
+    for line in lines:
+        hand, _ = door.accept()
+        _, fds, _, _ = socket.recv_fds(hand, 1, 1)
+        with socket.socket(fileno=fds[0]) as s:
+            s.sendall(line.encode() + b'\n')
+            out.write(s.makefile().readline())
+        hand.send(b'y'); hand.close()
+    out.close(); os.rename(told + '.part', told)
+"#;
+
+/// Who opened a connection and who sends with it must each be allowed, for every
+/// call that asks who it is.
+#[test]
+fn a_connection_that_was_handed_over_has_the_rights_of_neither_alone() {
+    let mut home = Home::new();
+    home.start_server(None);
+    let panes = panes(&home, 3);
+    let (one, two) = (panes[1].as_str(), panes[2].as_str());
+    fs::write(
+        home.file("claude.pl"),
+        FAKE_CLAUDE
+            .replace("/master\"", "/pid-$ENV{WHO}\"")
+            .replace("/heard\"", "/heard-$ENV{WHO}\""),
+    )
+    .unwrap();
+    fake_claude_command(&home);
+    let asks = panes[3].as_str();
+    start_agent(&home, asks, "asks");
+    report(&home, asks, "blocked");
+    let named = |pane: &str, name: &str| {
+        report(&home, pane, "idle");
+        home.api(
+            None,
+            "agent.rename",
+            json!({ "target": pane, "name": name }),
+        );
+    };
+    for (pane, name) in [(one, "one"), (two, "two")] {
+        relay::start(&home.socket(None), pane);
+        named(pane, name);
+    }
+    home.api(None, "task.open", json!({ "agent": "one", "goal": "g" }));
+    home.api(None, "task.open", json!({ "agent": "two", "goal": "g" }));
+    let of = |pane: &str| {
+        vec![
+            (
+                "not_your_pane",
+                "pane.report_agent",
+                json!({ "pane_id": pane, "source": "custom:x", "agent": "claude", "state": "working" }),
+            ),
+            (
+                "not_your_pane",
+                "pane.report_agent_session",
+                json!({ "pane_id": pane, "source": "orchestrator:claude", "agent": "claude", "agent_session_id": "x" }),
+            ),
+            (
+                "not_your_pane",
+                "pane.report_metadata",
+                json!({ "pane_id": pane, "source": "user:x", "title": "x" }),
+            ),
+            (
+                "not_your_pane",
+                "pane.clear_agent_authority",
+                json!({ "pane_id": pane, "source": "custom:test" }),
+            ),
+            (
+                "not_your_pane",
+                "pane.release_agent",
+                json!({ "pane_id": pane, "source": "custom:test", "agent": "claude" }),
+            ),
+        ]
+    };
+    let task = |agent: &str| {
+        vec![
+            (
+                "not_your_task",
+                "task.open",
+                json!({ "agent": "new", "goal": "g" }),
+            ),
+            (
+                "not_your_task",
+                "task.update",
+                json!({ "agent": agent, "change": { "kind": "ask", "question": "q" } }),
+            ),
+            (
+                "not_your_task",
+                "task.close",
+                json!({ "agent": agent, "result": "x", "drop": true }),
+            ),
+        ]
+    };
+    let calls =
+        |mine: &[(&'static str, &'static str, Value)]| -> Vec<(&'static str, &'static str, Value)> {
+            let mut calls = mine.to_vec();
+            calls.extend([
+                (
+                    "not_an_agent",
+                    "agent.progress",
+                    json!({ "done": 1, "total": 2, "now": "forged" }),
+                ),
+                (
+                    "not_master",
+                    "agent.answer",
+                    json!({ "target": asks, "option": "1", "question": "0" }),
+                ),
+                (
+                    "agent_asks",
+                    "pane.send_text",
+                    json!({ "pane_id": asks, "text": "1" }),
+                ),
+                (
+                    "agent_asks",
+                    "pane.send_keys",
+                    json!({ "pane_id": asks, "keys": ["1"] }),
+                ),
+                (
+                    "agent_asks",
+                    "pane.send_input",
+                    json!({ "pane_id": asks, "text": "1", "keys": ["enter"] }),
+                ),
+                (
+                    "agent_asks",
+                    "agent.send_keys",
+                    json!({ "target": asks, "keys": ["1"] }),
+                ),
+                ("", "agent.role", json!({})),
+                (
+                    "",
+                    "pane.split",
+                    json!({ "target_pane_id": one, "direction": "right", "focus": false }),
+                ),
+                (
+                    "",
+                    "agent.read",
+                    json!({ "target": "asks", "source": "visible", "format": "text" }),
+                ),
+            ]);
+            calls
+        };
+    fs::write(home.file("hand.py"), HAND_OVER).unwrap();
+    let mut round = 0;
+    let mut pass = |opener: &str, sender: &str, calls: &[(&str, &str, Value)]| {
+        round += 1;
+        let at = home.file(&format!("hand{round}"));
+        let told = home.file(&format!("told{round}"));
+        let asks = home.file(&format!("asks{round}"));
+        let lines: String = calls
+            .iter()
+            .map(|(_, method, params)| {
+                format!(
+                    "{}\n",
+                    json!({ "id": "h", "method": method, "params": params })
+                )
+            })
+            .collect();
+        fs::write(&asks, lines).unwrap();
+        for (pane, way) in [(sender, "take"), (opener, "open")] {
+            home.type_line(
+                None,
+                pane,
+                &format!(
+                    "/usr/bin/python3 $HOME/hand.py {way} {} {} {} {} 2>>$HOME/hand.err &",
+                    home.socket(None).display(),
+                    at.display(),
+                    asks.display(),
+                    told.display()
+                ),
+            );
+        }
+        wait_until("the answers", || told.exists());
+        fs::read_to_string(told)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    // The control: opened and sent in one pane, each of its own calls is allowed, so
+    // the refusals below come from the two ends and from nothing else.
+    let mut own = of(one);
+    own.extend([
+        (
+            "",
+            "agent.progress",
+            json!({ "done": 1, "total": 2, "now": "own" }),
+        ),
+        (
+            "",
+            "task.update",
+            json!({ "agent": "one", "change": { "kind": "ask", "question": "own" } }),
+        ),
+        ("", "agent.role", json!({})),
+    ]);
+    let told = pass(one, one, &own);
+    assert_eq!(told.len(), own.len());
+    for ((_, method, _), said) in own.iter().zip(&told) {
+        assert!(said["error"].is_null(), "control {method}: {said}");
+    }
+    assert_eq!(told.last().unwrap()["result"]["role"], "agent");
+    named(one, "one");
+    let told = pass(&panes[0], &panes[0], &[("", "agent.role", json!({}))]);
+    assert_eq!(told[0]["result"]["role"], "orchestrator", "{told:?}");
+    let mut refused = |opener: &str, sender: &str, mine: &[(&'static str, &'static str, Value)]| {
+        let calls = calls(mine);
+        let told = pass(opener, sender, &calls);
+        assert_eq!(told.len(), calls.len());
+        for ((code, method, _), said) in calls.iter().zip(&told) {
+            match *code {
+                "" => assert!(said["error"].is_null(), "{method}: {said}"),
+                code => assert_eq!(said["error"]["code"], code, "{method}: {said}"),
+            }
+            if *method == "agent.role" {
+                assert_eq!(said["result"]["role"], "outside", "{said}");
+            }
+            if *method == "pane.split" {
+                // Nobody made it, so nobody is its parent.
+                let made = &said["result"]["pane"]["pane_id"];
+                let history = home.api(None, "orchestration.history", json!({}));
+                let entries = history["entries"].as_array().unwrap().clone();
+                let spawned = entries
+                    .iter()
+                    .find(|entry| entry["kind"] == "spawned" && entry["pane_id"] == *made)
+                    .unwrap();
+                assert!(spawned["from_pane_id"].is_null(), "{spawned}");
+                let by = spawned["by"].as_str().unwrap();
+                assert!(by.starts_with("opened by "), "{by}");
+            }
+        }
+    };
+    // Either way round, about the opener's own and about the sender's own.
+    let mine: Vec<_> = [of(one), of(two), task("one"), task("two")].concat();
+    refused(one, two, &mine);
+    // The orchestrator opens, another agent sends, and the other way round.
+    let mine: Vec<_> = [of(&panes[0]), task("one")].concat();
+    refused(&panes[0], two, &mine);
+    refused(two, &panes[0], &task("one"));
+    let history = home
+        .api(None, "orchestration.history", json!({}))
+        .to_string();
+    assert!(
+        !history.contains("forged") && !history.contains("\"answered\""),
+        "{history}"
+    );
+    let heard = fs::read_to_string(home.file("heard-asks")).unwrap_or_default();
+    assert_eq!(heard, "", "nothing was typed into the question");
+
+    // Anyone may prompt, and a prompt says who it is from only when that is one.
+    report(&home, asks, "idle");
+    let prompt = [(
+        "",
+        "agent.prompt",
+        json!({ "target": asks, "text": "handed over" }),
+    )];
+    let said = pass(one, two, &prompt);
+    assert!(said[0]["error"].is_null(), "{said:?}");
+    let history = home.api(None, "orchestration.history", json!({}));
+    let entries = history["entries"].as_array().unwrap().clone();
+    let prompted = entries
+        .iter()
+        .find(|entry| entry["kind"] == "prompted" && entry["text"] == "handed over")
+        .unwrap();
+    assert!(prompted["from_pane_id"].is_null(), "{prompted}");
+    let by = prompted["by"].as_str().unwrap();
+    assert!(
+        by.starts_with("opened by ") && by.contains(", sent by "),
+        "{by}"
+    );
+    assert!(
+        !entries.iter().any(|entry| entry["kind"] == "read"),
+        "nobody read"
+    );
+}
+
 /// Of a process that nothing is known of, notes are taken and nothing else.
 #[test]
 fn what_an_agent_left_behind_is_nobody() {
