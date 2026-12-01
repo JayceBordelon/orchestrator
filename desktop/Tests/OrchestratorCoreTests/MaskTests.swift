@@ -110,6 +110,9 @@ final class MaskTests: XCTestCase {
         }
     }
 
+    /// The time of this thread, so other work on the Mac does not count.
+    private static func now() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e9 }
+
     /// Texts made to be slow: 0.2 s for a megabyte, whatever is in it.
     func testNoTextIsSlow() {
         let megabyte = 1 << 20
@@ -129,14 +132,14 @@ final class MaskTests: XCTestCase {
         #endif
         var slowest = (0.0, "")
         for text in all {
-            let began = Date()
+            let began = Self.now()
             let masked = Masked(text)
-            let took = Date().timeIntervalSince(began) / (Double(text.utf8.count) / Double(megabyte))
+            let took = (Self.now() - began) / (Double(text.utf8.count) / Double(megabyte))
             if took > slowest.0 { slowest = (took, String(text.prefix(24))) }
             XCTAssertLessThan(took, limit, text.prefix(24).debugDescription)
-            let back = Date()
+            let back = Self.now()
             XCTAssertEqual(masked.restore(masked.shown), text)
-            XCTAssertLessThan(Date().timeIntervalSince(back), 5, text.prefix(24).debugDescription)
+            XCTAssertLessThan(Self.now() - back, 5, text.prefix(24).debugDescription)
         }
         print("slowest mask \(slowest.0) s a megabyte, \(slowest.1.debugDescription)")
     }
