@@ -125,7 +125,7 @@ IOPMCopyAssertionsByProcess), so "Amphetamine is holding" can be shown without A
   hours. A forgotten `task resume` holds to the end of that time. Each new wait counts anew.
 
 ## Guards (from brief 3), decided here
-Battery below 20 percent on battery: let go, write every agent's state, tell Jayce. 40 percent
+Battery below 20 percent on battery: let go, save layout and sessions, tell Jayce. 40 percent
 warning. Thermal serious or critical: let go of the lid part. Lid on battery: own switch, off.
 Turning anything on: person only. Agents: read. Person check: docs/who-answers.md.
 With the floor the hold ends at 20 percent and not at 1.
@@ -139,11 +139,34 @@ Amphetamine's own assertion would still have kept the Mac awake, our floor does 
   https://github.com/x74353/Amphetamine-Power-Protect (its script was not read)
 - This Mac: pmset -g, -g log, -g custom, -g assertions, ioreg, codesign
 
-## An upgrade with the lid held
+## The guard as it is built (src/awake/guard.rs)
+- A thread of the runtime feeds the guard, the server's loop never waits for it. It feeds only while
+  the loop looked within the last 10 s, so a loop that hangs alone lets the lid go too, after at
+  most about 20 s (10 s to notice, 10 s of silence).
+- Late is not dead. The guard is ended only when it is gone, refuses, or says nothing for 10 s.
+  After a failure the next try waits 1 s, then twice as long each time, up to 60 s.
+- A clear that fails is tried again in the same way. Until it works it is shown as NOT released, and
+  the person is told, again every 5 minutes. A build that finds the mark of another and can not
+  clear it says to restart the Mac.
+- Each order to set, each answer, each release and each failure is a step in the journal. What a
+  guard clears after its runtime was killed is written down only by the next start.
 
-The old runtime clears the setting when it ends, after the new one has set it. The new one
-sets it again at its next look, within 500 ms. So for up to half a second the closed lid is
-not held, and a Mac whose lid is closed at that moment may sleep. Upgrade with the lid open.
-The test of it uses a file in place of the Mac's setting, what the Mac does in that gap was
-not seen. The mark is written again by the new runtime, so a double kill after an upgrade is
-still cleared at the next start.
+## Who may hold the lid
+- The person switches it on, in the app or the command. It is off after every start that is not an
+  upgrade, whatever awake.json says. An upgrade carries it in its own message, not in the file.
+- The guard sets nothing unless the listener of the runtime's socket is its parent and runs the same
+  program.
+- This is no wall. A program of the same user can start a runtime of its own, with its own socket,
+  or make the kernel call itself, because the kernel asks nobody. It can also write awake.json, so
+  the other settings (mode, display) count at the next start as that file says.
+
+## A battery or heat at its edge
+Let go under 20 percent, held again from 25. After heat, held again when it was cool for a minute.
+
+## Two runtimes, and an upgrade with the lid held
+They share one setting. Whoever releases clears it for the other, which sets it again at its next
+beat, about a second at most when its guard answers at once. For that time a closed lid is not held,
+and the Mac may sleep. The same in an upgrade: the old runtime clears when it ends, after the new one
+has set it. Upgrade with the lid open. The test uses a file in place of the Mac's setting, what the
+Mac does in that gap was not seen. The mark is written again by the new runtime, so a double kill
+after an upgrade is still cleared at the next start.

@@ -213,6 +213,9 @@ fn run_handoff_import_server(socket_path: &Path, token: &str) -> io::Result<()> 
         )?;
         // Carried across before any client attaches, so the first title sent is
         // the override rather than the configured one it replaced.
+        if let Some((lid, on_battery)) = received.manifest.awake_lid {
+            server.app.awake.take_over(lid, on_battery);
+        }
         server.api_window_title = received.manifest.api_window_title.take();
         // A restart announced before the handoff still commits after it.
         server

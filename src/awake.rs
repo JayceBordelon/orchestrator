@@ -11,6 +11,10 @@ pub(crate) mod guard;
 const FILE_NAME: &str = "awake.json";
 /// On battery nothing is held below this.
 pub(crate) const FLOOR_PERCENT: u8 = 20;
+/// And nothing again before it is this much above.
+const BACK_PERCENT: u8 = 5;
+const COOL_MS: u64 = 60_000;
+const SAY_AGAIN_MS: u64 = 5 * 60_000;
 /// On battery the person hears of it once while agents work.
 pub(crate) const WARN_PERCENT: u8 = 40;
 /// Longest time that can be asked for.
@@ -61,6 +65,17 @@ pub(crate) trait PowerService {
     fn has_lid(&self) -> bool {
         false
     }
+    fn lid_state(&self) -> guard::State {
+        guard::State::Off
+    }
+    /// Something was left on by another process and nobody looked yet.
+    fn is_unsettled(&self) -> bool {
+        false
+    }
+    /// What was done about the lid, for the journal.
+    fn steps(&mut self) -> Vec<&'static str> {
+        Vec::new()
+    }
 }
 
 /// Where nothing can be held, and in tests.
@@ -96,6 +111,18 @@ impl PowerService for Box<dyn PowerService> {
     fn has_lid(&self) -> bool {
         (**self).has_lid()
     }
+
+    fn lid_state(&self) -> guard::State {
+        (**self).lid_state()
+    }
+
+    fn is_unsettled(&self) -> bool {
+        (**self).is_unsettled()
+    }
+
+    fn steps(&mut self) -> Vec<&'static str> {
+        (**self).steps()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +133,24 @@ pub(crate) enum Event {
     /// The lid part was let go because the Mac is hot.
     TooHot,
     BatteryWarning,
+    /// The lid could not be released. It is told again every few minutes.
+    NotReleased,
+    /// The same, and this build can not do it.
+    NeedsRestart,
+    /// The lid is chosen and is not held, so closing it lets the Mac sleep.
+    LidNotHeld,
+}
+
+/// Why something chosen is not held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Why {
+    LowBattery,
+    OnBattery,
+    Hot,
+    /// Nobody works.
+    NoWork,
+    /// Asked for and not there yet, or refused.
+    NotYet,
 }
 
 /// What the server shows to the person.
@@ -123,6 +168,11 @@ pub(crate) struct Keeper<P> {
     warned: bool,
     low: bool,
     hot: bool,
+    cool_since: Option<u64>,
+    lid_why: Option<Why>,
+    system_why: Option<Why>,
+    lid_was_held: bool,
+    not_released_told: Option<u64>,
 }
 
 impl<P: PowerService> Keeper<P> {
@@ -133,7 +183,7 @@ impl<P: PowerService> Keeper<P> {
             mode: Mode::Off,
             ..Settings::default()
         };
-        let settings = match path.as_deref().map(std::fs::read) {
+        let mut settings = match path.as_deref().map(std::fs::read) {
             None => Settings::default(),
             Some(Err(err)) if err.kind() == io::ErrorKind::NotFound => Settings::default(),
             Some(Ok(bytes)) => serde_json::from_slice(&bytes).unwrap_or_else(|err| {
@@ -145,6 +195,9 @@ impl<P: PowerService> Keeper<P> {
                 off
             }
         };
+        // The person switches the lid on again after each start.
+        settings.lid = false;
+        settings.lid_on_battery = false;
         Self {
             power,
             settings,
@@ -153,7 +206,42 @@ impl<P: PowerService> Keeper<P> {
             warned: false,
             low: false,
             hot: false,
+            cool_since: None,
+            lid_why: None,
+            system_why: None,
+            lid_was_held: false,
+            not_released_told: None,
         }
+    }
+
+    /// What a runtime that hands over says itself, because any program of the user can
+    /// write the file.
+    pub(crate) fn take_over(&mut self, lid: bool, lid_on_battery: bool) {
+        self.settings.lid = lid;
+        self.settings.lid_on_battery = lid_on_battery;
+    }
+
+    pub(crate) fn lid_why(&self) -> Option<Why> {
+        self.lid_why
+    }
+
+    pub(crate) fn system_why(&self) -> Option<Why> {
+        self.system_why
+    }
+
+    pub(crate) fn lid_state(&self) -> guard::State {
+        self.power.lid_state()
+    }
+
+    /// Something to look at, whether agents work or not.
+    pub(crate) fn is_unsettled(&self) -> bool {
+        self.power.is_unsettled()
+            || (self.power.lid_state() == guard::State::NotReleased
+                && self.not_released_told.is_none())
+    }
+
+    pub(crate) fn steps(&mut self) -> Vec<&'static str> {
+        self.power.steps()
     }
 
     pub(crate) fn settings(&self) -> Settings {
@@ -204,6 +292,8 @@ impl<P: PowerService> Keeper<P> {
             Source::Mains => false,
             // Not knowing is not a reason to run a battery down.
             Source::Battery(None) => true,
+            // Once let go, not taken hold of at every step up and down.
+            Source::Battery(Some(percent)) if self.low => percent < FLOOR_PERCENT + BACK_PERCENT,
             Source::Battery(Some(percent)) => percent < FLOOR_PERCENT,
         };
         if !on_battery {
@@ -222,7 +312,7 @@ impl<P: PowerService> Keeper<P> {
         let system = wanted && !low;
         let lid_wanted =
             system && self.settings.lid && (!on_battery || self.settings.lid_on_battery);
-        let hot = lid_wanted && self.power.is_hot();
+        let hot = lid_wanted && self.is_hot(now_ms);
         if hot && !self.hot {
             events.push(Event::TooHot);
         }
@@ -233,7 +323,7 @@ impl<P: PowerService> Keeper<P> {
             lid: lid_wanted && !hot,
         };
         // The lid's guard must hear it again and again.
-        if hold != self.held || hold.lid {
+        if hold != self.held || hold.lid || self.power.is_unsettled() {
             let held = self.power.hold(hold);
             if held != self.held {
                 self.held = held;
@@ -243,7 +333,60 @@ impl<P: PowerService> Keeper<P> {
                 }
             }
         }
+        self.system_why = if self.held.system || self.settings.mode == Mode::Off {
+            None
+        } else if low {
+            Some(Why::LowBattery)
+        } else if !wanted {
+            Some(Why::NoWork)
+        } else {
+            Some(Why::NotYet)
+        };
+        self.lid_why = if self.held.lid || !self.settings.lid {
+            None
+        } else if self.system_why.is_some() || self.settings.mode == Mode::Off {
+            self.system_why
+        } else if on_battery && !self.settings.lid_on_battery {
+            Some(Why::OnBattery)
+        } else if hot {
+            Some(Why::Hot)
+        } else {
+            Some(Why::NotYet)
+        };
+        // Said where nothing else says it.
+        let lost = std::mem::replace(&mut self.lid_was_held, self.held.lid) && !self.held.lid;
+        if lost && matches!(self.lid_why, Some(Why::OnBattery | Why::NotYet)) {
+            events.push(Event::LidNotHeld);
+        }
+        if self.power.lid_state() == guard::State::NotReleased {
+            let due = self
+                .not_released_told
+                .is_none_or(|told| now_ms.saturating_sub(told) >= SAY_AGAIN_MS);
+            if due {
+                self.not_released_told = Some(now_ms);
+                events.push(if self.power.has_lid() {
+                    Event::NotReleased
+                } else {
+                    Event::NeedsRestart
+                });
+            }
+        } else {
+            self.not_released_told = None;
+        }
         events
+    }
+
+    /// Cool only after it was cool for a while.
+    fn is_hot(&mut self, now_ms: u64) -> bool {
+        if self.power.is_hot() {
+            self.cool_since = None;
+            return true;
+        }
+        if !self.hot {
+            return false;
+        }
+        let since = *self.cool_since.get_or_insert(now_ms);
+        now_ms.saturating_sub(since) < COOL_MS
     }
 }
 

@@ -7393,11 +7393,26 @@
             "awake_now": {
               "type": "boolean"
             },
+            "awake_why": {
+              "description": "Why what is chosen is not held: low_battery, on_battery, hot, no_work, not_yet.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "display": {
               "type": "boolean"
             },
             "display_now": {
               "type": "boolean"
+            },
+            "holders": {
+              "default": [],
+              "description": "Who works or waits for its own job.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "lid": {
               "type": "boolean"
@@ -7406,11 +7421,22 @@
               "description": "Whether this runtime can hold a closed lid at all.",
               "type": "boolean"
             },
+            "lid_not_released": {
+              "default": false,
+              "description": "The lid may still be held though it should not be.",
+              "type": "boolean"
+            },
             "lid_now": {
               "type": "boolean"
             },
             "lid_on_battery": {
               "type": "boolean"
+            },
+            "lid_why": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "mode": {
               "$ref": "#/schemas/success_response/$defs/AwakeMode"
@@ -8564,6 +8590,11 @@
             {
               "const": "progress",
               "description": "The agent said how far it is. Since 0.9.6.",
+              "type": "string"
+            },
+            {
+              "const": "awake",
+              "description": "Something about staying awake was set, held or released. Since 0.9.6.",
               "type": "string"
             },
             {
@@ -11628,6 +11659,15 @@
         "TaskWait": {
           "description": "A wait for a job that runs by itself.",
           "properties": {
+            "since_ms": {
+              "description": "When it was declared.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "until_ms": {
               "format": "uint64",
               "minimum": 0,

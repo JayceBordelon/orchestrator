@@ -208,9 +208,17 @@ fn heat_lets_go_of_the_lid_alone() {
     assert_eq!(keeper.look(true, NOW), [Event::TooHot, Event::Changed]);
     assert!(!fake.held().lid && fake.held().system);
     assert_eq!(keeper.look(true, NOW), []);
-    fake.hot(false);
-    assert_eq!(keeper.look(true, NOW), [Event::Changed]);
+    assert_eq!(keeper.lid_why(), Some(Why::Hot));
+    // Finding 78. Cool only after a minute, and said once.
+    for step in 0..10 {
+        fake.hot(step % 2 == 0);
+        assert_eq!(keeper.look(true, NOW + step * 5_000), [], "{step}");
+    }
+    let cool = NOW + 45_000;
+    assert_eq!(keeper.look(true, cool + 59_000), []);
+    assert_eq!(keeper.look(true, cool + 60_000), [Event::Changed]);
     assert!(fake.held().lid);
+    assert_eq!(keeper.lid_why(), None);
 }
 
 #[test]
@@ -320,7 +328,16 @@ fn the_settings_outlive_a_restart_and_damage_is_off() {
         ..with_lid(true)
     };
     first.set(set, NOW).unwrap();
-    assert_eq!(Keeper::open(Fake::new(), Some(&folder.0)).settings(), set);
+    // Finding 72. All but the lid, which the person switches on again.
+    let kept = Settings {
+        lid: false,
+        lid_on_battery: false,
+        ..set
+    };
+    let mut next = Keeper::open(Fake::new(), Some(&folder.0));
+    assert_eq!(next.settings(), kept);
+    next.take_over(true, false);
+    assert!(next.settings().lid && !next.settings().lid_on_battery);
     for bytes in [
         "",
         "{",
@@ -371,4 +388,54 @@ fn two_runtimes_hold_on_their_own() {
     one.look(false, NOW);
     assert!(!first.held().system);
     assert!(second.held().system);
+}
+
+/// Finding 78.
+#[test]
+fn a_battery_at_the_floor_by_turns_lets_go_once() {
+    let (mut keeper, fake) = keeper(mode(Mode::Always));
+    let at = |fake: &Fake, percent| fake.on(Source::Battery(Some(percent)));
+    at(&fake, 30);
+    keeper.look(false, NOW);
+    let mut told = 0;
+    for percent in [19, 20, 19, 20, 24, 19, 24] {
+        at(&fake, percent);
+        told += keeper
+            .look(false, NOW)
+            .iter()
+            .filter(|event| **event == Event::LetGo)
+            .count();
+        assert!(!fake.held().system, "{percent}");
+    }
+    assert_eq!(told, 1);
+    assert_eq!(keeper.system_why(), Some(Why::LowBattery));
+    at(&fake, 25);
+    assert_eq!(keeper.look(false, NOW), [Event::Changed]);
+}
+
+/// Finding 73.
+#[test]
+fn what_is_chosen_and_not_held_says_why() {
+    let (mut keeper, fake) = keeper(with_lid(false));
+    keeper.look(false, NOW);
+    assert_eq!((keeper.system_why(), keeper.lid_why()), (None, None));
+    fake.on(Source::Battery(Some(80)));
+    let events = keeper.look(false, NOW);
+    assert!(events.contains(&Event::LidNotHeld), "{events:?}");
+    assert_eq!(keeper.lid_why(), Some(Why::OnBattery));
+    fake.on(Source::Battery(Some(10)));
+    keeper.look(false, NOW);
+    assert_eq!(keeper.system_why(), Some(Why::LowBattery));
+    assert_eq!(keeper.lid_why(), Some(Why::LowBattery));
+    fake.on(Source::Mains);
+    fake.0.borrow_mut().no_lid = true;
+    keeper.look(false, NOW);
+    assert_eq!(keeper.lid_why(), Some(Why::NotYet));
+    keeper.set(mode(Mode::WhileWorking), NOW).unwrap();
+    keeper.look(false, NOW);
+    assert_eq!(keeper.system_why(), Some(Why::NoWork));
+    assert_eq!(keeper.lid_why(), None, "not chosen");
+    keeper.set(mode(Mode::Off), NOW).unwrap();
+    keeper.look(true, NOW);
+    assert_eq!(keeper.system_why(), None);
 }

@@ -123,7 +123,28 @@ impl PowerService for MacPower {
     }
 
     fn source(&mut self) -> Source {
+        // For tests on a real runtime, wherever the Mac gets its power from.
+        #[cfg(debug_assertions)]
+        if let Some(path) = std::env::var_os("ORCHESTRATOR_RT_TEST_SOURCE") {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            return match text.trim().parse() {
+                Ok(percent) => Source::Battery(Some(percent)),
+                Err(_) => Source::Mains,
+            };
+        }
         unsafe { source() }
+    }
+
+    fn lid_state(&self) -> crate::awake::guard::State {
+        self.lid.state()
+    }
+
+    fn is_unsettled(&self) -> bool {
+        self.lid.is_unsettled()
+    }
+
+    fn steps(&mut self) -> Vec<&'static str> {
+        self.lid.steps()
     }
 
     fn has_lid(&self) -> bool {

@@ -250,6 +250,18 @@ impl HeadlessServer {
         let (title, body) = match event {
             Event::Changed => return,
             Event::LetGo => ("The Mac may sleep now", "The battery is under 20 percent."),
+            Event::NotReleased => (
+                "The closed lid is NOT released",
+                "The Mac may stay awake when closed. It is tried again.",
+            ),
+            Event::NeedsRestart => (
+                "The closed lid is NOT released",
+                "The Mac may stay awake when closed. Restart the Mac to release it.",
+            ),
+            Event::LidNotHeld => (
+                "The closed lid is not held now",
+                "The Mac sleeps when it is closed.",
+            ),
             Event::TooHot => ("The Mac is hot", "It sleeps again when the lid is closed."),
             Event::BatteryWarning => (
                 "Battery under 40 percent",

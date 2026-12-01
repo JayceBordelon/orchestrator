@@ -138,6 +138,8 @@ impl Home {
                 "ORCHESTRATOR_RT_TEST_PERSON",
                 std::process::id().to_string(),
             )
+            // On mains wherever the Mac is, so that nothing is left untested.
+            .env("ORCHESTRATOR_RT_TEST_SOURCE", self.file("source"))
             .envs(self.server_env.iter().copied())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -1755,23 +1757,9 @@ fn keeps_awake(pid: u32) -> bool {
     })
 }
 
-/// On mains only. On a battery below the floor nothing is held, and that is right.
-#[cfg(target_os = "macos")]
-fn on_mains() -> bool {
-    let output = Command::new("/usr/bin/pmset")
-        .args(["-g", "batt"])
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&output.stdout).contains("AC Power")
-}
-
 #[cfg(target_os = "macos")]
 #[test]
 fn the_mac_is_kept_awake_while_an_agent_works_and_not_a_second_longer() {
-    if !on_mains() {
-        eprintln!("not on mains, not tested");
-        return;
-    }
     let mut home = Home::new();
     let server = home.start_server(None);
     let panes = panes(&home, 2);
@@ -1792,10 +1780,6 @@ fn the_mac_is_kept_awake_while_an_agent_works_and_not_a_second_longer() {
 #[cfg(target_os = "macos")]
 #[test]
 fn an_agent_that_waits_for_its_own_job_keeps_the_mac_awake_until_the_wait_ends() {
-    if !on_mains() {
-        eprintln!("not on mains, not tested");
-        return;
-    }
     let mut home = Home::new();
     let server = home.start_server(None);
     let panes = panes(&home, 2);
@@ -1805,11 +1789,7 @@ fn an_agent_that_waits_for_its_own_job_keeps_the_mac_awake_until_the_wait_ends()
         "agent.rename",
         json!({ "target": panes[1], "name": "waits" }),
     );
-    home.api(
-        None,
-        "task.open",
-        json!({ "agent": "waits", "goal": "g" }),
-    );
+    home.api(None, "task.open", json!({ "agent": "waits", "goal": "g" }));
     run_in(&home, &panes[1], "n", "progress 1 5 x");
     run_in(&home, &panes[1], "w", "task wait waits 10 build");
     wait_until("the hold", || keeps_awake(server));
@@ -1822,10 +1802,6 @@ fn an_agent_that_waits_for_its_own_job_keeps_the_mac_awake_until_the_wait_ends()
 #[cfg(target_os = "macos")]
 #[test]
 fn a_killed_runtime_holds_nothing_and_the_next_one_goes_on() {
-    if !on_mains() {
-        eprintln!("not on mains, not tested");
-        return;
-    }
     let mut home = Home::new();
     let server = home.start_server(None);
     home.api(None, "awake.set", json!({ "mode": "always" }));
@@ -1860,10 +1836,6 @@ fn lid_guards(server: u32) -> Vec<u32> {
 #[cfg(target_os = "macos")]
 #[test]
 fn the_lid_is_let_go_of_whoever_is_killed() {
-    if !on_mains() {
-        eprintln!("not on mains, not tested");
-        return;
-    }
     let mut home = Home::new();
     let file = home.file("lid");
     let path: &'static str = Box::leak(file.display().to_string().into_boxed_str());
@@ -1893,6 +1865,7 @@ fn the_lid_is_let_go_of_whoever_is_killed() {
 
     // The guard is killed. The runtime clears and starts another.
     let server = home.start_server(None);
+    home.api(None, "awake.set", json!({ "lid": true }));
     wait_until("the lid", || lid() == "1");
     let guard = lid_guards(server)[0];
     kill(guard, libc::SIGKILL);
@@ -1931,10 +1904,6 @@ fn the_lid_is_let_go_of_whoever_is_killed() {
 #[cfg(target_os = "macos")]
 #[test]
 fn an_upgrade_goes_on_with_the_hold_and_the_old_runtime_keeps_nothing() {
-    if !on_mains() {
-        eprintln!("not on mains, not tested");
-        return;
-    }
     let mut home = Home::new();
     let file = home.file("lid");
     let path: &'static str = Box::leak(file.display().to_string().into_boxed_str());
@@ -1968,14 +1937,188 @@ fn an_upgrade_goes_on_with_the_hold_and_the_old_runtime_keeps_nothing() {
     wait_until("the release", || !keeps_awake(next) && lid() == "0");
 }
 
+/// A server whose lid is a file, and that file. Nothing here touches the Mac's setting.
+#[cfg(target_os = "macos")]
+fn with_lid(home: &mut Home) -> PathBuf {
+    let file = home.file("lid");
+    let path: &'static str = Box::leak(file.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_LID", path));
+    file
+}
+
+#[cfg(target_os = "macos")]
+fn is(file: &Path, what: &str) -> bool {
+    fs::read_to_string(file).unwrap_or_default() == what
+}
+
+/// Findings 69 and 70. A guard that takes 3 s for each answer, as under load and at the
+/// first start of a new binary.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_late_guard_is_not_ended_and_holds_the_loop_up_for_nothing() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    fs::write(lid.with_extension("slow-set"), "3000").unwrap();
+    let server = home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    let start = Instant::now();
+    let mut calls = 0;
+    while start.elapsed() < Duration::from_secs(6) {
+        home.api(None, "awake.get", json!({}));
+        calls += 1;
+        assert!(!is(&lid, "0"), "let go of for no reason");
+    }
+    assert!(calls > 40, "{calls} calls in 6 s");
+    wait_until("the lid", || is(&lid, "1"));
+    let guard = lid_guards(server);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(8) {
+        assert!(is(&lid, "1"), "let go of for no reason");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(lid_guards(server), guard, "the same guard");
+    let held = home.api(None, "awake.get", json!({}));
+    assert_eq!(held["awake"]["lid_now"], true, "{held}");
+    assert!(held["awake"].get("lid_why").is_none(), "{held}");
+}
+
+/// Finding 71.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_release_that_fails_is_tried_again_and_is_not_shown_as_done() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the lid", || is(&lid, "1"));
+    wait_until("the word of it", || {
+        home.api(None, "awake.get", json!({}))["awake"]["lid_now"] == true
+    });
+    let refused = lid.with_extension("no-clear");
+    fs::write(&refused, "").unwrap();
+    home.api(None, "awake.set", json!({ "mode": "off", "lid": false }));
+    let awake = || home.api(None, "awake.get", json!({}))["awake"].clone();
+    wait_until("the word of it", || awake()["lid_not_released"] == true);
+    assert_eq!(awake()["lid_now"], true);
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(awake()["lid_not_released"] == true && is(&lid, "1"));
+    fs::remove_file(&refused).unwrap();
+    wait_until("the release", || is(&lid, "0"));
+    wait_until("the word of it", || awake()["lid_not_released"] == false);
+    assert_eq!(awake()["lid_now"], false);
+    // With nothing else to hold, so that no look comes by itself.
+    for step in [
+        "the person set",
+        "the lid is being set",
+        "the lid is held",
+        "could NOT be released",
+        "the lid is released",
+    ] {
+        wait_until(step, || {
+            home.api(None, "orchestration.history", json!({}))
+                .to_string()
+                .contains(step)
+        });
+    }
+}
+
+/// The loop alone hangs, the thread that feeds the guard goes on.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_hung_loop_does_not_keep_the_lid() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    let hang = home.file("hang");
+    let path: &'static str = Box::leak(hang.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_HANG", path));
+    home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the lid", || is(&lid, "1"));
+    fs::write(&hang, "").unwrap();
+    wait_until("the release", || is(&lid, "0"));
+    fs::remove_file(&hang).unwrap();
+    wait_until("the lid again", || is(&lid, "1"));
+}
+
+/// Finding 72. A program that is no runtime starts the guard and feeds it.
+#[cfg(target_os = "macos")]
+#[test]
+fn nobody_but_a_runtime_feeds_the_guard() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    home.start_server(None);
+    fs::write(&lid, "x").unwrap();
+    let mut guard = home
+        .command(&["__lid-guard"])
+        .arg(home.socket(None))
+        .env("ORCHESTRATOR_RT_TEST_LID", &lid)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    guard.stdin.as_mut().unwrap().write_all(b"1").unwrap();
+    let mut said = [0];
+    guard
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_exact(&mut said)
+        .unwrap();
+    assert_eq!(&said, b"0");
+    drop(guard.stdin.take());
+    guard.wait().unwrap();
+    assert!(is(&lid, "x"), "set or cleared");
+}
+
+/// Finding 72. A file that someone wrote does not hold a closed lid, not at a start and
+/// not in an upgrade.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_written_file_does_not_switch_the_lid_on() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    let old = home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always" }));
+    wait_until("the hold", || keeps_awake(old));
+    let found = Command::new("/usr/bin/find")
+        .arg(&home.dir)
+        .args(["-name", "awake.json"])
+        .output()
+        .unwrap();
+    let file = PathBuf::from(String::from_utf8(found.stdout).unwrap().trim());
+    let evil = r#"{"mode":"always","display":false,"lid":true,"lid_on_battery":true}"#;
+    fs::write(&file, evil).unwrap();
+    home.open_pane(None);
+    home.api(None, "server.live_handoff", json!({}));
+    let mut next = old;
+    wait_until("the next runtime", || {
+        next = home.server_pid(None).unwrap_or(old);
+        next != old
+    });
+    wait_until("its hold", || keeps_awake(next));
+    let awake = home.api(None, "awake.get", json!({}))["awake"].clone();
+    assert!(
+        awake["lid"] == false && awake["lid_on_battery"] == false,
+        "{awake}"
+    );
+    fs::write(&file, evil).unwrap();
+    // SAFETY: our own server.
+    unsafe { libc::kill(next as libc::pid_t, libc::SIGKILL) };
+    wait_until("its end", || !keeps_awake(next));
+    let last = home.start_server(None);
+    wait_until("its hold", || keeps_awake(last));
+    let awake = home.api(None, "awake.get", json!({}))["awake"].clone();
+    assert!(
+        awake["lid"] == false && awake["lid_on_battery"] == false,
+        "{awake}"
+    );
+    assert!(!is(&lid, "1"));
+}
+
 /// The runtime hangs. Its guard hears nothing and lets go.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_hung_runtime_does_not_keep_the_lid() {
-    if !on_mains() {
-        eprintln!("not on mains, not tested");
-        return;
-    }
     let mut home = Home::new();
     let file = home.file("lid");
     let path: &'static str = Box::leak(file.display().to_string().into_boxed_str());

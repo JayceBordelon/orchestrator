@@ -3,9 +3,11 @@
 use std::time::{Duration, Instant};
 
 use crate::after_sleep::{Act, Seen};
+use crate::api::schema::OrchestrationKind;
 use crate::api::schema::{AgentStatus, AwakeInfo, AwakeMode, AwakeSetParams, ResponseResult};
 use crate::app::App;
-use crate::awake::{Event, Mode, Settings, Word};
+use crate::awake::guard::State;
+use crate::awake::{Event, Mode, Settings, Why, Word};
 
 use super::responses::{encode_error, encode_success};
 
@@ -51,8 +53,15 @@ impl App {
             };
             return encode_error(id, code, err.to_string());
         }
+        let text = format!("the person set {settings:?}");
+        self.record_awake(&text);
         self.last_awake_look = None;
         self.handle_awake_get(id)
+    }
+
+    fn record_awake(&mut self, text: &str) {
+        self.orchestration
+            .record(OrchestrationKind::Awake, "", None, None, Some(text));
     }
 
     fn awake_info(&self) -> AwakeInfo {
@@ -74,8 +83,12 @@ impl App {
             lid_on_battery: settings.lid_on_battery,
             awake_now: held.system,
             display_now: held.display,
-            lid_now: held.lid,
+            // What is known, also before the next look.
+            lid_now: self.awake.lid_state() != State::Off,
             holders: self.awake_holders(),
+            awake_why: self.awake.system_why().map(why),
+            lid_why: self.awake.lid_why().map(why),
+            lid_not_released: self.awake.lid_state() == State::NotReleased,
             lid_available: self.awake.has_lid(),
         }
     }
@@ -149,22 +162,24 @@ impl App {
     pub(crate) fn next_awake_look(&self, now: Instant) -> Option<Instant> {
         let held = self.awake.held() != crate::awake::Hold::default();
         let every = if held { LOOK_EVERY } else { REST_EVERY };
-        let watches =
-            held || match self.awake.settings().mode {
+        let watches = held
+            || self.awake.is_unsettled()
+            || match self.awake.settings().mode {
                 Mode::Always => true,
                 Mode::Until(end) => now_ms() < end,
                 Mode::Off | Mode::WhileWorking => false,
-            } || self
+            }
+            || self
                 .state
                 .terminals
                 .values()
                 .any(|terminal| terminal.state == crate::detect::AgentState::Working)
-                || self.after_sleep.is_pending()
-                || self
-                    .tasks
-                    .tasks()
-                    .iter()
-                    .any(|task| self.tasks.waits_for_its_job(&task.agent, now_ms()));
+            || self.after_sleep.is_pending()
+            || self
+                .tasks
+                .tasks()
+                .iter()
+                .any(|task| self.tasks.waits_for_its_job(&task.agent, now_ms()));
         watches.then(|| self.last_awake_look.map_or(now, |last| last + every))
     }
 
@@ -173,6 +188,13 @@ impl App {
             return Vec::new();
         }
         self.last_awake_look = Some(now);
+        // For a test that hangs the loop alone.
+        #[cfg(debug_assertions)]
+        if let Some(path) = std::env::var_os("ORCHESTRATOR_RT_TEST_HANG") {
+            while std::path::Path::new(&path).exists() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
         let mut words = Vec::new();
         let seen = self.seen_by_after_sleep();
         let slept = crate::after_sleep::slept_ms();
@@ -188,6 +210,9 @@ impl App {
         }
         let works = !self.awake_holders().is_empty();
         let events = self.awake.look(works, now_ms());
+        for step in self.awake.steps() {
+            self.record_awake(step);
+        }
         if events.contains(&Event::LetGo) {
             // The Mac may sleep from here on.
             self.save_session_now();
@@ -195,6 +220,17 @@ impl App {
         words.extend(events.into_iter().map(Word::Power));
         words
     }
+}
+
+fn why(why: Why) -> String {
+    match why {
+        Why::LowBattery => "low_battery",
+        Why::OnBattery => "on_battery",
+        Why::Hot => "hot",
+        Why::NoWork => "no_work",
+        Why::NotYet => "not_yet",
+    }
+    .into()
 }
 
 fn changed(

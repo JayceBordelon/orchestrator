@@ -44,6 +44,14 @@ pub struct AwakeInfo {
     /// Who works or waits for its own job.
     #[serde(default)]
     pub holders: Vec<String>,
+    /// Why what is chosen is not held: low_battery, on_battery, hot, no_work, not_yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub awake_why: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lid_why: Option<String>,
+    /// The lid may still be held though it should not be.
+    #[serde(default)]
+    pub lid_not_released: bool,
     /// Whether this runtime can hold a closed lid at all.
     pub lid_available: bool,
 }

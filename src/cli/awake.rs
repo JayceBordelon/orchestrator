@@ -177,12 +177,42 @@ fn shown(info: &AwakeInfo) -> String {
             ", lid closed too"
         });
     }
-    text.push_str(if info.awake_now {
-        " (awake now)"
+    text.push_str(&if info.awake_now && !info.holders.is_empty() {
+        let names: Vec<_> = info.holders.iter().map(|name| plain(name)).collect();
+        format!(" (awake now: {})", names.join(", "))
+    } else if info.awake_now {
+        " (awake now)".into()
     } else {
-        " (may sleep now)"
+        format!(" (may sleep now{})", reason(info.awake_why.as_deref()))
     });
+    if info.lid_not_released {
+        text.push_str("\nThe closed lid is NOT released, the Mac may stay awake when closed.");
+    } else if info.lid && info.lid_now {
+        text.push_str("\nThe closed lid is held.");
+    } else if info.lid {
+        let why = reason(info.lid_why.as_deref());
+        text.push_str(&format!("\nThe closed lid is not held{why}."));
+    }
     text
+}
+
+fn reason(why: Option<&str>) -> &'static str {
+    match why {
+        Some("low_battery") => ", the battery is low",
+        Some("on_battery") => ", on battery",
+        Some("hot") => ", the Mac is hot",
+        Some("no_work") => ", nobody works",
+        Some("not_yet") => ", not yet",
+        _ => "",
+    }
+}
+
+/// A name that an agent gave itself, for a terminal.
+fn plain(name: &str) -> String {
+    name.chars()
+        .filter(|c| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .take(64)
+        .collect()
 }
 
 fn now_ms() -> u64 {
@@ -196,6 +226,40 @@ mod tests {
     use super::*;
 
     const NOW: u64 = 1_800_000_000_000;
+
+    /// Finding 73. What is held and why, beside what is chosen.
+    #[test]
+    fn the_command_says_what_is_held() {
+        let mut info = AwakeInfo {
+            mode: AwakeMode::WhileWorking,
+            until_ms: None,
+            display: false,
+            lid: true,
+            lid_on_battery: false,
+            awake_now: true,
+            display_now: false,
+            lid_now: false,
+            holders: vec!["a\u{1b}[31m\u{202e}".into(), "b (waits)".into()],
+            awake_why: None,
+            lid_why: Some("on_battery".into()),
+            lid_not_released: false,
+            lid_available: true,
+        };
+        let text = shown(&info);
+        assert!(text.contains("(awake now: a[31m, b (waits))"), "{text}");
+        assert!(
+            text.ends_with("The closed lid is not held, on battery."),
+            "{text}"
+        );
+        info.lid_now = true;
+        assert!(shown(&info).ends_with("The closed lid is held."));
+        info.lid_not_released = true;
+        info.lid = false;
+        assert!(shown(&info).contains("NOT released"));
+        info.awake_now = false;
+        info.awake_why = Some("low_battery".into());
+        assert!(shown(&info).contains("(may sleep now, the battery is low)"));
+    }
 
     #[test]
     fn lengths_are_read_and_nonsense_is_not() {

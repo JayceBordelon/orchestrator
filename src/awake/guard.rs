@@ -7,13 +7,20 @@
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub(crate) const COMMAND: &str = "__lid-guard";
 const MARK_NAME: &str = "lid-held";
-/// The runtime says it again at every look.
+/// A guard that hears nothing for this long lets go, one that says nothing for this
+/// long is ended, and no beat is sent when the runtime's loop stood for this long.
 const SILENCE: Duration = Duration::from_secs(10);
-const ANSWER: Duration = Duration::from_millis(500);
+const BEAT: Duration = Duration::from_millis(500);
+/// Between tries after a failure, twice as long each time.
+const FIRST_PAUSE: Duration = Duration::from_secs(1);
+const LAST_PAUSE: Duration = Duration::from_secs(60);
+/// At the runtime's end. The guard clears by itself when its pipe ends.
+const GOODBYE: Duration = Duration::from_secs(2);
 
 pub(crate) trait Lid {
     fn set(&mut self, on: bool) -> io::Result<()>;
@@ -24,6 +31,15 @@ struct FileLid(PathBuf);
 
 impl Lid for FileLid {
     fn set(&mut self, on: bool) -> io::Result<()> {
+        // What a test wants to go wrong: a file beside it, with how long it takes.
+        let beside = |name: &str| self.0.with_extension(name);
+        if let Ok(ms) = std::fs::read_to_string(beside(if on { "slow-set" } else { "slow-clear" }))
+        {
+            std::thread::sleep(Duration::from_millis(ms.trim().parse().unwrap_or(0)));
+        }
+        if beside(if on { "no-set" } else { "no-clear" }).exists() {
+            return Err(io::Error::other("refused by the test"));
+        }
         std::fs::write(&self.0, if on { "1" } else { "0" })
     }
 }
@@ -44,6 +60,10 @@ fn backend() -> Option<Box<dyn Lid>> {
 pub(crate) fn is_available() -> bool {
     backend().is_some()
 }
+
+// Tests run on debug builds, and those never have the live call.
+#[cfg(all(feature = "lid-live", debug_assertions))]
+compile_error!("lid-live is for release builds only");
 
 /// The Mac's setting. Not in a build without the feature, and in no test.
 #[cfg(all(feature = "lid-live", target_os = "macos", not(test)))]
@@ -111,111 +131,335 @@ mod live {
     }
 }
 
-/// The runtime's side.
+/// What is known of the setting.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum State {
+    #[default]
+    Off,
+    On,
+    /// It may be on, and could not be cleared.
+    NotReleased,
+}
+
+struct Shared {
+    wanted: bool,
+    /// When the runtime's loop last looked.
+    looked: Option<Instant>,
+    state: State,
+    /// For the journal.
+    steps: Vec<&'static str>,
+    stop: bool,
+}
+
+/// The runtime's side. All waiting is on a thread of its own, so the loop never does.
 pub(crate) struct Guard {
     dir: PathBuf,
-    child: Option<Child>,
+    available: bool,
+    shared: Arc<(Mutex<Shared>, Condvar)>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+fn locked(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
+    shared.lock().unwrap_or_else(|err| err.into_inner())
 }
 
 impl Guard {
-    /// Clears what a killed runtime and its guard left on.
+    /// What a killed runtime and its guard left on is cleared at the first look, unless
+    /// that look wants it on.
     pub(crate) fn open(dir: &Path) -> Self {
-        let guard = Self {
+        let available = is_available();
+        let left_on = dir.join(MARK_NAME).exists();
+        Self {
             dir: dir.to_owned(),
-            child: None,
-        };
-        if guard.mark().exists() {
-            if let Some(mut lid) = backend() {
-                guard.clear(lid.as_mut());
+            available,
+            shared: Arc::new((
+                Mutex::new(Shared {
+                    wanted: false,
+                    looked: None,
+                    // Nothing here can clear what another build set.
+                    state: if left_on && !available {
+                        State::NotReleased
+                    } else {
+                        State::Off
+                    },
+                    steps: Vec::new(),
+                    stop: false,
+                }),
+                Condvar::new(),
+            )),
+            thread: None,
+        }
+    }
+
+    pub(crate) fn state(&self) -> State {
+        locked(&self.shared.0).state
+    }
+
+    /// Asked for, held, or left on by another process. Also before the first answer of
+    /// the guard, or a release that comes that soon would be lost.
+    pub(crate) fn is_unsettled(&self) -> bool {
+        if !self.available {
+            return false;
+        }
+        let shared = locked(&self.shared.0);
+        shared.wanted
+            || shared.state != State::Off
+            || !shared.steps.is_empty()
+            || (self.thread.is_none() && self.dir.join(MARK_NAME).exists())
+    }
+
+    pub(crate) fn steps(&mut self) -> Vec<&'static str> {
+        std::mem::take(&mut locked(&self.shared.0).steps)
+    }
+
+    /// Says at once what is known. What is done about it is seen at a later look.
+    pub(crate) fn hold(&mut self, on: bool) -> bool {
+        if !self.available {
+            return false;
+        }
+        if self.thread.is_none() && (on || self.is_unsettled()) {
+            let worker = Worker::new(self.dir.clone(), Arc::clone(&self.shared));
+            match std::thread::Builder::new()
+                .name("lid".into())
+                .spawn(move || worker.run())
+            {
+                Ok(thread) => self.thread = Some(thread),
+                Err(err) => tracing::warn!(%err, "no thread for the lid"),
             }
         }
-        guard
+        let mut shared = locked(&self.shared.0);
+        shared.looked = Some(Instant::now());
+        if std::mem::replace(&mut shared.wanted, on) != on {
+            self.shared.1.notify_one();
+        }
+        shared.state != State::Off
+    }
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        let Some(thread) = self.thread.take() else {
+            return;
+        };
+        locked(&self.shared.0).stop = true;
+        self.shared.1.notify_one();
+        let deadline = Instant::now() + GOODBYE;
+        while !thread.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+struct Running {
+    child: Child,
+    /// Since when an answer is due.
+    asked: Option<Instant>,
+    said_yes: bool,
+}
+
+enum Heard {
+    Nothing,
+    Yes,
+    No,
+    Gone,
+}
+
+struct Worker {
+    dir: PathBuf,
+    shared: Arc<(Mutex<Shared>, Condvar)>,
+    running: Option<Running>,
+    failures: u32,
+    not_before: Option<Instant>,
+}
+
+impl Worker {
+    fn new(dir: PathBuf, shared: Arc<(Mutex<Shared>, Condvar)>) -> Self {
+        Self {
+            dir,
+            shared,
+            running: None,
+            failures: 0,
+            not_before: None,
+        }
+    }
+
+    fn run(mut self) {
+        let mut before = (false, false);
+        loop {
+            let (wanted, fresh, stop) = {
+                let shared = locked(&self.shared.0);
+                // A change that came during the last step does not wait for a beat.
+                let (shared, _) = self
+                    .shared
+                    .1
+                    .wait_timeout_while(shared, BEAT, |now| (now.wanted, now.stop) == before)
+                    .unwrap_or_else(|err| err.into_inner());
+                let fresh = shared.looked.is_some_and(|at| at.elapsed() < SILENCE);
+                (shared.wanted, fresh, shared.stop)
+            };
+            before = (wanted, stop);
+            self.step(wanted && !stop, fresh);
+            if stop {
+                return;
+            }
+        }
+    }
+
+    fn step(&mut self, wanted: bool, fresh: bool) {
+        if !wanted {
+            if self.running.is_some() || self.mark().exists() {
+                self.end("the lid is released");
+            }
+            return;
+        }
+        let Some(running) = &mut self.running else {
+            if fresh && self.not_before.is_none_or(|at| Instant::now() >= at) {
+                if let Err(err) = self.start() {
+                    tracing::warn!(%err, "no lid guard");
+                    self.failed();
+                }
+            }
+            return;
+        };
+        match running.hear() {
+            Heard::Nothing => {}
+            Heard::Yes => {
+                running.asked = None;
+                if !std::mem::replace(&mut running.said_yes, true) {
+                    self.failures = 0;
+                    self.say(State::On, Some("the lid is held"));
+                }
+                return;
+            }
+            Heard::No => return self.give_up("the lid is refused"),
+            Heard::Gone => return self.give_up("the lid's guard is gone"),
+        }
+        // Late is not dead. One that never answers is.
+        match running.asked {
+            Some(at) if at.elapsed() >= SILENCE => self.give_up("the lid's guard does not answer"),
+            Some(_) => {}
+            None if fresh => {
+                // A runtime that hands over clears the mark after this one wrote it.
+                let mark = self.dir.join(MARK_NAME);
+                if (!mark.exists() && std::fs::write(&mark, "").is_err()) || running.ask().is_err()
+                {
+                    self.give_up("the lid's guard is gone");
+                }
+            }
+            None => {}
+        }
     }
 
     fn mark(&self) -> PathBuf {
         self.dir.join(MARK_NAME)
     }
 
-    fn clear(&self, lid: &mut dyn Lid) {
+    fn start(&mut self) -> io::Result<()> {
+        // Before it is set, so nothing that is on is without a mark.
+        std::fs::write(self.mark(), "")?;
+        let child = Command::new(std::env::current_exe()?)
+            .arg(COMMAND)
+            .arg(crate::api::socket_path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut running = Running {
+            child,
+            asked: None,
+            said_yes: false,
+        };
+        let asked = running.ask();
+        self.running = Some(running);
+        // Also for one that is released before it answers.
+        locked(&self.shared.0).steps.push("the lid is being set");
+        asked
+    }
+
+    fn give_up(&mut self, why: &'static str) {
+        tracing::warn!(why);
+        self.end(why);
+        self.failed();
+    }
+
+    fn failed(&mut self) {
+        let pause = FIRST_PAUSE * 2_u32.pow(self.failures.min(6));
+        self.failures += 1;
+        self.not_before = Some(Instant::now() + pause.min(LAST_PAUSE));
+    }
+
+    /// Ends the guard, which clears, and clears too, for one that was killed.
+    fn end(&mut self, why: &'static str) {
+        if let Some(mut running) = self.running.take() {
+            drop(running.child.stdin.take());
+            let deadline = Instant::now() + SILENCE;
+            while matches!(running.child.try_wait(), Ok(None)) {
+                if Instant::now() >= deadline {
+                    let _ = running.child.kill();
+                    let _ = running.child.wait();
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        } else if self.not_before.is_some_and(|at| Instant::now() < at) {
+            // A clear that failed, tried again later.
+            return;
+        }
+        let Some(mut lid) = backend() else { return };
         match lid.set(false) {
             Ok(()) => {
                 let _ = std::fs::remove_file(self.mark());
+                self.failures = 0;
+                self.not_before = None;
+                self.say(State::Off, Some(why));
             }
-            Err(err) => tracing::warn!(%err, "lid not cleared"),
+            Err(err) => {
+                tracing::error!(%err, "lid NOT released");
+                let first = locked(&self.shared.0).state != State::NotReleased;
+                self.say(
+                    State::NotReleased,
+                    first.then_some("the lid could NOT be released"),
+                );
+                self.failed();
+            }
         }
     }
 
-    /// Says what is really held.
-    pub(crate) fn hold(&mut self, on: bool) -> bool {
-        if backend().is_none() {
-            return false;
-        }
-        if on {
-            match self.tell() {
-                Ok(()) => return true,
-                Err(err) => tracing::warn!(%err, "no lid guard"),
-            }
-        }
-        self.end();
-        false
+    fn say(&self, state: State, step: Option<&'static str>) {
+        let mut shared = locked(&self.shared.0);
+        shared.state = state;
+        shared.steps.extend(step);
+    }
+}
+
+impl Running {
+    fn ask(&mut self) -> io::Result<()> {
+        let pipe = self.child.stdin.as_mut();
+        pipe.ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?
+            .write_all(b"1")?;
+        self.asked = Some(Instant::now());
+        Ok(())
     }
 
-    fn tell(&mut self) -> io::Result<()> {
-        // Before it is set, so nothing that is on is without a mark. Each time, as a
-        // runtime that hands over clears the mark after the next one wrote it.
-        if !self.mark().exists() {
-            std::fs::write(self.mark(), "")?;
-        }
-        if self.child.is_none() {
-            self.child = Some(
-                Command::new(std::env::current_exe()?)
-                    .arg(COMMAND)
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::null())
-                    .spawn()?,
-            );
-        }
-        let child = self.child.as_mut().expect("just started");
-        let ended = || io::Error::from(io::ErrorKind::BrokenPipe);
-        child.stdin.as_mut().ok_or_else(ended)?.write_all(b"1")?;
-        let answers = child.stdout.as_mut().ok_or_else(ended)?;
-        // A guard that hangs must not hang the runtime.
+    fn hear(&mut self) -> Heard {
+        let Some(answers) = self.child.stdout.as_mut() else {
+            return Heard::Gone;
+        };
         if !readable(answers) {
-            return Err(io::Error::from(io::ErrorKind::TimedOut));
+            return Heard::Nothing;
         }
         let mut said = [0];
-        answers.read_exact(&mut said)?;
-        (said == *b"1").then_some(()).ok_or_else(ended)
-    }
-
-    /// Also when the guard itself was killed.
-    fn end(&mut self) {
-        let Some(mut child) = self.child.take() else {
-            return;
-        };
-        drop(child.stdin.take());
-        let deadline = Instant::now() + ANSWER;
-        while matches!(child.try_wait(), Ok(None)) {
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        if let Some(mut lid) = backend() {
-            self.clear(lid.as_mut());
+        match answers.read(&mut said) {
+            Ok(1) if said == *b"1" => Heard::Yes,
+            Ok(1) => Heard::No,
+            Ok(_) => Heard::Gone,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => Heard::Nothing,
+            Err(_) => Heard::Gone,
         }
     }
 }
 
-impl Drop for Guard {
-    fn drop(&mut self) {
-        self.end();
-    }
-}
-
+/// Without waiting. One that a signal cut short is asked again at the next beat.
 #[cfg(unix)]
 fn readable(answers: &std::process::ChildStdout) -> bool {
     use std::os::fd::AsRawFd as _;
@@ -224,12 +468,45 @@ fn readable(answers: &std::process::ChildStdout) -> bool {
         events: libc::POLLIN,
         revents: 0,
     };
-    unsafe { libc::poll(&mut poll, 1, ANSWER.as_millis() as libc::c_int) == 1 }
+    // SAFETY: one descriptor, which the child's handle keeps open.
+    unsafe { libc::poll(&mut poll, 1, 0) == 1 }
 }
 
 #[cfg(not(unix))]
 fn readable(_answers: &std::process::ChildStdout) -> bool {
-    true
+    false
+}
+
+/// Whether the parent is a runtime: the listener of its socket, and the same program.
+/// Any program of the same user can still start a runtime of its own, see AWAKE.md.
+#[cfg(target_os = "macos")]
+fn parent_is_runtime(parent: libc::pid_t, socket: &Path) -> bool {
+    use std::os::fd::AsRawFd as _;
+    let Ok(stream) = std::os::unix::net::UnixStream::connect(socket) else {
+        return false;
+    };
+    let mut pid: libc::pid_t = 0;
+    let mut size = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
+    // SAFETY: the kernel writes a pid into the place of that size.
+    let found = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_LOCAL,
+            libc::LOCAL_PEERPID,
+            (&raw mut pid).cast(),
+            &mut size,
+        )
+    };
+    let program = |pid: libc::pid_t| crate::platform::process_path(pid as u32);
+    found == 0
+        && pid == parent
+        && program(parent).is_some()
+        && program(parent) == program(std::process::id() as libc::pid_t)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn parent_is_runtime(_parent: libc::pid_t, _socket: &Path) -> bool {
+    false
 }
 
 /// The guard's side, until the pipe ends.
@@ -244,6 +521,9 @@ pub(crate) fn run() -> i32 {
     }
 
     let Some(mut lid) = backend() else { return 1 };
+    let socket = PathBuf::from(std::env::args_os().nth(2).unwrap_or_default());
+    // SAFETY: asks the kernel for a number.
+    let parent = unsafe { libc::getppid() };
     // A signal to the runtime's group must not take the guard before the runtime.
     unsafe {
         libc::setsid();
@@ -255,6 +535,9 @@ pub(crate) fn run() -> i32 {
     }
     let stdin = io::stdin();
     let mut on = false;
+    let mut known = false;
+    // A runtime that is just taking over has its socket a moment later.
+    let patience = Instant::now() + SILENCE / 2;
     loop {
         let mut poll = libc::pollfd {
             fd: stdin.as_raw_fd(),
@@ -280,7 +563,15 @@ pub(crate) fn run() -> i32 {
         let mut byte = [0_u8];
         match unsafe { libc::read(stdin.as_raw_fd(), byte.as_mut_ptr().cast(), 1) } {
             1 => {
-                on = lid.set(true).is_ok();
+                while !known && Instant::now() < patience {
+                    known = parent_is_runtime(parent, &socket);
+                    if !known {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
+                // Nobody else feeds it, not through a pipe that was passed on either.
+                let same = unsafe { libc::getppid() } == parent;
+                on = known && same && lid.set(true).is_ok();
                 let said: &[u8] = if on { b"1" } else { b"0" };
                 if io::stdout().write_all(said).is_err() || io::stdout().flush().is_err() {
                     break;
@@ -289,7 +580,8 @@ pub(crate) fn run() -> i32 {
             _ => break,
         }
     }
-    i32::from(lid.set(false).is_err())
+    // One that never was a runtime's guard touches nothing.
+    i32::from(known && lid.set(false).is_err())
 }
 
 #[cfg(not(unix))]
