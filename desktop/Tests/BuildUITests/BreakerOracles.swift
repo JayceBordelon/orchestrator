@@ -326,19 +326,23 @@ enum Oracles {
             }
             let line = Lines.lineHeight(.body) * scale, small = Lines.lineHeight(.small) * scale
             var most = [Int.max, .max, .max, .max]
+            var nameTall: CGFloat?
             if let height = card.card.height {
                 var left = height - inset.top - inset.bottom + 1 - CGFloat(lines(1)) * line
-                // Four lines of what it says come before a long name.
+                // Four lines of what it says come before a long name, which gets
+                // smaller for the height that is left.
                 let says = CGFloat(min(lines(3), 4)) * small
-                most[0] = max(1, min(lines(0), Int((left - says) / line)))
-                left -= CGFloat(most[0]) * line
+                let name = max(left - says, line)
+                let drawn = Lines.layout(all[0].0, style: .title, scale: scale, room: room, tall: name)
+                nameTall = name
+                left -= CGFloat(drawn.lines.count) * Lines.drawnHeight(drawn, .title, scale, name)
                 most[3] = max(0, min(lines(3), Int(left / small)))
                 left -= CGFloat(most[3]) * small + 2
                 most[2] = max(0, min(lines(2), Int(left / line)))
             }
             for (index, what) in ["name", "state", "task", "note"].enumerated() where !all[index].0.isEmpty && most[index] > 0 {
                 let text = all[index].0
-                let shown = Lines.layout(text, style: all[index].1, scale: scale, room: room, most: most[index]).lines.joined(separator: " ")
+                let shown = Lines.layout(text, style: all[index].1, scale: scale, room: room, most: most[index], tall: index == 0 ? nameTall : nil).lines.joined(separator: " ")
                 func plain(_ text: String) -> String {
                     text.replacingOccurrences(of: "\u{200B}", with: "").replacingOccurrences(of: "\u{2011}", with: "-").filter { !$0.isWhitespace }
                 }

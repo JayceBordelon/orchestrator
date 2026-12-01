@@ -100,6 +100,8 @@ struct RowMotion {
         }
         self.least = least
         width.target = Double(wanted ?? Stage.cardWidth(count: ids.count, inner: inner, least: least))
+        // With more cards each moves by the change of all before it.
+        width.pull = Self.pull * min(1, 10 / Double(max(ids.count, 1)))
         gap.target = Double(Stage.cardGap(ids.count))
         height.target = ids.isEmpty ? 0 : Double(full)
         if !animated || !didShow { settle() }
