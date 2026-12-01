@@ -66,13 +66,15 @@ public final class AppModel: ObservableObject {
 
     func saveMessagesNow() {
         messageSave?.cancel()
-        do { try messageFile.save(.init(draft: draft, queue: outbox)) } catch {
+        do { try messageFile.save(.init(draft: draft, queue: outbox, sending: sending)) } catch {
             Log.shared.error("the message could not be kept on disk: \(error)")
         }
     }
     /// Newest last.
     var sent: [String] = []
-    var isSending = false
+    var isSending: Bool { sending != nil }
+    /// On its way. On disk before it goes, so a crash does not send it again.
+    var sending: String?
     /// The person wants the keys in the terminal, for a menu or a picker.
     @Published public var wantsTerminal = false
     /// The height of the bar with what stands over it, and of its field.
@@ -131,14 +133,21 @@ public final class AppModel: ObservableObject {
         messageFile = messages
         let kept = messages.load()
         pool.configure = { [weak self] host in self?.configure(host) }
-        draft = kept.draft
+        // Nothing is sent by itself after a start. What waited is text again, for the
+        // person to send to whoever is there now.
+        draft = kept.all
         draftChanged()
-        outbox = kept.queue
+        if kept.sending != nil {
+            notice = "It is not certain that the first of this was sent. Look at the orchestrator before you send it again."
+        } else if !kept.queue.isEmpty {
+            notice = "What was queued is back here and was not sent."
+        }
+        store.onNewServer = { [weak self] in self?.takeBackQueue("The runtime was started anew") }
         store.onMoved = { [weak self] place in
             guard let self else { return }
             self.pool.move(to: place)
             self.open = []
-            self.takeBackQueue()
+            self.takeBackQueue("The runtime was switched")
         }
         store.onSizes = { [weak pool] in pool?.sizes = $0 }
         store.$master.sink { [weak pool] in pool?.masterID = $0?.paneID }.store(in: &bag)

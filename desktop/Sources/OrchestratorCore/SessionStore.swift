@@ -30,6 +30,7 @@ public final class SessionStore: ObservableObject {
     /// Entries that arrived while the app was looking.
     public var onTraffic: ([JournalEntry]) -> Void = { _ in }
     private var wasRead = false
+    private var seenUntil: UInt64?
     @Published public private(set) var journal: [JournalEntry] = []
     /// False while the server is too old to keep a history.
     @Published public private(set) var hasHistory = true
@@ -42,6 +43,8 @@ public final class SessionStore: ObservableObject {
     public private(set) var api: ApiClient
     private let resolve: (@Sendable () -> RuntimeLocation)?
     /// The runtime was found in another place. Nothing of the last one counts.
+    /// Another server answers where the last one did.
+    public var onNewServer: (() -> Void)?
     public var onMoved: ((RuntimeLocation) -> Void)?
     public var onNewQuestion: ((NewQuestion) -> Void)?
 
@@ -158,6 +161,14 @@ public final class SessionStore: ObservableObject {
         }
         let identity = ServerIdentity.of(socket: location.apiSocket)
         if identity != serverIdentity {
+            // Another runtime numbers its steps anew, and its orchestrator is another.
+            if serverIdentity != nil {
+                // What came after the last step it saw is still news.
+                seenUntil = journal.last?.atMs
+                journal = []
+                announced = [:]
+                onNewServer?()
+            }
             serverIdentity = identity
             screens = [:]
             screenRevisions = [:]
@@ -168,7 +179,8 @@ public final class SessionStore: ObservableObject {
         wasLive = true
         if let entries = try? await api.history(after: journal.last?.seq ?? 0) {
             // What happened before the app looked is history, not traffic.
-            if hasHistory, wasRead { onTraffic(entries) }
+            if hasHistory, wasRead { onTraffic(entries.filter { $0.atMs > seenUntil ?? 0 }) }
+            seenUntil = nil
             hasHistory = true
             wasRead = true
             journal.append(contentsOf: entries)

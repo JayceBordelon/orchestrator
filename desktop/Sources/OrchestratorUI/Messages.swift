@@ -74,14 +74,16 @@ extension AppModel {
             return focusMessage()
         }
         switch store.masterState {
-        case .working:
-            outbox.append(text)
-            clearMessage()
         case .blocked:
             notice = "The orchestrator asks something itself. Answer that first, your text stays here."
             focusMessage()
+        case .working:
+            outbox.append(text)
+            clearMessage()
         case .idle, .done, .unknown:
-            Task { await deliver(text) { self.clearMessage() } }
+            clearMessage()
+            // Behind what is on its way or waits, never past it.
+            if isSending || !outbox.isEmpty { outbox.append(text) } else { deliver(text, fromQueue: false) }
         }
     }
 
@@ -92,14 +94,19 @@ extension AppModel {
 
     /// What was queued for another orchestrator is not sent to this one. It is
     /// back in the bar, for the person to send.
-    func takeBackQueue() {
+    func takeBackQueue(_ why: String) {
         guard !outbox.isEmpty else { return }
-        let text = outbox.joined(separator: "\n\n")
+        putBack(outbox.joined(separator: "\n\n"))
         outbox = []
+        saveMessagesNow()
+        notice = "\(why), so what was queued is back here and was not sent."
+    }
+
+    /// Before what was written meanwhile, which stays.
+    private func putBack(_ text: String) {
         let now = messageText?.string ?? draft
-        let both = now.isEmpty ? text : now + "\n\n" + text
+        let both = now.isEmpty ? text : text + "\n\n" + now
         if let field = messageText { field.put(both, replacing: true) } else { draft = both }
-        notice = "The runtime was switched, so what was queued is back here and was not sent."
     }
 
     /// Takes a queued message back to the bar.
@@ -112,28 +119,45 @@ extension AppModel {
     func orchestratorChanged(to state: AgentState) {
         if state != .blocked, !wantsTerminal { focusMessage() }
         if state == .blocked { focusMessage() }
-        guard !store.location.isWatched, state == .idle || state == .done, !isSending, let next = outbox.first else { return }
-        Task {
-            await deliver(next) {
-                if self.outbox.first == next { self.outbox.removeFirst() }
-            }
-        }
+        guard state == .idle || state == .done else { return }
+        sendNext()
     }
 
-    /// Sends one message. `done` runs only when the server took it.
-    private func deliver(_ text: String, done: @escaping @MainActor () -> Void) async {
+    private func sendNext() {
+        guard !store.location.isWatched, !isSending, !outbox.isEmpty, store.masterState == .idle || store.masterState == .done else { return }
+        deliver(outbox.removeFirst(), fromQueue: true)
+    }
+
+    /// Sends one message, once. It is on disk as on its way before it goes and gone
+    /// from there when the answer is known, so it is never sent a second time.
+    private func deliver(_ text: String, fromQueue: Bool) {
         guard !isSending else { return }
-        isSending = true
-        defer { isSending = false }
-        switch await store.tellOrchestrator(text) {
-        case .sent:
-            notice = nil
-            done()
-            sent.append(text)
-            if sent.count > 200 { sent.removeFirst() }
-            strands.sayFromPerson(length: Traffic.length(text))
-        case let .refused(why): notice = why
-        case .unknown: notice = "It is not certain that this was sent. Look at the orchestrator before you send it again."
+        sending = text
+        saveMessagesNow()
+        Task {
+            let told = await store.tellOrchestrator(text)
+            sending = nil
+            switch told {
+            case .sent:
+                notice = nil
+                sent.append(text)
+                if sent.count > 200 { sent.removeFirst() }
+                strands.sayFromPerson(length: Traffic.length(text))
+            case let .refused(why):
+                // It was not sent, so it waits where it waited.
+                if fromQueue { outbox.insert(text, at: 0) } else { putBack(text) }
+                notice = why
+            case .unknown:
+                // What waits behind it may build on it.
+                putBack(([text] + outbox).joined(separator: "\n\n"))
+                outbox = []
+                notice = "It is not certain that this was sent. Look at the orchestrator before you send it again."
+            }
+            saveMessagesNow()
+            guard told == .sent, !outbox.isEmpty else { return }
+            // The orchestrator's state says when, unless it does not change.
+            try? await Task.sleep(for: .seconds(2))
+            sendNext()
         }
     }
 

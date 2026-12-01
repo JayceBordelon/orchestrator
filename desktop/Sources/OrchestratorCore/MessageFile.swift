@@ -6,11 +6,19 @@ public struct MessageFile: Sendable {
     public struct Content: Codable, Equatable, Sendable {
         public var draft = ""
         public var queue: [String] = []
-        public var isEmpty: Bool { draft.isEmpty && queue.isEmpty }
+        /// On its way when this was written. Whether it arrived is not known.
+        public var sending: String?
+        public var isEmpty: Bool { draft.isEmpty && queue.isEmpty && sending == nil }
 
-        public init(draft: String = "", queue: [String] = []) {
+        public init(draft: String = "", queue: [String] = [], sending: String? = nil) {
             self.draft = draft
             self.queue = queue
+            self.sending = sending
+        }
+
+        /// All of it as one text, in the order it was written.
+        public var all: String {
+            ([sending].compactMap { $0 } + queue + [draft]).filter { !$0.isEmpty }.joined(separator: "\n\n")
         }
     }
 
