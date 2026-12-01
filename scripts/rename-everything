@@ -17,6 +17,7 @@ refuses to touch a file that someone changed after it.
 """
 import argparse
 import difflib
+import fcntl
 import hashlib
 import json
 import os
@@ -209,6 +210,21 @@ class Run:
         shutil.copymode(full, temporary)
         os.replace(temporary, full)
 
+    def create(self, path, text):
+        """A new file, with its folder."""
+        full = self.home.at(path)
+        if os.path.lexists(full):
+            raise Refused(f"~/{path} is already there")
+        print(f"write ~/{path}, new:")
+        print("".join(f"+{line}\n" for line in text.split("\n")[:6]) + ("+...\n" if text.count("\n") > 6 else ""))
+        if self.dry:
+            return
+        data = text.encode()
+        self.record({"kind": "create", "path": path, "after": hashlib.sha256(data).hexdigest()})
+        os.makedirs(os.path.dirname(full), mode=0o700, exist_ok=True)
+        with open(full, "xb") as file:
+            file.write(data)
+
     def move(self, old, new, link=True):
         """Renames, and leaves a link at the old place."""
         if os.path.islink(self.home.at(old)) or not os.path.exists(self.home.at(old)):
@@ -381,6 +397,58 @@ def hooks(run):
         run.command("orchestrator skill install teardown", [binary, "skill", "install", "teardown"])
 
 
+INSTEAD = "<!-- instead of the rules of Orchestrator -->\n"
+OWN_RULES = {
+    "agent": ".zshrc.d/orchestrator-agent.md",
+    "orchestrator": None,
+}
+ORCHESTRATOR_RULES = INSTEAD + """You are the orchestrator of this runtime. Your rules are in ~/.zshrc.d/orchestrator.md: read that file now if its text is not in your instructions. Read ~/.local/state/orchestrator-work/open-decisions.md if it is there.
+"""
+CONTEXT = "orchestrator-context.sh"
+
+
+def no_old_watch(run):
+    """A watch that runs since before would go on waking agents beside the runtime."""
+    path = run.home.at(".local/state/build-work/tasks/.watch")
+    if not os.path.exists(path):
+        return
+    with open(path, encoding="utf-8") as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refused(f"a build-task watch of before runs ({file.read().strip()}), end it first")
+    print("check no watch of before runs, from here only the runtime wakes agents")
+
+
+def rules_once(run):
+    """The runtime gives the rules at every session start. Jayce's own text stands instead
+    of the product's, and the hook that gave it before goes."""
+    path = ".claude/settings.json"
+    agent = run.home.at(".zshrc.d/build-agent.md"), run.home.at(".zshrc.d/orchestrator-agent.md")
+    if not os.path.exists(run.home.at(path)) or not any(map(os.path.exists, agent)):
+        return
+    text = run.home.read(path)
+    if CONTEXT not in text:
+        return
+    binary = run.home.at(".local/bin/orchestrator")
+    if os.path.exists(binary):
+        run.run([binary, "rules", "agent"])
+    settings = json.loads(text)
+    end = "\n" if text.endswith("\n") else ""
+    if json.dumps(settings, indent=2, ensure_ascii=False) + end != text:
+        raise Refused(f"~/{path} is not written as I would write it, so I do not know which lines to take")
+    groups = settings["hooks"]["SessionStart"]
+    ours = [g for g in groups if [CONTEXT in h.get("command", "") for h in g.get("hooks", [])] == [True]]
+    if len(ours) != 1 or text.count(CONTEXT) != 1:
+        raise Refused(f"~/{path} does not have {CONTEXT} exactly once, alone in its group")
+    groups.remove(ours[0])
+    for role, source in OWN_RULES.items():
+        content = ORCHESTRATOR_RULES if source is None else INSTEAD + run.home.read(
+            source if os.path.exists(run.home.at(source)) else source.replace("orchestrator-", "build-"))
+        run.create(f".config/orchestrator/rules/{role}.md", rename_text(content))
+    run.write(path, json.dumps(settings, indent=2, ensure_ascii=False) + end)
+
+
 def keep(run, path):
     """Before a program of ours changes something: a copy that --undo puts back."""
     full = run.home.at(path)
@@ -495,7 +563,7 @@ def others(run):
             raise Refused("the crontab names the old command")
 
 
-STAGE_TWO = [others, shell, rules, scripts, hooks, memories, permissions, project_folders]
+STAGE_TWO = [others, no_old_watch, shell, rules, scripts, hooks, rules_once, memories, permissions, project_folders]
 
 
 def check(home, binary, stage_two):
@@ -547,7 +615,7 @@ def undo(home):
     problems = []
     for entry in reversed(run.journal):
         path = entry.get("path")
-        if entry["kind"] in ("write", "install") and path not in newer:
+        if entry["kind"] in ("write", "install", "create") and path not in newer:
             newer.add(path)
             full = home.at(where_now(run.journal, entry))
             # A file a later `keep` covers was changed by our own program.
@@ -593,6 +661,13 @@ def take_back(run, entry):
             os.replace(full + ".rename-tmp", full)
         else:
             os.unlink(full)
+    elif kind == "create":
+        print(f"back  ~/{entry['path']}")
+        full = home.at(entry["path"])
+        os.unlink(full)
+        # Its folder was made for it, and goes when nothing else is in it.
+        if not os.listdir(os.path.dirname(full)):
+            os.rmdir(os.path.dirname(full))
     elif kind == "keep":
         print(f"back  ~/{entry['path']}")
         full = home.at(entry["path"])

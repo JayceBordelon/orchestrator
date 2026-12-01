@@ -1,5 +1,7 @@
 """The rename of a whole setup, on a home that is made here."""
+import fcntl
 import hashlib
+import json
 import os
 import re
 import socket
@@ -12,6 +14,7 @@ SCRIPT = Path(__file__).with_name("rename-everything")
 BINARY = """#!/bin/sh
 case "$*" in
   --version) echo "Orchestrator 1.0.0" ;;
+  "rules agent") echo "rules of the product" ;;
   "integration install claude")
     sed -i.x s/build-agent-state/orchestrator-agent-state/ "$HOME/.claude/settings.json" && rm "$HOME/.claude/settings.json.x"
     echo new > "$HOME/.claude/hooks/orchestrator-agent-state.sh" ;;
@@ -21,6 +24,12 @@ case "$*" in
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 """
+
+
+SETTINGS = json.dumps({"hooks": {"SessionStart": [
+    {"hooks": [{"command": "bash build-agent-state.sh"}]},
+    {"hooks": [{"command": "bash '/h/.claude/hooks/orchestrator-context.sh'"}]},
+], "Stop": [{"hooks": [{"command": "~/.local/bin/build-task stop-hook"}]}]}}, indent=2) + "\n"
 
 
 def module():
@@ -48,7 +57,7 @@ class RenameTest(unittest.TestCase):
             ".zshrc.d/build-agent.md": "Report `build-progress 1 2`. Remove build leftovers.\n",
             ".claude/hooks/build-agent-state.sh": "old hook\n",
             ".claude/hooks/orchestrator-context.sh": "cat ~/.zshrc.d/build-agent.md; \"$HOME/.local/bin/build-task\" 2>&1\n",
-            ".claude/settings.json": '{"hooks": {"SessionStart": [{"hooks": [{"command": "bash build-agent-state.sh"}]}], "Stop": [{"hooks": [{"command": "~/.local/bin/build-task stop-hook"}]}]}}\n',
+            ".claude/settings.json": SETTINGS,
             ".claude/skills/teardown/SKILL.md": "old skill\n",
             ".claude/projects/-x/memory/a.md": "Read `build --skill`. See [[build-agent-delegation]]. Always `npm run build`.\n",
             ".claude/projects/-x/memory/build-renamed-orchestrator.md": "`build agent` was its name\n",
@@ -145,6 +154,13 @@ class RenameTest(unittest.TestCase):
         settings = self.text(".claude/settings.json")
         self.assertIn("orchestrator task stop-hook", settings)
         self.assertNotIn("build-", settings)
+        # The rules come once, from the runtime, and they are Jayce's own.
+        self.assertNotIn("orchestrator-context", settings)
+        self.assertEqual(len(json.loads(settings)["hooks"]["SessionStart"]), 1)
+        self.assertEqual(self.text(".config/orchestrator/rules/agent.md"),
+                         "<!-- instead of the rules of Orchestrator -->\n"
+                         "Report `orchestrator progress 1 2`. Remove build leftovers.\n")
+        self.assertIn("~/.zshrc.d/orchestrator.md", self.text(".config/orchestrator/rules/orchestrator.md"))
         self.assertEqual(self.text(".claude/projects/-x/memory/a.md"),
                          "Read `orchestrator --skill`. See [[build-agent-delegation]]. Always `npm run build`.\n")
         self.assertIn("`build agent`", self.text(".claude/projects/-x/memory/build-renamed-orchestrator.md"))
@@ -171,6 +187,7 @@ class RenameTest(unittest.TestCase):
         self.assertEqual({p: v for p, v in after.items() if not p.startswith(moved)},
                          {p: v for p, v in before.items() if not p.startswith(moved)})
         self.assertNotIn("bypass", self.text(".config/build/config.toml"))
+        self.assertFalse((self.home / ".config/orchestrator/rules").exists())
         subprocess.run(["git", "-C", self.home / "Personal/vcer-server", "status"], check=True, capture_output=True)
         self.assertIn("nothing to take back", self.call("--undo"))
 
@@ -227,6 +244,46 @@ class RenameTest(unittest.TestCase):
         finally:
             standing.kill()
             standing.wait()
+
+    def test_plan_says_who_wakes_and_that_rules_come_once(self):
+        self.call("--apply")
+        self.runtime_moves_its_folder()
+        (self.home / ".local/state/build-work/tasks/.watch").write_text("s 1")
+        plan = self.call("--plan")
+        self.assertIn("from here only the runtime wakes agents", plan)
+        self.assertIn('-            "command": "bash \'/h/.claude/hooks/orchestrator-context.sh\'"', plan)
+        self.assertIn("write ~/.config/orchestrator/rules/agent.md, new:", plan)
+
+    def test_refuses_while_a_watch_of_before_runs(self):
+        self.call("--apply")
+        self.runtime_moves_its_folder()
+        path = self.home / ".local/state/build-work/tasks/.watch"
+        path.write_text("session 4711")
+        with path.open() as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            before = self.tree()
+            self.assertIn("a build-task watch of before runs (session 4711)", self.call("--apply", ok=False))
+            self.assertEqual(self.tree(), before)
+        self.call("--apply")
+
+    def test_refuses_settings_it_would_have_to_reformat(self):
+        self.call("--apply")
+        self.runtime_moves_its_folder()
+        path = self.home / ".claude/settings.json"
+        path.write_text(json.dumps(json.loads(path.read_text())))
+        before = self.tree()
+        self.assertIn("not written as I would", self.call("--apply", ok=False))
+        self.assertEqual(self.tree(), before)
+
+    def test_refuses_rules_that_are_there(self):
+        self.call("--apply")
+        self.runtime_moves_its_folder()
+        own = self.home / ".config/orchestrator/rules/agent.md"
+        own.parent.mkdir()
+        own.write_text("mine")
+        before = self.tree()
+        self.assertIn("already there", self.call("--apply", ok=False))
+        self.assertEqual(self.tree(), before)
 
     def test_a_binary_of_another_product_is_refused(self):
         self.binary.write_text("#!/bin/sh\necho build 0.9.5\n")

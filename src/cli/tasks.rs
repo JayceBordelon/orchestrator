@@ -185,14 +185,37 @@ pub(super) fn run_rules_command(args: &[String]) -> std::io::Result<i32> {
     Ok(0)
 }
 
-/// What the person added for a role, in their config folder.
+/// The first line of a person's own rules that stand instead of ours.
+const INSTEAD: &str = "<!-- instead of the rules of Orchestrator -->";
+
+/// What the person added for a role, in their config folder, or put in place of it.
 fn with_own_rules(rules: &str, role: &str) -> String {
     let own = crate::config::config_dir()
         .join("rules")
         .join(format!("{role}.md"));
-    match std::fs::read_to_string(own) {
-        Ok(own) => format!("{rules}\n{own}"),
-        Err(_) => rules.to_owned(),
+    joined_rules(rules, std::fs::read_to_string(own).ok().as_deref())
+}
+
+fn joined_rules(rules: &str, own: Option<&str>) -> String {
+    match own {
+        Some(own) => match own.strip_prefix(INSTEAD) {
+            Some(own) => own.trim_start().to_owned(),
+            None => format!("{rules}\n{own}"),
+        },
+        None => rules.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn own_rules_are_added_or_stand_instead() {
+        assert_eq!(joined_rules("ours\n", None), "ours\n");
+        assert_eq!(joined_rules("ours\n", Some("mine\n")), "ours\n\nmine\n");
+        let instead = format!("{INSTEAD}\nmine\n");
+        assert_eq!(joined_rules("ours\n", Some(&instead)), "mine\n");
     }
 }
 

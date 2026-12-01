@@ -247,13 +247,23 @@ fn teardown_sequence_waits_for_every_agent_then_hands_off() {
     let shell = runtime.split(&master);
     runtime.wait_for_exit(&master, 0);
     runtime.json(&["pane", "run", &shell, "sleep 600"]);
-    let check = runtime.wait_for_exit(&master, 4);
-    let row = check["panes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["pane_id"] == shell.as_str())
-        .unwrap();
+    // The shell's child is still the shell for a moment, before it becomes the command.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let row = loop {
+        let check = runtime.wait_for_exit(&master, 4);
+        let row = check["panes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["pane_id"] == shell.as_str())
+            .unwrap()
+            .clone();
+        let shell_only = row["running"] == serde_json::json!(["bash"]);
+        if !shell_only || std::time::Instant::now() > deadline {
+            break row;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
     assert_eq!(row["running"], serde_json::json!(["sleep"]));
     assert_eq!(row["verdict"], "ask_user");
     let interrupted = runtime.run(&["pane", "send-keys", &shell, "ctrl+c"]);
