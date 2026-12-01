@@ -1069,6 +1069,7 @@ impl ClientShellState {
             })),
             KeybindAction::SplitVertical | KeybindAction::SplitHorizontal => {
                 Some(Method::PaneSplit(PaneSplitParams {
+                    sender: Default::default(),
                     workspace_id: Some(focused_workspace),
                     target_pane_id: focused_pane,
                     direction: if action == KeybindAction::SplitVertical {

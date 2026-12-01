@@ -825,6 +825,8 @@ impl App {
                 self.note_need(pane_id, waits);
                 self.tell_master_of_needs(Instant::now());
             }
+            // Its id may have been another's, in a runtime of before.
+            EventData::PaneCreated { pane } => self.orchestration.forget_maker(&pane.pane_id),
             EventData::PaneClosed { pane_id, .. } | EventData::PaneExited { pane_id, .. } => {
                 self.orchestration.record_closed(pane_id);
                 self.ruled_panes.remove(pane_id);

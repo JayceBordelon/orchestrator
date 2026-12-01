@@ -177,7 +177,7 @@ If a wait fails or returns `blocked`, inspect `agent get` and `agent read` befor
 `orchestrator rules` prints the rules of your role. Follow them.
 
 - Say how far you are with `orchestrator progress <done> <total> "<now>"`, at the start, after each assignment and at the end. It speaks for the agent in whose pane it runs and for no other. Without arguments it shows every agent. Name the assignments with `--assignment done:<text>`, `current:`, `open:` or `blocked:`.
-- `orchestrator task open <agent> "<goal>" --done-when "<check>"` after you start an agent. You are its parent, so you change and close its task. `orchestrator task` shows what is open.
+- `orchestrator task open <agent> "<goal>" --done-when "<check>"` after you start an agent. If you made its pane with `pane split`, you are its parent, so you change and close its task. For any other agent it is refused with `not_your_task`. `orchestrator task` shows what is open.
 - `orchestrator task wait <agent> <minutes> "<what>"` while a job runs by itself, `ask` when you need an answer, `resume` when it is over, `note` for what happened.
 - `orchestrator task close <agent> "<result>"` refuses while work, questions or children are open, and closes the pane otherwise. `drop` files a task without touching the pane.
 - The runtime wakes an agent that stands still with work left, and tells the orchestrator of questions, ends and sessions that are gone. Do not poll for that.

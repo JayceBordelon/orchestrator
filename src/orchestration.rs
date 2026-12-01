@@ -56,6 +56,9 @@ pub(crate) struct Journal {
     reads: VecDeque<OrchestrationEntry>,
     next_seq: u64,
     last_status: HashMap<String, AgentStatus>,
+    /// The step in which an agent made a pane that still stands. Kept however long
+    /// ago it was, because what an agent may do with another hangs on it.
+    made: HashMap<String, OrchestrationEntry>,
     file: Option<PathBuf>,
     file_lines: usize,
     /// Agents that wait and whose question master was not told yet.
@@ -271,7 +274,26 @@ impl Journal {
             .collect()
     }
 
+    /// The pane whose agent made this one by a split.
+    pub(crate) fn maker_of(&self, pane_id: &str) -> Option<&str> {
+        self.made.get(pane_id)?.from_pane_id.as_deref()
+    }
+
+    /// A new pane was made by nobody until its split is recorded.
+    pub(crate) fn forget_maker(&mut self, pane_id: &str) {
+        self.made.remove(pane_id);
+    }
+
     fn keep(&mut self, entry: OrchestrationEntry) {
+        match entry.kind {
+            OrchestrationKind::Spawned if entry.from_pane_id.is_some() => {
+                self.made.insert(entry.pane_id.clone(), entry.clone());
+            }
+            OrchestrationKind::Spawned | OrchestrationKind::Closed => {
+                self.made.remove(&entry.pane_id);
+            }
+            _ => {}
+        }
         self.entries.push_back(entry);
         while self.entries.len() > MAX_ENTRIES {
             self.entries.pop_front();
@@ -305,7 +327,10 @@ impl Journal {
         let result = (|| -> io::Result<()> {
             let _ = std::fs::remove_file(&temp);
             let mut file = private_file(&temp, false)?;
-            for entry in &self.entries {
+            let first = self.entries.front().map_or(u64::MAX, |entry| entry.seq);
+            let mut made: Vec<_> = self.made.values().filter(|made| made.seq < first).collect();
+            made.sort_by_key(|made| made.seq);
+            for entry in made.into_iter().chain(&self.entries) {
                 let line = serde_json::to_string(entry).map_err(io::Error::other)?;
                 file.write_all(format!("{line}\n").as_bytes())?;
             }
@@ -542,6 +567,39 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(journal.entries.len(), MAX_ENTRIES);
         assert!(lines <= MAX_FILE_LINES, "{lines}");
+    }
+
+    #[test]
+    fn who_made_a_pane_is_known_however_long_ago_and_not_of_one_that_is_gone() {
+        let dir = temp_dir("made");
+        let mut journal = Journal::open(&dir);
+        let spawned = |journal: &mut Journal, pane: &str, from: Option<&str>| {
+            journal.record_from(
+                OrchestrationKind::Spawned,
+                pane,
+                Some("w1:p1".into()),
+                None,
+                None,
+                from.map(str::to_owned),
+            );
+        };
+        spawned(&mut journal, "w1:p2", Some("w1:p7"));
+        spawned(&mut journal, "w1:p3", Some("w1:p7"));
+        spawned(&mut journal, "w1:p4", None);
+        journal.record_closed("w1:p3");
+        for _ in 0..MAX_FILE_LINES * 2 {
+            journal.record(OrchestrationKind::Prompted, "w1:p9", None, None, None);
+        }
+        for journal in [journal, Journal::open(&dir)] {
+            assert_eq!(journal.maker_of("w1:p2"), Some("w1:p7"));
+            assert_eq!(journal.maker_of("w1:p3"), None, "closed");
+            assert_eq!(journal.maker_of("w1:p4"), None, "by the person");
+        }
+        // A pane of that id is made anew, by the person.
+        let mut journal = Journal::open(&dir);
+        spawned(&mut journal, "w1:p2", None);
+        assert_eq!(Journal::open(&dir).maker_of("w1:p2"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

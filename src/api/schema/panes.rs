@@ -38,6 +38,9 @@ crate::cli::projection::cli_params! {
         pub right_click: PaneRightClickTarget => Field::new(PaneRightClickTarget::Orchestrator).input(binding::right_click()),
         #[serde(default, skip_serializing_if = "HashMap::is_empty")]
         pub env: HashMap<String, String> => Field::new(HashMap::new()).input(binding::environment()),
+        /// Who splits. Never from the wire.
+        #[serde(skip)]
+        pub sender: super::common::Sender => Field::new(super::common::Sender::default()),
     }
 }
 

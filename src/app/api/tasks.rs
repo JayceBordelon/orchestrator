@@ -19,7 +19,8 @@ const TAKE_OVER_EVERY: Duration = Duration::from_secs(60);
 /// Who asks, as the kernel knows it.
 enum Caller {
     Orchestrator,
-    Agent(String),
+    /// Its name, or its pane while it has none, and its pane.
+    Agent(String, String),
     /// The person's own shell, in no pane.
     Person,
     /// In no pane, and nothing says that a person started it. Reads and notes.
@@ -37,7 +38,7 @@ impl App {
         if Some(&pane) == self.master_public_pane().as_ref() {
             return Caller::Orchestrator;
         }
-        Caller::Agent(self.agent_key(&pane))
+        Caller::Agent(self.agent_key(&pane), pane)
     }
 
     /// An agent's name, or its pane while it has none.
@@ -114,7 +115,7 @@ impl App {
         }
         let (role, agent) = match self.task_caller(params.pid.or(params.caller_pid)) {
             Caller::Orchestrator => (Role::Orchestrator, None),
-            Caller::Agent(agent) => (Role::Agent, Some(agent)),
+            Caller::Agent(agent, _) => (Role::Agent, Some(agent)),
             Caller::Person | Caller::Nobody => (Role::Outside, None),
         };
         encode_success(id, ResponseResult::AgentRole { role, agent })
@@ -152,13 +153,24 @@ impl App {
         )
     }
 
-    pub(super) fn handle_task_open(&mut self, id: String, params: TaskOpenParams) -> String {
+    pub(super) fn handle_task_open(&mut self, id: String, mut params: TaskOpenParams) -> String {
+        let live = self.live_agent(&params.agent);
         let parent = match self.task_caller(params.caller_pid) {
-            Caller::Agent(agent) => Some(agent),
+            // For an agent whose pane it made, and as its parent, whatever it says.
+            Caller::Agent(agent, pane) => {
+                let made = live
+                    .as_ref()
+                    .is_some_and(|live| self.made_by(&live.pane_id, &pane));
+                if !made || params.parent.as_ref().is_some_and(|said| *said != agent) {
+                    return not_yours(id, &params.agent);
+                }
+                params.parent = None;
+                Some(agent)
+            }
             Caller::Orchestrator | Caller::Person => None,
             Caller::Nobody => return not_yours(id, &params.agent),
         };
-        let pane = self.live_agent(&params.agent).map(|live| live.pane_id);
+        let pane = live.map(|live| live.pane_id);
         match self.tasks.open_task(params, parent, pane, now_ms()) {
             Ok(task) => encode_success(id, ResponseResult::TaskInfo { task }),
             Err(refusal) => refused(id, refusal),
@@ -168,14 +180,14 @@ impl App {
     pub(super) fn handle_task_update(&mut self, id: String, params: TaskUpdateParams) -> String {
         let caller = self.task_caller(params.caller_pid);
         let answers = matches!(params.change, TaskChange::Resume)
-            && !matches!(&caller, Caller::Agent(agent) if *agent == params.agent);
+            && !matches!(&caller, Caller::Agent(agent, _) if *agent == params.agent);
         let allowed = match caller {
             Caller::Orchestrator | Caller::Person => true,
             Caller::Nobody => matches!(params.change, TaskChange::Note { .. }),
             // An agent never says for itself that the user was asked.
-            Caller::Agent(agent) => {
+            Caller::Agent(agent, pane) => {
                 let own = agent == params.agent;
-                let parent = self.is_parent(&agent, &params.agent);
+                let parent = self.is_parent(&pane, &params.agent);
                 parent || (own && !matches!(params.change, TaskChange::WaitUser { .. }))
             }
         };
@@ -191,16 +203,30 @@ impl App {
         }
     }
 
-    fn is_parent(&self, parent: &str, agent: &str) -> bool {
-        self.tasks
-            .get(agent)
-            .is_some_and(|task| task.parent.as_deref() == Some(parent))
+    /// Whether the agent in `pane` made the pane of `agent`. The journal knows, and
+    /// nothing that a task says counts.
+    fn is_parent(&self, pane: &str, agent: &str) -> bool {
+        let theirs = match self.live_agent(agent) {
+            Some(live) => Some(live.pane_id),
+            None => self.tasks.get(agent).and_then(|task| task.pane_id.clone()),
+        };
+        theirs.is_some_and(|theirs| self.made_by(&theirs, pane))
+    }
+
+    /// Both may have moved since, so they are compared as the panes they are now.
+    fn made_by(&self, pane: &str, maker: &str) -> bool {
+        self.orchestration.maker_of(pane).is_some_and(|made| {
+            made == maker
+                || self
+                    .parse_pane_id(made)
+                    .is_some_and(|made| Some(made) == self.parse_pane_id(maker))
+        })
     }
 
     pub(super) fn handle_task_close(&mut self, id: String, params: TaskCloseParams) -> String {
         let allowed = match self.task_caller(params.caller_pid) {
             Caller::Orchestrator | Caller::Person => true,
-            Caller::Agent(agent) => self.is_parent(&agent, &params.agent),
+            Caller::Agent(_, pane) => self.is_parent(&pane, &params.agent),
             Caller::Nobody => false,
         };
         if !allowed {
