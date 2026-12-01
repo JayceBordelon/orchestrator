@@ -91,6 +91,8 @@ struct Stored {
     told: HashMap<String, HashMap<String, String>>,
     /// How often since the agent got further or someone answered it, and when last.
     tells: HashMap<String, (u32, u64)>,
+    /// Whose task stands under the name of before, because there is one of the new.
+    called: HashMap<String, String>,
     /// When something of an agent's task was changed here.
     touched: HashMap<String, u64>,
     /// Which version of a task of the scripts of before was taken over last.
@@ -510,38 +512,89 @@ impl Book {
         self.stored.told.remove(agent);
         self.stored.tells.remove(agent);
         self.stored.best.remove(agent);
+        self.stored.called.remove(agent);
         self.save();
         Ok(task)
     }
 
-    /// A name moved with its agent.
+    /// A name moved with its agent, and everything that is known by it.
     pub(crate) fn renamed(&mut self, old: &str, new: &str) {
-        if old == new || self.get(new).is_some() {
+        if old == new || self.get(old).is_none() && !self.is_a_parent(old) {
             return;
         }
-        let mut changed = false;
+        let only_reported =
+            |book: &Self, name: &str| book.get(name).is_some_and(TaskInfo::reported_only);
+        if self.get(old).is_some() && self.get(new).is_some() {
+            if only_reported(self, new) {
+                self.drop_reported(new, old);
+            } else if only_reported(self, old) {
+                self.drop_reported(old, new);
+                self.save();
+                return;
+            } else {
+                // Both stand. The agent of the old one lives on as the new one.
+                self.stored.called.insert(old.to_owned(), new.to_owned());
+                self.save();
+                return;
+            }
+        }
         for task in &mut self.stored.tasks {
             if task.agent == old {
                 task.agent = new.to_owned();
-                changed = true;
             }
             if task.parent.as_deref() == Some(old) {
                 task.parent = Some(new.to_owned());
-                changed = true;
             }
         }
-        if changed {
-            if let Some(best) = self.stored.best.remove(old) {
-                self.stored.best.insert(new.to_owned(), best);
-            }
-            if let Some(touched) = self.stored.touched.remove(old) {
-                self.stored.touched.insert(new.to_owned(), touched);
-            }
-            if let Some(tells) = self.stored.tells.remove(old) {
-                self.stored.tells.insert(new.to_owned(), tells);
-            }
-            self.save();
+        fn rekey<T>(map: &mut HashMap<String, T>, old: &str, new: &str) {
+            match map.remove(old) {
+                Some(value) => map.insert(new.to_owned(), value),
+                // What an earlier one of that name left.
+                None => map.remove(new),
+            };
         }
+        rekey(&mut self.stored.best, old, new);
+        rekey(&mut self.stored.touched, old, new);
+        rekey(&mut self.stored.taken_over, old, new);
+        rekey(&mut self.stored.told, old, new);
+        rekey(&mut self.stored.tells, old, new);
+        rekey(&mut self.standing, old, new);
+        rekey(&mut self.gone, old, new);
+        for called in self.stored.called.values_mut() {
+            if called == old {
+                *called = new.to_owned();
+            }
+        }
+        // Its own name again, so it is that one's no more.
+        self.stored.called.remove(new);
+        self.save();
+    }
+
+    fn is_a_parent(&self, agent: &str) -> bool {
+        self.stored
+            .tasks
+            .iter()
+            .any(|task| task.parent.as_deref() == Some(agent))
+    }
+
+    /// Of two tasks of one agent the one that only reported gives what it said last
+    /// to the other, and goes.
+    fn drop_reported(&mut self, reported: &str, to: &str) {
+        let said = self.progress(reported).cloned();
+        self.stored.tasks.retain(|task| task.agent != reported);
+        if let Some(task) = self.get_mut(to) {
+            let had = task.progress.as_ref().map_or(0, |had| had.at_ms);
+            if said.as_ref().is_some_and(|said| said.at_ms > had) {
+                task.progress = said;
+            }
+        }
+        for map in [&mut self.standing, &mut self.gone] {
+            map.remove(reported);
+        }
+        self.stored.best.remove(reported);
+        self.stored.told.remove(reported);
+        self.stored.tells.remove(reported);
+        self.stored.touched.remove(reported);
     }
 
     /// What must happen now. `did` says afterwards which of it did.
@@ -553,6 +606,11 @@ impl Book {
             let name = &task.agent;
             let Some(live) = seen.iter().find(|live| live.agent == *name) else {
                 self.standing.remove(name);
+                let called = self.stored.called.get(name);
+                if called.is_some_and(|called| seen.iter().any(|live| live.agent == *called)) {
+                    self.gone.remove(name);
+                    continue;
+                }
                 let since = *self.gone.entry(name.clone()).or_insert(now);
                 if now.saturating_sub(since) < grace_ms() {
                     continue;

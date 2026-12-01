@@ -454,6 +454,67 @@ fn the_scripts_tasks_are_taken_over_once() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn what_is_known_of_an_agent_goes_with_its_name() {
+    let mut book = Book::default();
+    book.open_task(opened("a", "x"), None, None, 0).unwrap();
+    book.report("a", "w1:p2", said(2, 2, ""), 0).unwrap();
+    let a = [live("a", AgentStatus::Idle)];
+    look(&mut book, &a, 0);
+    assert_eq!(told(&look(&mut book, &a, 2 * MIN)).len(), 1, "it is done");
+    book.renamed("a", "b");
+    let b = [live("b", AgentStatus::Idle)];
+    for minute in 3..30 {
+        assert!(look(&mut book, &b, minute * MIN).is_empty(), "told once");
+    }
+    // A wake counts from when it stood under the name of before.
+    let mut book = Book::default();
+    book.open_task(opened("a", "x"), None, None, 0).unwrap();
+    book.report("a", "w1:p2", said(1, 2, ""), 0).unwrap();
+    look(&mut book, &a, 0);
+    book.renamed("a", "b");
+    assert_eq!(wakes(&look(&mut book, &b, MIN)), 1);
+    // And a session that is gone, from when it went.
+    look(&mut book, &[], 2 * MIN);
+    book.renamed("b", "c");
+    assert_eq!(told(&look(&mut book, &[], 3 * MIN)).len(), 1);
+}
+
+#[test]
+fn an_agent_that_takes_a_name_with_a_task_is_not_gone() {
+    // Two tasks: both stand, and nobody is told that one is gone.
+    let mut book = Book::default();
+    book.open_task(opened("a", "x"), None, None, 0).unwrap();
+    book.open_task(opened("b", "y"), None, None, 0).unwrap();
+    book.report("a", "w1:p2", said(1, 2, ""), 0).unwrap();
+    book.renamed("a", "b");
+    let b = [live("b", AgentStatus::Working)];
+    for minute in 0..30 {
+        assert!(look(&mut book, &b, minute * MIN).is_empty());
+    }
+    look(&mut book, &[], 30 * MIN);
+    assert_eq!(
+        told(&look(&mut book, &[], 32 * MIN)).len(),
+        2,
+        "now both are"
+    );
+
+    // One of them only reported: one task is left, with the newest number.
+    for (full, reported) in [("a", "b"), ("b", "a")] {
+        let mut book = Book::default();
+        book.open_task(opened(full, "x"), None, None, 0).unwrap();
+        book.report(full, "w1:p2", said(1, 9, ""), 1).unwrap();
+        book.report(reported, "w1:p3", said(5, 9, ""), 2).unwrap();
+        book.renamed("a", "b");
+        assert_eq!(book.tasks().len(), 1, "{full}");
+        let task = book.get("b").unwrap();
+        assert_eq!(
+            (&task.goal[..], task.progress.as_ref().unwrap().done),
+            ("x", 5)
+        );
+    }
+}
+
 /// Between the first start of the runtime and the rename the scripts go on writing.
 #[test]
 fn what_the_scripts_write_later_is_taken_over_and_nothing_over_newer_work() {
