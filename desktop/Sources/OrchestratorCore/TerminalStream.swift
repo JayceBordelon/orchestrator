@@ -64,6 +64,8 @@ public final class TerminalStream: @unchecked Sendable {
     private var queuedFor: ServerIdentity?
     private var queuedSince: Date?
     private let keepsInput: Bool
+    /// Tests have servers nobody knows.
+    var identify: (String) -> ServerIdentity? = ServerIdentity.of(socket:)
     private let isWatched: Bool
     private let writer = DispatchQueue(label: "orchestrator.terminal.write", qos: .userInteractive)
 
@@ -105,7 +107,7 @@ public final class TerminalStream: @unchecked Sendable {
         if isWatched { return }
         condition.lock()
         if !live {
-            if queuedFor == nil { queuedFor = lastIdentity ?? ServerIdentity.of(socket: path) }
+            if queuedFor == nil { queuedFor = lastIdentity ?? identify(path) }
             let isFirst = queuedSince == nil
             if isFirst { queuedSince = Date() }
             let kept = keepsInput && waits && queued.count + data.count <= Self.queuedInputLimit
@@ -214,7 +216,7 @@ public final class TerminalStream: @unchecked Sendable {
     /// One connection. False when there is no point in another.
     private func session() throws -> Bool {
         let socket = try UnixSocket.connect(path: path)
-        let identity = ServerIdentity.of(socket: path)
+        let identity = identify(path)
         socket.setTimeout(read: 5, write: 5)
         condition.lock()
         if closed {
