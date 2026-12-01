@@ -277,6 +277,7 @@ enum Theme {
     enum Terminal {
         static let size: CGFloat = 14
         static let line: CGFloat = 23
+        static let near: CGFloat = 6
     }
 
     /// What the person said, in the terminal.

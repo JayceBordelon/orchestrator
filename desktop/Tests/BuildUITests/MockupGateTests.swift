@@ -62,8 +62,8 @@ final class MockupGateTests: XCTestCase {
         Scene(
             name: "prompt", agents: names.map { ($0, .working, "") }, log: opening,
             pulses: [
-                (pulse(nil, "renderer", .prompt, 0.5), 0.30), (pulse(nil, "docs", .prompt, 0.24), 0.21),
-                (pulse(nil, "tests", .prompt, 0.3), 0.12),
+                (pulse(nil, "renderer", .prompt, 0.5), 0.36), (pulse(nil, "docs", .prompt, 0.24), 0.27),
+                (pulse(nil, "tests", .prompt, 0.3), 0.18),
             ]),
         Scene(name: "talk", agents: agents(), log: talked, pulses: [(pulse("renderer", "audit", .message, 0.4), 0.10)]),
         Scene(
@@ -332,5 +332,24 @@ final class MockupGateTests: XCTestCase {
         let (_, asks) = try Self.shot(Self.scenes[3], dark: true, reference: nil, page: false)
         XCTAssertEqual(onPage(asks.frames.cards["w1:tests"]!), [55 + 2 * 133.8, 110, 125.8, 134])
         XCTAssertEqual(onPage(asks.frames.pane), [55, 326, 1330, 393.5])
+    }
+
+    /// The backdrop and every pane in under a millisecond, on the GPU.
+    func testTheWorldIsCheap() throws {
+        let (_, stage) = try Self.shot(Self.scenes[4], dark: true, reference: nil, page: false)
+        let renderer = try XCTUnwrap(WorldRenderer(device: MTLCreateSystemDefaultDevice()))
+        for (name, scale) in [("window", CGFloat(2)), ("5K", 3.74)] {
+            let frame = WorldRenderer.Frame(size: Self.window.size, scale: scale, dark: true)
+            let texture = try XCTUnwrap(renderer.device.makePicture(Int(frame.size.width * scale), Int(frame.size.height * scale)))
+            var times: [Double] = []
+            for _ in 0..<40 {
+                let buffer = try XCTUnwrap(renderer.draw(stage.shownPanes, frame, into: texture))
+                buffer.waitUntilCompleted()
+                times.append((buffer.gpuEndTime - buffer.gpuStartTime) * 1000)
+            }
+            let middle = times.sorted()[20]
+            print("world \(name): \(String(format: "%.2f", middle)) ms")
+            if name == "window" { XCTAssertLessThan(middle, 1) }
+        }
     }
 }

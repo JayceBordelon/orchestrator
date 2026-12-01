@@ -260,12 +260,20 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         for (view, item) in zip(said, found) {
             view.text = item.text
             let size = view.fitting(screen.frame.width)
-            // Text stands at the foot of its row.
+            // Text stands at the foot of its row. With room under it, it is closer
+            // to what answers it.
+            let near: CGFloat = isBlank(item.rows.upperBound + 1) ? Theme.Terminal.near : 0
             let middle = screen.frame.maxY - CGFloat(item.rows.lowerBound + item.rows.upperBound + 1) / 2 * height
-                - (height - screen.textHeight) / 2
+                - (height - screen.textHeight) / 2 - near
             view.frame = NSRect(
                 x: screen.frame.minX, y: (middle - size.height / 2).rounded(), width: size.width, height: size.height)
         }
+    }
+
+    private func isBlank(_ row: Int) -> Bool {
+        let terminal = screen.getTerminal()
+        guard row < terminal.rows, let line = terminal.getLine(row: row) else { return false }
+        return line.getTrimmedLength() == 0
     }
 
     /// The one gate of all input of this terminal.
@@ -353,7 +361,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         let room = bounds.width - 2 * Self.inset
         let most = isMaster ? CGFloat(Preferences.maxColumns) * cellWidth + 2 : room
         let frame = NSRect(
-            x: Self.inset, y: 17, width: min(room, most), height: bounds.height - 17 - (isMaster ? 33 : 8))
+            x: Self.inset, y: 17, width: min(room, most), height: bounds.height - 17 - (isMaster ? 27 : 8))
         defer { showSaid() }
         guard frame.width > 20, frame.height > 20, screen.frame != frame else { return }
         screen.frame = frame
