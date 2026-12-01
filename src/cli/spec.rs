@@ -51,7 +51,8 @@ pub(super) fn command() -> Command {
         .subcommand(super::handoff::handoff_command())
         .subcommand(super::handoff::skill_command())
         .subcommand(super::tasks::progress_command())
-        .subcommand(super::tasks::task_command());
+        .subcommand(super::tasks::task_command())
+        .subcommand(super::tasks::rules_command());
     configure_help(command, 0)
 }
 

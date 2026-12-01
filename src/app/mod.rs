@@ -113,6 +113,8 @@ pub struct App {
     pub(crate) orchestration: crate::orchestration::Journal,
     pub(crate) tasks: crate::tasks::Book,
     pub(crate) last_task_look: Option<Instant>,
+    /// Panes whose agent was given the rules.
+    pub(crate) ruled_panes: std::collections::HashSet<String>,
     pub(crate) last_focus: Option<(usize, crate::layout::PaneId)>,
     pub(crate) policy: AppPolicy,
     pub(crate) config_diagnostic_deadline: Option<Instant>,
@@ -712,6 +714,7 @@ impl App {
                 Default::default()
             },
             last_task_look: None,
+            ruled_panes: Default::default(),
             last_focus,
             policy,
             render_notify,

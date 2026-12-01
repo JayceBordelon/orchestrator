@@ -107,6 +107,7 @@ impl App {
         let crate::api::schema::Method::AgentPrompt(params) = request.method else {
             return false;
         };
+        let params = self.with_rules(params);
         let validated = match self.validate_agent_prompt(request.id, &params) {
             Ok(validated) => validated,
             Err(response) => {

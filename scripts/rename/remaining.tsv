@@ -136,7 +136,7 @@ thread name	src/integration/config_file/tests.rs	1	sample data of a test: a fold
 thread name	src/integration/opencode_config.rs	1	sample data of a test: a folder, host, label or user called build
 thread name	src/integration/rename_tests.rs	4	proves that what stands from before is recognized and replaced
 thread name	src/integration/tests.rs	1	the name of before is still accepted here
-thread name	src/old_name.rs	2	the compatibility layer, remove after the first month
+thread name	src/old_name.rs	3	the compatibility layer, remove after the first month
 thread name	src/platform/windows.rs	2	sample data of a test: a folder, host, label or user called build
 thread name	tests/cli/plugins.rs	2	a plugin's build step, which makes software
 thread name	tests/machine_api.rs	1	remote hosts of before: the bridge marker on the wire, the command's old name, and sample paths

@@ -3,12 +3,12 @@
 # managed by Orchestrator; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
 # ORCHESTRATOR_RT_INTEGRATION_ID=claude
-# ORCHESTRATOR_RT_INTEGRATION_VERSION=12
+# ORCHESTRATOR_RT_INTEGRATION_VERSION=13
 
 set -eu
 
 action="${1:-}"
-hook_input_file="$(mktemp "${TMPDIR:-/tmp}/build-claude-hook.XXXXXX")" || exit 0
+hook_input_file="$(mktemp "${TMPDIR:-/tmp}/orchestrator-claude-hook.XXXXXX")" || exit 0
 trap 'rm -f "$hook_input_file"' EXIT HUP INT TERM
 cat >"$hook_input_file" 2>/dev/null || true
 
@@ -22,7 +22,7 @@ esac
 [ -n "${ORCHESTRATOR_RT_PANE_ID:-}" ] || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 
-ORCHESTRATOR_RT_ACTION="$action" ORCHESTRATOR_RT_HOOK_INPUT_FILE="$hook_input_file" python3 - <<'PY'
+ORCHESTRATOR_RT_ACTION="$action" ORCHESTRATOR_RT_HOOK_INPUT_FILE="$hook_input_file" python3 - <<'PY' || exit 0
 import json
 import os
 import random
@@ -36,7 +36,7 @@ socket_path = os.environ.get("ORCHESTRATOR_RT_SOCKET_PATH")
 hook_input_file = os.environ.get("ORCHESTRATOR_RT_HOOK_INPUT_FILE")
 
 if not pane_id or not socket_path:
-    raise SystemExit(0)
+    raise SystemExit(1)
 
 hook_input = {}
 if hook_input_file:
@@ -49,13 +49,13 @@ if hook_input_file:
         hook_input = {}
 
 if "CURSOR_VERSION" in os.environ or "cursor_version" in hook_input:
-    raise SystemExit(0)
+    raise SystemExit(1)
 hook_event_name = str(hook_input.get("hook_event_name") or "")
 if hook_event_name != "SessionStart":
-    raise SystemExit(0)
+    raise SystemExit(1)
 is_subagent = bool(hook_input.get("agent_id"))
 if is_subagent:
-    raise SystemExit(0)
+    raise SystemExit(1)
 request_id = f"{source}:{int(time.time() * 1000)}:{random.randrange(1_000_000):06d}"
 report_seq = time.time_ns()
 session_id = hook_input.get("session_id")
@@ -83,7 +83,7 @@ if agent_session_id:
         "params": params,
     }
 else:
-    raise SystemExit(0)
+    raise SystemExit(1)
 
 try:
     client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -98,3 +98,6 @@ try:
 except Exception:
     pass
 PY
+
+# What the session must know, for its role in the runtime. Claude reads this output.
+"${ORCHESTRATOR_RT_BIN_PATH:-orchestrator}" rules 2>/dev/null </dev/null || true

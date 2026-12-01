@@ -124,6 +124,8 @@ impl Home {
         args.push("server");
         let mut child = self
             .command(&args)
+            // An agent that stands is woken at once, so a test can see it.
+            .env("ORCHESTRATOR_RT_TASK_GRACE_MS", "1000")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -715,6 +717,18 @@ fn plain_launch_replaces_a_legacy_runtime_too() {
 
 /// A program the runtime takes for claude, which writes down what it is told.
 const FAKE_CLAUDE: &str = r#"
+# Runs what it finds in its own file, as an agent runs its tools.
+if ($ENV{WHO}) {
+    my $file = "$ENV{HOME}/say-$ENV{WHO}";
+    my $child = fork;
+    if (!$child) {
+        while (1) {
+            if (-e $file) { rename $file, "$file.run"; sleep 1; system 'sh', "$file.run"; }
+            select undef, undef, undef, 0.2;
+            exit if getppid == 1;
+        }
+    }
+}
 open F, '>', "$ENV{HOME}/master"; print F $$; close F;
 system 'stty', 'raw', '-echo';
 $| = 1;
@@ -1043,4 +1057,290 @@ fn the_first_runtime_moves_the_old_place_and_keeps_the_original() {
         assert_eq!(fs::read_to_string(dir.join("note.txt")).unwrap(), "kept");
     }
     assert_eq!(fs::read_link(&old).unwrap(), new);
+}
+
+/// Master's pane, and `count` more.
+fn panes(home: &Home, count: usize) -> Vec<String> {
+    let master = home.open_pane(None);
+    let mut all = vec![master.clone()];
+    for _ in 0..count {
+        let split = home.api(
+            None,
+            "pane.split",
+            json!({ "target_pane_id": master, "direction": "right", "focus": false }),
+        );
+        all.push(split["pane"]["pane_id"].as_str().unwrap().to_owned());
+    }
+    all
+}
+
+/// Runs the command in a pane and returns what it printed.
+fn run_in(home: &Home, pane: &str, mark: &str, args: &str) -> String {
+    let (out, done) = (
+        home.file(&format!("{mark}.out")),
+        home.file(&format!("{mark}.done")),
+    );
+    home.type_line(
+        None,
+        pane,
+        &format!(
+            "{BIN} {args} > {} 2>&1; echo x > {}",
+            out.display(),
+            done.display()
+        ),
+    );
+    wait_until(mark, || done.exists());
+    fs::read_to_string(out).unwrap()
+}
+
+fn report(home: &Home, pane: &str, state: &str) {
+    home.api(
+        None,
+        "pane.report_agent",
+        json!({ "pane_id": pane, "source": "custom:test", "agent": "claude", "state": state }),
+    );
+}
+
+#[test]
+fn an_agent_speaks_only_for_itself_and_its_numbers_outlive_the_runtime() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    let panes = panes(&home, 2);
+    for pane in &panes[1..] {
+        report(&home, pane, "working");
+    }
+    home.api(
+        None,
+        "agent.rename",
+        json!({ "target": panes[1], "name": "one" }),
+    );
+    home.api(
+        None,
+        "agent.rename",
+        json!({ "target": panes[2], "name": "two" }),
+    );
+
+    // Whose number it is comes from the kernel, not from what is claimed.
+    let said = run_in(
+        &home,
+        &panes[1],
+        "said",
+        "progress 3 8 reading the code --assignment done:read --assignment current:fix",
+    );
+    assert!(said.contains("\"agent\":\"one\""), "{said}");
+    let lied = format!("pane={} progress 1 2", panes[2]);
+    run_in(
+        &home,
+        &panes[1],
+        "lied",
+        &format!(
+            "progress 4 8 x; ORCHESTRATOR_RT_PANE_ID={} {BIN} progress 5 8 y; : {lied}",
+            panes[2]
+        ),
+    );
+    let agent = |name: &str| {
+        let agents = home.api(None, "agent.list", json!({}));
+        let agents = agents["agents"].as_array().unwrap().clone();
+        agents
+            .into_iter()
+            .find(|agent| agent["name"] == name)
+            .unwrap()
+    };
+    assert_eq!(agent("one")["progress"]["done"], 5);
+    assert!(agent("two").get("progress").is_none(), "never a guess");
+    let outside = home.run(&["progress", "1", "2", "x"]);
+    assert!(
+        String::from_utf8_lossy(&outside.stderr).contains("not_an_agent"),
+        "{outside:?}"
+    );
+
+    let opened = run_in(
+        &home,
+        &panes[1],
+        "opened",
+        "task open two 'a part' --done-when green",
+    );
+    assert!(opened.contains("\"parent\":\"one\""), "{opened}");
+    let master = run_in(&home, &panes[0], "opened1", "task open one 'the whole'");
+    assert!(!master.contains("parent"), "{master}");
+    // Its own, its child's, and not its parent's.
+    assert!(run_in(&home, &panes[2], "own", "task note two started").contains("started"));
+    assert!(run_in(&home, &panes[1], "child", "task note two looked").contains("looked"));
+    assert!(run_in(&home, &panes[2], "up", "task note one x").contains("not_your_task"));
+    assert!(run_in(&home, &panes[2], "asks", "task wait-user two x").contains("not_your_task"));
+    assert!(run_in(&home, &panes[2], "ends", "task close two done").contains("not_your_task"));
+    let refused = run_in(&home, &panes[1], "early", "task close two done");
+    assert!(
+        refused.contains("task_not_finished") && refused.contains("never reported"),
+        "{refused}"
+    );
+    let listed = String::from_utf8(home.run(&["task"]).stdout).unwrap();
+    assert!(
+        listed.contains("two: no n/m yet, working, for one"),
+        "{listed}"
+    );
+
+    let history = home.api(None, "orchestration.history", json!({}));
+    assert!(history["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["kind"] == "progress"));
+
+    // Ended the hard way.
+    // SAFETY: our own server.
+    unsafe { libc::kill(server as libc::pid_t, libc::SIGKILL) };
+    wait_until("its end", || !alive(server));
+    home.start_server(None);
+    let tasks = home.api(None, "task.list", json!({}));
+    let one = tasks["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["agent"] == "one")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (&one["goal"], &one["progress"]["done"]),
+        (&json!("the whole"), &json!(5))
+    );
+}
+
+#[test]
+fn the_rules_are_those_of_the_role_and_outside_there_are_none() {
+    let mut home = Home::new();
+    home.start_server(None);
+    let panes = panes(&home, 1);
+    report(&home, &panes[1], "working");
+    home.api(
+        None,
+        "agent.rename",
+        json!({ "target": panes[1], "name": "one" }),
+    );
+    fs::create_dir_all(home.config_dir().join("rules")).unwrap();
+    fs::write(home.config_dir().join("rules/agent.md"), "My own rule.\n").unwrap();
+    home.api(
+        None,
+        "task.open",
+        json!({ "agent": "one", "goal": "fix it" }),
+    );
+
+    let agent = run_in(&home, &panes[1], "agent", "rules");
+    assert!(agent.starts_with("# You are an agent session"), "{agent}");
+    assert!(agent.contains("My own rule.") && agent.contains("Your name here is one."));
+    let master = run_in(&home, &panes[0], "master", "rules");
+    assert!(master.starts_with("# You are the orchestrator"), "{master}");
+    assert!(master.contains("goal: fix it") && !master.contains("My own rule."));
+    let outside = home.run(&["rules"]);
+    assert!(
+        outside.status.success() && outside.stdout.is_empty(),
+        "{outside:?}"
+    );
+    assert!(!home.run(&["rules", "agent"]).stdout.is_empty());
+}
+
+/// Two programs the runtime takes for claude, each writes down what it is told.
+#[test]
+fn an_agent_that_stands_is_woken_and_the_orchestrator_hears_of_questions() {
+    let mut home = Home::new();
+    home.start_server(None);
+    let panes = panes(&home, 1);
+    fs::write(
+        home.file("claude.pl"),
+        FAKE_CLAUDE
+            .replace("/master\"", "/pid-$ENV{WHO}\"")
+            .replace("/heard\"", "/heard-$ENV{WHO}\""),
+    )
+    .unwrap();
+    for (pane, who) in panes.iter().zip(["master", "one"]) {
+        home.type_line(
+            None,
+            pane,
+            &format!("(export WHO={who}; exec -a claude perl $HOME/claude.pl)"),
+        );
+        home.wait_for_pid_file(&format!("pid-{who}"));
+        report(&home, pane, "idle");
+        // A line that came in one piece with its Enter counts as half typed.
+        home.api(
+            None,
+            "pane.send_keys",
+            json!({ "pane_id": pane, "keys": ["enter"] }),
+        );
+    }
+    home.api(
+        None,
+        "agent.rename",
+        json!({ "target": panes[1], "name": "one" }),
+    );
+    let heard =
+        |who: &str| fs::read_to_string(home.file(&format!("heard-{who}"))).unwrap_or_default();
+
+    // The first prompt of an agent with a task names the rules, the next does not.
+    home.api(
+        None,
+        "task.open",
+        json!({ "agent": "one", "goal": "fix it" }),
+    );
+    for text in ["first", "second"] {
+        home.api(
+            None,
+            "agent.prompt",
+            json!({ "target": "one", "text": text }),
+        );
+        wait_until(text, || heard("one").contains(text));
+    }
+    assert_eq!(
+        heard("one").matches("orchestrator rules").count(),
+        1,
+        "{}",
+        heard("one")
+    );
+
+    home.api(
+        None,
+        "task.update",
+        json!({ "agent": "one", "change": { "kind": "ask", "question": "red or blue" } }),
+    );
+    wait_until("the question", || {
+        heard("master").contains("one asks you: red or blue")
+    });
+    home.api(
+        None,
+        "task.update",
+        json!({ "agent": "one", "change": { "kind": "resume" } }),
+    );
+
+    std::thread::sleep(Duration::from_secs(8));
+    assert!(
+        !heard("one").contains("you stand still"),
+        "without a number nobody is woken"
+    );
+    assert_eq!(
+        heard("master").matches("red or blue").count(),
+        1,
+        "told once"
+    );
+    // The program itself says how far it is, and then stands still.
+    fs::write(home.file("say-one"), format!("{BIN} progress 2 5 tests")).unwrap();
+    wait_until("the wake", || {
+        heard("one").contains("Your progress is 2/5 and you stand still")
+    });
+    std::thread::sleep(Duration::from_secs(8));
+    assert_eq!(
+        heard("one").matches("you stand still").count(),
+        1,
+        "once, then every 20 minutes"
+    );
+    let task = home.api(None, "task.list", json!({}))["tasks"][0].clone();
+    assert_eq!((&task["wakes"], &task["agent"]), (&json!(1), &json!("one")));
+    // Finished is not woken, and the orchestrator hears of it.
+    fs::write(
+        home.file("say-one"),
+        format!("{BIN} progress 5 5 all of it"),
+    )
+    .unwrap();
+    wait_until("the end", || {
+        heard("master").contains("one says it is done (5/5): all of it")
+    });
+    assert_eq!(heard("one").matches("you stand still").count(), 1);
 }

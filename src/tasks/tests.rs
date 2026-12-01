@@ -208,7 +208,7 @@ fn nobody_is_woken_who_works_waits_asks_is_blocked_or_done() {
             AgentStatus::Idle,
             Some(TaskChange::Wait {
                 minutes: 30,
-                what: "build".into(),
+                what: "a job".into(),
             }),
             1,
         ),

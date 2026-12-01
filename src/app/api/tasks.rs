@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use crate::api::schema::{
-    AgentProgressParams, AgentPromptParams, OrchestrationKind, ResponseResult, TaskChange,
+    AgentProgressParams, AgentPromptParams, OrchestrationKind, ResponseResult, Role, TaskChange,
     TaskCloseParams, TaskOpenParams, TaskUpdateParams,
 };
 use crate::app::App;
@@ -92,6 +92,46 @@ impl App {
         }
     }
 
+    pub(super) fn handle_agent_role(
+        &mut self,
+        id: String,
+        params: crate::api::schema::AgentRoleParams,
+    ) -> String {
+        let pane = self.pane_of_process(params.caller_pid);
+        if let (true, Some(pane)) = (params.rules, pane) {
+            self.ruled_panes.insert(pane);
+        }
+        let (role, agent) = match self.task_caller(params.caller_pid) {
+            Caller::Orchestrator => (Role::Orchestrator, None),
+            Caller::Agent(agent) => (Role::Agent, Some(agent)),
+            Caller::Outside => (Role::Outside, None),
+        };
+        encode_success(id, ResponseResult::AgentRole { role, agent })
+    }
+
+    /// An agent with a task that did not get the rules when it started, because its
+    /// program has no such hook, is told of them with its first prompt.
+    pub(super) fn with_rules(&mut self, mut params: AgentPromptParams) -> AgentPromptParams {
+        let Ok(target) = self.resolve_agent_target(&params.target) else {
+            return params;
+        };
+        let Some(pane) = self.public_pane_id(target.ws_idx, target.pane_id) else {
+            return params;
+        };
+        let has_task = self
+            .tasks
+            .get(&self.agent_key(&pane))
+            .is_some_and(|task| !task.reported_only());
+        if has_task && !params.text.is_empty() && self.ruled_panes.insert(pane) {
+            params.text = format!(
+                "[Orchestrator] You are an agent in the orchestrator's runtime. Run `orchestrator rules` \
+                 before you start, and follow them.\n\n{}",
+                params.text
+            );
+        }
+        params
+    }
+
     pub(super) fn handle_task_list(&self, id: String) -> String {
         encode_success(
             id,
@@ -170,17 +210,15 @@ impl App {
     }
 
     /// When the book must be looked at again. None while there is nothing in it.
-    pub(crate) fn next_task_look(&self) -> Option<Instant> {
-        (!self.tasks.tasks().is_empty()).then(|| {
-            self.last_task_look
-                .map_or_else(Instant::now, |last| last + LOOK_EVERY)
-        })
+    pub(crate) fn next_task_look(&self, now: Instant) -> Option<Instant> {
+        (!self.tasks.tasks().is_empty())
+            .then(|| self.last_task_look.map_or(now, |last| last + LOOK_EVERY))
     }
 
     /// Wakes agents that stand still and tells the orchestrator what it must know.
     /// Returns notifications, which only the server can show.
     pub(crate) fn look_at_tasks(&mut self, now: Instant) -> Vec<Act> {
-        if self.next_task_look().is_none_or(|due| now < due) {
+        if self.next_task_look(now).is_none_or(|due| now < due) {
             return Vec::new();
         }
         self.last_task_look = Some(now);

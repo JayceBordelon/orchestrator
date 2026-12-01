@@ -1372,6 +1372,16 @@
           ],
           "type": "object"
         },
+        "AgentRoleParams": {
+          "description": "What the caller is in this runtime, by the pane it runs in.",
+          "properties": {
+            "rules": {
+              "description": "It is being given the rules for it.",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
         "AgentSendKeysParams": {
           "properties": {
             "keys": {
@@ -6625,6 +6635,22 @@
         {
           "properties": {
             "method": {
+              "const": "agent.role",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AgentRoleParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "task.list",
               "type": "string"
             },
@@ -11000,6 +11026,28 @@
             },
             {
               "properties": {
+                "agent": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "role": {
+                  "$ref": "#/schemas/success_response/$defs/Role"
+                },
+                "type": {
+                  "const": "agent_role",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "role"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
                 "tasks": {
                   "items": {
                     "$ref": "#/schemas/success_response/$defs/TaskInfo"
@@ -11032,6 +11080,22 @@
                 "task"
               ],
               "type": "object"
+            }
+          ]
+        },
+        "Role": {
+          "oneOf": [
+            {
+              "enum": [
+                "orchestrator",
+                "agent"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "outside",
+              "description": "In no pane of this runtime.",
+              "type": "string"
             }
           ]
         },

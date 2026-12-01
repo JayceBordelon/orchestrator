@@ -15,7 +15,7 @@ import inventory
 
 LIST = pathlib.Path(__file__).with_name("remaining.tsv")
 NOT_COUNTED = ("tool, stays", "ordinary word, look")
-OWN = ("scripts/rename/", "scripts/rename-everything", "scripts/test_rename_everything.py", "desktop/", "scripts/install-desktop")
+OWN = ("scripts/rename/", "scripts/rename-everything", "scripts/test_rename_everything.py", "scripts/test_rename_gate.py", "desktop/", "scripts/install-desktop")
 
 
 def found():

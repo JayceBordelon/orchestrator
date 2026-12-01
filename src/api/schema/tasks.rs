@@ -45,6 +45,25 @@ pub struct AgentProgressParams {
     pub caller_pid: Option<u32>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Orchestrator,
+    Agent,
+    /// In no pane of this runtime.
+    Outside,
+}
+
+/// What the caller is in this runtime, by the pane it runs in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentRoleParams {
+    /// It is being given the rules for it.
+    #[serde(default, skip_serializing_if = "super::is_false")]
+    pub rules: bool,
+    #[serde(skip)]
+    pub caller_pid: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TaskNote {
     pub at_ms: u64,

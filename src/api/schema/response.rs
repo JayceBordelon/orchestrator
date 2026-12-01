@@ -286,6 +286,11 @@ pub enum ResponseResult {
         agent: String,
         progress: super::AgentProgress,
     },
+    AgentRole {
+        role: super::Role,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+    },
     TaskList {
         tasks: Vec<super::TaskInfo>,
     },

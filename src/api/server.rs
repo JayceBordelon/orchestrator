@@ -491,6 +491,7 @@ fn handle_connection_with_stop(
                 Method::AgentAnswer(params) => params.caller_pid = peer_pid(&stream),
                 Method::AgentRead(params) => params.caller_pid = peer_pid(&stream),
                 Method::AgentProgress(params) => params.caller_pid = peer_pid(&stream),
+                Method::AgentRole(params) => params.caller_pid = peer_pid(&stream),
                 Method::TaskOpen(params) => params.caller_pid = peer_pid(&stream),
                 Method::TaskUpdate(params) => params.caller_pid = peer_pid(&stream),
                 Method::TaskClose(params) => params.caller_pid = peer_pid(&stream),

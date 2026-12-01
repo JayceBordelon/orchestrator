@@ -13,6 +13,7 @@ include = [
     "assets/sounds/*",
     "docs/api/orchestrator-api.schema.json",
     "skills/*/SKILL.md",
+    "skills/rules/*.md",
     "distribution/install.ps1",
     "README.md",
     "LICENSE",

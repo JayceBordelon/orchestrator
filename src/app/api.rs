@@ -822,6 +822,7 @@ impl App {
             }
             EventData::PaneClosed { pane_id, .. } | EventData::PaneExited { pane_id, .. } => {
                 self.orchestration.record_closed(pane_id);
+                self.ruled_panes.remove(pane_id);
             }
             _ => {}
         }
@@ -1112,6 +1113,7 @@ impl App {
             Method::SessionSnapshot(_) => return self.handle_session_snapshot(request.id),
             Method::AgentAnswer(params) => return self.handle_agent_answer(request.id, params),
             Method::AgentProgress(params) => return self.handle_agent_progress(request.id, params),
+            Method::AgentRole(params) => return self.handle_agent_role(request.id, params),
             Method::TaskList(_) => return self.handle_task_list(request.id),
             Method::TaskOpen(params) => return self.handle_task_open(request.id, params),
             Method::TaskUpdate(params) => return self.handle_task_update(request.id, params),

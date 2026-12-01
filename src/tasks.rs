@@ -20,7 +20,15 @@ const MAX_NOTES: usize = 50;
 const MAX_ASSIGNMENTS: usize = 200;
 const MAX_TASKS: usize = 500;
 /// An agent that just ended its turn may start its next by itself.
-const GRACE_MS: u64 = 60_000;
+fn grace_ms() -> u64 {
+    // For tests on a real runtime.
+    #[cfg(debug_assertions)]
+    if let Ok(Ok(grace)) = std::env::var("ORCHESTRATOR_RT_TASK_GRACE_MS").map(|text| text.parse()) {
+        return grace;
+    }
+    60_000
+}
+
 pub(crate) const WAKE_EVERY_MS: u64 = 20 * 60_000;
 pub(crate) const MAX_WAKES: u32 = 6;
 /// A number that has not moved for this long while the agent works says so.
@@ -374,7 +382,7 @@ impl Book {
             let Some(live) = seen.iter().find(|live| live.agent == *name) else {
                 self.standing.remove(name);
                 let since = *self.gone.entry(name.clone()).or_insert(now);
-                if now.saturating_sub(since) < GRACE_MS {
+                if now.saturating_sub(since) < grace_ms() {
                     continue;
                 }
                 if task.reported_only() {
@@ -404,7 +412,7 @@ impl Book {
                 continue;
             }
             let since = *self.standing.entry(name.clone()).or_insert(now);
-            if now.saturating_sub(since) < GRACE_MS {
+            if now.saturating_sub(since) < grace_ms() {
                 continue;
             }
             let Some(progress) = &task.progress else {

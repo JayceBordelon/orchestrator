@@ -2,7 +2,7 @@
 # managed by Orchestrator; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
 # ORCHESTRATOR_RT_INTEGRATION_ID=claude
-# ORCHESTRATOR_RT_INTEGRATION_VERSION=12
+# ORCHESTRATOR_RT_INTEGRATION_VERSION=13
 
 param([string]$Action = "")
 
@@ -53,3 +53,5 @@ try {
     & $orchestrator @args 2>$null | Out-Null
 } catch {
 }
+# What the session must know, for its role in the runtime. Claude reads this output.
+try { & $orchestrator rules 2>$null } catch { }
