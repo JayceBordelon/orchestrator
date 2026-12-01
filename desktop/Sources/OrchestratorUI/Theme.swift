@@ -443,8 +443,13 @@ struct Prompt: ViewModifier {
         content
             .overlay(alignment: .leading) {
                 if isEmpty {
-                    Text(text).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
-                        .allowsHitTesting(false).accessibilityHidden(true)
+                    // One word where the whole of it has no room, and never a part of one.
+                    ViewThatFits(in: .horizontal) {
+                        Text(text).fixedSize()
+                        Text(text.split(separator: " ").first.map(String.init) ?? text).fixedSize()
+                    }
+                    .foregroundStyle(Theme.muted)
+                    .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
             .accessibilityLabel(text)

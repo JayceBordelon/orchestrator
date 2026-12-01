@@ -83,7 +83,7 @@ private final class CardHost: NSView {
     private func renew(_ card: Staged<AgentCard>) {
         let old = hosts[1 - shown], fresh = NSHostingView(rootView: card)
         fresh.frame = old.frame
-        fresh.layer?.opacity = 0
+        fresh.alphaValue = 0
         hosts[1 - shown] = fresh
         changes[1 - shown] = 0
         put(fresh)
@@ -129,12 +129,18 @@ private final class CardHost: NSView {
         return true
     }
 
+    static let behind = NSUserInterfaceItemIdentifier("behind")
+
     private func fade() {
+        for (index, host) in hosts.enumerated() {
+            let identifier: NSUserInterfaceItemIdentifier? = index == shown ? nil : Self.behind
+            if host.identifier != identifier { host.identifier = identifier }
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let there = way * way * (3 - 2 * way)
-        host.layer?.opacity = Float(there)
-        hosts[1 - shown].layer?.opacity = Float(1 - there)
+        host.alphaValue = there
+        hosts[1 - shown].alphaValue = 1 - there
         CATransaction.commit()
     }
 

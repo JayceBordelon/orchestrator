@@ -250,7 +250,9 @@ final class MockupGateTests: XCTestCase {
 
     static func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? { findAll(type, in: view).first }
     static func findAll<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
-        ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { findAll(type, in: $0) }
+        // A card has two views of its text, one of them behind the other.
+        guard view.identifier?.rawValue != "behind" else { return [] }
+        return ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { findAll(type, in: $0) }
     }
 
     /// What the system draws around a real window: its controls and its edge.
