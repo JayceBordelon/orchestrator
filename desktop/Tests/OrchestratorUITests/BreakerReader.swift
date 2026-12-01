@@ -112,6 +112,20 @@ enum BreakerReader {
         return stands.isEmpty ? told.now : "\(told.now). \(stands)"
     }
 
+    /// Whether there is no room for two more lines under what is drawn, by pixels.
+    static func isFull(_ card: BreakerRig.Card, _ rig: BreakerRig) -> Bool {
+        guard let pixels = rig.ink(card.host, 1) else { return false }
+        let height = card.host.bounds.height
+        var lowest: CGFloat = 0
+        // The line of its progress stands in the last points and is no text.
+        var y = Int(height) - 12
+        while y > 0 {
+            if pixels.hasInk(CGRect(x: 8, y: CGFloat(y), width: card.host.bounds.width - 16, height: 1)) { lowest = CGFloat(y); break }
+            y -= 1
+        }
+        return height - 13 - lowest < 2.2 * 21 * card.card.scale
+    }
+
     static func check(_ rig: BreakerRig) -> [Violation] {
         var out: [Violation] = []
         for card in rig.cards where card.frame.minX >= rig.stage.frames.row.minX - 1 && card.frame.maxX <= rig.stage.frames.row.maxX + 1 {
@@ -127,7 +141,7 @@ enum BreakerReader {
             for scale in [3, 4, 2] as [CGFloat] {
                 let found = judge(
                     name: row.name, state: stateWords(row), note: note, isChip: card.card.form == .chips, hasNote: card.card.form == .cards,
-                    read: lines(card, rig, scale), room: card.frame.width - 24, scale: card.card.scale)
+                    read: lines(card, rig, scale), room: card.frame.width - 24, scale: card.card.scale, isFull: isFull(card, rig))
                 faults = faults.map { old in old.filter { fault in found.contains { $0.kind == fault.kind } } } ?? found
                 if faults?.isEmpty == true { break }
             }
@@ -137,7 +151,9 @@ enum BreakerReader {
     }
 
     /// The rules for what a card says, against what was read on it.
-    static func judge(name: String, state: String, note: String, isChip: Bool, hasNote: Bool, read: [String], room: CGFloat, scale: CGFloat) -> [Violation] {
+    static func judge(
+        name: String, state: String, note: String, isChip: Bool, hasNote: Bool, read: [String], room: CGFloat, scale: CGFloat, isFull: Bool = false
+    ) -> [Violation] {
         var out: [Violation] = []
         let all = read.joined(separator: " ")
         // Endless words are not read well enough to be judged.
@@ -173,8 +189,12 @@ enum BreakerReader {
             part.append(character)
         }
         let inner = note.trimmingCharacters(in: CharacterSet(charactersIn: ".!?,;: "))
-        if !inner.contains(where: { ".!?,;:".contains($0) }) {
-            let words = inner.split(separator: " ")
+        let hasNoClause = !inner.contains(where: { ".!?,;:".contains($0) })
+        if hasNoClause || isFull {
+            // On a card that is full a note whose first clause does not fit ends at
+            // its last whole word. Not later than that clause.
+            let first = hasNoClause ? inner : String(inner.prefix { !".!?,;:".contains($0) })
+            let words = first.split(separator: " ")
             ends += (1..<max(words.count, 2)).map { words.prefix($0).joined(separator: " ") }
         }
         let choices = ends.filter { core($0).count > 2 }

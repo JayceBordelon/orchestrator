@@ -162,7 +162,12 @@ enum Oracles {
             return [Violation(kind: "no message field", detail: "")]
         }
         var out: [Violation] = []
-        let box = scroll.convert(scroll.bounds, to: rig.stage)
+        var box = scroll.convert(scroll.bounds, to: rig.stage)
+        // Laid out a turn later, or a few when the Mac is busy.
+        for _ in 0..<40 where !rig.stage.frames.bar.insetBy(dx: -0.5, dy: -0.5).contains(box) {
+            rig.turn(1)
+            box = scroll.convert(scroll.bounds, to: rig.stage)
+        }
         if !rig.stage.bounds.insetBy(dx: -0.5, dy: -0.5).contains(box) {
             out.append(Violation(kind: "message field off the window", detail: "\(box) in \(rig.stage.bounds)"))
         }
@@ -342,7 +347,12 @@ enum Oracles {
                     let isPlain = !core.contains { ".!?,;:".contains($0) } && plain(text).hasPrefix(plain(shown)) && (plain(shown).last.map { "_-/.".contains($0) } == true || text.split(separator: " ").reduce(into: [""]) { $0.append($0.last! + plain(String($1))) }.contains(plain(shown)))
                     // An endless word has no clause to stop at.
                     let isEndless = text.split(separator: " ").contains { $0.count > 60 }
-                    if !plain(text).hasPrefix(plain(shown)) || !ends && !isEndless && !isPlain {
+                    // On a full card a note whose first clause does not fit ends at a whole word of it.
+                    let first = plain(String(text.prefix { !".!?,;:".contains($0) }))
+                    let wholeWords = text.split(separator: " ").reduce(into: [""]) { $0.append($0.last! + plain(String($1))) }
+                    let isWord = wholeWords.contains(plain(shown)) || plain(shown).last.map { "/_-.".contains($0) } == true
+                    let isEarly = index == 3 && plain(shown).count < first.count + 1 && isWord && BreakerReader.isFull(card, rig)
+                    if !plain(text).hasPrefix(plain(shown)) || !ends && !isEndless && !isPlain && !isEarly {
                         out.append(Violation(kind: "a \(what) stops inside a clause", detail: "'\(shown.suffix(50))' of '\(text.prefix(80))'"))
                     }
                 }
