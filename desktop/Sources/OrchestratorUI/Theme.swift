@@ -22,8 +22,13 @@ struct Fit: View {
     var color: Color = Theme.text
     /// Keeps ids, numbers and times on one line.
     var whole = false
+    /// Its lines, where it has more than one.
+    var alignment = TextAlignment.leading
 
-    init(_ text: String, _ style: TextStyle = .body, color: Color = Theme.text, whole: Bool = false) {
+    init(
+        _ text: String, _ style: TextStyle = .body, color: Color = Theme.text, whole: Bool = false, alignment: TextAlignment = .leading
+    ) {
+        self.alignment = alignment
         self.text = text
         self.style = style
         self.color = color
@@ -38,7 +43,7 @@ struct Fit: View {
         SwiftUI.Text(whole ? text : Self.breakable(text))
             .font(style.font(scale))
             .foregroundStyle(color)
-            .multilineTextAlignment(.leading)
+            .multilineTextAlignment(alignment)
             .fixedSize(horizontal: whole, vertical: true)
             .probe("text")
             .accessibilityLabel(text)
@@ -267,6 +272,8 @@ struct Lines: View {
     /// The lines as they are drawn, and the size of the text in them.
     private struct Asked: Hashable {
         var text: String, style: TextStyle, scale: CGFloat, room: CGFloat, most: Int, tall: CGFloat?
+        /// The face and the size that this is now, whatever made it so.
+        var face: String, size: CGFloat
     }
 
     /// What was laid out already. Most texts of a card stay as they are while one
@@ -276,7 +283,9 @@ struct Lines: View {
     static func layout(
         _ text: String, style: TextStyle, scale: CGFloat, room: CGFloat, most: Int = .max, tall: CGFloat? = nil
     ) -> (lines: [String], size: CGFloat) {
-        let asked = Asked(text: text, style: style, scale: scale, room: room, most: most, tall: tall)
+        let font = style.nsFont(scale)
+        let asked = Asked(
+            text: text, style: style, scale: scale, room: room, most: most, tall: tall, face: font.fontName, size: font.pointSize)
         if let found = known.withLock({ $0[asked] }) { return found }
         let found = laidOut(text, style: style, scale: scale, room: room, most: most, tall: tall)
         known.withLock {
@@ -287,7 +296,7 @@ struct Lines: View {
         return found
     }
 
-    private static func laidOut(
+    static func laidOut(
         _ text: String, style: TextStyle, scale: CGFloat, room: CGFloat, most: Int, tall: CGFloat?
     ) -> (lines: [String], size: CGFloat) {
         let whole = style.nsFont(scale)

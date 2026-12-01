@@ -117,6 +117,11 @@ public final class AppModel: ObservableObject {
         onSendChange()
     }
 
+    private var masterState = AgentState.unknown
+    private var isLive = false
+    /// A server that is gone has nobody who works.
+    private func lightMaster() { strands.masterWorks = masterState == .working && isLive }
+
     private var bag: Set<AnyCancellable> = []
     let defaults: UserDefaults
 
@@ -149,8 +154,13 @@ public final class AppModel: ObservableObject {
             self?.strands.follow(rows)
             self?.prune(rows)
         }.store(in: &bag)
+        store.$phase.sink { [weak self] phase in
+            self?.isLive = phase == .live
+            self?.lightMaster()
+        }.store(in: &bag)
         store.$masterState.sink { [weak self] state in
-            self?.strands.masterWorks = state == .working
+            self?.masterState = state
+            self?.lightMaster()
             // After the store has it, so what follows reads the new state.
             DispatchQueue.main.async { self?.orchestratorChanged(to: state) }
         }.store(in: &bag)

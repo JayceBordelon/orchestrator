@@ -19,6 +19,8 @@ struct OrchestratorPane: View {
                     if let pane = store.master {
                         TerminalSurface(pool: model.pool, paneID: pane.paneID)
                             .accessibilityLabel("Orchestrator terminal")
+                            // Its last picture, under what says that it is one.
+                            .opacity(store.phase.isGone ? 0.3 : 1)
                         LostView(model: model, pane: pane.paneID)
                     }
                     PhaseView(store: store)

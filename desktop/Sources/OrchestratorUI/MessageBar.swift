@@ -118,6 +118,8 @@ struct MessageBar: View {
 
     private var placeholder: String {
         if store.location.isWatched { return "Only watching. Write to the orchestrator where it runs now." }
+        // Nothing is there yet, or any more, that could ask.
+        guard store.master != nil, store.phase == .live else { return "Message" }
         if model.wantsTerminal { return "Keys go to the terminal, ⌥⌘T brings them back" }
         if model.keysGoToTerminal { return "The orchestrator asks something, keys go to its terminal" }
         return store.waiting.isEmpty ? "Message" : "Answer"

@@ -234,7 +234,7 @@ final class PictureTests: XCTestCase {
         try picture("starting") { model(phase: .starting, rows: []) }
         try picture("upgrading") { model(phase: .upgrading("Pouring zig 0.16.0"), rows: []) }
         try picture("offline") {
-            model(phase: .offline("The shell did not answer in time."), rows: [])
+            model(phase: .offline(ServerLauncher.words("error: the socket is in use by another server that does not answer\n")), rows: [])
         }
         try picture("reconnecting") { model(phase: .reconnecting(since: Self.now)) }
         try picture("mismatch") { model(phase: .versionMismatch(server: 23)) }

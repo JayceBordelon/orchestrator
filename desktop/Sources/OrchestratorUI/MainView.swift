@@ -113,7 +113,7 @@ struct PhaseView: View {
         case .live:
             EmptyView()
         case .starting:
-            card("Starting", "Connecting to the server.", nil)
+            card("Starting", "Connecting to the server. The first start after an update can take a few seconds.", nil)
         case let .upgrading(line):
             VStack(spacing: 1.5 * Theme.unit) {
                 MarkView(height: 52)
@@ -164,8 +164,7 @@ struct PhaseView: View {
         VStack(spacing: 1.5 * Theme.unit) {
             MarkView(height: 52)
             Fit(title, .big)
-            Fit(text, color: Theme.muted)
-                .multilineTextAlignment(.center).frame(maxWidth: 400)
+            Fit(text, color: Theme.muted, alignment: .center).frame(maxWidth: 400)
             if let action {
                 Button(action) { store.tryAgain() }.buttonStyle(GlassButton()).padding(.top, Theme.unit)
             }

@@ -382,4 +382,113 @@ final class ReviewTests: XCTestCase {
         XCTAssertEqual(HistoryView.story([entry]).count, 1)
         XCTAssertEqual(RowBuilder.state(agent: nil, steps: [JournalEntry(seq: 1, atMs: 1, kind: .finished, paneID: "w1:p4"), entry]), .done)
     }
+
+    /// What was laid out before is what would be laid out now, for whatever the answer
+    /// depends on: each thing alone, and all of them together.
+    func testALayoutRememberedIsTheLayout() {
+        let texts = [
+            "agent", "investigate-intermittent-websocket-reconnect-failures-on-ios-when-backgrounded", String(repeating: "日", count: 29), "Internationalization",
+            "Reading the parser, then its tests, then the rest of it.", "مراجع-الكود", "ünïcödé wörds äll över", "a b c", "", "  ", "🚀 ships", "WWWWWWWWWWWWWWWWWWWWWWWWWWWW", "one\ttab", "e\u{301}e\u{301}e\u{301}",
+        ]
+        let styles: [TextStyle] = [.title, .body, .small]
+        func same(_ text: String, _ style: TextStyle, _ scale: CGFloat, _ room: CGFloat, _ most: Int, _ tall: CGFloat?) {
+            for _ in 0..<2 {
+                let now = Lines.laidOut(text, style: style, scale: scale, room: room, most: most, tall: tall)
+                let known = Lines.layout(text, style: style, scale: scale, room: room, most: most, tall: tall)
+                XCTAssertEqual(known.lines, now.lines, "\(text) \(style) \(scale) \(room) \(most) \(String(describing: tall))")
+                XCTAssertEqual(known.size, now.size)
+            }
+        }
+        // One thing at a time, around one place.
+        for text in texts { same(text, .title, 1, 110, 3, nil) }
+        for style in styles { same(texts[1], style, 1, 110, 3, nil) }
+        for scale in [0.8, 1, 1.3, 1.6, 2] as [CGFloat] { same(texts[1], .title, scale, 110, 3, nil) }
+        for room in [64, 64.5, 80, 110, 110.25, 300] as [CGFloat] { same(texts[1], .title, 1, room, 3, nil) }
+        for most in [1, 2, 3, 8, .max] { same(texts[1], .title, 1, 110, most, nil) }
+        for tall in [nil, 20, 22.5, 40, 67.5, 90] as [CGFloat?] { same(texts[1], .title, 1, 110, .max, tall) }
+        // And together, in an order of its own each time.
+        var random = SystemRandomNumberGenerator()
+        for _ in 0..<1500 {
+            same(
+                texts.randomElement(using: &random)!, styles.randomElement(using: &random)!, [0.8, 1, 1.3, 1.6, 2].randomElement(using: &random)!,
+                CGFloat(Int.random(in: 60...340, using: &random)), [1, 2, 3, 5, .max].randomElement(using: &random)!, [nil, 45, 67.5].randomElement(using: &random)!)
+        }
+        // More than it keeps, and then the first again.
+        for index in 0..<4200 { _ = Lines.layout("text \(index)", style: .small, scale: 1, room: 100) }
+        same(texts[1], .title, 1, 110, 3, nil)
+    }
+
+    /// S2. What a person sees of a server that is slow, and of one that does not start.
+    func testAServerThatIsSlowOrDoesNotStartIsSaidInWords() async throws {
+        let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("start-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // No startup file of the person runs for a test.
+        let shell = getenv("SHELL").map { String(cString: $0) }
+        setenv("SHELL", "/usr/bin/false", 1)
+        defer { if let shell { setenv("SHELL", shell, 1) } else { unsetenv("SHELL") } }
+        func outcome(_ script: String) async throws -> ServerLauncher.Outcome {
+            let file = folder.appendingPathComponent("server-\(UUID().uuidString)")
+            try Data("#!/bin/sh\n\(script)\n".utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+            return await ServerLauncher(binary: file).start(location: RuntimeLocation(directory: folder))
+        }
+        let began = Date()
+        let slow = try await outcome("sleep 8")
+        XCTAssertEqual(slow, .ready)
+        XCTAssertGreaterThan(Date().timeIntervalSince(began), 7.5, "it is waited for")
+        let dump = "printf '\\033[2J\\033[1;31m──────────────\\n\\033[0m  error: the socket is in use by another server\\n   at src/server.rs:10\\n──────\\n' >&2; exit 1"
+        guard case let .failed(why) = try await outcome(dump) else { return XCTFail("started") }
+        XCTAssertTrue(why.hasPrefix("The server did not start. It said: "), why)
+        XCTAssertTrue(why.contains("the socket is in use"), why)
+        XCTAssertFalse(why.unicodeScalars.contains { $0.value < 32 || $0.value == 0x2500 }, why)
+        guard case let .failed(nothing) = try await outcome("exit 1") else { return XCTFail("started") }
+        XCTAssertTrue(nothing.contains("Show Logs"), nothing)
+        guard case let .failed(long) = try await outcome("printf 'word %.0s' $(seq 900) >&2; exit 1") else { return XCTFail("started") }
+        XCTAssertLessThan(long.count, 340)
+    }
+
+    /// S2. No light and no question where there is no runtime.
+    func testNobodyWorksAndNobodyAsksWhereNoRuntimeIs() {
+        let model = PictureTests().model()
+        func show(_ phase: Phase, master: PaneInfo?) {
+            model.store.show(phase: phase, rows: [], journal: [], master: master, masterState: .working)
+            spin(0.1)
+        }
+        show(.live, master: PictureTests.master)
+        XCTAssertTrue(model.strands.masterWorks)
+        for phase in [Phase.offline("gone"), .versionMismatch(server: 9), .starting] {
+            show(phase, master: PictureTests.master)
+            XCTAssertFalse(model.strands.masterWorks, "\(phase)")
+        }
+        XCTAssertTrue(Phase.offline("").isGone)
+        XCTAssertFalse(Phase.reconnecting(since: Date()).isGone, "its last picture stays readable")
+        show(.live, master: PictureTests.master)
+        XCTAssertTrue(model.strands.masterWorks)
+    }
+
+    /// The last picture of a runtime that is gone stands back, and comes forward again.
+    func testALastPictureStandsBack() throws {
+        let rig = try BreakerRig(size: CGSize(width: 1180, height: 800), scale: 1, dark: true, moves: false)
+        defer { rig.close() }
+        func strength() throws -> CGFloat {
+            var strength: CGFloat = 1, view: NSView? = try XCTUnwrap(rig.terminal)
+            while let now = view, now !== rig.stage {
+                strength *= min(now.alphaValue, CGFloat(now.layer?.opacity ?? 1))
+                view = now.superview
+            }
+            return strength
+        }
+        func show(_ phase: Phase) {
+            rig.model.store.show(phase: phase, rows: [], journal: [], master: PictureTests.master, masterState: .idle)
+            rig.turn(3)
+            rig.stage.layoutSubtreeIfNeeded()
+        }
+        show(.live)
+        XCTAssertEqual(try strength(), 1, accuracy: 0.01)
+        show(.offline("gone"))
+        XCTAssertEqual(try strength(), 0.3, accuracy: 0.05)
+        show(.live)
+        XCTAssertEqual(try strength(), 1, accuracy: 0.01)
+    }
 }

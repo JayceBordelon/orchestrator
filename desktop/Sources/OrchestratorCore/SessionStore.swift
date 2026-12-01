@@ -12,6 +12,14 @@ public enum Phase: Equatable, Sendable {
     /// Nothing runs, and starting it did not work.
     case offline(String)
     case versionMismatch(server: UInt32)
+
+    /// No runtime answers, or not one the app can talk to.
+    public var isGone: Bool {
+        switch self {
+        case .offline, .versionMismatch: true
+        default: false
+        }
+    }
 }
 
 public struct NewQuestion: Equatable, Sendable {
