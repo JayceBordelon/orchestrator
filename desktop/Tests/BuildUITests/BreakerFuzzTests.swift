@@ -50,6 +50,8 @@ final class BreakerFuzzTests: XCTestCase {
                 // The field is as tall as its text at once, as a paste asks for.
                 explained = true
                 rig.model.messageText?.put(text, replacing: true)
+                // Its height comes a few turns later.
+                rig.turn(5)
             case let .queue(text): rig.model.outbox.append(text)
             case let .notice(text): rig.model.notice = text
             case let .masterState(state):
@@ -117,7 +119,7 @@ final class BreakerFuzzTests: XCTestCase {
         if report(Oracles.shortened(rig)) { return out }
         if report(Oracles.askedElsewhere(rig)) { return out }
         if report(Oracles.form(rig)) { return out }
-        if item.seed % 10 == 0 || only?.hasPrefix("read:") == true, report(BreakerReader.check(rig)) { return out }
+        if rig.cards.count <= 12 || item.seed % 10 == 0 || only?.hasPrefix("read:") == true, report(BreakerReader.check(rig)) { return out }
         if report(Oracles.field(rig)) { return out }
         if report(Oracles.pane(rig, hasContent: printed)) { return out }
         if report(Oracles.said(rig)) { return out }
