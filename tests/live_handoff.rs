@@ -14,13 +14,13 @@ use std::time::{Duration, Instant};
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use support::{
-    cleanup_test_base, client_shell_handshake, register_runtime_dir, register_spawned_build_pid,
-    send_client_shell_shift_enter, unregister_spawned_build_pid, wait_for_client_shell_bootstrap,
-    wait_for_message_variant, wait_for_socket, SERVER_MESSAGE_ENDPOINT_CONTROL,
-    SERVER_MESSAGE_SERVER_SHUTDOWN,
+    cleanup_test_base, client_shell_handshake, register_runtime_dir,
+    register_spawned_orchestrator_pid, send_client_shell_shift_enter,
+    unregister_spawned_orchestrator_pid, wait_for_client_shell_bootstrap, wait_for_message_variant,
+    wait_for_socket, SERVER_MESSAGE_ENDPOINT_CONTROL, SERVER_MESSAGE_SERVER_SHUTDOWN,
 };
 
-struct SpawnedBuild {
+struct SpawnedOrchestrator {
     _master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
 }
@@ -30,11 +30,11 @@ struct RequestError {
     message: String,
 }
 
-impl Drop for SpawnedBuild {
+impl Drop for SpawnedOrchestrator {
     fn drop(&mut self) {
         let pid = self.child.process_id();
-        support::stop_spawned_build(&mut *self.child);
-        unregister_spawned_build_pid(pid);
+        support::stop_spawned_orchestrator(&mut *self.child);
+        unregister_spawned_orchestrator_pid(pid);
     }
 }
 
@@ -51,7 +51,7 @@ fn unique_test_dir() -> PathBuf {
     PathBuf::from(format!("/tmp/hlh-{}-{n}", std::process::id()))
 }
 
-fn spawn_server(config_home: &Path, runtime_dir: &Path, api_socket: &Path) -> SpawnedBuild {
+fn spawn_server(config_home: &Path, runtime_dir: &Path, api_socket: &Path) -> SpawnedOrchestrator {
     spawn_server_with_env(config_home, runtime_dir, api_socket, &[])
 }
 
@@ -60,7 +60,7 @@ fn spawn_server_with_env(
     runtime_dir: &Path,
     api_socket: &Path,
     extra_env: &[(&str, &str)],
-) -> SpawnedBuild {
+) -> SpawnedOrchestrator {
     fs::create_dir_all(config_home.join("orchestrator")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     fs::write(
@@ -78,7 +78,7 @@ fn spawn_server_with_env(
         })
         .unwrap();
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
-    support::isolate_build_test_process(&mut cmd);
+    support::isolate_orchestrator_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
@@ -93,8 +93,8 @@ fn spawn_server_with_env(
     }
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_build_pid(child.process_id());
-    SpawnedBuild {
+    register_spawned_orchestrator_pid(child.process_id());
+    SpawnedOrchestrator {
         _master: pair.master,
         child,
     }
@@ -104,7 +104,7 @@ fn spawn_named_session_server(
     config_home: &Path,
     runtime_dir: &Path,
     session_name: &str,
-) -> SpawnedBuild {
+) -> SpawnedOrchestrator {
     fs::create_dir_all(config_home.join("orchestrator-dev")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     fs::write(
@@ -122,7 +122,7 @@ fn spawn_named_session_server(
         })
         .unwrap();
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
-    support::isolate_build_test_process(&mut cmd);
+    support::isolate_orchestrator_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
@@ -132,14 +132,14 @@ fn spawn_named_session_server(
     cmd.env("SHELL", "/bin/sh");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_build_pid(child.process_id());
-    SpawnedBuild {
+    register_spawned_orchestrator_pid(child.process_id());
+    SpawnedOrchestrator {
         _master: pair.master,
         child,
     }
 }
 
-fn spawn_default_session_server(config_home: &Path, runtime_dir: &Path) -> SpawnedBuild {
+fn spawn_default_session_server(config_home: &Path, runtime_dir: &Path) -> SpawnedOrchestrator {
     fs::create_dir_all(config_home.join("orchestrator-dev")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     fs::write(
@@ -157,7 +157,7 @@ fn spawn_default_session_server(config_home: &Path, runtime_dir: &Path) -> Spawn
         })
         .unwrap();
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
-    support::isolate_build_test_process(&mut cmd);
+    support::isolate_orchestrator_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
@@ -168,8 +168,8 @@ fn spawn_default_session_server(config_home: &Path, runtime_dir: &Path) -> Spawn
     cmd.env("SHELL", "/bin/sh");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_build_pid(child.process_id());
-    SpawnedBuild {
+    register_spawned_orchestrator_pid(child.process_id());
+    SpawnedOrchestrator {
         _master: pair.master,
         child,
     }
@@ -181,7 +181,7 @@ fn spawn_server_with_args_and_socket_env(
     session_name: Option<&str>,
     api_socket_env: Option<&Path>,
     client_socket_env: Option<&Path>,
-) -> SpawnedBuild {
+) -> SpawnedOrchestrator {
     fs::create_dir_all(config_home.join("orchestrator-dev")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     fs::write(
@@ -199,7 +199,7 @@ fn spawn_server_with_args_and_socket_env(
         })
         .unwrap();
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
-    support::isolate_build_test_process(&mut cmd);
+    support::isolate_orchestrator_test_process(&mut cmd);
     if let Some(session_name) = session_name {
         cmd.arg("--session");
         cmd.arg(session_name);
@@ -221,8 +221,8 @@ fn spawn_server_with_args_and_socket_env(
     cmd.env("SHELL", "/bin/sh");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_build_pid(child.process_id());
-    SpawnedBuild {
+    register_spawned_orchestrator_pid(child.process_id());
+    SpawnedOrchestrator {
         _master: pair.master,
         child,
     }
@@ -318,7 +318,7 @@ fn write_plugin_manifest(root: &Path, plugin_id: &str) {
             r#"id = "{plugin_id}"
 name = "Live handoff test"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos", "windows"]
 "#
         ),
@@ -504,7 +504,8 @@ fn wait_for_replacement_server_pid(runtime_dir: &Path, old_pid: u32, timeout: Du
     let deadline = Instant::now() + timeout;
     let mut last_pids = Vec::new();
     while Instant::now() < deadline {
-        last_pids = support::build_server_pids_for_runtime_dir(runtime_dir).unwrap_or_default();
+        last_pids =
+            support::orchestrator_server_pids_for_runtime_dir(runtime_dir).unwrap_or_default();
         if let Some(pid) = last_pids.iter().copied().find(|pid| *pid != old_pid) {
             return pid;
         }

@@ -334,7 +334,7 @@ fn machine_badge_retries_and_reports_the_fresh_diagnostic() {
     assert!(notice.body.contains("Permission denied"));
     assert!(notice
         .title
-        .contains("build machine reconnect 0123456789abcdef0123456789abcdef"));
+        .contains("orchestrator machine reconnect 0123456789abcdef0123456789abcdef"));
     state.set_machine_diagnostic(&id, "a later background failure".into());
     state.report_machine_retry(&id);
     assert!(
@@ -366,12 +366,12 @@ fn active_retry_failure_preserves_diagnostic_and_presentation_freeze() {
         (
             ClientEndpointStatus::Attention,
             "Permission denied (keyboard-interactive)",
-            "build machine reconnect",
+            "orchestrator machine reconnect",
         ),
         (
             ClientEndpointStatus::Reconnecting,
             "connection refused",
-            "build machine status",
+            "orchestrator machine status",
         ),
     ] {
         for previous in [

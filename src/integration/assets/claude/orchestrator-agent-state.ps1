@@ -1,5 +1,5 @@
-# installed by build
-# managed by build; reinstalling or updating the integration overwrites this file.
+# installed by Orchestrator
+# managed by Orchestrator; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
 # ORCHESTRATOR_RT_INTEGRATION_ID=claude
 # ORCHESTRATOR_RT_INTEGRATION_VERSION=12
@@ -29,7 +29,7 @@ $sessionId = $payload.session_id
 if ([string]::IsNullOrWhiteSpace($sessionId)) { exit 0 }
 
 $seq = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-$build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "build" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
+$orchestrator = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "orchestrator" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
 try {
     $args = @(
         "pane",
@@ -50,6 +50,6 @@ try {
     if ($payload.hook_event_name -eq "SessionStart" -and $payload.source -is [string] -and -not [string]::IsNullOrWhiteSpace($payload.source)) {
         $args += @("--session-start-source", "$($payload.source)")
     }
-    & $build @args 2>$null | Out-Null
+    & $orchestrator @args 2>$null | Out-Null
 } catch {
 }

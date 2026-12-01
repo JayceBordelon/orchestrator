@@ -34,12 +34,16 @@ fn parse_status_args(args: &[String]) -> Option<(StatusScope, bool)> {
     match args.first().map(|arg| arg.as_str()) {
         None => Some((StatusScope::Full, false)),
         Some("--json") if args.len() == 1 => Some((StatusScope::Full, true)),
-        Some("server") => {
-            parse_status_scope_args(args, StatusScope::Server, "build status server [--json]")
-        }
-        Some("client") => {
-            parse_status_scope_args(args, StatusScope::Client, "build status client [--json]")
-        }
+        Some("server") => parse_status_scope_args(
+            args,
+            StatusScope::Server,
+            "orchestrator status server [--json]",
+        ),
+        Some("client") => parse_status_scope_args(
+            args,
+            StatusScope::Client,
+            "orchestrator status client [--json]",
+        ),
         Some("help" | "--help" | "-h") => {
             if args.len() > 1 {
                 print_status_help();
@@ -401,10 +405,10 @@ fn current_exe_label() -> String {
 }
 
 fn print_status_help() {
-    eprintln!("build status commands:");
-    eprintln!("  build status [--json]         show local client and running server status");
-    eprintln!("  build status server [--json]  show running server status");
-    eprintln!("  build status client [--json]  show local client binary status");
+    eprintln!("orchestrator status commands:");
+    eprintln!("  orchestrator status [--json]         show local client and running server status");
+    eprintln!("  orchestrator status server [--json]  show running server status");
+    eprintln!("  orchestrator status client [--json]  show local client binary status");
 }
 
 #[cfg(test)]

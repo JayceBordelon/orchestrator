@@ -25,11 +25,11 @@ pub(super) fn mismatch_response(
 
     let message = if client_protocol > server_protocol {
         format!(
-            "client protocol {client_protocol} is newer than server protocol {server_protocol}; restart the build server before using this command. {restart_guidance}"
+            "client protocol {client_protocol} is newer than server protocol {server_protocol}; restart the Orchestrator server before using this command. {restart_guidance}"
         )
     } else {
         format!(
-            "client protocol {client_protocol} is older than server protocol {server_protocol}; upgrade the build client before using this command"
+            "client protocol {client_protocol} is older than server protocol {server_protocol}; upgrade the Orchestrator client before using this command"
         )
     };
 
@@ -96,7 +96,10 @@ mod tests {
             .error
             .message
             .contains("older than server protocol"));
-        assert!(response.error.message.contains("upgrade the build client"));
+        assert!(response
+            .error
+            .message
+            .contains("upgrade the Orchestrator client"));
         assert!(!response.error.message.contains("unused restart guidance"));
     }
 

@@ -188,7 +188,7 @@ pub(super) fn render_settings_overlay(
                 content,
                 "notification popups",
                 "choose where background popup notifications should appear",
-                &["off", "inside build", "via terminal", "via system"],
+                &["off", "inside Orchestrator", "via terminal", "via system"],
                 settings.selected,
                 palette,
                 &mut choice_hits,

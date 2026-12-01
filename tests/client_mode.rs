@@ -18,11 +18,11 @@ use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize}
 use serde_json::Value;
 use support::{
     cleanup_test_base, client_shell_handshake, read_server_message, register_runtime_dir,
-    register_spawned_build_pid, unregister_spawned_build_pid, wait_for_client_shell_bootstrap,
-    wait_for_message_variant, wait_for_message_variants, wait_for_socket, wait_until,
-    CURRENT_ENDPOINT_PROTOCOL_GENERATION as CURRENT_PROTOCOL, SERVER_MESSAGE_PANE_SURFACE,
-    SERVER_MESSAGE_PANE_SURFACE_PATCH, SERVER_MESSAGE_SEMANTIC_NOTIFICATION,
-    SERVER_MESSAGE_SERVER_SHUTDOWN,
+    register_spawned_orchestrator_pid, unregister_spawned_orchestrator_pid,
+    wait_for_client_shell_bootstrap, wait_for_message_variant, wait_for_message_variants,
+    wait_for_socket, wait_until, CURRENT_ENDPOINT_PROTOCOL_GENERATION as CURRENT_PROTOCOL,
+    SERVER_MESSAGE_PANE_SURFACE, SERVER_MESSAGE_PANE_SURFACE_PATCH,
+    SERVER_MESSAGE_SEMANTIC_NOTIFICATION, SERVER_MESSAGE_SERVER_SHUTDOWN,
 };
 
 fn unique_test_dir() -> PathBuf {
@@ -36,21 +36,21 @@ fn unique_test_dir() -> PathBuf {
     ))
 }
 
-struct SpawnedBuild {
+struct SpawnedOrchestrator {
     _master: Option<Box<dyn MasterPty + Send>>,
     child: Box<dyn Child + Send + Sync>,
 }
 
-impl SpawnedBuild {
+impl SpawnedOrchestrator {
     fn close_master(&mut self) {
         drop(self._master.take());
     }
 }
 
-impl Drop for SpawnedBuild {
+impl Drop for SpawnedOrchestrator {
     fn drop(&mut self) {
         let pid = self.child.process_id();
-        support::stop_spawned_build(&mut *self.child);
+        support::stop_spawned_orchestrator(&mut *self.child);
         self.close_master();
 
         if let Some(pid) = pid {
@@ -65,12 +65,12 @@ impl Drop for SpawnedBuild {
                 thread::sleep(Duration::from_millis(20));
             }
 
-            unregister_spawned_build_pid(Some(pid));
+            unregister_spawned_orchestrator_pid(Some(pid));
         }
     }
 }
 
-fn cleanup_spawned_build(spawned: SpawnedBuild, base: PathBuf) {
+fn cleanup_spawned_orchestrator(spawned: SpawnedOrchestrator, base: PathBuf) {
     drop(spawned);
     cleanup_test_base(&base);
 }
@@ -86,7 +86,7 @@ fn spawn_client_process(
     config_home: &PathBuf,
     runtime_dir: &PathBuf,
     api_socket_path: &PathBuf,
-) -> SpawnedBuild {
+) -> SpawnedOrchestrator {
     spawn_client_process_with_args(config_home, runtime_dir, api_socket_path, &["client"])
 }
 
@@ -94,7 +94,7 @@ fn spawn_client_shell_process(
     config_home: &PathBuf,
     runtime_dir: &PathBuf,
     api_socket_path: &PathBuf,
-) -> SpawnedBuild {
+) -> SpawnedOrchestrator {
     spawn_client_process_with_args(config_home, runtime_dir, api_socket_path, &["client"])
 }
 
@@ -103,7 +103,7 @@ fn spawn_client_process_with_args(
     runtime_dir: &PathBuf,
     api_socket_path: &PathBuf,
     args: &[&str],
-) -> SpawnedBuild {
+) -> SpawnedOrchestrator {
     spawn_client_process_with_args_and_env(config_home, runtime_dir, api_socket_path, args, &[])
 }
 
@@ -113,7 +113,7 @@ fn spawn_client_process_with_args_and_env(
     api_socket_path: &PathBuf,
     args: &[&str],
     extra_env: &[(&str, &str)],
-) -> SpawnedBuild {
+) -> SpawnedOrchestrator {
     register_runtime_dir(runtime_dir);
     let pair = native_pty_system()
         .openpty(PtySize {
@@ -125,7 +125,7 @@ fn spawn_client_process_with_args_and_env(
         .unwrap();
 
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
-    support::isolate_build_test_process(&mut cmd);
+    support::isolate_orchestrator_test_process(&mut cmd);
     cmd.args(args);
     cmd.env("ORCHESTRATOR_RT_DISABLE_SOUND", "1");
     cmd.env("XDG_STATE_HOME", runtime_dir.join("state"));
@@ -140,10 +140,10 @@ fn spawn_client_process_with_args_and_env(
     }
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_build_pid(child.process_id());
+    register_spawned_orchestrator_pid(child.process_id());
     drop(pair.slave);
 
-    SpawnedBuild {
+    SpawnedOrchestrator {
         _master: Some(pair.master),
         child,
     }
@@ -154,7 +154,7 @@ fn spawn_server(
     runtime_dir: &PathBuf,
     api_socket_path: &PathBuf,
     client_socket_path: &PathBuf,
-) -> SpawnedBuild {
+) -> SpawnedOrchestrator {
     spawn_server_with_config(
         config_home,
         runtime_dir,
@@ -170,7 +170,7 @@ fn spawn_server_with_config(
     api_socket_path: &PathBuf,
     _client_socket_path: &PathBuf,
     config: &str,
-) -> SpawnedBuild {
+) -> SpawnedOrchestrator {
     fs::create_dir_all(config_home.join(app_dir_name())).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     register_runtime_dir(runtime_dir);
@@ -186,7 +186,7 @@ fn spawn_server_with_config(
         .unwrap();
 
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
-    support::isolate_build_test_process(&mut cmd);
+    support::isolate_orchestrator_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
@@ -196,10 +196,10 @@ fn spawn_server_with_config(
     cmd.env_remove("ORCHESTRATOR_RT_ENV");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_build_pid(child.process_id());
+    register_spawned_orchestrator_pid(child.process_id());
     drop(pair.slave);
 
-    SpawnedBuild {
+    SpawnedOrchestrator {
         _master: Some(pair.master),
         child,
     }
@@ -250,7 +250,7 @@ fn app_dir_name() -> &'static str {
     if cfg!(debug_assertions) {
         "orchestrator-dev"
     } else {
-        "build"
+        "orchestrator"
     }
 }
 
@@ -279,7 +279,7 @@ fn client_connects_and_receives_pane_surface() {
     wait_for_client_shell_bootstrap(&mut stream, Duration::from_secs(10))
         .expect("should receive the shell snapshot and pane surface");
 
-    cleanup_spawned_build(spawned, base);
+    cleanup_spawned_orchestrator(spawned, base);
 }
 
 #[test]
@@ -401,7 +401,7 @@ fn direct_attach_initial_mouse_capture_follows_config() {
     );
 
     drop(spawned_server);
-    cleanup_spawned_build(attach, base);
+    cleanup_spawned_orchestrator(attach, base);
 }
 
 #[test]
@@ -416,7 +416,7 @@ fn client_sees_headless_startup_config_diagnostic() {
     let app_dir = if cfg!(debug_assertions) {
         "orchestrator-dev"
     } else {
-        "build"
+        "orchestrator"
     };
     fs::create_dir_all(config_home.join(app_dir)).unwrap();
     fs::write(
@@ -437,7 +437,7 @@ fn client_sees_headless_startup_config_diagnostic() {
         .unwrap();
 
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
-    support::isolate_build_test_process(&mut cmd);
+    support::isolate_orchestrator_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", &config_home);
     cmd.env("XDG_RUNTIME_DIR", &runtime_dir);
@@ -447,10 +447,10 @@ fn client_sees_headless_startup_config_diagnostic() {
     cmd.env_remove("ORCHESTRATOR_RT_ENV");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_build_pid(child.process_id());
+    register_spawned_orchestrator_pid(child.process_id());
     drop(pair.slave);
 
-    let spawned = SpawnedBuild {
+    let spawned = SpawnedOrchestrator {
         _master: Some(pair.master),
         child,
     };
@@ -469,14 +469,14 @@ fn client_sees_headless_startup_config_diagnostic() {
     assert!(
         wait_until(Duration::from_secs(8), Duration::from_millis(20), || {
             let output = read_output(&output);
-            output.contains("config.toml") && output.contains("build config check")
+            output.contains("config.toml") && output.contains("orchestrator config check")
         }),
         "client shell should render startup config diagnostic; output: {:?}",
         read_output(&output)
     );
 
     drop(spawned);
-    cleanup_spawned_build(client, base);
+    cleanup_spawned_orchestrator(client, base);
 }
 
 #[test]
@@ -520,7 +520,7 @@ fn server_unreachable_shows_clear_error() {
         "stderr should mention connection failure: {stderr}"
     );
     assert!(
-        stderr.contains("Is build server running?"),
+        stderr.contains("Is Orchestrator server running?"),
         "stderr should include actionable guidance: {stderr}"
     );
     assert!(
@@ -782,7 +782,7 @@ fn sigwinch_refreshes_host_palette_without_resizing() {
 
     drop(writer);
     drop(client);
-    cleanup_spawned_build(server, base);
+    cleanup_spawned_orchestrator(server, base);
 }
 
 /// Current captured byte length, used as a watermark so a test can search only
@@ -847,7 +847,7 @@ fn attach_thin_client(
     runtime_dir: &PathBuf,
     api_socket: &PathBuf,
     client_socket: &PathBuf,
-) -> (SpawnedBuild, SpawnedBuild, SharedOutput) {
+) -> (SpawnedOrchestrator, SpawnedOrchestrator, SharedOutput) {
     attach_thin_client_with_config(
         config_home,
         runtime_dir,
@@ -863,7 +863,7 @@ fn attach_thin_client_with_config(
     api_socket: &PathBuf,
     client_socket: &PathBuf,
     config: &str,
-) -> (SpawnedBuild, SpawnedBuild, SharedOutput) {
+) -> (SpawnedOrchestrator, SpawnedOrchestrator, SharedOutput) {
     let spawned_server =
         spawn_server_with_config(config_home, runtime_dir, api_socket, client_socket, config);
     wait_for_socket(api_socket, Duration::from_secs(10));
@@ -1139,7 +1139,7 @@ fn federated_client_starts_without_local_and_survives_its_restart() {
         || screen_text().contains("local-online")
     ));
 
-    support::stop_spawned_build(&mut *local.child);
+    support::stop_spawned_orchestrator(&mut *local.child);
     local.close_master();
     drop(local);
     assert!(
@@ -1237,7 +1237,7 @@ fn federated_client_starts_without_local_and_survives_its_restart() {
     ));
 
     let watermark = output_len(&output);
-    support::stop_spawned_build(&mut *remote_server.child);
+    support::stop_spawned_orchestrator(&mut *remote_server.child);
     assert!(
         wait_until(Duration::from_secs(10), Duration::from_millis(20), || {
             read_output(&output)[watermark..].contains("reconnecting")
@@ -1399,7 +1399,7 @@ fn client_shell_detaches_restores_and_freshly_reattaches_to_current_state() {
     );
 
     drop(server);
-    cleanup_spawned_build(client_b, base);
+    cleanup_spawned_orchestrator(client_b, base);
 }
 
 fn captured_window_titles(output: &SharedOutput) -> Vec<String> {
@@ -1502,7 +1502,7 @@ fn configured_window_title_tracks_all_tokens_and_focused_osc_only() {
         .expect("tab id")
         .to_string();
 
-    // build's board keeps master focused, so view the new pane as a user would:
+    // Orchestrator's board keeps master focused, so view the new pane as a user would:
     // zoom into it by its number.
     thread::sleep(Duration::from_millis(500));
     client
@@ -1591,14 +1591,14 @@ fn configured_window_title_tracks_all_tokens_and_focused_osc_only() {
     wait_for_window_title(&output, "|W=space-a|T=tab-a|P=pane-a|O=hidden update");
 
     drop(server);
-    cleanup_spawned_build(client, base);
+    cleanup_spawned_orchestrator(client, base);
 }
 
 /// Polls until the client exits, then returns only the output captured after
 /// the `since` byte watermark. Panics if the client does not exit within the
 /// deadline.
 fn drain_until_client_exits(
-    thin_client: &mut SpawnedBuild,
+    thin_client: &mut SpawnedOrchestrator,
     output: &SharedOutput,
     since: usize,
 ) -> String {
@@ -1622,7 +1622,9 @@ fn drain_until_client_exits(
 /// client emits the mouse teardown after that point. The teardown markers also
 /// appear in normal attach output, so only bytes emitted after the trigger
 /// (past the watermark) count.
-fn assert_client_restores_terminal(trigger: impl FnOnce(&mut SpawnedBuild, &mut SpawnedBuild)) {
+fn assert_client_restores_terminal(
+    trigger: impl FnOnce(&mut SpawnedOrchestrator, &mut SpawnedOrchestrator),
+) {
     let _lock = test_lock();
     let base = unique_test_dir();
     let config_home = base.join("config");
@@ -1642,9 +1644,9 @@ fn assert_client_restores_terminal(trigger: impl FnOnce(&mut SpawnedBuild, &mut 
         "client must emit mouse teardown after trigger; output after trigger: {output:?}"
     );
 
-    // SpawnedBuild::Drop kills and reaps both processes with a bounded wait.
+    // SpawnedOrchestrator::Drop kills and reaps both processes with a bounded wait.
     drop(spawned_server);
-    cleanup_spawned_build(thin_client, base);
+    cleanup_spawned_orchestrator(thin_client, base);
 }
 
 /// The `--remote` ssh-death path: killing the bridge closes the socket, the
@@ -1656,7 +1658,7 @@ fn client_restores_terminal_on_server_eof() {
     assert_client_restores_terminal(|server, _client| {
         // Kill the server unexpectedly; the client socket closes and the
         // client reader hits EOF, mirroring the ssh bridge dying under
-        // `build --remote`.
+        // `orchestrator --remote`.
         if let Some(pid) = server.child.process_id() {
             unsafe {
                 libc::kill(pid as libc::pid_t, libc::SIGKILL);
@@ -1679,7 +1681,7 @@ fn client_restores_terminal_on_sighup() {
     });
 }
 
-fn read_until_client_attaches(client: &SpawnedBuild) -> String {
+fn read_until_client_attaches(client: &SpawnedOrchestrator) -> String {
     let master = client._master.as_ref().expect("thin client master");
     let fd = master.as_raw_fd().expect("thin client PTY file descriptor");
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
@@ -1765,7 +1767,7 @@ fn client_exits_cleanly_when_terminal_and_transport_hang_up() {
     };
 
     drop(spawned_server);
-    cleanup_spawned_build(thin_client, base);
+    cleanup_spawned_orchestrator(thin_client, base);
 
     let status = status.expect("thin client should exit after terminal and transport hang up");
     assert!(
@@ -1806,7 +1808,7 @@ fn client_exits_cleanly_when_terminal_hangs_up() {
     let server_response = ping_socket(&api_socket);
 
     drop(spawned_server);
-    cleanup_spawned_build(thin_client, base);
+    cleanup_spawned_orchestrator(thin_client, base);
 
     let status = status.unwrap_or_else(|| {
         panic!("thin client did not exit after PTY hangup; attach output: {attached_output:?}")
@@ -1884,7 +1886,7 @@ fn client_receives_pane_surface_after_pane_output() {
         "should receive a pane surface update after pane output"
     );
 
-    cleanup_spawned_build(spawned, base);
+    cleanup_spawned_orchestrator(spawned, base);
 }
 
 #[test]
@@ -2000,7 +2002,7 @@ fn unavailable_restored_pane_keeps_saved_cwd_in_server() {
         .to_string(),
     );
     assert!(sent.get("error").is_none(), "{sent}");
-    cleanup_spawned_build(restarted, base);
+    cleanup_spawned_orchestrator(restarted, base);
 }
 
 #[test]
@@ -2093,7 +2095,7 @@ fn client_receives_notify_on_agent_state_change() {
         .unwrap();
 
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
-    support::isolate_build_test_process(&mut cmd);
+    support::isolate_orchestrator_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", &config_home);
     cmd.env("XDG_RUNTIME_DIR", &runtime_dir);
@@ -2103,10 +2105,10 @@ fn client_receives_notify_on_agent_state_change() {
     cmd.env_remove("ORCHESTRATOR_RT_ENV");
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_build_pid(child.process_id());
+    register_spawned_orchestrator_pid(child.process_id());
     drop(pair.slave);
 
-    let spawned = SpawnedBuild {
+    let spawned = SpawnedOrchestrator {
         _master: Some(pair.master),
         child,
     };
@@ -2275,5 +2277,5 @@ fn client_receives_notify_on_agent_state_change() {
         "client should receive a semantic notification when a background pane transitions Working→Idle"
     );
 
-    cleanup_spawned_build(spawned, base);
+    cleanup_spawned_orchestrator(spawned, base);
 }

@@ -1124,10 +1124,10 @@
           "key": "ui.toast.delivery",
           "type": "enum",
           "default": "\"off\"",
-          "description": "Popup notification delivery. off disables popups, build shows in-app toasts, terminal asks the outer terminal for a desktop notification, system asks the OS notification service directly.",
+          "description": "Popup notification delivery. off disables popups, orchestrator shows in-app toasts, terminal asks the outer terminal for a desktop notification, system asks the OS notification service directly.",
           "values": [
             "off",
-            "build",
+            "orchestrator",
             "terminal",
             "system"
           ]
@@ -1136,13 +1136,13 @@
           "key": "ui.toast.delay_seconds",
           "type": "integer",
           "default": "1",
-          "description": "Seconds to wait before sending finished or needs-input agent notifications. build notifies only if the pane is still in the same state when the delay expires. 0 is instant; valid values are 0 through 3600."
+          "description": "Seconds to wait before sending finished or needs-input agent notifications. Orchestrator notifies only if the pane is still in the same state when the delay expires. 0 is instant; valid values are 0 through 3600."
         },
         {
-          "key": "ui.toast.build.position",
+          "key": "ui.toast.orchestrator.position",
           "type": "enum",
           "default": "\"bottom-right\"",
-          "description": "In-app toast position, relative to the full build frame.",
+          "description": "In-app toast position, relative to the full Orchestrator frame.",
           "values": [
             "top-left",
             "top-right",
@@ -1469,8 +1469,8 @@
         {
           "key": "worktrees.directory",
           "type": "string",
-          "default": "\"~/.build/worktrees\"",
-          "description": "Root directory under which build creates <repo>/<branch-slug> checkouts."
+          "default": "\"~/.orchestrator/worktrees\"",
+          "description": "Root directory under which Orchestrator creates <repo>/<branch-slug> checkouts."
         }
       ]
     },

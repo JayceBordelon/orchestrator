@@ -25,8 +25,8 @@ fn clone_native_image_source(
     ))
 }
 
-// build's default log filter is `build=info`; keep these warnings under its target.
-const LOG_TARGET: &str = "build::pane_graphics_files";
+// Orchestrator's default log filter is `orchestrator=info`; keep these warnings under its target.
+const LOG_TARGET: &str = "orchestrator::pane_graphics_files";
 
 #[cfg(unix)]
 const DIRECTORY_MODE: u32 = 0o700;
@@ -162,7 +162,7 @@ impl FileStore {
         })
     }
 
-    // Not test-gated: build's own tests use it, and a dependency's cfg(test) is off.
+    // Not test-gated: Orchestrator's own tests use it, and a dependency's cfg(test) is off.
     #[cfg(unix)]
     pub fn source_directory(&self) -> io::Result<PathBuf> {
         Ok(self.generation()?.source.clone())

@@ -1,5 +1,5 @@
 {
-  // Project-local Rust tuning for build
+  // Project-local Rust tuning for Orchestrator
   "file_scan_exclusions": [
     "**/.git",
     "**/.svn",

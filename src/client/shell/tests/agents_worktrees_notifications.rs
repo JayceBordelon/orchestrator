@@ -1316,7 +1316,7 @@ fn worktree_action_errors_expire_without_more_input() {
         crate::input::KeybindMatch::Action(crate::input::KeybindAction::RemoveWorktree),
         &mut guard,
     );
-    let message = "This workspace is not a build-managed worktree checkout.";
+    let message = "This workspace is not an Orchestrator-managed worktree checkout.";
     assert_eq!(state.endpoint_error.as_deref(), Some(message));
 
     let deadline = state.endpoint_error_deadline.expect("deadline");
@@ -1355,7 +1355,8 @@ fn worktree_prepare_rejection_notice_expires() {
         &request_id,
         Err(ClientShellEndpointError {
             code: Some("not_git_worktree".into()),
-            message: "build worktree actions require a workspace inside a Git work tree".into(),
+            message: "orchestrator worktree actions require a workspace inside a Git work tree"
+                .into(),
         }),
     );
     let notice = state
@@ -1528,7 +1529,7 @@ fn worktree_remove_escalates_recoverable_failure_to_force_confirmation() {
 #[test]
 fn semantic_notifications_use_client_policy_and_stable_navigation_targets() {
     let mut config = ClientShellConfig::from_config(&Config::default());
-    config.toast_delivery = crate::config::ToastDelivery::Build;
+    config.toast_delivery = crate::config::ToastDelivery::Orchestrator;
     config.toast_delay_seconds = 0;
     let mut state = ClientShellState::new(config);
     let mut projected = snapshot();

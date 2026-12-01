@@ -253,7 +253,10 @@ impl App {
                     .publish_pane_process_exit_if_agent(*pane_id, false)
                 {
                     self.sync_full_lifecycle_authority_detection_pauses();
-                    self.refresh_new_build_toast_context_for_update(&update, &previous_toast);
+                    self.refresh_new_orchestrator_toast_context_for_update(
+                        &update,
+                        &previous_toast,
+                    );
                     self.emit_pane_state_update(&update);
                 }
                 if self.runtime_exit_action(*pane_id) == RuntimeExitAction::RespawnShell
@@ -384,7 +387,7 @@ impl App {
             self.render_notify.notify_one();
         }
         for update in &pane_updates {
-            self.refresh_new_build_toast_context_for_update(update, &previous_toast);
+            self.refresh_new_orchestrator_toast_context_for_update(update, &previous_toast);
             self.emit_pane_state_update(update);
         }
         self.sync_agent_metadata_deadline();
@@ -435,14 +438,14 @@ impl App {
         }
     }
 
-    pub(crate) fn refresh_new_build_toast_context_for_update(
+    pub(crate) fn refresh_new_orchestrator_toast_context_for_update(
         &mut self,
         update: &crate::app::actions::PaneStateUpdate,
         previous_toast: &Option<crate::app::state::ToastNotification>,
     ) {
         if !matches!(
             self.state.toast_config.delivery,
-            crate::config::ToastDelivery::Build
+            crate::config::ToastDelivery::Orchestrator
         ) || self.state.toast == *previous_toast
         {
             return;
@@ -668,7 +671,7 @@ impl App {
             .state
             .publish_pane_process_exit_if_agent(pane_id, true)?;
         self.sync_full_lifecycle_authority_detection_pauses();
-        self.refresh_new_build_toast_context_for_update(&update, &previous_toast);
+        self.refresh_new_orchestrator_toast_context_for_update(&update, &previous_toast);
         self.emit_pane_state_update(&update);
         Some(update)
     }
@@ -1336,7 +1339,7 @@ impl App {
 
         let reason = match self.state.toast_config.delivery {
             crate::config::ToastDelivery::Off => NotificationShowReason::Disabled,
-            crate::config::ToastDelivery::Build => {
+            crate::config::ToastDelivery::Orchestrator => {
                 if self.state.toast.is_some() {
                     NotificationShowReason::Busy
                 } else if self.api_notification_rate_limited(Instant::now()) {
@@ -1880,7 +1883,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn build_toast_context_uses_live_root_runtime_cwd_label() {
+    async fn orchestrator_toast_context_uses_live_root_runtime_cwd_label() {
         let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(
             &crate::config::Config::default(),
@@ -1916,7 +1919,7 @@ mod tests {
         app.state.active = None;
         app.state.selected = 0;
         app.state.mode = Mode::Terminal;
-        app.state.toast_config.delivery = crate::config::ToastDelivery::Build;
+        app.state.toast_config.delivery = crate::config::ToastDelivery::Orchestrator;
         app.state.toast_config.delay_seconds = 0;
 
         let (events, _) = tokio::sync::mpsc::channel(4);
@@ -1973,7 +1976,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn delayed_build_toast_context_uses_live_root_runtime_cwd_label() {
+    async fn delayed_orchestrator_toast_context_uses_live_root_runtime_cwd_label() {
         let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(
             &crate::config::Config::default(),
@@ -2009,7 +2012,7 @@ mod tests {
         app.state.active = None;
         app.state.selected = 0;
         app.state.mode = Mode::Terminal;
-        app.state.toast_config.delivery = crate::config::ToastDelivery::Build;
+        app.state.toast_config.delivery = crate::config::ToastDelivery::Orchestrator;
         app.state.toast_config.delay_seconds = 1;
 
         let (events, _) = tokio::sync::mpsc::channel(4);

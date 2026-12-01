@@ -901,7 +901,7 @@ mod tests {
 id = "example.failed-link"
 name = "Failed link"
 version = "0.1.0"
-min_build_version = "0.9.3"
+min_orchestrator_version = "0.9.3"
 platforms = ["linux", "macos", "windows"]
 [[actions]]
 id = "open"
@@ -1005,7 +1005,7 @@ action = "open"
 id = "example.worktree-bootstrap"
 name = "Worktree Bootstrap"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 description = "Prepare new worktrees"
 platforms = ["linux", "macos", "windows"]
 
@@ -1074,7 +1074,7 @@ action = "bootstrap"
 id = "example.config-dirs"
 name = "Config Dirs"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos", "windows"]
 "#,
         );
@@ -1109,7 +1109,7 @@ platforms = ["linux", "macos", "windows"]
 id = "example.legacy-config"
 name = "Legacy Config"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos", "windows"]
 "#,
         );
@@ -1217,7 +1217,7 @@ platforms = ["linux", "macos", "windows"]
 id = "example.whitespace-argv"
 name = "Whitespace argv"
 version = "0.1.0"
-min_build_version = "0.7.0"
+min_orchestrator_version = "0.7.0"
 platforms = ["linux", "macos"]
 
 [[panes]]
@@ -1245,7 +1245,7 @@ command = ["awk", "-F", "\t", " {print $1} "]
 id = "example.empty-command-{name}"
 name = "Empty command {name}"
 version = "0.1.0"
-min_build_version = "0.7.0"
+min_orchestrator_version = "0.7.0"
 platforms = ["linux", "macos"]
 
 [[panes]]
@@ -1272,7 +1272,7 @@ command = {command}
 id = "example.event-whitespace-order"
 name = "Event whitespace order"
 version = "0.1.0"
-min_build_version = "0.7.0"
+min_orchestrator_version = "0.7.0"
 platforms = ["linux", "macos"]
 
 [[events]]
@@ -1333,39 +1333,39 @@ command = ["echo", " a", "first "]
     }
 
     #[test]
-    fn link_rejects_invalid_min_build_versions() {
+    fn link_rejects_invalid_min_orchestrator_versions() {
         let cases = [
             (
-                "plugin-missing-min-build",
+                "plugin-missing-min-orchestrator",
                 r#"
-id = "example.missing-min-build"
-name = "Missing Min build"
+id = "example.missing-min-orchestrator"
+name = "Missing Min Orchestrator"
 version = "0.1.0"
 platforms = ["linux", "macos", "windows"]
 "#,
-                "invalid_plugin_min_build_version",
+                "invalid_plugin_min_orchestrator_version",
             ),
             (
-                "plugin-invalid-min-build",
+                "plugin-invalid-min-orchestrator",
                 r#"
-id = "example.invalid-min-build"
-name = "Invalid Min build"
+id = "example.invalid-min-orchestrator"
+name = "Invalid Min Orchestrator"
 version = "0.1.0"
-min_build_version = "soon"
+min_orchestrator_version = "soon"
 platforms = ["linux", "macos", "windows"]
 "#,
-                "invalid_plugin_min_build_version",
+                "invalid_plugin_min_orchestrator_version",
             ),
             (
-                "plugin-future-min-build",
+                "plugin-future-min-orchestrator",
                 r#"
-id = "example.future-min-build"
-name = "Future Min build"
+id = "example.future-min-orchestrator"
+name = "Future Min Orchestrator"
 version = "0.1.0"
-min_build_version = "999.0.0"
+min_orchestrator_version = "999.0.0"
 platforms = ["linux", "macos", "windows"]
 "#,
-                "plugin_requires_newer_build",
+                "plugin_requires_newer_orchestrator",
             ),
             (
                 "plugin-non-popup-size",
@@ -1373,7 +1373,7 @@ platforms = ["linux", "macos", "windows"]
 id = "example.non-popup-size"
 name = "Non Popup Size"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos", "windows"]
 
 [[panes]]
@@ -1409,7 +1409,7 @@ command = ["echo", "board"]
 id = "example.duplicate"
 name = "Duplicate"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos", "windows"]
 
 [[actions]]
@@ -1438,11 +1438,11 @@ command = ["echo", "b"]
 id = "example.dotted-action"
 name = "Dotted Action"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos", "windows"]
 
 [[actions]]
-id = "build.release"
+id = "Orchestrator.release"
 title = "Build"
 command = ["echo", "build"]
 "#,
@@ -1462,7 +1462,7 @@ command = ["echo", "build"]
 id = "example.duplicate-pane"
 name = "Duplicate Pane"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos", "windows"]
 
 [[panes]]
@@ -1491,7 +1491,7 @@ command = ["echo", "b"]
 id = "example.startup-manifest"
 name = "Startup Manifest"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos", "windows"]
 
 [[startup]]
@@ -1529,7 +1529,10 @@ platforms = ["linux", "macos"]
     fn plugin_command_output_reader_caps_and_marks_truncation() {
         let output = read_capped_plugin_output("abcdef".as_bytes(), 3);
 
-        assert_eq!(output, "abc\n[build truncated plugin output after 3 bytes]");
+        assert_eq!(
+            output,
+            "abc\n[Orchestrator truncated plugin output after 3 bytes]"
+        );
     }
 
     #[test]
@@ -1680,7 +1683,7 @@ platforms = ["linux", "macos"]
 id = "example.pane-paths"
 name = "Pane Paths"
 version = "0.1.0"
-min_build_version = "0.7.0"
+min_orchestrator_version = "0.7.0"
 platforms = ["windows"]
 
 [[panes]]
@@ -1829,7 +1832,7 @@ command = ["cmd.exe", "/d", "/c", "slot.cmd", "default"]
 id = "example.update"
 name = "Update Probe"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux"]
 
 [[actions]]
@@ -1876,7 +1879,7 @@ command = ["sh", "-c", '"$ORCHESTRATOR_RT_BIN_PATH" --list >/dev/null; printf "%
             assert_eq!(
                 (action_status.trim(), pane_status.trim()),
                 ("0", "0"),
-                "plugin action and pane must launch build after its executable is replaced"
+                "plugin action and pane must launch Orchestrator after its executable is replaced"
             );
             return;
         }
@@ -1940,7 +1943,7 @@ command = ["sh", "-c", '"$ORCHESTRATOR_RT_BIN_PATH" --list >/dev/null; printf "%
 id = "example.pane"
 name = "Pane Plugin"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos"]
 
 [[panes]]
@@ -2050,7 +2053,7 @@ command = ["sh", "-c", "printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \"$PWD\" \
 id = "example.path-env"
 name = "Path Env"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos"]
 
 [[panes]]
@@ -2154,7 +2157,7 @@ command = ["sh", "-c", "printf '%s\n%s\n%s\n' \"$ORCHESTRATOR_RT_PLUGIN_ROOT\" \
 id = "example.tab"
 name = "Tab Plugin"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos"]
 
 [[panes]]
@@ -2237,7 +2240,7 @@ command = ["sh", "-c", "sleep 1"]
 id = "example.split"
 name = "Split Plugin"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos"]
 
 [[panes]]
@@ -2316,7 +2319,7 @@ command = ["sh", "-c", "sleep 1"]
 id = "example.overlay"
 name = "Overlay Plugin"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos"]
 
 [[panes]]
@@ -2397,7 +2400,7 @@ command = ["sh", "-c", "sleep 1"]
 id = "example.popup"
 name = "Popup Plugin"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos"]
 
 [[panes]]
@@ -2834,7 +2837,7 @@ command = ["sh", "-c", "printf %s ${{ORCHESTRATOR_RT_PANE_ID-unset}} > '{}'; sle
 id = "example.runner"
 name = "Runner"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos"]
 
 [[actions]]
@@ -2901,7 +2904,7 @@ command = ["sh", "-c", "printf '%s' \"$ORCHESTRATOR_RT_PLUGIN_ACTION_ID\""]
 id = "example.action-paths"
 name = "Action Paths"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos"]
 
 [[actions]]
@@ -3012,7 +3015,7 @@ command = ["sh", "-c", "printf '%s\n%s\n%s' \"$ORCHESTRATOR_RT_PLUGIN_ROOT\" \"$
 id = "example.startup"
 name = "Startup"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos"]
 
 [[startup]]
@@ -3059,7 +3062,7 @@ command = ["sh", "-c", "printf '%s:%s' \"$ORCHESTRATOR_RT_PLUGIN_ID\" \"$ORCHEST
 id = "example.event-context"
 name = "Event Context"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos"]
 
 [[events]]
@@ -3277,7 +3280,7 @@ command = ["sh", "-c", "printf '%s' \"$ORCHESTRATOR_RT_PLUGIN_CONTEXT_JSON\" > {
 id = "example.links"
 name = "Links"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos"]
 
 [[actions]]
@@ -3345,7 +3348,7 @@ action = "open"
 id = "example.link-order"
 name = "Link Order"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos", "windows"]
 
 [[actions]]
@@ -3392,7 +3395,7 @@ action = "generic"
 id = "example.bad-links"
 name = "Bad Links"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos", "windows"]
 
 [[actions]]
@@ -3435,7 +3438,7 @@ action = "open"
 id = "example.bad-link-action"
 name = "Bad Link Action"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos", "windows"]
 
 [[actions]]
@@ -3509,7 +3512,7 @@ action = "missing"
 id = "example.context"
 name = "Context"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 
 [[actions]]
 id = "show"
@@ -3606,7 +3609,7 @@ command = ["show-ctx"]
 id = "example.bad-event"
 name = "Bad Event Plugin"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 
 [[events]]
 on = "worktree.craeted"
@@ -3893,7 +3896,7 @@ command = ["sh", "-c", "echo ok"]
 id = "example.platforms"
 name = "Platforms"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos"]
 
 [[actions]]
@@ -3976,7 +3979,7 @@ command = ["run.bat"]
 id = "example.reject"
 name = "Reject"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 {excluded_platforms}
 
 [[actions]]
@@ -4041,7 +4044,7 @@ command = ["act"]
 id = "example.override"
 name = "Override"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos", "windows"]
 
 [[actions]]
@@ -4092,7 +4095,7 @@ command = ["act"]
 id = "example.nodecl"
 name = "No Decl"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 
 [[actions]]
 id = "act"
@@ -4150,7 +4153,7 @@ command = ["act"]
 id = "example.badplatform"
 name = "Bad Platform"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "beos"]
 
 [[actions]]
@@ -4182,7 +4185,7 @@ command = ["act"]
 id = "example.platform-rt"
 name = "Platform RT"
 version = "0.1.0"
-min_build_version = "0.6.10"
+min_orchestrator_version = "0.6.10"
 platforms = ["linux", "macos"]
 
 [[actions]]

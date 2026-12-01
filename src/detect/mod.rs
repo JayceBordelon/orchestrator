@@ -1870,11 +1870,11 @@ mod tests {
         );
     }
 
-    // A plain shell pane launched with build's injected prompt integration
+    // A plain shell pane launched with Orchestrator's injected prompt integration
     // must still classify as a shell, not an agent, even though its argv now
     // carries a -Command payload.
     #[test]
-    fn identify_agent_in_job_ignores_build_powershell_shell_integration_argv() {
+    fn identify_agent_in_job_ignores_orchestrator_powershell_shell_integration_argv() {
         let job = crate::platform::ForegroundJob {
             process_group_id: 123,
             processes: vec![foreground_process(

@@ -271,12 +271,12 @@ def stage_bundle(
     metadata_root = metadata_path.resolve().parent
 
     with zipfile.ZipFile(package_path) as archive, tempfile.TemporaryDirectory(
-        prefix="build-conpty-stage-", dir=output_dir.parent
+        prefix="orchestrator-conpty-stage-", dir=output_dir.parent
     ) as temporary:
         validate_nuspec(archive, metadata["package"])
         staging = Path(temporary) / "bundle"
         staging.mkdir()
-        shutil.copy2(build_exe, staging / "build.exe")
+        shutil.copy2(build_exe, staging / "orchestrator.exe")
 
         for item in bundle["files"]:
             try:
@@ -322,7 +322,7 @@ def install_local_bundle(
 ) -> None:
     release_dir = build_exe.resolve().parent
     destination = release_dir / "conpty"
-    with tempfile.TemporaryDirectory(prefix="build-conpty-install-", dir=release_dir) as temporary:
+    with tempfile.TemporaryDirectory(prefix="orchestrator-conpty-install-", dir=release_dir) as temporary:
         stage = Path(temporary) / "stage"
         stage_bundle(metadata_path, architecture, package_path, build_exe, stage)
         staged_bundle = stage / "conpty"
@@ -406,7 +406,7 @@ def build_local_bundle(metadata_path: Path) -> None:
 
 
 def expected_stage_files(metadata: dict[str, Any], architecture: str) -> set[str]:
-    files = {"build.exe", MARKER_PATH.as_posix()}
+    files = {"orchestrator.exe", MARKER_PATH.as_posix()}
     files.update(item["destination"] for item in metadata["bundles"][architecture]["files"])
     files.update(item["destination"] for item in metadata["notices"])
     return files
@@ -429,7 +429,7 @@ def validate_stage(metadata_path: Path, architecture: str, stage_dir: Path) -> N
     # The executable is not hash-pinned (it changes every build), so re-check
     # it here to cover a direct archive of an existing stage or a swap after
     # staging.
-    validate_static_msvc_runtime((stage_dir / "build.exe").read_bytes(), "build.exe")
+    validate_static_msvc_runtime((stage_dir / "orchestrator.exe").read_bytes(), "orchestrator.exe")
     for item in metadata["bundles"][architecture]["files"]:
         path = stage_dir / PurePosixPath(item["destination"])
         actual_hash = sha256_file(path)

@@ -1,5 +1,5 @@
-// installed by build
-// managed by build; reinstalling or updating the integration overwrites this file.
+// installed by Orchestrator
+// managed by Orchestrator; reinstalling or updating the integration overwrites this file.
 // add custom hooks/plugins beside this file instead of editing it.
 // ORCHESTRATOR_RT_INTEGRATION_ID=omp
 // ORCHESTRATOR_RT_INTEGRATION_VERSION=11

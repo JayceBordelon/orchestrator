@@ -28,7 +28,7 @@ pub(crate) struct ClientShellConfig {
     pub(super) sound_enabled: bool,
     pub(super) toast_delivery: crate::config::ToastDelivery,
     pub(super) toast_delay_seconds: u64,
-    pub(super) toast_position: crate::config::ToastBuildPosition,
+    pub(super) toast_position: crate::config::ToastOrchestratorPosition,
     pub(super) copy_on_select: bool,
     pub(super) clipboard_toast_enabled: bool,
     pub(super) clipboard_toast_position: crate::config::ToastClipboardPosition,
@@ -881,7 +881,7 @@ pub(crate) struct ClientShellState {
     pub(super) sidebar_collapsed_manual: bool,
     pub(super) sidebar_width: u16,
     pub(super) sidebar_width_manual: bool,
-    /// The agent board is build's main screen. Off by default so classic
+    /// The agent board is Orchestrator's main screen. Off by default so classic
     /// layout code paths and their tests keep working, and switched on by
     /// the client entrypoint.
     pub(crate) board: bool,
@@ -929,7 +929,7 @@ pub(crate) struct ClientShellState {
     /// The host tty's erase character is `^H`: a raw 0x08 is Backspace, not
     /// Ctrl+H (MobaXterm, PuTTY-style terminals; tmux reads VERASE the same way).
     pub(super) host_erase_is_ctrl_h: bool,
-    /// The focused pane asks for every key as an escape code, so build pushed
+    /// The focused pane asks for every key as an escape code, so Orchestrator pushed
     /// report-all to the host; plain text input then reaches it as text.
     pub(super) host_reports_all_keys: bool,
     pub(super) replaying_url_click: bool,

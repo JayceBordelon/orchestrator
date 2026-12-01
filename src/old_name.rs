@@ -13,6 +13,38 @@ use portable_pty::CommandBuilder;
 const ENV_PREFIX: &str = "ORCHESTRATOR_RT";
 const OLD_ENV_PREFIX: &str = "BUILD_RT";
 
+/// The command.
+pub(crate) const COMMAND_NAME: &str = "build";
+
+/// Help in the name it was called by, so `build` stays the same command.
+pub(crate) fn as_called(help: &str) -> std::borrow::Cow<'_, str> {
+    static CALLED: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
+    let called = CALLED.get_or_init(|| std::env::args_os().next());
+    as_called_by(help, called.as_deref().map(Path::new))
+}
+
+fn as_called_by<'a>(help: &'a str, program: Option<&Path>) -> std::borrow::Cow<'a, str> {
+    let name = program.and_then(Path::file_stem);
+    if name.is_some_and(|name| name == COMMAND_NAME) {
+        help.replace("orchestrator ", "build ").into()
+    } else {
+        help.into()
+    }
+}
+
+/// Where handoffs are kept, as a shell from before may set it.
+pub(crate) const HANDOFF_DIR_ENV_VAR: &str = "BUILD_HANDOFF_DIR";
+
+/// The handoffs of before, as long as there is no folder of today beside them.
+pub(crate) fn unmoved_handoffs(dir: &Path) -> Option<PathBuf> {
+    let state = dir.parent()?;
+    if dir.exists() || state.file_name()? != "orchestrator" {
+        return None;
+    }
+    let old = state.with_file_name("build").join(dir.file_name()?);
+    old.is_dir().then_some(old)
+}
+
 /// Marks an installed skill that a binary from before wrote, see `handoff`.
 pub(crate) const SKILL_MARKER: &str =
     "<!-- managed by the build binary: refreshed on launch, delete this line to keep your own edits -->";
@@ -570,6 +602,35 @@ mod tests {
             log_filter("build_cli=debug,info"),
             "orchestrator=debug,info"
         );
+    }
+
+    #[test]
+    fn help_is_in_the_name_it_was_called_by() {
+        let help = "Usage: orchestrator agent list\nConfig: ~/.config/orchestrator/config.toml";
+        for (program, shown) in [
+            (Some("/opt/bin/build"), "Usage: build agent list"),
+            (Some("orchestrator"), "Usage: orchestrator agent list"),
+            (None, "Usage: orchestrator agent list"),
+        ] {
+            let text = as_called_by(help, program.map(Path::new));
+            assert!(text.starts_with(shown), "{text}");
+            assert!(text.contains("config/orchestrator/config.toml"), "{text}");
+        }
+    }
+
+    #[test]
+    fn handoffs_of_before_are_found_until_there_are_some_of_today() {
+        let root = std::env::temp_dir().join(format!("old-handoffs-{}", std::process::id()));
+        let new = root.join("orchestrator/handoffs");
+        let old = root.join("build/handoffs");
+        assert_eq!(unmoved_handoffs(&new), None);
+        std::fs::create_dir_all(&old).unwrap();
+        assert_eq!(unmoved_handoffs(&new), Some(old));
+        std::fs::create_dir_all(&new).unwrap();
+        assert_eq!(unmoved_handoffs(&new), None);
+        // A folder the user chose stays alone.
+        assert_eq!(unmoved_handoffs(&root.join("mine/handoffs")), None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

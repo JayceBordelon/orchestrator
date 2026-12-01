@@ -136,7 +136,7 @@ fn split_control_frames(data: Vec<u8>) -> Vec<Vec<u8>> {
 pub(crate) struct ClientWriter {
     /// Reliable control messages such as shutdown, notifications, and clipboard writes.
     pub(crate) control: ClientControlWriter,
-    /// Droppable render messages. Capacity is one so slow clients cannot build lag.
+    /// Droppable render messages. Capacity is one so slow clients cannot Orchestrator lag.
     pub(crate) render: ClientRenderWriter,
 }
 
@@ -932,7 +932,7 @@ pub(crate) fn handle_client_handshake(
                 version: PROTOCOL_VERSION,
                 encoding: RenderEncoding::SemanticFrame,
                 error: Some(
-                    "this client predates the stable endpoint protocol; upgrade the build client"
+                    "this client predates the stable endpoint protocol; upgrade the Orchestrator client"
                         .to_owned(),
                 ),
             };

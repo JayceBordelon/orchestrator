@@ -26,7 +26,7 @@ fn integration_status(args: &[String]) -> std::io::Result<i32> {
         [] => false,
         [flag] if flag == "--outdated-only" => true,
         _ => {
-            eprintln!("usage: build integration status [--outdated-only]");
+            eprintln!("usage: orchestrator integration status [--outdated-only]");
             return Ok(2);
         }
     };
@@ -147,13 +147,13 @@ fn parse_integration_target(
 ) -> std::io::Result<Option<IntegrationCommandTarget>> {
     let Some(target) = args.first().map(|arg| arg.as_str()) else {
         eprintln!(
-            "usage: build integration {action} <pi|omp|claude|codex|copilot|devin|droid|kimi|opencode|kilo|hermes|qodercli|qwen|letta|cursor|mastracode|grok>"
+            "usage: orchestrator integration {action} <pi|omp|claude|codex|copilot|devin|droid|kimi|opencode|kilo|hermes|qodercli|qwen|letta|cursor|mastracode|grok>"
         );
         return Ok(None);
     };
     if args.len() != 1 {
         eprintln!(
-            "usage: build integration {action} <pi|omp|claude|codex|copilot|devin|droid|kimi|opencode|kilo|hermes|qodercli|qwen|letta|cursor|mastracode|grok>"
+            "usage: orchestrator integration {action} <pi|omp|claude|codex|copilot|devin|droid|kimi|opencode|kilo|hermes|qodercli|qwen|letta|cursor|mastracode|grok>"
         );
         return Ok(None);
     }
@@ -192,42 +192,42 @@ fn parse_integration_target(
 }
 
 fn print_integration_help() {
-    eprintln!("build integration commands:");
-    eprintln!("  build integration install pi");
-    eprintln!("  build integration install omp");
-    eprintln!("  build integration install claude");
-    eprintln!("  build integration install codex");
-    eprintln!("  build integration install copilot");
-    eprintln!("  build integration install devin");
-    eprintln!("  build integration install droid");
-    eprintln!("  build integration install kimi");
-    eprintln!("  build integration install opencode");
-    eprintln!("  build integration install kilo");
-    eprintln!("  build integration install hermes");
-    eprintln!("  build integration install qodercli");
-    eprintln!("  build integration install qwen");
-    eprintln!("  build integration install letta");
-    eprintln!("  build integration install cursor");
-    eprintln!("  build integration install mastracode");
-    eprintln!("  build integration install antigravity-cli");
-    eprintln!("  build integration install grok");
-    eprintln!("  build integration uninstall pi");
-    eprintln!("  build integration uninstall omp");
-    eprintln!("  build integration uninstall claude");
-    eprintln!("  build integration uninstall codex");
-    eprintln!("  build integration uninstall copilot");
-    eprintln!("  build integration uninstall devin");
-    eprintln!("  build integration uninstall droid");
-    eprintln!("  build integration uninstall kimi");
-    eprintln!("  build integration uninstall opencode");
-    eprintln!("  build integration uninstall kilo");
-    eprintln!("  build integration uninstall hermes");
-    eprintln!("  build integration uninstall qodercli");
-    eprintln!("  build integration uninstall qwen");
-    eprintln!("  build integration uninstall letta");
-    eprintln!("  build integration uninstall cursor");
-    eprintln!("  build integration uninstall mastracode");
-    eprintln!("  build integration uninstall antigravity-cli");
-    eprintln!("  build integration uninstall grok");
-    eprintln!("  build integration status [--outdated-only]");
+    eprintln!("orchestrator integration commands:");
+    eprintln!("  orchestrator integration install pi");
+    eprintln!("  orchestrator integration install omp");
+    eprintln!("  orchestrator integration install claude");
+    eprintln!("  orchestrator integration install codex");
+    eprintln!("  orchestrator integration install copilot");
+    eprintln!("  orchestrator integration install devin");
+    eprintln!("  orchestrator integration install droid");
+    eprintln!("  orchestrator integration install kimi");
+    eprintln!("  orchestrator integration install opencode");
+    eprintln!("  orchestrator integration install kilo");
+    eprintln!("  orchestrator integration install hermes");
+    eprintln!("  orchestrator integration install qodercli");
+    eprintln!("  orchestrator integration install qwen");
+    eprintln!("  orchestrator integration install letta");
+    eprintln!("  orchestrator integration install cursor");
+    eprintln!("  orchestrator integration install mastracode");
+    eprintln!("  orchestrator integration install antigravity-cli");
+    eprintln!("  orchestrator integration install grok");
+    eprintln!("  orchestrator integration uninstall pi");
+    eprintln!("  orchestrator integration uninstall omp");
+    eprintln!("  orchestrator integration uninstall claude");
+    eprintln!("  orchestrator integration uninstall codex");
+    eprintln!("  orchestrator integration uninstall copilot");
+    eprintln!("  orchestrator integration uninstall devin");
+    eprintln!("  orchestrator integration uninstall droid");
+    eprintln!("  orchestrator integration uninstall kimi");
+    eprintln!("  orchestrator integration uninstall opencode");
+    eprintln!("  orchestrator integration uninstall kilo");
+    eprintln!("  orchestrator integration uninstall hermes");
+    eprintln!("  orchestrator integration uninstall qodercli");
+    eprintln!("  orchestrator integration uninstall qwen");
+    eprintln!("  orchestrator integration uninstall letta");
+    eprintln!("  orchestrator integration uninstall cursor");
+    eprintln!("  orchestrator integration uninstall mastracode");
+    eprintln!("  orchestrator integration uninstall antigravity-cli");
+    eprintln!("  orchestrator integration uninstall grok");
+    eprintln!("  orchestrator integration status [--outdated-only]");
 }

@@ -1,5 +1,5 @@
-# installed by build
-# managed by build; reinstalling or updating the integration overwrites this file.
+# installed by Orchestrator
+# managed by Orchestrator; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
 # ORCHESTRATOR_RT_INTEGRATION_ID=copilot
 # ORCHESTRATOR_RT_INTEGRATION_VERSION=5
@@ -52,5 +52,5 @@ if ([string]::IsNullOrWhiteSpace($sessionId)) {
 if ([string]::IsNullOrWhiteSpace($sessionId)) { exit 0 }
 
 $seq = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-$build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "build" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
-& $build pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:copilot --agent copilot --agent-session-id $sessionId --seq $seq 2>$null | Out-Null
+$orchestrator = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "orchestrator" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
+& $orchestrator pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:copilot --agent copilot --agent-session-id $sessionId --seq $seq 2>$null | Out-Null

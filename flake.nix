@@ -1,5 +1,5 @@
 {
-  description = "build: terminal workspace manager for AI coding agents";
+  description = "Orchestrator: terminal workspace manager for AI coding agents";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -54,26 +54,26 @@
         system:
         let
           pkgs = pkgsFor system;
-          build = pkgs.callPackage ./nix/package.nix {
+          orchestrator = pkgs.callPackage ./nix/package.nix {
             rustPlatform = rustPlatformFor pkgs;
           };
         in
         {
-          inherit build;
-          default = build;
+          inherit orchestrator;
+          default = orchestrator;
         }
       );
 
       apps = forAllSystems (system: {
         default = {
           type = "app";
-          program = "${self.packages.${system}.default}/bin/build";
-          meta.description = "Run build";
+          program = "${self.packages.${system}.default}/bin/orchestrator";
+          meta.description = "Run Orchestrator";
         };
       });
 
       checks = forAllSystems (system: {
-        build = self.packages.${system}.default;
+        orchestrator = self.packages.${system}.default;
         default = self.checks.${system}.build;
       });
 
@@ -108,7 +108,7 @@
 
       overlays.default = lib.composeExtensions rust-overlay.overlays.default (
         final: _prev: {
-          build = final.callPackage ./nix/package.nix {
+          orchestrator = final.callPackage ./nix/package.nix {
             rustPlatform = rustPlatformFor final;
           };
         }

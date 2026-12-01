@@ -295,7 +295,7 @@ fn retired_pane_graphics_method_error(line: &str, id: &str) -> Option<ErrorRespo
 fn prepare_socket_path(path: &Path) -> std::io::Result<()> {
     crate::ipc::prepare_socket_path(path, |path| {
         format!(
-            "build is already running (socket busy at {})",
+            "Orchestrator is already running (socket busy at {})",
             path.display()
         )
     })
@@ -1438,7 +1438,7 @@ mod tests {
             &tx,
             None,
             Some(&stop),
-            Some("pid 42 (build)".into()),
+            Some("pid 42 (Orchestrator)".into()),
             None,
         );
 
@@ -1449,7 +1449,7 @@ mod tests {
         assert_eq!(
             stop.take_reason(),
             Some(ShutdownReason::ApiStop {
-                caller: Some("pid 42 (build)".into())
+                caller: Some("pid 42 (Orchestrator)".into())
             })
         );
 

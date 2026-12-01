@@ -1,4 +1,4 @@
-# managed by build; reinstalling the integration replaces this file.
+# managed by Orchestrator; reinstalling the integration replaces this file.
 # ORCHESTRATOR_RT_INTEGRATION_ID=cursor
 # ORCHESTRATOR_RT_INTEGRATION_VERSION=3
 
@@ -42,9 +42,9 @@ foreach ($name in @("session_id", "sessionId", "conversation_id", "conversationI
 if ([string]::IsNullOrWhiteSpace($sessionId)) { Exit-Hook }
 
 $seq = [DateTime]::UtcNow.Ticks
-$build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "build" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
+$orchestrator = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "orchestrator" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
 try {
-    & $build pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:cursor --agent cursor --seq $seq --agent-session-id $sessionId 2>$null | Out-Null
+    & $orchestrator pane report-agent-session $env:ORCHESTRATOR_RT_PANE_ID --source orchestrator:cursor --agent cursor --seq $seq --agent-session-id $sessionId 2>$null | Out-Null
 } catch {
 }
 

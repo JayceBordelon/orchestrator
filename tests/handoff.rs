@@ -12,8 +12,8 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use support::{
-    cleanup_test_base, register_runtime_dir, register_spawned_build_pid,
-    unregister_spawned_build_pid, wait_for_socket,
+    cleanup_test_base, register_runtime_dir, register_spawned_orchestrator_pid,
+    unregister_spawned_orchestrator_pid, wait_for_socket,
 };
 
 const BIN: &str = env!("CARGO_BIN_EXE_orchestrator");
@@ -81,7 +81,7 @@ impl Runtime {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        register_spawned_build_pid(Some(server.id()));
+        register_spawned_orchestrator_pid(Some(server.id()));
         wait_for_socket(&base.join("s.sock"), Duration::from_secs(10));
         Self { base, server }
     }
@@ -160,7 +160,7 @@ impl Drop for Runtime {
         }
         let _ = self.server.kill();
         let _ = self.server.wait();
-        unregister_spawned_build_pid(Some(self.server.id()));
+        unregister_spawned_orchestrator_pid(Some(self.server.id()));
         cleanup_test_base(&self.base);
     }
 }

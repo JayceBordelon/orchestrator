@@ -1,5 +1,5 @@
 #!/bin/sh
-# managed by build; reinstalling the integration replaces this file.
+# managed by Orchestrator; reinstalling the integration replaces this file.
 # ORCHESTRATOR_RT_INTEGRATION_ID=qodercli
 # ORCHESTRATOR_RT_INTEGRATION_VERSION=5
 
@@ -23,7 +23,7 @@ try:
         raise ValueError
     subprocess.run(
         [
-            os.environ.get("ORCHESTRATOR_RT_BIN_PATH") or "build",
+            os.environ.get("ORCHESTRATOR_RT_BIN_PATH") or "orchestrator",
             "pane", "report-agent-session", os.environ["ORCHESTRATOR_RT_PANE_ID"],
             "--source", "orchestrator:qodercli", "--agent", "qodercli",
             "--agent-session-id", session_id, "--seq", str(time.time_ns()),

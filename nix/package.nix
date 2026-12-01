@@ -15,7 +15,7 @@
 let
   manifest = lib.importTOML ../Cargo.toml;
   zigDeps = callPackage ../vendor/libghostty-vt/build.zig.zon.nix {
-    name = "build-libghostty-vt-zig-cache";
+    name = "orchestrator-libghostty-vt-zig-cache";
     inherit zstd;
     linkFarm =
       name: entries:
@@ -32,7 +32,7 @@ let
   ];
 in
 rustPlatform.buildRustPackage {
-  pname = "build";
+  pname = "orchestrator";
   version = manifest.package.version;
 
   src = lib.fileset.toSource {
@@ -88,9 +88,9 @@ rustPlatform.buildRustPackage {
 
   meta = {
     description = "Terminal workspace manager for AI coding agents";
-    homepage = "https://github.com/JayceBordelon/build";
+    homepage = "https://github.com/JayceBordelon/orchestrator";
     license = lib.licenses.asl20;
-    mainProgram = "build";
+    mainProgram = "orchestrator";
     platforms = lib.platforms.linux ++ lib.platforms.darwin;
   };
 }

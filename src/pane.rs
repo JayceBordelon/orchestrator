@@ -98,16 +98,16 @@ where
 }
 
 fn apply_pane_terminal_env(cmd: &mut CommandBuilder) {
-    // Each pane is rendered by build's own terminal layer, not the outer terminal
+    // Each pane is rendered by Orchestrator's own terminal layer, not the outer terminal
     // that launched the app. Advertising the inherited TERM leaks the host terminal
     // identity into shells and across SSH, which breaks redraw and cursor movement
     // when the remote side lacks matching terminfo entries.
     cmd.env("TERM", PANE_TERM);
     cmd.env("COLORTERM", PANE_COLORTERM);
-    cmd.env("TERM_PROGRAM", "build");
+    cmd.env("TERM_PROGRAM", "orchestrator");
     cmd.env("TERM_PROGRAM_VERSION", crate::build_info::version());
     // fish only skips its own resize repaint for terminals it recognizes as
-    // reflowing. build reflows too, and the competing repaint glues prompt copies.
+    // reflowing. Orchestrator reflows too, and the competing repaint glues prompt copies.
     // Match the exact casing: Windows env keys are case-insensitive here, but
     // MSYS/Cygwin fish only reads the lowercase name.
     if !cmd
@@ -390,7 +390,7 @@ async fn apply_agent_detection_publish_update(
 const AGENT_MISS_CONFIRMATION_ATTEMPTS: u8 = 6;
 const SELF_REPORTED_AGENT_SHELL_RECHECK: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// build cannot identify a self-reported agent's process, so the pane's shell
+/// Orchestrator cannot identify a self-reported agent's process, so the pane's shell
 /// returning to an idle prompt is the only sign that the agent exited.
 async fn report_self_reported_agent_shell_return(
     active: &AtomicBool,
@@ -1974,7 +1974,7 @@ fn is_windows_executable_file_for_host(path: &std::path::Path, native_machine: u
 /// Whether a Windows host can launch a given `IMAGE_FILE_MACHINE_*` image.
 /// A native host runs its own architecture; ARM64 Windows also runs x64 and
 /// x86 through emulation, and x64 Windows runs x86 through WOW64. An unknown
-/// host (detection failed) is treated as the x64 build build ships.
+/// host (detection failed) is treated as the x64 build Orchestrator ships.
 #[cfg(any(windows, test))]
 fn windows_executable_machine_is_compatible(machine: u16, native_machine: u16) -> bool {
     const MACHINE_I386: u16 = 0x014c;
@@ -4432,7 +4432,10 @@ mod tests {
         for key in keys {
             assert!(cmd.get_env(key).is_none(), "{key} must not leak into panes");
         }
-        assert_eq!(cmd.get_env("TERM_PROGRAM"), Some(OsStr::new("build")));
+        assert_eq!(
+            cmd.get_env("TERM_PROGRAM"),
+            Some(OsStr::new("orchestrator"))
+        );
         assert_eq!(
             cmd.get_env("TERM_PROGRAM_VERSION"),
             Some(OsStr::new(&crate::build_info::version()))
@@ -4440,7 +4443,7 @@ mod tests {
     }
 
     #[test]
-    fn pane_terminal_env_tells_fish_that_build_reflows() {
+    fn pane_terminal_env_tells_fish_that_orchestrator_reflows() {
         let mut cmd = CommandBuilder::new("shell");
         cmd.env_remove(FISH_HANDLE_REFLOW_ENV_VAR);
         apply_pane_terminal_env(&mut cmd);
@@ -6728,7 +6731,7 @@ mod tests {
 
         tx.try_send(AppEvent::UpdateReady {
             version: "9.9.9".into(),
-            install_command: "build update".into(),
+            install_command: "orchestrator update".into(),
         })
         .unwrap();
 

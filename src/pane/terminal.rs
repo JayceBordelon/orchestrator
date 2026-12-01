@@ -2056,7 +2056,7 @@ impl GhosttyPaneTerminal {
     }
 
     /// libghostty encodes every key for the pane's live keyboard modes. The only
-    /// build policy is the legacy shell table for panes that negotiated nothing.
+    /// Orchestrator policy is the legacy shell table for panes that negotiated nothing.
     ///
     /// The terminal lock is held until the key and its grouped repeats are
     /// encoded, so a mode change from the PTY reader cannot split the decision
@@ -5022,7 +5022,7 @@ mod tests {
     #[test]
     fn ghostty_alt_letters_keep_esc_prefix_on_every_platform() {
         // libghostty treats macOS Option as a text modifier unless told otherwise;
-        // build has already decoded Alt from these host bytes.
+        // Orchestrator has already decoded Alt from these host bytes.
         for (host_bytes, expected) in [
             ("\x1bf", &b"\x1bf"[..]),
             ("\x1bb", b"\x1bb"),

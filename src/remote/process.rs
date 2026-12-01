@@ -340,7 +340,7 @@ pub(in crate::remote) mod tests {
                 thread::sleep(POLL_INTERVAL);
             }
             if mode.starts_with("bridge-") && mode != "bridge-preamble" {
-                println!("build-remote-output-ready:1");
+                println!("orchestrator-remote-output-ready:1");
             }
             if mode == "bridge-output" {
                 io::stdout()

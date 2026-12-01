@@ -2387,7 +2387,7 @@
             "position": {
               "anyOf": [
                 {
-                  "$ref": "#/schemas/request/$defs/ToastBuildPosition"
+                  "$ref": "#/schemas/request/$defs/ToastOrchestratorPosition"
                 },
                 {
                   "type": "null"
@@ -2953,7 +2953,7 @@
               "type": "string"
             },
             "resume_argv": {
-              "description": "Command that resumes this agent's session after a build restart. The\nfirst element must be a plain command name.",
+              "description": "Command that resumes this agent's session after an Orchestrator restart. The\nfirst element must be a plain command name.",
               "items": {
                 "type": "string"
               },
@@ -3006,7 +3006,7 @@
               "type": "string"
             },
             "resume_argv": {
-              "description": "Command that resumes this agent's session after a build restart. The\nfirst element must be a plain command name.",
+              "description": "Command that resumes this agent's session after an Orchestrator restart. The\nfirst element must be a plain command name.",
               "items": {
                 "type": "string"
               },
@@ -4400,7 +4400,7 @@
           ],
           "type": "object"
         },
-        "ToastBuildPosition": {
+        "ToastOrchestratorPosition": {
           "enum": [
             "top-left",
             "top-right",
@@ -7600,6 +7600,7 @@
             },
             "min_build_version": {
               "default": "",
+              "description": "On the wire and in saved registries under its name of before.",
               "type": "string"
             },
             "name": {
@@ -10932,5 +10933,5 @@
       "type": "object"
     }
   },
-  "title": "build API"
+  "title": "Orchestrator API"
 }

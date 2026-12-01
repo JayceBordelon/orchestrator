@@ -10,7 +10,7 @@ use crate::api::schema::{
     AgentStatus, EmptyParams, Method, PaneCurrentParams, PaneProcessInfoParams, Request,
     SessionSnapshot,
 };
-use crate::fork_identity::PRODUCT_NAME;
+use crate::fork_identity::{COMMAND_NAME, PRODUCT_NAME};
 use crate::handoff::{self, Consumed, SkillInstall};
 
 /// `handoff check` was not run by the master of a runtime.
@@ -55,8 +55,11 @@ pub(super) fn skill_command() -> Command {
 
 fn usage(command: Command) -> i32 {
     let name = command.get_name().to_owned();
-    let mut command = command.bin_name(format!("{PRODUCT_NAME} {name}"));
-    eprint!("{}", command.render_help());
+    let mut command = command.bin_name(format!("{COMMAND_NAME} {name}"));
+    eprint!(
+        "{}",
+        crate::old_name::as_called(&command.render_help().to_string())
+    );
     2
 }
 

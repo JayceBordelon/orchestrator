@@ -1,5 +1,5 @@
 #!/bin/sh
-# managed by build; reinstalling the integration replaces this file.
+# managed by Orchestrator; reinstalling the integration replaces this file.
 # ORCHESTRATOR_RT_INTEGRATION_ID=kimi
 # ORCHESTRATOR_RT_INTEGRATION_VERSION=9
 

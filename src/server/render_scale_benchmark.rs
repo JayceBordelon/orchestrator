@@ -616,7 +616,7 @@ async fn render_scale_profile() {
 }
 
 /// Dirty-row collection while output scrolls a large pane, the host's hot path
-/// for streaming agents and build logs.
+/// for streaming agents and Orchestrator logs.
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "manual dirty collection profile"]
 async fn dirty_scroll_collection_profile() {

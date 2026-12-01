@@ -14,7 +14,8 @@ struct RawPluginManifest {
     name: String,
     version: String,
     #[serde(default)]
-    min_build_version: Option<String>,
+    #[serde(alias = "min_build_version")]
+    min_orchestrator_version: Option<String>,
     #[serde(default)]
     description: Option<String>,
     #[serde(default)]
@@ -147,7 +148,8 @@ pub(crate) fn load_plugin_manifest(
         "invalid_plugin_version",
         "plugin version is required",
     )?;
-    let min_build_version = validate_min_build_version(raw.min_build_version.as_deref())?;
+    let min_orchestrator_version =
+        validate_min_orchestrator_version(raw.min_orchestrator_version.as_deref())?;
     let description = raw
         .description
         .map(|description| description.trim().to_string())
@@ -207,7 +209,7 @@ pub(crate) fn load_plugin_manifest(
         plugin_id,
         name,
         version,
-        min_build_version,
+        min_orchestrator_version,
         description,
         manifest_path: manifest_path.display().to_string(),
         plugin_root: plugin_root.display().to_string(),
@@ -224,23 +226,25 @@ pub(crate) fn load_plugin_manifest(
     })
 }
 
-fn validate_min_build_version(value: Option<&str>) -> Result<String, (&'static str, String)> {
+fn validate_min_orchestrator_version(
+    value: Option<&str>,
+) -> Result<String, (&'static str, String)> {
     let Some(value) = value else {
         return Err((
-            "invalid_plugin_min_build_version",
-            "plugin min_build_version is required".to_string(),
+            "invalid_plugin_min_orchestrator_version",
+            "plugin min_orchestrator_version is required".to_string(),
         ));
     };
     let value = non_empty_trimmed(
         value,
-        "invalid_plugin_min_build_version",
-        "plugin min_build_version is required",
+        "invalid_plugin_min_orchestrator_version",
+        "plugin min_orchestrator_version is required",
     )?;
     let required = crate::update::Version::parse(&value).ok_or_else(|| {
         (
-            "invalid_plugin_min_build_version",
+            "invalid_plugin_min_orchestrator_version",
             format!(
-                "plugin min_build_version must be a semantic version like {}",
+                "plugin min_orchestrator_version must be a semantic version like {}",
                 crate::build_info::BASE_VERSION
             ),
         )
@@ -248,8 +252,8 @@ fn validate_min_build_version(value: Option<&str>) -> Result<String, (&'static s
     let current = crate::update::Version::current();
     if required > current {
         return Err((
-            "plugin_requires_newer_build",
-            format!("plugin requires build {required} or newer; current build is {current}"),
+            "plugin_requires_newer_orchestrator",
+            format!("plugin requires Orchestrator {required} or newer; current Orchestrator is {current}"),
         ));
     }
     Ok(required.to_string())

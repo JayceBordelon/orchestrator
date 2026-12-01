@@ -28,7 +28,7 @@ impl ConnectionTarget {
     }
 }
 
-/// Reusable client for build's newline-delimited JSON API.
+/// Reusable client for Orchestrator's newline-delimited JSON API.
 #[derive(Debug, Clone)]
 pub struct ApiClient {
     target: ConnectionTarget,

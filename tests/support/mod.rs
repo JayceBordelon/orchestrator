@@ -26,12 +26,12 @@ const CLIENT_MESSAGE_CLIENT_SHELL_PANE_INPUT: u32 = 13;
 const CLIENT_MESSAGE_CLIENT_SHELL_FOCUS: u32 = 18;
 const CLIENT_MESSAGE_ENDPOINT_CONTROL: u32 = 20;
 
-pub fn isolate_build_test_process(command: &mut CommandBuilder) {
+pub fn isolate_orchestrator_test_process(command: &mut CommandBuilder) {
     command.env_remove("ORCHESTRATOR_RT_STARTUP_CWD");
     command.env_remove("ORCHESTRATOR_RT_SESSION");
 }
 
-pub fn register_spawned_build_pid(pid: Option<u32>) {
+pub fn register_spawned_orchestrator_pid(pid: Option<u32>) {
     let Some(pid) = pid else {
         return;
     };
@@ -41,9 +41,9 @@ pub fn register_spawned_build_pid(pid: Option<u32>) {
     registry.insert(pid);
 }
 
-/// Asks a spawned build process to exit. portable-pty's `kill` sends SIGHUP,
+/// Asks a spawned Orchestrator process to exit. portable-pty's `kill` sends SIGHUP,
 /// which the server deliberately ignores.
-pub fn stop_spawned_build(child: &mut (dyn portable_pty::Child + Send + Sync)) {
+pub fn stop_spawned_orchestrator(child: &mut (dyn portable_pty::Child + Send + Sync)) {
     match child.process_id() {
         Some(pid) => unsafe {
             libc::kill(pid as libc::pid_t, libc::SIGTERM);
@@ -54,7 +54,7 @@ pub fn stop_spawned_build(child: &mut (dyn portable_pty::Child + Send + Sync)) {
     }
 }
 
-pub fn unregister_spawned_build_pid(pid: Option<u32>) {
+pub fn unregister_spawned_orchestrator_pid(pid: Option<u32>) {
     let Some(pid) = pid else {
         return;
     };
@@ -90,7 +90,7 @@ pub fn unregister_runtime_dir(path: &Path) {
 }
 
 #[cfg(target_os = "linux")]
-pub fn build_server_pids_for_runtime_dir(runtime_dir: &Path) -> std::io::Result<Vec<u32>> {
+pub fn orchestrator_server_pids_for_runtime_dir(runtime_dir: &Path) -> std::io::Result<Vec<u32>> {
     let mut pids = Vec::new();
     for pid in iter_worktree_server_pids()? {
         let Some(process_runtime_dir) = process_runtime_dir(pid)? else {
@@ -543,7 +543,7 @@ pub fn wait_for_disconnect(stream: &mut UnixStream, timeout: Duration) -> Result
     result
 }
 
-pub fn cleanup_registered_build_pids() {
+pub fn cleanup_registered_orchestrator_pids() {
     let pids: Vec<u32> = {
         let mut registry = pid_registry_lock();
         registry.drain().collect()
@@ -571,12 +571,12 @@ fn ensure_cleanup_hooks() {
 
         let previous_hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |panic_info| {
-            cleanup_registered_build_pids();
+            cleanup_registered_orchestrator_pids();
             previous_hook(panic_info);
         }));
 
         let _ = ctrlc::set_handler(|| {
-            cleanup_registered_build_pids();
+            cleanup_registered_orchestrator_pids();
             std::process::exit(130);
         });
 
@@ -631,7 +631,7 @@ fn start_global_watchdog() {
         thread::sleep(WATCHDOG_SCAN_INTERVAL);
 
         if let Err(err) = cleanup_servers_with_missing_runtime_dir() {
-            eprintln!("build test cleanup watchdog error: {err}");
+            eprintln!("Orchestrator test cleanup watchdog error: {err}");
         }
     });
 }
@@ -700,7 +700,7 @@ fn iter_worktree_server_pids() -> std::io::Result<Vec<u32>> {
             continue;
         }
 
-        if is_test_build_server_process(pid) {
+        if is_test_orchestrator_server_process(pid) {
             pids.push(pid);
         }
     }
@@ -708,12 +708,12 @@ fn iter_worktree_server_pids() -> std::io::Result<Vec<u32>> {
     Ok(pids)
 }
 
-fn is_test_build_server_process(pid: u32) -> bool {
+fn is_test_orchestrator_server_process(pid: u32) -> bool {
     let Some(exe_path) = proc_link_target(pid, "exe") else {
         return false;
     };
 
-    if !is_test_build_binary(&exe_path) {
+    if !is_test_orchestrator_binary(&exe_path) {
         return false;
     }
 
@@ -773,7 +773,7 @@ fn runtime_dir_owner_alive(runtime_dir: &Path) -> bool {
     process_exists(owner_pid)
 }
 
-fn is_test_build_binary(path: &Path) -> bool {
+fn is_test_orchestrator_binary(path: &Path) -> bool {
     // /proc resolves executable symlinks. Match only this Cargo build, including
     // custom target directories; binary identity alone never grants ownership.
     static TEST_BINARY: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -784,14 +784,14 @@ fn is_test_build_binary(path: &Path) -> bool {
 }
 
 extern "C" fn run_atexit_cleanup() {
-    cleanup_registered_build_pids();
+    cleanup_registered_orchestrator_pids();
 }
 
 struct CleanupGuard;
 
 impl Drop for CleanupGuard {
     fn drop(&mut self) {
-        cleanup_registered_build_pids();
+        cleanup_registered_orchestrator_pids();
     }
 }
 
@@ -922,26 +922,27 @@ mod tests {
         let binary = std::fs::canonicalize(env!("CARGO_BIN_EXE_orchestrator"))
             .expect("Cargo-built binary must exist");
         assert!(
-            is_test_build_binary(&binary),
+            is_test_orchestrator_binary(&binary),
             "Cargo-built binary should be considered test-owned regardless of target directory"
         );
     }
 
     #[test]
     fn test_binary_matcher_rejects_other_binaries() {
-        let nested_build = Path::new(env!("CARGO_MANIFEST_DIR")).join("other/target/debug/build");
-        let sibling_build = Path::new(env!("CARGO_BIN_EXE_orchestrator"))
+        let nested_orchestrator =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("other/target/debug/build");
+        let sibling_orchestrator = Path::new(env!("CARGO_BIN_EXE_orchestrator"))
             .parent()
             .unwrap()
             .join("other-build/build");
         for binary in [
             Path::new("/home/can/.local/bin/build"),
             Path::new("/tmp/other-checkout/target/debug/build"),
-            nested_build.as_path(),
-            sibling_build.as_path(),
+            nested_orchestrator.as_path(),
+            sibling_orchestrator.as_path(),
         ] {
             assert!(
-                !is_test_build_binary(binary),
+                !is_test_orchestrator_binary(binary),
                 "other binaries must not be considered test-owned: {}",
                 binary.display()
             );

@@ -20,7 +20,7 @@ impl Drop for RestoredServer {
         let pid = self.child.id();
         let _ = self.child.kill();
         let _ = self.child.wait();
-        support::unregister_spawned_build_pid(Some(pid));
+        support::unregister_spawned_orchestrator_pid(Some(pid));
         support::cleanup_test_base(&self.base);
     }
 }
@@ -71,7 +71,7 @@ fn server_restores_while_git_metadata_is_blocked() {
         let data_dir = config_home.join(if cfg!(debug_assertions) {
             "orchestrator-dev"
         } else {
-            "build"
+            "orchestrator"
         });
         let repo = base.join("repo");
         fs::create_dir_all(repo.join(".git/objects")).unwrap();
@@ -142,8 +142,8 @@ fn server_restores_while_git_metadata_is_blocked() {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        support::register_spawned_build_pid(Some(child.id()));
-        let mut build = RestoredServer { child, base };
+        support::register_spawned_orchestrator_pid(Some(child.id()));
+        let mut orchestrator = RestoredServer { child, base };
         support::wait_for_socket(&socket_path, Duration::from_secs(5));
 
         let workspaces = restore_request(&socket_path, "workspace.list");
@@ -201,7 +201,7 @@ fn server_restores_while_git_metadata_is_blocked() {
         restore_request(&socket_path, "server.stop");
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         loop {
-            if let Some(status) = build.child.try_wait().unwrap() {
+            if let Some(status) = orchestrator.child.try_wait().unwrap() {
                 assert!(status.success());
                 break;
             }
@@ -221,6 +221,6 @@ fn server_restores_while_git_metadata_is_blocked() {
             saved["workspaces"][0]["worktree_space"],
             snapshot["workspaces"][0]["worktree_space"]
         );
-        drop(build);
+        drop(orchestrator);
     }
 }

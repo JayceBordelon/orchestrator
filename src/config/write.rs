@@ -35,7 +35,7 @@ impl ConfigEdit<'_> {
             Self::ToastDelivery(delivery) => {
                 let value = match delivery {
                     super::ToastDelivery::Off => "\"off\"",
-                    super::ToastDelivery::Build => "\"build\"",
+                    super::ToastDelivery::Orchestrator => "\"orchestrator\"",
                     super::ToastDelivery::Terminal => "\"terminal\"",
                     super::ToastDelivery::System => "\"system\"",
                 };

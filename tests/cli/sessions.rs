@@ -210,7 +210,7 @@ fn dead_server_cli_reports_one_session_aware_json_line() {
         assert_eq!(
             response["error"]["message"],
             format!(
-                "no build server is running at {}; run `{attach_command}` to start or attach it",
+                "no Orchestrator server is running at {}; run `{attach_command}` to start or attach it",
                 socket_path.display()
             )
         );
@@ -228,7 +228,7 @@ fn dead_server_cli_reports_one_session_aware_json_line() {
         &runtime_dir,
         &["--session", "foo", "workspace", "create"],
     );
-    assert_server_not_running(missing, &named_socket, "build session attach foo");
+    assert_server_not_running(missing, &named_socket, "orchestrator session attach foo");
 
     let stale_socket = runtime_dir.join("stale.sock");
     drop(UnixListener::bind(&stale_socket).unwrap());
@@ -319,7 +319,7 @@ fn integration_status_outdated_only_prints_action_for_legacy_install() {
     fs::create_dir_all(&extensions_dir).unwrap();
     fs::write(
         extensions_dir.join("orchestrator-agent-state.ts"),
-        "// legacy build integration\n",
+        "// legacy Orchestrator integration\n",
     )
     .unwrap();
 
@@ -338,8 +338,8 @@ fn integration_status_outdated_only_prints_action_for_legacy_install() {
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("installed build integrations need updating"));
-    assert!(stderr.contains("build integration install pi"));
+    assert!(stderr.contains("installed Orchestrator integrations need updating"));
+    assert!(stderr.contains("orchestrator integration install pi"));
 
     cleanup_test_base(&base);
 }
@@ -373,7 +373,7 @@ fn status_commands_report_client_and_server_versions() {
     let runtime_dir = base.join("runtime");
     let socket_path = runtime_dir.join("orchestrator.sock");
 
-    let build = spawn_build(&config_home, &runtime_dir, &socket_path);
+    let orchestrator = spawn_orchestrator(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
 
     let full = run_cli(&socket_path, &["status"]);
@@ -488,7 +488,7 @@ fn status_commands_report_client_and_server_versions() {
         .as_str()
         .is_some_and(|path| !path.is_empty()));
 
-    cleanup_spawned_build(build, base);
+    cleanup_spawned_orchestrator(orchestrator, base);
 }
 
 #[test]
@@ -536,7 +536,7 @@ fn server_stop_command_shuts_down_running_server() {
     let socket_path = runtime_dir.join("orchestrator.sock");
     let client_socket = runtime_dir.join("orchestrator-client.sock");
 
-    let mut build = spawn_build(&config_home, &runtime_dir, &socket_path);
+    let mut orchestrator = spawn_orchestrator(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
     wait_for_socket(&client_socket, Duration::from_secs(5));
 
@@ -560,12 +560,12 @@ fn server_stop_command_shuts_down_running_server() {
         "client socket should be removed or stale before server stop returns"
     );
 
-    let pid = build.child.process_id();
-    let exit_status = build.child.wait().unwrap();
-    unregister_spawned_build_pid(pid);
+    let pid = orchestrator.child.process_id();
+    let exit_status = orchestrator.child.wait().unwrap();
+    unregister_spawned_orchestrator_pid(pid);
     assert!(exit_status.success(), "server stop should exit cleanly");
 
-    cleanup_spawned_build(build, base);
+    cleanup_spawned_orchestrator(orchestrator, base);
 }
 
 #[test]
@@ -577,7 +577,8 @@ fn server_stop_then_restart_restores_pane_history() {
     let client_socket = runtime_dir.join("orchestrator-client.sock");
     let marker = "PERSISTED_HISTORY_AFTER_STOP";
 
-    let mut build = spawn_build_with_pane_history(&config_home, &runtime_dir, &socket_path);
+    let mut orchestrator =
+        spawn_orchestrator_with_pane_history(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
     wait_for_socket(&client_socket, Duration::from_secs(5));
 
@@ -619,13 +620,13 @@ fn server_stop_then_restart_restores_pane_history() {
         String::from_utf8_lossy(&stopped.stderr)
     );
 
-    let pid = build.child.process_id();
-    let exit_status = build.child.wait().unwrap();
-    unregister_spawned_build_pid(pid);
+    let pid = orchestrator.child.process_id();
+    let exit_status = orchestrator.child.wait().unwrap();
+    unregister_spawned_orchestrator_pid(pid);
     assert!(exit_status.success(), "server stop should exit cleanly");
-    drop(build);
+    drop(orchestrator);
 
-    let restarted = spawn_build_with_pane_history(&config_home, &runtime_dir, &socket_path);
+    let restarted = spawn_orchestrator_with_pane_history(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
     wait_for_socket(&client_socket, Duration::from_secs(5));
 
@@ -657,7 +658,7 @@ fn server_stop_then_restart_restores_pane_history() {
         "restarted server should restore saved pane history"
     );
 
-    cleanup_spawned_build(restarted, base);
+    cleanup_spawned_orchestrator(restarted, base);
 }
 
 #[test]
@@ -673,7 +674,7 @@ fn unloaded_session_survives_autosave_and_shutdown_when_recovery_is_blocked() {
     fs::write(&session_path, original).unwrap();
     fs::write(data_dir.join("session-backups"), b"blocks recovery").unwrap();
 
-    let mut build = spawn_build(&config_home, &runtime_dir, &socket_path);
+    let mut orchestrator = spawn_orchestrator(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
     run_cli_json(
         &socket_path,
@@ -690,11 +691,11 @@ fn unloaded_session_survives_autosave_and_shutdown_when_recovery_is_blocked() {
     assert_eq!(fs::read(&session_path).unwrap(), original);
 
     assert!(run_cli(&socket_path, &["server", "stop"]).status.success());
-    let pid = build.child.process_id();
-    assert!(build.child.wait().unwrap().success());
-    unregister_spawned_build_pid(pid);
+    let pid = orchestrator.child.process_id();
+    assert!(orchestrator.child.wait().unwrap().success());
+    unregister_spawned_orchestrator_pid(pid);
     assert_eq!(fs::read(&session_path).unwrap(), original);
-    cleanup_spawned_build(build, base);
+    cleanup_spawned_orchestrator(orchestrator, base);
 }
 
 #[test]
@@ -704,7 +705,7 @@ fn session_appearing_after_startup_is_preserved_before_autosave() {
     let runtime_dir = base.join("runtime");
     let socket_path = runtime_dir.join("orchestrator.sock");
     let data_dir = config_home.join(app_dir_name());
-    let build = spawn_build(&config_home, &runtime_dir, &socket_path);
+    let orchestrator = spawn_orchestrator(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
     // The API socket binds before restore; a read-only App request waits for it.
     let ready = run_cli_json(&socket_path, &["workspace", "list"]);
@@ -729,7 +730,7 @@ fn session_appearing_after_startup_is_preserved_before_autosave() {
         .map(|entry| fs::read(entry.unwrap().path()).unwrap())
         .collect();
     assert_eq!(backups, vec![original.to_vec()]);
-    cleanup_spawned_build(build, base);
+    cleanup_spawned_orchestrator(orchestrator, base);
 }
 
 #[test]
@@ -753,7 +754,7 @@ fn server_start_restores_legacy_session_through_api_identity() {
         .replace("/tmp/build", build_cwd);
     fs::write(data_dir.join("session.json"), legacy_session).unwrap();
 
-    let build = spawn_build(&config_home, &runtime_dir, &socket_path);
+    let orchestrator = spawn_orchestrator(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
     wait_for_socket(&client_socket, Duration::from_secs(5));
 
@@ -828,5 +829,5 @@ fn server_start_restores_legacy_session_through_api_identity() {
     assert_eq!(agents[0]["agent"], "pi");
     assert_eq!(agents[0]["agent_status"], "working");
 
-    cleanup_spawned_build(build, base);
+    cleanup_spawned_orchestrator(orchestrator, base);
 }

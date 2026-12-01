@@ -20,7 +20,12 @@ impl SshMachineMetadata {
             return false;
         }
         match self.os.as_str() {
-            "linux" | "macos" => path.starts_with('/') && !path.ends_with("/mise/shims/build"),
+            "linux" | "macos" => {
+                path.starts_with('/')
+                    && !["/mise/shims/orchestrator", "/mise/shims/build"]
+                        .iter()
+                        .any(|shim| path.ends_with(shim))
+            }
             "windows" => {
                 let bytes = path.as_bytes();
                 path.starts_with(r"\\")
@@ -123,15 +128,20 @@ mod tests {
     #[test]
     fn metadata_accepts_only_supported_platforms_and_absolute_paths() {
         for (os, path, valid) in [
-            ("linux", "/home/a b/build", true),
-            ("macos", "/opt/homebrew/bin/build", true),
-            ("windows", r"C:\Program Files\build.exe", true),
-            ("windows", r"\\server\share\build.exe", true),
-            ("windows", "build.exe", false),
-            ("linux", "$HOME/.local/bin/build", false),
+            ("linux", "/home/a b/orchestrator", true),
+            ("macos", "/opt/homebrew/bin/orchestrator", true),
+            ("windows", r"C:\Program Files\orchestrator.exe", true),
+            ("windows", r"\\server\share\orchestrator.exe", true),
+            ("windows", "orchestrator.exe", false),
+            ("linux", "$HOME/.local/bin/orchestrator", false),
             ("linux", "/home/user/.local/share/mise/shims/build", false),
-            ("linux", "/bin/build\nmalformed", false),
-            ("unknown", "/bin/build", false),
+            (
+                "linux",
+                "/home/user/.local/share/mise/shims/orchestrator",
+                false,
+            ),
+            ("linux", "/bin/orchestrator\nmalformed", false),
+            ("unknown", "/bin/orchestrator", false),
         ] {
             assert_eq!(
                 SshMachineMetadata {
@@ -160,7 +170,7 @@ mod tests {
         };
         let metadata = SshMachineMetadata {
             os: "macos".into(),
-            executable: "/some path/build".into(),
+            executable: "/some path/orchestrator".into(),
         };
         assert!(first.load().is_none());
         first.store(&metadata);
@@ -213,7 +223,7 @@ mod tests {
         assert!(cache.load().is_none());
         cache.store(&SshMachineMetadata {
             os: "macos".into(),
-            executable: "/bin/build".into(),
+            executable: "/bin/orchestrator".into(),
         });
         assert_eq!(std::fs::read_to_string(&other).unwrap(), "untouched");
         std::fs::remove_dir_all(root).unwrap();

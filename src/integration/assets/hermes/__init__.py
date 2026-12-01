@@ -1,4 +1,4 @@
-"""Hermes plugin installed by build to report resumable session identity."""
+"""Hermes plugin installed by Orchestrator to report resumable session identity."""
 
 # ORCHESTRATOR_RT_INTEGRATION_ID=hermes
 # ORCHESTRATOR_RT_INTEGRATION_VERSION=6
@@ -25,7 +25,7 @@ def _send_session(session_id: str, start_source: str) -> None:
     if pane_id is None:
         return
     command = [
-        os.environ.get("ORCHESTRATOR_RT_BIN_PATH") or "build",
+        os.environ.get("ORCHESTRATOR_RT_BIN_PATH") or "orchestrator",
         "pane",
         "report-agent-session",
         pane_id,

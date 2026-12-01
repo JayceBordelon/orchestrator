@@ -1,4 +1,4 @@
-//! Headless server mode — runs the build event loop without a real terminal.
+//! Headless server mode — runs the Orchestrator event loop without a real terminal.
 //!
 //! The server:
 //! - Does not enter raw mode or read stdin
@@ -188,7 +188,7 @@ enum AltScreenReadConflict {
     Defer,
 }
 
-/// The headless server — runs the build event loop without a real terminal.
+/// The headless server — runs the Orchestrator event loop without a real terminal.
 pub struct HeadlessServer {
     app: app::App,
     #[cfg(unix)]
@@ -1460,7 +1460,7 @@ impl HeadlessServer {
 
     /// Renders `ui.window_title` against the foreground client view. `None` means
     /// window titles are disabled or every token resolved empty, which leaves
-    /// the client on build's default title.
+    /// the client on Orchestrator's default title.
     fn configured_window_title(&self) -> Option<String> {
         self.foreground_window_title_target()
             .map_or_else(
@@ -1474,7 +1474,7 @@ impl HeadlessServer {
     }
 
     /// Pushes the configured outer window title to the foreground client when it
-    /// changed. build consumes each pane's own `OSC 0`/`OSC 2`, so without this
+    /// changed. Orchestrator consumes each pane's own `OSC 0`/`OSC 2`, so without this
     /// the host terminal title never follows the session — which is what window
     /// managers read for tab and group bar labels.
     fn sync_window_title(&mut self) {
@@ -1542,7 +1542,7 @@ impl HeadlessServer {
         };
         let set_title = title.is_some();
         // An explicit title suppresses `ui.window_title` until it is cleared,
-        // and clearing restores the configured title rather than only "build".
+        // and clearing restores the configured title rather than only "Orchestrator".
         self.api_window_title = title.clone();
         let title = title.or_else(|| self.configured_window_title());
         let changed = self.send_window_title(title);
@@ -2117,7 +2117,8 @@ impl HeadlessServer {
                 size,
                 max,
             } => {
-                let detail = format!("Input message is {size} bytes; build's limit is {max} bytes");
+                let detail =
+                    format!("Input message is {size} bytes; orchestrator's limit is {max} bytes");
                 let message = if matches!(
                     self.clients.get(&client_id).map(|client| &client.mode),
                     Some(ClientConnectionMode::ClientShell)
@@ -3133,7 +3134,7 @@ impl HeadlessServer {
         let _ = msg.respond_to.send(response);
 
         // Forward new toast state only when a client-local delivery mode is selected.
-        // build delivery renders the toast in-frame and must not ask clients to
+        // Orchestrator delivery renders the toast in-frame and must not ask clients to
         // show a terminal or system notification.
         let toast_after = self.app.state.toast.clone();
         let forwarded_toast_from_state = if should_forward_toast_to_clients(

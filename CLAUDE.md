@@ -1,14 +1,16 @@
-# build
+# Orchestrator
 
-build is Jayce's terminal runtime for coding agents: one master pane, a board
+Orchestrator is Jayce's terminal runtime for coding agents: one master pane, a board
 that shows every subagent, and a skill that teaches agents the model. It
 started as a fork of herdr and no longer merges from it. `AGENTS.md` holds the
 general engineering rules, and this file wins where they differ.
 
 ## Identity rules
 
-- The product, command and every user-visible name is `build`, lowercase.
-  `src/fork_identity.rs` holds `PRODUCT_NAME` and the other identity constants.
+- The product is Orchestrator in everything a person reads, and the command is
+  `orchestrator`. `build` stays a silent alias of the command (the same binary).
+  `src/fork_identity.rs` holds `PRODUCT_NAME`, `COMMAND_NAME` and the other identity
+  constants. What must still name the product of before is in `src/old_name.rs`.
   Use them, never a new literal.
 - The package is `orchestrator-cli` and its bin is `orchestrator`. Tracing
   targets follow the bin, so log filters use `orchestrator=`.
@@ -77,7 +79,7 @@ and the number of agents. `board/draw.rs` is a pure function of the view.
 `ORCHESTRATOR_RT_UI_SHOTS=dir cargo nextest run --run-ignored only board_shots`
 renders real frames to look at.
 
-Agents running inside build learn this model from `skills/orchestrator/SKILL.md`
+Agents running inside Orchestrator learn this model from `skills/orchestrator/SKILL.md`
 (printed by `orchestrator --skill`, compiled into the binary). Update it whenever the
 layout model or a keybind it names changes, or agents report intended
 behavior as bugs.

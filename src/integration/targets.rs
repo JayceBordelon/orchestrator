@@ -1634,7 +1634,7 @@ pub(crate) fn install_antigravity_cli() -> io::Result<AntigravityCliInstallPaths
         ))
     })?;
 
-    // The build block is build-owned, so rewrite it wholesale and leave every
+    // The Orchestrator block is Orchestrator-owned, so rewrite it wholesale and leave every
     // other named hook untouched.
     remove_old_antigravity_block(hooks);
     hooks.insert(
@@ -1670,10 +1670,10 @@ pub(crate) fn antigravity_cli_hook_command(hook_path: &Path, action: &str) -> St
     }
 }
 
-/// Builds the build-owned `hooks.json` block for Antigravity CLI.
+/// Builds the Orchestrator-owned `hooks.json` block for Antigravity CLI.
 ///
-/// Every event build registers takes a flat handler list; the `matcher`/`hooks`
-/// group is only valid for the tool events, which build does not use.
+/// Every event Orchestrator registers takes a flat handler list; the `matcher`/`hooks`
+/// group is only valid for the tool events, which orchestrator does not use.
 fn antigravity_cli_hook_block(hook_path: &Path) -> Value {
     let mut block = Map::new();
     for (event, action) in ANTIGRAVITY_CLI_HOOK_EVENTS {
@@ -1725,7 +1725,7 @@ pub(crate) fn uninstall_antigravity_cli() -> io::Result<AntigravityCliUninstallR
     })
 }
 
-/// The complete build-owned Grok hook config. Installation and status share
+/// The complete Orchestrator-owned Grok hook config. Installation and status share
 /// this value so any config drift is reported as outdated.
 fn grok_hook_command(hook_path: &Path) -> String {
     #[cfg(windows)]
@@ -1769,7 +1769,7 @@ pub(crate) fn install_grok() -> io::Result<GrokInstallPaths> {
         )));
     }
 
-    // Grok merges every `~/.grok/hooks/*.json`, so build owns a dedicated
+    // Grok merges every `~/.grok/hooks/*.json`, so Orchestrator owns a dedicated
     // config file and never edits the user's other hooks. The hook script and
     // its config live side by side under `hooks/`.
     let hooks_dir = dir.join("hooks");
@@ -1797,7 +1797,7 @@ pub(crate) fn uninstall_grok() -> io::Result<GrokUninstallResult> {
     let hook_path = hooks_dir.join(GROK_HOOK_INSTALL_NAME);
     let config_path = hooks_dir.join(GROK_HOOK_CONFIG_INSTALL_NAME);
 
-    // build owns both files outright, so removal is a straight delete.
+    // Orchestrator owns both files outright, so removal is a straight delete.
     let removed_config_file = remove_integration_file(&config_path)?;
     let removed_hook_file = remove_integration_file(&hook_path)?;
 

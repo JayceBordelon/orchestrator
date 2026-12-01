@@ -256,7 +256,7 @@ def verdict(case, mode, evidence):
             if origin not in (None, "empty-paste"):
                 return "fail", f"Direct empty paste was decoded as {origin}, not an empty paste"
             return "pass", "Terminal emitted an empty bracketed paste for image-only clipboard"
-        if evidence.get("path") != "build-remote":
+        if evidence.get("path") != "orchestrator-remote":
             return "not_run", "Clipboard image bridge requires the remote-client gauntlet path"
         if not raw.startswith(b"\x1b[200~") or not raw.endswith(b"\x1b[201~"):
             return "fail", "Remote clipboard image did not reach the pane as one paste"
@@ -494,7 +494,7 @@ def qualification_matrix(result):
             table.append((name, "MANUAL", "MANUAL"))
             continue
         build_modes = {"legacy"} if name in {"Mouse after resize", "Runtime mode transitions"} else {"mok2"} if "Enter" in name or name in {"Resize 120 -> 80", "Dead-key composition", "AltGr", "IME composition"} else {"legacy"}
-        build_path = "build-remote" if name == "Remote clipboard image" else "build"
+        build_path = "orchestrator-remote" if name == "Remote clipboard image" else "build"
         if release:
             required_widths = {120, 80} if name == "Resize 120 -> 80" else None
             table.append((name, cell(case_ids, width, "build", build_modes, {"stable"}, required_widths, {"legacy", "mok2"}),
@@ -508,11 +508,11 @@ def qualification_matrix(result):
 def build_protocol_proven(result, channels=None):
     runs = {(host.get("channel"), run.get("path"), run.get("mode"), run.get("nonce"))
             for host in result.get("hosts", []) for run in host.get("runs", [])
-            if run.get("path") in {"build", "build-remote"} and run.get("nonce")
+            if run.get("path") in {"build", "orchestrator-remote"} and run.get("nonce")
             and (channels is None or host.get("channel") in channels)}
     proven = {(row.get("host"), row.get("path"), row.get("mode"), row.get("nonce"))
               for row in result.get("observations", [])
-              if row.get("path") in {"build", "build-remote"} and row.get("input_reader") == "windows-console"
+              if row.get("path") in {"build", "orchestrator-remote"} and row.get("input_reader") == "windows-console"
               and row.get("input_transport") == "win32-serialized" and row.get("nonce")}
     return bool(runs) and runs <= proven
 

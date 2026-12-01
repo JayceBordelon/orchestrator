@@ -268,7 +268,7 @@ const ANTIGRAVITY_CLI_HOOK_ASSET: &str =
     include_str!("assets/antigravity_cli/orchestrator-agent-state.sh");
 const ANTIGRAVITY_CLI_INTEGRATION_VERSION: u32 = 5;
 /// Antigravity CLI keys `hooks.json` by hook name, so every build entry lives
-/// under one build-owned block that install rewrites and uninstall removes.
+/// under one Orchestrator-owned block that install rewrites and uninstall removes.
 const ANTIGRAVITY_CLI_HOOK_BLOCK_NAME: &str = "orchestrator";
 const ANTIGRAVITY_CLI_HOOK_TIMEOUT_SEC: u64 = 10;
 /// `(event, reported action)`. Session-only: `PreInvocation` is the only event

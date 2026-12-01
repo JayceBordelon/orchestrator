@@ -219,18 +219,18 @@ pub fn config_diagnostic_summary(diagnostics: &[String]) -> Option<String> {
         .any(|diagnostic| diagnostic.contains("using defaults"))
     {
         if read_error {
-            " unreadable; using defaults"
+            " unreadable, defaults"
         } else {
-            " invalid; using defaults"
+            " invalid, defaults"
         }
     } else if diagnostics
         .iter()
         .any(|diagnostic| diagnostic.contains("keeping current config"))
     {
         if read_error {
-            " unreadable; keeping current config"
+            " unreadable, old kept"
         } else {
-            " invalid; keeping current config"
+            " invalid, old kept"
         }
     } else if diagnostics
         .iter()
@@ -241,7 +241,7 @@ pub fn config_diagnostic_summary(diagnostics: &[String]) -> Option<String> {
         ""
     };
 
-    Some(format!("{target}{impact}; build config check"))
+    Some(format!("{target}{impact}: orchestrator config check"))
 }
 
 pub fn load_live_config() -> Result<LoadedConfig, Vec<String>> {
@@ -807,7 +807,7 @@ mod tests {
 
         assert_eq!(
             config_diagnostic_summary(&diagnostics).as_deref(),
-            Some("config.toml; build config check")
+            Some("config.toml: orchestrator config check")
         );
     }
 
@@ -820,7 +820,7 @@ mod tests {
 
         assert_eq!(
             config_diagnostic_summary(&diagnostics).as_deref(),
-            Some("config.toml has unknown keys; build config check")
+            Some("config.toml has unknown keys: orchestrator config check")
         );
     }
 
@@ -833,7 +833,7 @@ mod tests {
 
         assert_eq!(
             config_diagnostic_summary(&diagnostics).as_deref(),
-            Some("config.toml; build config check")
+            Some("config.toml: orchestrator config check")
         );
     }
 
@@ -846,7 +846,7 @@ mod tests {
 
         assert_eq!(
             config_diagnostic_summary(&diagnostics).as_deref(),
-            Some("config.toml invalid; using defaults; build config check")
+            Some("config.toml invalid, defaults: orchestrator config check")
         );
     }
 
@@ -855,14 +855,14 @@ mod tests {
         let startup = vec!["config read error: permission denied; using defaults".to_string()];
         assert_eq!(
             config_diagnostic_summary(&startup).as_deref(),
-            Some("config.toml unreadable; using defaults; build config check")
+            Some("config.toml unreadable, defaults: orchestrator config check")
         );
 
         let reload =
             vec!["config read error: permission denied; keeping current config".to_string()];
         assert_eq!(
             config_diagnostic_summary(&reload).as_deref(),
-            Some("config.toml unreadable; keeping current config; build config check")
+            Some("config.toml unreadable, old kept: orchestrator config check")
         );
     }
 
@@ -875,7 +875,7 @@ mod tests {
 
         assert_eq!(
             config_diagnostic_summary(&diagnostics).as_deref(),
-            Some("config.toml invalid; keeping current config; build config check")
+            Some("config.toml invalid, old kept: orchestrator config check")
         );
     }
 
@@ -941,7 +941,7 @@ name = "catppucin"
 delivery = "system"
 
 [ui.toast]
-delivery = "build"
+delivery = "orchestrator"
 "#,
         )
         .unwrap();
@@ -953,7 +953,7 @@ delivery = "build"
         assert!(loaded.invalid_sections.is_empty());
         assert_eq!(
             loaded.config.ui.toast.delivery,
-            super::super::ToastDelivery::Build
+            super::super::ToastDelivery::Orchestrator
         );
     }
 
@@ -1012,7 +1012,7 @@ claude = [["terminal_title"]]
         assert!(!loaded.config.ui.mouse_capture);
         assert_eq!(
             loaded.config.ui.toast.delivery,
-            super::super::ToastDelivery::Build
+            super::super::ToastDelivery::Orchestrator
         );
         assert!(loaded
             .config

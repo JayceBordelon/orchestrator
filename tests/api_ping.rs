@@ -12,8 +12,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use support::{
-    cleanup_test_base, register_runtime_dir, register_spawned_build_pid,
-    unregister_spawned_build_pid,
+    cleanup_test_base, register_runtime_dir, register_spawned_orchestrator_pid,
+    unregister_spawned_orchestrator_pid,
 };
 
 fn unique_test_dir() -> PathBuf {
@@ -24,15 +24,15 @@ fn unique_test_dir() -> PathBuf {
     PathBuf::from(format!("/tmp/hapi-{}-{nanos}", std::process::id()))
 }
 
-struct SpawnedBuild {
+struct SpawnedOrchestrator {
     _master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
 }
 
-impl Drop for SpawnedBuild {
+impl Drop for SpawnedOrchestrator {
     fn drop(&mut self) {
         let pid = self.child.process_id();
-        support::stop_spawned_build(&mut *self.child);
+        support::stop_spawned_orchestrator(&mut *self.child);
 
         if let Some(pid) = pid {
             let deadline = Instant::now() + Duration::from_secs(2);
@@ -46,12 +46,12 @@ impl Drop for SpawnedBuild {
                 thread::sleep(Duration::from_millis(20));
             }
 
-            unregister_spawned_build_pid(Some(pid));
+            unregister_spawned_orchestrator_pid(Some(pid));
         }
     }
 }
 
-fn cleanup_spawned_build(spawned: SpawnedBuild, base: PathBuf) {
+fn cleanup_spawned_orchestrator(spawned: SpawnedOrchestrator, base: PathBuf) {
     drop(spawned);
     cleanup_test_base(&base);
 }
@@ -86,17 +86,21 @@ fn wait_for_path(path: &Path, timeout: Duration) {
     panic!("path did not appear at {}", path.display());
 }
 
-fn spawn_build(config_home: &Path, runtime_dir: &Path, socket_path: &Path) -> SpawnedBuild {
-    spawn_build_with_options(config_home, runtime_dir, socket_path, None, "/bin/sh")
+fn spawn_orchestrator(
+    config_home: &Path,
+    runtime_dir: &Path,
+    socket_path: &Path,
+) -> SpawnedOrchestrator {
+    spawn_orchestrator_with_options(config_home, runtime_dir, socket_path, None, "/bin/sh")
 }
 
-fn spawn_build_with_path(
+fn spawn_orchestrator_with_path(
     config_home: &Path,
     runtime_dir: &Path,
     socket_path: &Path,
     path_override: Option<&Path>,
-) -> SpawnedBuild {
-    spawn_build_with_options(
+) -> SpawnedOrchestrator {
+    spawn_orchestrator_with_options(
         config_home,
         runtime_dir,
         socket_path,
@@ -106,22 +110,22 @@ fn spawn_build_with_path(
 }
 
 #[cfg(target_os = "linux")]
-fn spawn_build_with_shell(
+fn spawn_orchestrator_with_shell(
     config_home: &Path,
     runtime_dir: &Path,
     socket_path: &Path,
     shell: &str,
-) -> SpawnedBuild {
-    spawn_build_with_options(config_home, runtime_dir, socket_path, None, shell)
+) -> SpawnedOrchestrator {
+    spawn_orchestrator_with_options(config_home, runtime_dir, socket_path, None, shell)
 }
 
-fn spawn_build_with_options(
+fn spawn_orchestrator_with_options(
     config_home: &Path,
     runtime_dir: &Path,
     socket_path: &Path,
     path_override: Option<&Path>,
     shell: &str,
-) -> SpawnedBuild {
+) -> SpawnedOrchestrator {
     fs::create_dir_all(config_home.join("orchestrator")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     register_runtime_dir(runtime_dir);
@@ -141,7 +145,7 @@ fn spawn_build_with_options(
         .unwrap();
 
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
-    support::isolate_build_test_process(&mut cmd);
+    support::isolate_orchestrator_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
@@ -154,9 +158,9 @@ fn spawn_build_with_options(
     }
 
     let child = pair.slave.spawn_command(cmd).unwrap();
-    register_spawned_build_pid(child.process_id());
+    register_spawned_orchestrator_pid(child.process_id());
 
-    SpawnedBuild {
+    SpawnedOrchestrator {
         _master: pair.master,
         child,
     }
@@ -295,7 +299,7 @@ fn ping_over_socket_returns_version() {
     let runtime_dir = base.join("runtime");
     let socket_path = runtime_dir.join("orchestrator.sock");
 
-    let child = spawn_build(&config_home, &runtime_dir, &socket_path);
+    let child = spawn_orchestrator(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
 
     let value = send_request(
@@ -309,7 +313,7 @@ fn ping_over_socket_returns_version() {
     // Changing this value means old clients/servers are no longer compatible.
     assert_eq!(value["result"]["protocol"], 22);
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[test]
@@ -322,14 +326,14 @@ fn spawned_server_ignores_inherited_pane_env() {
     let startup_cwd = base.join("startup");
     fs::create_dir_all(&startup_cwd).unwrap();
 
-    // A shell inside a build pane passes these to every process it starts.
+    // A shell inside an Orchestrator pane passes these to every process it starts.
     let saved: Vec<_> = ["ORCHESTRATOR_RT_STARTUP_CWD", "ORCHESTRATOR_RT_SESSION"]
         .into_iter()
         .map(|name| (name, std::env::var_os(name)))
         .collect();
     std::env::set_var("ORCHESTRATOR_RT_STARTUP_CWD", &startup_cwd);
     std::env::set_var("ORCHESTRATOR_RT_SESSION", "inherited");
-    let child = spawn_build(&config_home, &runtime_dir, &socket_path);
+    let child = spawn_orchestrator(&config_home, &runtime_dir, &socket_path);
     for (name, value) in saved {
         match value {
             Some(value) => std::env::set_var(name, value),
@@ -346,11 +350,11 @@ fn spawned_server_ignores_inherited_pane_env() {
     let app_dir = if cfg!(debug_assertions) {
         "orchestrator-dev"
     } else {
-        "build"
+        "orchestrator"
     };
     assert!(!config_home.join(app_dir).join("sessions").exists());
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[test]
@@ -361,7 +365,7 @@ fn server_reload_agent_manifests_reports_runtime_override() {
     let runtime_dir = base.join("runtime");
     let socket_path = runtime_dir.join("orchestrator.sock");
 
-    let child = spawn_build(&config_home, &runtime_dir, &socket_path);
+    let child = spawn_orchestrator(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
 
     let override_dir = config_home.join("orchestrator-dev").join("agent-detection");
@@ -395,7 +399,7 @@ contains = ["server-reload-marker"]
     assert_eq!(codex["source"], override_path.display().to_string());
     assert!(codex.get("warning").is_none());
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[cfg(target_os = "linux")]
@@ -407,7 +411,8 @@ fn shutdown_preserves_session_after_shell_is_signaled() {
     let runtime_dir = base.join("runtime");
     let socket_path = runtime_dir.join("orchestrator.sock");
 
-    let mut child = spawn_build_with_shell(&config_home, &runtime_dir, &socket_path, "/bin/sh");
+    let mut child =
+        spawn_orchestrator_with_shell(&config_home, &runtime_dir, &socket_path, "/bin/sh");
     wait_for_socket(&socket_path, Duration::from_secs(5));
 
     let created = send_request(
@@ -467,7 +472,7 @@ fn shutdown_preserves_session_after_shell_is_signaled() {
         Some(1)
     );
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -479,7 +484,7 @@ fn workspace_list_and_create_round_trip() {
     let runtime_dir = base.join("runtime");
     let socket_path = runtime_dir.join("orchestrator.sock");
 
-    let child = spawn_build(&config_home, &runtime_dir, &socket_path);
+    let child = spawn_orchestrator(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
 
     let empty = send_request(
@@ -707,7 +712,7 @@ fn workspace_list_and_create_round_trip() {
     );
     assert_eq!(timeout["error"]["code"], "timeout");
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -719,7 +724,7 @@ fn tab_methods_round_trip_over_socket() {
     let runtime_dir = base.join("runtime");
     let socket_path = runtime_dir.join("orchestrator.sock");
 
-    let child = spawn_build(&config_home, &runtime_dir, &socket_path);
+    let child = spawn_orchestrator(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
 
     let created = send_request(
@@ -826,7 +831,7 @@ fn tab_methods_round_trip_over_socket() {
     );
     assert_eq!(closed["result"]["type"], "ok");
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[cfg(target_os = "linux")]
@@ -842,7 +847,8 @@ fn pane_info_reports_foreground_cwd_without_changing_pane_cwd() {
     let runtime_dir = base.join("runtime");
     let socket_path = runtime_dir.join("orchestrator.sock");
 
-    let child = spawn_build_with_shell(&config_home, &runtime_dir, &socket_path, "/bin/bash");
+    let child =
+        spawn_orchestrator_with_shell(&config_home, &runtime_dir, &socket_path, "/bin/bash");
     wait_for_socket(&socket_path, Duration::from_secs(5));
 
     let created = send_request(
@@ -984,7 +990,7 @@ fn pane_info_reports_foreground_cwd_without_changing_pane_cwd() {
         foreground.display().to_string()
     );
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[cfg(target_os = "linux")]
@@ -1002,7 +1008,8 @@ fn new_terminal_cwd_follow_ignores_nonleader_group_member_cwd() {
     let runtime_dir = base.join("runtime");
     let socket_path = runtime_dir.join("orchestrator.sock");
 
-    let child = spawn_build_with_shell(&config_home, &runtime_dir, &socket_path, "/bin/bash");
+    let child =
+        spawn_orchestrator_with_shell(&config_home, &runtime_dir, &socket_path, "/bin/bash");
     wait_for_socket(&socket_path, Duration::from_secs(5));
 
     let created = send_request(
@@ -1124,7 +1131,7 @@ fn new_terminal_cwd_follow_ignores_nonleader_group_member_cwd() {
         base.display().to_string()
     );
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1147,7 +1154,7 @@ fn agent_start_targets_existing_pane_over_socket() {
     .unwrap();
     fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let child = spawn_build_with_path(&config_home, &runtime_dir, &socket_path, Some(&bin));
+    let child = spawn_orchestrator_with_path(&config_home, &runtime_dir, &socket_path, Some(&bin));
     wait_for_socket(&socket_path, Duration::from_secs(5));
     let workspace = send_request(
         &socket_path,
@@ -1210,7 +1217,7 @@ fn agent_start_targets_existing_pane_over_socket() {
         .unwrap()
         .contains(&terminal_id));
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[test]
@@ -1221,7 +1228,7 @@ fn agent_methods_round_trip_over_socket() {
     let runtime_dir = base.join("runtime");
     let socket_path = runtime_dir.join("orchestrator.sock");
 
-    let child = spawn_build(&config_home, &runtime_dir, &socket_path);
+    let child = spawn_orchestrator(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
 
     let created = send_request(
@@ -1374,7 +1381,7 @@ fn agent_methods_round_trip_over_socket() {
     assert_eq!(focused["result"]["agent"]["tab_id"], second_tab_id);
     assert_eq!(focused["result"]["agent"]["focused"], true);
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[test]
@@ -1385,7 +1392,7 @@ fn tab_create_with_no_focus_preserves_active_tab() {
     let runtime_dir = base.join("runtime");
     let socket_path = runtime_dir.join("orchestrator.sock");
 
-    let child = spawn_build(&config_home, &runtime_dir, &socket_path);
+    let child = spawn_orchestrator(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
 
     let created = send_request(
@@ -1432,7 +1439,7 @@ fn tab_create_with_no_focus_preserves_active_tab() {
     assert_eq!(tabs[1]["tab_id"], second_tab_id);
     assert_eq!(tabs[1]["focused"], false);
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1462,7 +1469,7 @@ fn events_subscribe_streams_workspace_tab_and_agent_events() {
 
     let inherited_path = std::env::var("PATH").unwrap_or_default();
     let path_override = format!("{}:{}", bin_dir.display(), inherited_path);
-    let child = spawn_build_with_path(
+    let child = spawn_orchestrator_with_path(
         &config_home,
         &runtime_dir,
         &socket_path,
@@ -1577,7 +1584,7 @@ fn events_subscribe_streams_workspace_tab_and_agent_events() {
     assert_eq!(renamed_event["data"]["tab_id"], second_tab_id);
     assert_eq!(renamed_event["data"]["label"], "logs");
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1589,7 +1596,7 @@ fn events_subscribe_streams_pane_split_and_close_events() {
     let runtime_dir = base.join("runtime");
     let socket_path = runtime_dir.join("orchestrator.sock");
 
-    let child = spawn_build(&config_home, &runtime_dir, &socket_path);
+    let child = spawn_orchestrator(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
 
     let created = send_request(
@@ -1660,7 +1667,7 @@ fn events_subscribe_streams_pane_split_and_close_events() {
     );
     assert_eq!(pane_closed["data"]["pane_id"], split_pane_id);
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1672,7 +1679,7 @@ fn events_subscribe_streams_tab_and_workspace_close_events() {
     let runtime_dir = base.join("runtime");
     let socket_path = runtime_dir.join("orchestrator.sock");
 
-    let child = spawn_build(&config_home, &runtime_dir, &socket_path);
+    let child = spawn_orchestrator(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
 
     let created = send_request(
@@ -1743,7 +1750,7 @@ fn events_subscribe_streams_tab_and_workspace_close_events() {
     let workspace_closed = wait_for_event(&mut reader, "workspace_closed", Duration::from_secs(2));
     assert_eq!(workspace_closed["data"]["workspace_id"], workspace_id);
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1770,7 +1777,7 @@ fn pane_report_agent_updates_effective_state() {
 
     let inherited_path = std::env::var("PATH").unwrap_or_default();
     let path_override = format!("{}:{}", bin_dir.display(), inherited_path);
-    let child = spawn_build_with_path(
+    let child = spawn_orchestrator_with_path(
         &config_home,
         &runtime_dir,
         &socket_path,
@@ -1962,7 +1969,7 @@ fn pane_report_agent_updates_effective_state() {
         "invalid_metadata_source"
     );
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1973,7 +1980,7 @@ fn pane_report_agent_accepts_unknown_agent_labels() {
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
     let socket_path = runtime_dir.join("orchestrator.sock");
-    let child = spawn_build(&config_home, &runtime_dir, &socket_path);
+    let child = spawn_orchestrator(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
 
     let created = send_request(
@@ -2007,7 +2014,7 @@ fn pane_report_agent_accepts_unknown_agent_labels() {
     assert_eq!(pane["result"]["pane"]["agent"], "hermes");
     assert_eq!(pane["result"]["pane"]["agent_status"], "working");
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -2041,7 +2048,7 @@ fn official_release_waits_for_confirmed_process_exit() {
 
     let inherited_path = std::env::var("PATH").unwrap_or_default();
     let path_override = format!("{}:{}", bin_dir.display(), inherited_path);
-    let child = spawn_build_with_path(
+    let child = spawn_orchestrator_with_path(
         &config_home,
         &runtime_dir,
         &socket_path,
@@ -2166,7 +2173,7 @@ fn official_release_waits_for_confirmed_process_exit() {
         thread::sleep(Duration::from_millis(50));
     }
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -2192,7 +2199,7 @@ fn pane_clear_agent_authority_restores_fallback_state() {
 
     let inherited_path = std::env::var("PATH").unwrap_or_default();
     let path_override = format!("{}:{}", bin_dir.display(), inherited_path);
-    let child = spawn_build_with_path(
+    let child = spawn_orchestrator_with_path(
         &config_home,
         &runtime_dir,
         &socket_path,
@@ -2288,7 +2295,7 @@ fn pane_clear_agent_authority_restores_fallback_state() {
     assert_eq!(pane["result"]["pane"]["agent"], "pi");
     assert_eq!(pane["result"]["pane"]["agent_status"], fallback_status);
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[test]
@@ -2317,7 +2324,7 @@ fn events_subscribe_streams_output_and_agent_status_events() {
 
     let inherited_path = std::env::var("PATH").unwrap_or_default();
     let path_override = format!("{}:{}", bin_dir.display(), inherited_path);
-    let child = spawn_build_with_path(
+    let child = spawn_orchestrator_with_path(
         &config_home,
         &runtime_dir,
         &socket_path,
@@ -2412,7 +2419,7 @@ fn events_subscribe_streams_output_and_agent_status_events() {
     assert_eq!(agent_idle["data"]["agent_status"], "idle");
     assert_eq!(agent_idle["data"]["agent"], "pi");
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[test]
@@ -2445,7 +2452,7 @@ fn pane_info_and_subscriptions_expose_done_agent_status() {
 
     let inherited_path = std::env::var("PATH").unwrap_or_default();
     let path_override = format!("{}:{}", bin_dir.display(), inherited_path);
-    let child = spawn_build_with_path(
+    let child = spawn_orchestrator_with_path(
         &config_home,
         &runtime_dir,
         &socket_path,
@@ -2562,7 +2569,7 @@ fn pane_info_and_subscriptions_expose_done_agent_status() {
 
     fs::write(&stop_file, "stop").unwrap();
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }
 
 #[test]
@@ -2573,7 +2580,7 @@ fn metadata_status_subscription_filter_and_ttl_expiry_are_observable() {
     let runtime_dir = base.join("runtime");
     let socket_path = runtime_dir.join("orchestrator.sock");
 
-    let child = spawn_build(&config_home, &runtime_dir, &socket_path);
+    let child = spawn_orchestrator(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
 
     let created = send_request(
@@ -2657,5 +2664,5 @@ fn metadata_status_subscription_filter_and_ttl_expiry_are_observable() {
     assert_eq!(expiry_event["data"]["agent"], "pi");
     assert!(expiry_event["data"]["title"].is_null());
 
-    cleanup_spawned_build(child, base);
+    cleanup_spawned_orchestrator(child, base);
 }

@@ -254,7 +254,7 @@ mod tests {
             actual.remove("pane.link.resolve").as_deref(),
             Some("f5e4a3e01453ae7b188f127ce951c12c20e0bebcc17cc364eeb6d1a01fd5bf81")
         );
-        // build board cards poll pane screens through pane.read and answer an
+        // Orchestrator board cards poll pane screens through pane.read and answer an
         // agent's numbered question with pane.send_text.
         assert_eq!(
             actual.remove("pane.read").as_deref(),

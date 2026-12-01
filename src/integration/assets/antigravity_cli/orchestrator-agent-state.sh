@@ -1,12 +1,12 @@
 #!/bin/sh
-# installed by build
-# managed by build; reinstalling or updating the integration overwrites this file.
+# installed by Orchestrator
+# managed by Orchestrator; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
 # ORCHESTRATOR_RT_INTEGRATION_ID=antigravity_cli
 # ORCHESTRATOR_RT_INTEGRATION_VERSION=5
 
-# Session-only: this hook reports the Antigravity conversation so build can
-# resume the pane. Lifecycle state comes from build's screen detection.
+# Session-only: this hook reports the Antigravity conversation so Orchestrator can
+# resume the pane. Lifecycle state comes from Orchestrator's screen detection.
 
 set -eu
 

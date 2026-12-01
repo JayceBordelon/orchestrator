@@ -300,7 +300,7 @@ fn headless_api_request_drains_all_pending_internal_events_before_reading_state(
             .event_tx
             .try_send(AppEvent::UpdateReady {
                 version: format!("4.0.{i}"),
-                install_command: "build install".into(),
+                install_command: "orchestrator install".into(),
             })
             .unwrap();
     }
@@ -556,17 +556,17 @@ fn api_window_title_wins_until_it_is_cleared() {
     let (mut server, control_rx) = window_title_test_server();
     server.app.configure_window_title("{workspace}");
 
-    server.handle_client_window_title_api("set".into(), Some("build api".into()));
+    server.handle_client_window_title_api("set".into(), Some("orchestrator api".into()));
     assert_eq!(
         next_window_title(&control_rx),
-        Some(Some("build api".to_string()))
+        Some(Some("orchestrator api".to_string()))
     );
 
     server.app.state.workspaces[0].custom_name = Some("ops".into());
     server.sync_window_title();
     assert!(no_window_title(&control_rx));
 
-    // Clearing hands the title back to ui.window_title, not to "build".
+    // Clearing hands the title back to ui.window_title, not to "Orchestrator".
     server.handle_client_window_title_api("clear".into(), None);
     assert_eq!(
         next_window_title(&control_rx),
@@ -577,14 +577,14 @@ fn api_window_title_wins_until_it_is_cleared() {
 }
 
 #[test]
-fn clearing_the_api_title_falls_back_to_build_when_window_titles_are_disabled() {
+fn clearing_the_api_title_falls_back_to_orchestrator_when_window_titles_are_disabled() {
     let (mut server, control_rx) = window_title_test_server();
     server.app.configure_window_title("");
 
-    server.handle_client_window_title_api("set".into(), Some("build api".into()));
+    server.handle_client_window_title_api("set".into(), Some("orchestrator api".into()));
     assert_eq!(
         next_window_title(&control_rx),
-        Some(Some("build api".to_string()))
+        Some(Some("orchestrator api".to_string()))
     );
 
     server.handle_client_window_title_api("clear".into(), None);
@@ -7349,7 +7349,7 @@ fn notification_show_uses_client_shell_policy_independent_of_server_delivery() {
         api::schema::NotificationShowParams {
             title: "plugin title".into(),
             body: Some("plugin body".into()),
-            position: Some(crate::config::ToastBuildPosition::TopLeft),
+            position: Some(crate::config::ToastOrchestratorPosition::TopLeft),
             sound: api::schema::NotificationShowSound::Done,
         },
     );
@@ -7373,7 +7373,7 @@ fn notification_show_uses_client_shell_policy_independent_of_server_delivery() {
             workspace_id: None,
             tab_id: None,
             pane_id: None,
-            position: Some(crate::config::ToastBuildPosition::TopLeft),
+            position: Some(crate::config::ToastOrchestratorPosition::TopLeft),
         })
     );
 }
@@ -7481,7 +7481,7 @@ fn oversized_paste_rejection_notifies_only_the_sending_client() {
     ) {
         ServerMessage::ClientShellError { message } => assert_eq!(
             message,
-            "Paste rejected: Input message is 5000012 bytes; build's limit is 1048576 bytes"
+            "Paste rejected: Input message is 5000012 bytes; orchestrator's limit is 1048576 bytes"
         ),
         other => panic!("expected client shell paste error, got {other:?}"),
     }
@@ -7511,7 +7511,7 @@ fn oversized_paste_rejection_notifies_only_the_sending_client() {
     ) {
         ServerMessage::ClientShellError { message } => assert_eq!(
             message,
-            "Paste rejected: Input message is 7000000 bytes; build's limit is 1048576 bytes"
+            "Paste rejected: Input message is 7000000 bytes; orchestrator's limit is 1048576 bytes"
         ),
         other => panic!("expected client shell paste error, got {other:?}"),
     }
@@ -7542,11 +7542,11 @@ fn update_notification_reaches_client_shell_independent_of_delivery() {
         ),
     );
     server.foreground_client_id = Some(1);
-    server.app.state.toast_config.delivery = crate::config::ToastDelivery::Build;
+    server.app.state.toast_config.delivery = crate::config::ToastDelivery::Orchestrator;
 
     let changed = server.handle_internal_event_with_forwarding(AppEvent::UpdateReady {
         version: "9.9.9".to_string(),
-        install_command: "build update".into(),
+        install_command: "orchestrator update".into(),
     });
 
     assert!(changed);
@@ -7583,7 +7583,7 @@ fn update_notification_is_semantic_for_system_delivery() {
 
     let changed = server.handle_internal_event_with_forwarding(AppEvent::UpdateReady {
         version: "9.9.9".to_string(),
-        install_command: "build update".into(),
+        install_command: "orchestrator update".into(),
     });
 
     assert!(changed);
@@ -7597,10 +7597,10 @@ fn update_notification_is_semantic_for_system_delivery() {
                 notification.kind,
                 protocol::SemanticNotificationKind::UpdateInstalled
             );
-            assert_eq!(notification.title, "build v9.9.9 available");
+            assert_eq!(notification.title, "Orchestrator v9.9.9 available");
             assert_eq!(
                 notification.body.as_deref(),
-                Some("detach, run `build update`, then run build again to reconnect")
+                Some("detach, run `orchestrator update`, then run orchestrator again to reconnect")
             );
         }
         other => panic!("expected semantic update notification, got {other:?}"),
@@ -7632,7 +7632,7 @@ fn notification_show_api_forwards_one_semantic_client_notification() {
             method: api::schema::Method::NotificationShow(api::schema::NotificationShowParams {
                 title: "build failed".into(),
                 body: Some("api workspace".into()),
-                position: Some(crate::config::ToastBuildPosition::TopLeft),
+                position: Some(crate::config::ToastOrchestratorPosition::TopLeft),
                 sound: api::schema::NotificationShowSound::Request,
             }),
         },
@@ -7807,7 +7807,7 @@ fn notification_show_api_includes_sound_in_semantic_event() {
         ),
     );
     server.foreground_client_id = Some(1);
-    server.app.state.toast_config.delivery = crate::config::ToastDelivery::Build;
+    server.app.state.toast_config.delivery = crate::config::ToastDelivery::Orchestrator;
 
     let (respond_to, response_rx) = std::sync::mpsc::channel();
     assert!(

@@ -1,5 +1,5 @@
-// installed by build
-// managed by build; reinstalling or updating the integration overwrites this file.
+// installed by Orchestrator
+// managed by Orchestrator; reinstalling or updating the integration overwrites this file.
 // add custom hooks/plugins beside this file instead of editing it.
 // ORCHESTRATOR_RT_INTEGRATION_ID=opencode
 // ORCHESTRATOR_RT_INTEGRATION_VERSION=14
@@ -218,7 +218,7 @@ export const BuildAgentStatePlugin = async () => {
 // V1 local run/Mini retain their server hooks. V1/V2 full TUIs own both
 // selection and lifecycle, including when attached to a shared remote server.
 export default {
-  id: "build.opencode",
+  id: "orchestrator.opencode",
   server: BuildAgentStatePlugin,
   setup() {},
 };

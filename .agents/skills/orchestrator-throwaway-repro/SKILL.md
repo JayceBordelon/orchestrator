@@ -97,7 +97,7 @@ Add reproduction-specific environment variables to this launch command when need
 
 Validate the test config with `orchestrator config check` using the same config override
 before launch. After launch, read the outer pane to catch startup errors such as
-`nested build is disabled by default`; do not assume the launch succeeded merely
+`nested Orchestrator is disabled by default`; do not assume the launch succeeded merely
 because `pane run` returned successfully.
 
 Do not continue until the named session's API is ready. Confirm readiness by addressing that session from the parent and listing its panes.

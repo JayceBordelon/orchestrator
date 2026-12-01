@@ -883,7 +883,7 @@ impl Terminal {
         };
         let userdata = (&mut *terminal.callback_state as *mut TerminalCallbackState).cast();
         let glyph_protocol = false;
-        // libghostty enables image storage by default; build opts in explicitly.
+        // libghostty enables image storage by default; Orchestrator opts in explicitly.
         let kitty_storage_limit: u64 = 0;
         let terminfo_name = ffi::GhosttyString {
             ptr: TERM.as_ptr().cast(),
@@ -2558,7 +2558,7 @@ fn kitty_placeholder_color_to_id(color: CellColor) -> u32 {
 
 fn kitty_placeholder_diacritic_index(codepoint: u32) -> Option<u32> {
     let map = KITTY_PLACEHOLDER_DIACRITICS.get_or_init(|| {
-        // Reuse Ghostty's vendored table so build decodes the same placeholder
+        // Reuse Ghostty's vendored table so Orchestrator decodes the same placeholder
         // row/column diacritics that libghostty accepts.
         let source =
             include_str!("../../../vendor/libghostty-vt/src/terminal/kitty/graphics_unicode.zig");

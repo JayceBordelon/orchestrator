@@ -76,7 +76,7 @@ Or invoke the script directly:
 
 ```powershell
 pwsh -NoProfile -File scripts/test_windows_input.ps1 `
-  -ExePath 'C:\test-app\build.exe' -AllowInputInjection -ClearClipboard `
+  -ExePath 'C:\test-app\orchestrator.exe' -AllowInputInjection -ClearClipboard `
   -StablePath 'C:\TerminalStable\WindowsTerminal.exe' `
   -PreviewPath 'C:\TerminalPreview\WindowsTerminal.exe'
 ```
@@ -88,18 +88,18 @@ selection also runs a diagnostic campaign. In a direct PowerShell invocation,
 supply arrays normally:
 
 ```powershell
-.\scripts\test_windows_input.ps1 -ExePath 'C:\test-app\build.exe' `
+.\scripts\test_windows_input.ps1 -ExePath 'C:\test-app\orchestrator.exe' `
   -AllowInputInjection -ClearClipboard -Modes legacy,kitty -Cases mouse-interleave,mode-transitions `
   -Widths 120 -Heights 30
 ```
 
-`-Paths build-remote` runs the current client against its disposable local
+`-Paths orchestrator-remote` runs the current client against its disposable local
 server with the remote clipboard bridge active. It needs no SSH host. A focused
 clipboard-image qualification is:
 
 ```powershell
 .\scripts\test_windows_input.ps1 -AllowInputInjection -ClearClipboard `
-  -Channels stable -Paths direct,build-remote -Modes legacy `
+  -Channels stable -Paths direct,orchestrator-remote -Modes legacy `
   -Cases clipboard-image,clipboard-mixed -Widths 80 -Heights 24
 ```
 

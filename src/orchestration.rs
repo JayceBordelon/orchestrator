@@ -57,9 +57,9 @@ pub(crate) fn screen_fingerprint(screen: &str) -> String {
 pub(crate) fn need_prompt(pane_id: &str, name: Option<&str>, fingerprint: &str) -> String {
     let name = name.unwrap_or(pane_id);
     format!(
-        "[build] {name} ({pane_id}) asks for a decision. Read it with `build agent read {pane_id} \
+        "[Orchestrator] {name} ({pane_id}) asks for a decision. Read it with `orchestrator agent read {pane_id} \
          --source detection`, tell the user what is asked, and wait for their answer. Never choose \
-         for them. Pass their answer on with `build agent answer {pane_id} <1-9> --question \
+         for them. Pass their answer on with `orchestrator agent answer {pane_id} <1-9> --question \
          {fingerprint}`."
     )
 }

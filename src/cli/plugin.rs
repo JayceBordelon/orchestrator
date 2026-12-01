@@ -19,7 +19,7 @@ pub(crate) fn command() -> clap::Command {
 
 const PLUGIN_BUILD_OUTPUT_MAX_BYTES: usize = 64 * 1024;
 const PLUGIN_INSTALL_USAGE: &str =
-    "usage: build plugin install [--ref REF] [--yes|-y] <owner>/<repo>[/subdir...]";
+    "usage: orchestrator plugin install [--ref REF] [--yes|-y] <owner>/<repo>[/subdir...]";
 
 pub(super) fn run_plugin_command(args: &[String]) -> std::io::Result<i32> {
     match args.first().map(String::as_str) {
@@ -30,7 +30,7 @@ pub(super) fn run_plugin_command(args: &[String]) -> std::io::Result<i32> {
         _ => {}
     }
     let (method, json) = match projection::parse(
-        command().bin_name("build plugin"),
+        command().bin_name("orchestrator plugin"),
         args,
         bindings::from_matches,
     ) {
@@ -63,11 +63,11 @@ fn plugin_link(params: PluginLinkParams) -> std::io::Result<i32> {
 
 fn plugin_config_dir_command(args: &[String]) -> std::io::Result<i32> {
     let Some(plugin_id) = args.first() else {
-        eprintln!("usage: build plugin config-dir <plugin_id>");
+        eprintln!("usage: orchestrator plugin config-dir <plugin_id>");
         return Ok(2);
     };
     if args.len() != 1 {
-        eprintln!("usage: build plugin config-dir <plugin_id>");
+        eprintln!("usage: orchestrator plugin config-dir <plugin_id>");
         return Ok(2);
     }
     let path = crate::plugin_paths::plugin_config_dir(plugin_id);
@@ -388,11 +388,11 @@ fn install_github_plugin(
 
 fn plugin_uninstall(args: &[String]) -> std::io::Result<i32> {
     let Some(target) = args.first() else {
-        eprintln!("usage: build plugin uninstall <plugin_id|owner/repo[/subdir...]>");
+        eprintln!("usage: orchestrator plugin uninstall <plugin_id|owner/repo[/subdir...]>");
         return Ok(2);
     };
     if args.len() != 1 {
-        eprintln!("usage: build plugin uninstall <plugin_id|owner/repo[/subdir...]>");
+        eprintln!("usage: orchestrator plugin uninstall <plugin_id|owner/repo[/subdir...]>");
         return Ok(2);
     }
 
@@ -1076,7 +1076,7 @@ fn run_plugin_build_command(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    scrub_build_runtime_env(&mut child);
+    scrub_orchestrator_runtime_env(&mut child);
 
     let mut child = match child.spawn() {
         Ok(child) => child,
@@ -1254,7 +1254,7 @@ fn read_tail_capped_output(mut reader: impl Read, cap: usize) -> CappedOutput {
     }
 }
 
-fn scrub_build_runtime_env(command: &mut Command) {
+fn scrub_orchestrator_runtime_env(command: &mut Command) {
     for key in [
         crate::api::SOCKET_PATH_ENV_VAR,
         crate::server::socket_paths::CLIENT_SOCKET_PATH_ENV_VAR,
@@ -1399,7 +1399,7 @@ mod tests {
             plugin_id: id.to_string(),
             name: "Test Plugin".to_string(),
             version: "0.1.0".to_string(),
-            min_build_version: crate::build_info::BASE_VERSION.to_string(),
+            min_orchestrator_version: crate::build_info::BASE_VERSION.to_string(),
             description: None,
             manifest_path: format!("/tmp/{id}/orchestrator-plugin.toml"),
             plugin_root: format!("/tmp/{id}"),

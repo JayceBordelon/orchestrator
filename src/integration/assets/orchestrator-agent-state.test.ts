@@ -153,7 +153,7 @@ for (const socketPlugin of socketPlugins) {
   });
 }
 
-test("OpenCode stays disabled without the build socket environment", async () => {
+test("OpenCode stays disabled without the Orchestrator socket environment", async () => {
   process.env.ORCHESTRATOR_RT_ENV = "1";
   process.env.ORCHESTRATOR_RT_PANE_ID = "test:p1";
   delete process.env.ORCHESTRATOR_RT_SOCKET_PATH;

@@ -103,7 +103,7 @@ fn server_integrity_requires_startup_consent_on_both_endpoints() {
     let app_dir = if cfg!(debug_assertions) {
         "orchestrator-dev"
     } else {
-        "build"
+        "orchestrator"
     };
     let session_dir = server
         .directory

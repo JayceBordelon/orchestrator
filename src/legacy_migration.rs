@@ -9,7 +9,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use crate::fork_identity::{LEGACY_APP_DIR_NAME, PRODUCT_NAME};
+use crate::fork_identity::{APP_DIR_NAME, LEGACY_APP_DIR_NAME};
 
 /// Name the in-app toast settings carried before the rename.
 const LEGACY_TOAST_NAME: &str = "herdr";
@@ -63,7 +63,7 @@ fn migrate(
     }
     let staging = config_dir.with_file_name(format!(
         ".{}-migration-{}",
-        PRODUCT_NAME,
+        APP_DIR_NAME,
         std::process::id()
     ));
     let published =
@@ -135,11 +135,11 @@ fn rename_toast_settings(content: &str) -> Option<String> {
         .as_table_like_mut()?;
     let mut changed = false;
     if toast.get("delivery").and_then(toml_edit::Item::as_str) == Some(LEGACY_TOAST_NAME) {
-        toast.insert("delivery", toml_edit::value(PRODUCT_NAME));
+        toast.insert("delivery", toml_edit::value(APP_DIR_NAME));
         changed = true;
     }
     if let Some(settings) = toast.remove(LEGACY_TOAST_NAME) {
-        toast.insert(PRODUCT_NAME, settings);
+        toast.insert(APP_DIR_NAME, settings);
         changed = true;
     }
     changed.then(|| document.to_string())
@@ -290,11 +290,11 @@ mod tests {
         let config: crate::config::Config = toml::from_str(&migrated).unwrap();
         assert_eq!(
             config.ui.toast.delivery,
-            crate::config::ToastDelivery::Build
+            crate::config::ToastDelivery::Orchestrator
         );
         assert_eq!(
-            config.ui.toast.build.position,
-            crate::config::ToastBuildPosition::TopLeft
+            config.ui.toast.orchestrator.position,
+            crate::config::ToastOrchestratorPosition::TopLeft
         );
     }
 

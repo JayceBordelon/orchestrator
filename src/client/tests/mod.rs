@@ -456,7 +456,7 @@ fn terminal_frame_kitty_detection_matches_apc_prefix() {
 }
 
 #[test]
-fn kitty_graphics_image_id_parser_tracks_build_ids_only() {
+fn kitty_graphics_image_id_parser_tracks_orchestrator_ids_only() {
     let ids = kitty_graphics_image_ids(
         b"text\x1b_Ga=t,t=d,f=32,s=1,v=1,i=10023,q=2;AAAA\x1b\\\x1b_Ga=p,i=10023,p=7;\x1b\\",
     );
@@ -614,7 +614,7 @@ fn client_error_display_connection_failed() {
         "should mention connection failure: {msg}"
     );
     assert!(
-        msg.contains("build server"),
+        msg.contains("orchestrator server"),
         "should suggest starting server: {msg}"
     );
 }
@@ -668,7 +668,7 @@ fn client_error_display_detached_default_session_reattach_hint() {
     };
     let msg = err.to_string();
     assert!(
-        msg.contains("Run `build attach` to reattach"),
+        msg.contains("Run `orchestrator attach` to reattach"),
         "should suggest default reattach command: {msg}"
     );
 }
@@ -683,7 +683,7 @@ fn client_error_display_detached_named_session_reattach_hint() {
     };
     let msg = err.to_string();
     assert!(
-        msg.contains("Run `build session attach work` to reattach"),
+        msg.contains("Run `orchestrator session attach work` to reattach"),
         "should suggest named session reattach command: {msg}"
     );
 }
@@ -693,7 +693,7 @@ fn client_error_display_detached_remote_reattach_hint_takes_precedence() {
     let _guard = env_lock().lock().unwrap();
     let _remote_env = EnvVarGuard::set(
         crate::remote::REATTACH_COMMAND_ENV_VAR,
-        "build --remote host --session work",
+        "orchestrator --remote host --session work",
     );
     let _session_env = EnvVarGuard::set(crate::session::SESSION_ENV_VAR, "work");
     let err = ClientError::ServerShutdown {
@@ -701,7 +701,7 @@ fn client_error_display_detached_remote_reattach_hint_takes_precedence() {
     };
     let msg = err.to_string();
     assert!(
-        msg.contains("Run `build --remote host --session work` to reattach"),
+        msg.contains("Run `orchestrator --remote host --session work` to reattach"),
         "should prefer remote reattach command: {msg}"
     );
 }
@@ -723,12 +723,12 @@ fn client_error_display_remote_connection_lost_has_reattach_hint() {
     let _guard = env_lock().lock().unwrap();
     let _remote_env = EnvVarGuard::set(
         crate::remote::REATTACH_COMMAND_ENV_VAR,
-        "build --remote host --session work",
+        "orchestrator --remote host --session work",
     );
     let err = ClientError::ConnectionLost(io::Error::new(io::ErrorKind::BrokenPipe, "broken pipe"));
     let msg = err.to_string();
     assert!(
-        msg.contains("lost connection to remote build"),
+        msg.contains("lost connection to remote Orchestrator"),
         "should mention remote connection loss: {msg}"
     );
     assert!(
@@ -736,7 +736,7 @@ fn client_error_display_remote_connection_lost_has_reattach_hint() {
         "should explain possible persistence: {msg}"
     );
     assert!(
-        msg.contains("Run `build --remote host --session work` to reattach"),
+        msg.contains("Run `orchestrator --remote host --session work` to reattach"),
         "should show remote reattach command: {msg}"
     );
 }
@@ -887,7 +887,7 @@ fn system_toast_notify_preserves_colon_in_title() {
 
     handle_notify_with_notifiers(
         NotifyKind::SystemToast,
-        "build: failed",
+        "Orchestrator: failed",
         Some("api workspace"),
         &sound_config,
         |_, _| Ok(false),
@@ -900,7 +900,7 @@ fn system_toast_notify_preserves_colon_in_title() {
     assert_eq!(
         emitted,
         Some((
-            "build: failed".to_string(),
+            "Orchestrator: failed".to_string(),
             Some("api workspace".to_string())
         ))
     );

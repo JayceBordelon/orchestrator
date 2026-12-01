@@ -37,7 +37,7 @@ pub(crate) fn help_log_paths_summary() -> String {
     let dir = crate::session::data_dir();
     format!(
         "{} (plus orchestrator-client.log, orchestrator-server.log)",
-        dir.join("build.log").display()
+        dir.join("orchestrator.log").display()
     )
 }
 
@@ -47,7 +47,7 @@ pub(crate) fn startup(role: &'static str) {
         subsystem = role,
         outcome = "started",
         pid = std::process::id(),
-        "build starting"
+        "Orchestrator starting"
     );
 }
 
@@ -57,7 +57,7 @@ pub(crate) fn shutdown(role: &'static str) {
         subsystem = role,
         outcome = "completed",
         pid = std::process::id(),
-        "build exiting"
+        "Orchestrator exiting"
     );
 }
 
@@ -573,15 +573,15 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         );
-        std::env::temp_dir().join(unique).join("build.log")
+        std::env::temp_dir().join(unique).join("orchestrator.log")
     }
 
     #[test]
     fn rotated_log_path_appends_numeric_suffix() {
-        let path = PathBuf::from("/tmp/build.log");
+        let path = PathBuf::from("/tmp/orchestrator.log");
         assert_eq!(
             rotated_log_path(&path, 2),
-            PathBuf::from("/tmp/build.log.2")
+            PathBuf::from("/tmp/orchestrator.log.2")
         );
     }
 
@@ -621,7 +621,7 @@ mod tests {
         let dir = path.parent().unwrap().to_path_buf();
         fs::create_dir_all(&dir).unwrap();
 
-        let writer = RotatingFileMakeWriter::new(dir.clone(), "build.log", 8, 0).unwrap();
+        let writer = RotatingFileMakeWriter::new(dir.clone(), "orchestrator.log", 8, 0).unwrap();
         {
             let mut guard = writer.make_writer();
             guard.write_all(b"12345678").unwrap();

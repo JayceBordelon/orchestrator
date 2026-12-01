@@ -1,4 +1,4 @@
-//! Plain `build`: ends the old runtimes of this user, starts a fresh server
+//! Plain `orchestrator`: ends the old runtimes of this user, starts a fresh server
 //! with master in pane one, and hands it the previous session's handoff.
 
 use std::io;
@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::fork_identity::PRODUCT_NAME;
+use crate::fork_identity::{COMMAND_NAME, PRODUCT_NAME};
 use crate::runtime_teardown::{self, RuntimeSockets};
 
 /// Private daemon-start hint: the argv of pane one, as a JSON array.
@@ -41,15 +41,15 @@ fn refusal() -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,
         format!(
-            "this shell runs inside a {PRODUCT_NAME} runtime, and plain `{PRODUCT_NAME}` would kill it.\n\
-             Use /teardown in master to hand off and close this runtime, or run `{PRODUCT_NAME}` from a terminal outside it."
+            "this shell runs inside a {PRODUCT_NAME} runtime, and plain `{COMMAND_NAME}` would kill it.\n\
+             Use /teardown in master to hand off and close this runtime, or run `{COMMAND_NAME}` from a terminal outside it."
         ),
     )
 }
 
-/// Whether this is a plain `build`, which ends every runtime of the user.
+/// Whether this is a plain `orchestrator`, which ends every runtime of the user.
 /// Naming one, through a session or a socket, keeps the attach or create
-/// behavior and never kills. Inside a pane a plain `build` is refused.
+/// behavior and never kills. Inside a pane a plain `orchestrator` is refused.
 pub(crate) fn plain_launch(args: &[String]) -> io::Result<bool> {
     if args.len() != 1 || crate::session::explicit_session_requested() {
         return Ok(false);
@@ -266,7 +266,7 @@ fn shell_knows(shell: &str, word: &str) -> bool {
     true
 }
 
-/// Runs `build runtime <args>` in its own session, outliving this process.
+/// Runs `orchestrator runtime <args>` in its own session, outliving this process.
 fn spawn_worker(args: &[&str], log: &Path) -> io::Result<u32> {
     let log = std::fs::File::create(log)?;
     let mut command = Command::new(std::env::current_exe()?);
@@ -284,9 +284,9 @@ fn spawn_worker(args: &[&str], log: &Path) -> io::Result<u32> {
     command.spawn().map(|child| child.id())
 }
 
-const USAGE: &str = "usage: build runtime teardown [--grace SECONDS] [--foreground]";
+const USAGE: &str = "usage: orchestrator runtime teardown [--grace SECONDS] [--foreground]";
 
-/// The hidden `build runtime` commands.
+/// The hidden `orchestrator runtime` commands.
 pub(crate) fn run_runtime_command(args: &[String]) -> io::Result<i32> {
     match args.split_first() {
         Some((command, rest)) if command == "teardown" => match parse_teardown(rest) {

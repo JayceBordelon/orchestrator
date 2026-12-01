@@ -40,8 +40,8 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     for path in [
         vendor_dir.join("libghostty-vt.vendor.json"),
-        vendored_dir.join("build.zig"),
-        vendored_dir.join("build.zig.zon"),
+        vendored_dir.join("Orchestrator.zig"),
+        vendored_dir.join("Orchestrator.zig.zon"),
         vendored_dir.join("include"),
         vendored_dir.join("pkg"),
         vendored_dir.join("src"),
@@ -103,7 +103,7 @@ fn main() {
                     "zig executable not found (looked for {zig:?}; set the ZIG \
                      environment variable to point at the zig binary). Building \
                      the vendored libghostty-vt requires Zig 0.16.0: install it from \
-                     https://ziglang.org/download/, then retry the build"
+                     https://ziglang.org/download/, then retry the Orchestrator"
                 );
             }
             panic!("failed to execute zig build for vendored libghostty-vt: {err}");
@@ -111,7 +111,7 @@ fn main() {
     assert!(
         status.success(),
         "zig build for vendored libghostty-vt failed: {status}. \
-         Building build requires Zig 0.16.0; check `zig version` \
+         Building Orchestrator requires Zig 0.16.0; check `zig version` \
          or set ZIG to the path of a Zig 0.16.0 binary, then retry"
     );
 

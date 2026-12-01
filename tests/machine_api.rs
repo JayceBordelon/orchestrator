@@ -64,7 +64,7 @@ case "$last" in
         script=$(cat)
         printf 'login banner\n'
         case "$script" in
-            *'uname -s'*) printf 'build-remote-output-ready:1\n'; uname -s; uname -m ;;
+            *'uname -s'*) printf 'orchestrator-remote-output-ready:1\n'; uname -s; uname -m ;;
             *) PATH="$TEST_ROOT/remote bin:/usr/bin:/bin" exec /bin/sh -c "$script" ;;
         esac ;;
     *) echo "unexpected command: $last" >&2; exit 2 ;;
@@ -90,7 +90,7 @@ impl Harness {
         let app = if cfg!(debug_assertions) {
             "orchestrator-dev"
         } else {
-            "build"
+            "orchestrator"
         };
         let state = root.join("state").join(app).join("client");
         let session = root.join("config").join(app).join("sessions/fleet");
@@ -101,7 +101,7 @@ impl Harness {
         fs::set_permissions(root.join("bin/ssh"), fs::Permissions::from_mode(0o700)).unwrap();
         std::os::unix::fs::symlink(
             env!("CARGO_BIN_EXE_orchestrator"),
-            root.join("remote build"),
+            root.join("remote Orchestrator"),
         )
         .unwrap();
         fs::create_dir_all(root.join("remote bin")).unwrap();
@@ -117,7 +117,7 @@ case "$*" in
             exit 2
         fi ;;
 esac
-exec "$TEST_REMOTE_BUILD" "$@"
+exec "$TEST_REMOTE_ORCHESTRATOR" "$@"
 "#,
         )
         .unwrap();
@@ -157,7 +157,10 @@ exec "$TEST_REMOTE_BUILD" "$@"
             .env("XDG_STATE_HOME", self.root.join("state"))
             .env("XDG_RUNTIME_DIR", &self.root)
             .env("TEST_ROOT", &self.root)
-            .env("TEST_REMOTE_BUILD", self.root.join("remote build"))
+            .env(
+                "TEST_REMOTE_ORCHESTRATOR",
+                self.root.join("remote Orchestrator"),
+            )
             .env("ORCHESTRATOR_RT_SOCKET_PATH", self.root.join("local.sock"))
             .env(
                 "ORCHESTRATOR_RT_CLIENT_SOCKET_PATH",
@@ -727,7 +730,7 @@ fn machine_api_usage_errors_do_not_connect() {
 #[test]
 fn machine_api_rejects_old_bridges_and_disconnected_machines() {
     for (mode, message) in [
-        ("old", "update build"),
+        ("old", "update Orchestrator"),
         ("offline", "test remote connection failed"),
     ] {
         let harness = Harness::new();

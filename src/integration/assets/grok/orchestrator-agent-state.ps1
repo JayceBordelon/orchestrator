@@ -1,5 +1,5 @@
-# installed by build
-# managed by build; reinstalling or updating the integration overwrites this file.
+# installed by Orchestrator
+# managed by Orchestrator; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
 # ORCHESTRATOR_RT_INTEGRATION_ID=grok
 # ORCHESTRATOR_RT_INTEGRATION_VERSION=4
@@ -43,8 +43,8 @@ if ([string]::IsNullOrWhiteSpace($sessionId) -and $null -ne $payload) {
 if ([string]::IsNullOrWhiteSpace($sessionId)) { exit 0 }
 
 $seq = [DateTime]::UtcNow.Ticks
-$build = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "build" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
-$buildArgs = @(
+$orchestrator = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_BIN_PATH)) { "orchestrator" } else { $env:ORCHESTRATOR_RT_BIN_PATH }
+$orchestratorArgs = @(
     "pane", "report-agent-session", $env:ORCHESTRATOR_RT_PANE_ID,
     "--source", "orchestrator:grok",
     "--agent", "grok",
@@ -52,9 +52,9 @@ $buildArgs = @(
     "--agent-session-id", "$sessionId"
 )
 if (-not [string]::IsNullOrWhiteSpace($sessionStartSource)) {
-    $buildArgs += @("--session-start-source", "$sessionStartSource")
+    $orchestratorArgs += @("--session-start-source", "$sessionStartSource")
 }
 try {
-    & $build @buildArgs 2>$null | Out-Null
+    & $orchestrator @buildArgs 2>$null | Out-Null
 } catch {
 }

@@ -210,7 +210,7 @@ impl ClientShellState {
 
             match self.config.toast_delivery {
                 crate::config::ToastDelivery::Off => {}
-                crate::config::ToastDelivery::Build if !target_active => {
+                crate::config::ToastDelivery::Orchestrator if !target_active => {
                     self.queue_visible_notification(
                         ClientVisibleNotification {
                             endpoint_id: pending.endpoint_id,
@@ -221,7 +221,7 @@ impl ClientShellState {
                     );
                     repaint = true;
                 }
-                crate::config::ToastDelivery::Build => {}
+                crate::config::ToastDelivery::Orchestrator => {}
                 crate::config::ToastDelivery::Terminal if !suppress_external => {
                     effects.push(ClientShellNotificationEffect::Terminal {
                         title: pending.event.title,
