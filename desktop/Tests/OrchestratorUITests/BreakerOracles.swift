@@ -10,19 +10,8 @@ enum Oracles {
     /// Where things stand. For every frame, also in the middle of a motion.
     static func places(_ rig: BreakerRig) -> [Violation] {
         var out: [Violation] = []
-        let found = rig.stage.frames, window = CGRect(origin: .zero, size: rig.size)
-        for (name, frame) in [("row", found.row), ("pane", found.pane), ("bar", found.bar)] {
-            if !window.insetBy(dx: -0.5, dy: -0.5).contains(frame) {
-                out.append(Violation(kind: "\(name) off the window", detail: "\(frame) in \(window)"))
-            }
-        }
-        if found.row.maxY > found.pane.minY + 0.5, !rig.cards.isEmpty {
-            out.append(Violation(kind: "row over pane", detail: "\(found.row) \(found.pane)"))
-        }
-        if found.pane.maxY > found.bar.minY + 0.5 { out.append(Violation(kind: "pane over bar", detail: "\(found.pane) \(found.bar)")) }
-        if found.pane.height < 100 { out.append(Violation(kind: "pane under 100 pt", detail: "\(found.pane) in \(window)")) }
-        if found.bar.height > rig.size.height * 0.5 { out.append(Violation(kind: "bar over half the window", detail: "\(found.bar) in \(window)")) }
-        if found.row.height > Stage.tallest * max(rig.scale, 1) + 0.5 { out.append(Violation(kind: "row too tall", detail: "\(found.row)")) }
+        let found = rig.stage.frames
+        out += frames(row: found.row, pane: found.pane, bar: found.bar, in: CGRect(origin: .zero, size: rig.size), hasCards: !rig.cards.isEmpty, scale: rig.scale)
         let cards = rig.cards
         // What is scrolled away is not moved for nothing, so only what is in sight counts.
         func isInSight(_ card: BreakerRig.Card) -> Bool {
@@ -41,6 +30,56 @@ enum Oracles {
             }
         }
         return out + movingText(cards, rig)
+    }
+
+    /// The numbers alone, so that a fault can be put in.
+    static func frames(row: CGRect, pane: CGRect, bar: CGRect, in window: CGRect, hasCards: Bool, scale: CGFloat) -> [Violation] {
+        var out: [Violation] = []
+        for (name, frame) in [("row", row), ("pane", pane), ("bar", bar)] {
+            if !window.insetBy(dx: -0.5, dy: -0.5).contains(frame) {
+                out.append(Violation(kind: "\(name) off the window", detail: "\(frame) in \(window)"))
+            }
+        }
+        if row.maxY > pane.minY + 0.5, hasCards {
+            out.append(Violation(kind: "row over pane", detail: "\(row) \(pane)"))
+        }
+        if pane.maxY > bar.minY + 0.5 { out.append(Violation(kind: "pane over bar", detail: "\(pane) \(bar)")) }
+        if pane.height < 100 { out.append(Violation(kind: "pane under 100 pt", detail: "\(pane) in \(window)")) }
+        if bar.height > window.height * 0.5 { out.append(Violation(kind: "bar over half the window", detail: "\(bar) in \(window)")) }
+        if row.height > Stage.tallest * max(scale, 1) + 0.5 { out.append(Violation(kind: "row too tall", detail: "\(row)")) }
+        return out
+    }
+
+    /// Where things are drawn: by the views of the cards, the program and the field
+    /// and by the layer that shows of the pane, not by what the app computes. At rest.
+    static func drawn(_ rig: BreakerRig) -> [Violation] {
+        var out: [Violation] = []
+        let shown = rig.stage.layers.shown, window = CGRect(origin: .zero, size: rig.size), field = rig.model.messageText?.enclosingScrollView.map { $0.convert($0.bounds, to: rig.stage) }
+        if abs(shown.minY - rig.stage.frames.pane.minY) > 0.5 || abs(shown.maxY - rig.stage.frames.pane.maxY) > 0.5 {
+            out.append(Violation(kind: "drawn: the pane is not where it is said to be", detail: "\(shown) \(rig.stage.frames.pane)"))
+        }
+        for card in rig.cards {
+            guard let around = card.host.superview, !around.isHidden, around.alphaValue > 0.5, card.frame.width > 1 else { continue }
+            let row = rig.stage.frames.row
+            guard card.frame.midX > row.minX, card.frame.midX < row.maxX else { continue }
+            if card.frame.maxY > shown.minY + 0.5 { out.append(Violation(kind: "drawn: a card over the pane", detail: "\(card.frame) \(shown)")) }
+            if card.frame.minY < -0.5 || card.frame.maxY > window.maxY { out.append(Violation(kind: "drawn: a card off the window", detail: "\(card.frame)")) }
+            // A card is cut at the edges of the row, its view may be wider, its text not higher.
+            if abs(card.frame.minY - row.minY) > 0.5 || abs(card.frame.maxY - row.maxY) > 0.5, rig.stage.settings.layout?.row == .cards || rig.stage.settings.layout?.row == .small, card.frame.height > row.height + 0.5 {
+                out.append(Violation(kind: "drawn: a card taller than its row", detail: "\(card.frame) \(row)"))
+            }
+        }
+        if let host = rig.terminal, !host.isHiddenOrHasHiddenAncestor, !rig.model.showsHistory, rig.model.open.isEmpty, rig.model.searching == nil, let field {
+            let program = host.convert(host.screen.frame, to: rig.stage).intersection(shown)
+            if program.isNull || program.height < 40 { out.append(Violation(kind: "drawn: nothing of the program shows", detail: "\(host.convert(host.screen.frame, to: rig.stage)) in \(shown)")) }
+            else if program.maxY > field.minY + 0.5 { out.append(Violation(kind: "drawn: the program over the message", detail: "\(program) \(field)")) }
+        }
+        if let field {
+            if field.minY < shown.maxY - 0.5 { out.append(Violation(kind: "drawn: the message over the pane", detail: "\(field) \(shown)")) }
+            let glass = rig.stage.shownPanes.contains { $0.frame.insetBy(dx: -1, dy: -1).contains(field) }
+            if !glass { out.append(Violation(kind: "drawn: the message off its glass", detail: "\(field)")) }
+        }
+        return out
     }
 
     static func texts(_ card: AgentCard) -> [(String, TextStyle)] {

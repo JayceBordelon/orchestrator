@@ -192,6 +192,28 @@ enum BreakerReader {
         return height - 13 - lowest < 2.2 * 21 * card.card.scale
     }
 
+    /// Two texts on one place are read as a line that is neither. So each line that is
+    /// read on a card is a stretch of what it says, by two of three scales.
+    static func mixed(_ rig: BreakerRig) -> [Violation] {
+        var out: [Violation] = []
+        for card in rig.cards where card.frame.minX >= rig.stage.frames.row.minX - 1 && card.frame.maxX <= rig.stage.frames.row.maxX + 1 {
+            guard (card.host.superview?.alphaValue ?? 0) > 0.9, card.host.superview?.isHidden == false else { continue }
+            let said = Oracles.texts(card.card).map(\.0).joined(separator: " ")
+            guard said.unicodeScalars.allSatisfy(\.isASCII) else { continue }
+            guard !said.split(separator: " ").contains(where: { $0.count > 20 && !$0.contains("-") && !$0.contains("/") }) else { continue }
+            func strange(_ scale: CGFloat) -> [String] {
+                lines(card, rig, scale).filter { line in
+                    let plain = line.folding(options: .diacriticInsensitive, locale: nil)
+                    return plain.filter(\.isLetter).count >= 6 && share(of: plain, in: said) < 0.82
+                }
+            }
+            let first = strange(3)
+            guard !first.isEmpty else { continue }
+            if !strange(4).isEmpty || !strange(2).isEmpty { out.append(Violation(kind: "read: text over text", detail: "'\(first[0])' of '\(said.prefix(120))'")) }
+        }
+        return out
+    }
+
     static func check(_ rig: BreakerRig) -> [Violation] {
         var out: [Violation] = []
         for card in rig.cards where card.frame.minX >= rig.stage.frames.row.minX - 1 && card.frame.maxX <= rig.stage.frames.row.maxX + 1 {
@@ -213,7 +235,7 @@ enum BreakerReader {
             }
             out += faults ?? []
         }
-        return out
+        return out + mixed(rig)
     }
 
     /// The rules for what a card says, against what was read on it.
