@@ -99,7 +99,7 @@ struct SecretScan {
         var merged: [Range<Int>] = []
         func add(_ range: Range<Int>) { merged.append(range) }
         // Each kind goes on behind what it found.
-        var keys = 0, tokens = 0, webs = 0, named = 0
+        var keys = 0, tokens = 0, webs = 0
         for at in 0..<count {
             let byte = bytes[at]
             switch byte {
@@ -117,7 +117,9 @@ struct SecretScan {
                 if at >= webs, let end = web(at) { add(at..<end); webs = end }
                 if let range = bearer(at) { add(range) }
             }
-            if at >= named, let range = value(at) { add(range); named = range.upperBound }
+            // Also in a value: what is taken for one may be the next name, as in
+            // `secret is api_key= abc`.
+            if let range = value(at) { add(range) }
         }
         // They were added by where they were found, and a value stands behind its name.
         merged.sort { $0.lowerBound < $1.lowerBound }

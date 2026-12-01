@@ -140,4 +140,17 @@ final class MaskTests: XCTestCase {
         }
         print("slowest mask \(slowest.0) s a megabyte, \(slowest.1.debugDescription)")
     }
+
+    /// 55. A name that says secret may itself stand where a value is looked for. What
+    /// comes after it is the secret.
+    func testANameIsNotTakenForTheSecretAfterIt() {
+        for text in [
+            "The secret is api_key= hunter2x!9", "secret is auth_token= hunter2x!9", "credentials: API_KEY: hunter2x!9 done", "password: my_token: hunter2x!9", "secret=private_key: hunter2x!9",
+            "token is x1_secret= hunter2x!9",
+        ] {
+            let masked = Masked(text)
+            XCTAssertFalse(masked.shown.contains("hunter2x!9"), masked.shown)
+            XCTAssertEqual(masked.restore(masked.shown), text)
+        }
+    }
 }
