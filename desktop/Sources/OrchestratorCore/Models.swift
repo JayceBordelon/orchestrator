@@ -166,7 +166,7 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
 
 /// One entry of the server's orchestration journal.
 public struct JournalEntry: Codable, Equatable, Sendable, Identifiable {
-    public enum Kind: String, Codable, Sendable {
+    public enum Kind: String, Codable, Sendable, CaseIterable {
         case spawned, started, prompted, asked, answered, working, finished, closed, read, progress, attached, stands, awake, server
         /// Of a newer runtime, see `kindName`.
         case other

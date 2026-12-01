@@ -128,10 +128,16 @@ public enum RowBuilder {
         return told
     }
 
+    /// What says where the work of an agent is. All else, as that it was read, says nothing
+    /// of that, and neither does a kind that comes later.
+    private static let ofWork: Set<JournalEntry.Kind> = [.working, .asked, .finished]
+    /// What something new begins with for one that is there.
+    private static let begins: Set<JournalEntry.Kind> = [.spawned, .prompted, .answered]
+
     static func state(agent: AgentInfo?, steps: [JournalEntry]) -> RowState {
         guard let agent else {
             // The program is gone. It failed if that was in the middle of work.
-            let last = steps.last { $0.kind != .spawned && $0.kind != .closed && $0.kind != .progress && $0.kind != .attached && $0.kind != .stands && $0.kind != .awake && $0.kind != .server && $0.kind != .other }?.kind
+            let last = steps.last { Self.ofWork.contains($0.kind) }?.kind
             return last == .working || last == .asked ? .failed : .done
         }
         switch agent.agentStatus {
@@ -140,7 +146,7 @@ public enum RowBuilder {
         case .done: return .done
         case .idle, .unknown:
             if agent.completionSeq != nil { return .done }
-            let last = steps.last { $0.kind != .other && $0.kind != .started && $0.kind != .awake && $0.kind != .server && $0.kind != .progress && $0.kind != .attached && $0.kind != .stands }?.kind
+            let last = steps.last { Self.ofWork.contains($0.kind) || Self.begins.contains($0.kind) }?.kind
             return last == .finished ? .done : .idle
         }
     }
