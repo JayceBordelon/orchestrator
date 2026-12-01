@@ -8,9 +8,9 @@ import Vision
 /// knows nothing of the app, so it can not agree with a card that is wrong.
 @MainActor
 enum BreakerReader {
-    static func lines(_ card: BreakerRig.Card, _ rig: BreakerRig, _ scale: CGFloat = 3) -> [String] { lines(card.host, rig, scale) }
+    static func lines(_ card: BreakerRig.Card, _ rig: BreakerRig, _ scale: CGFloat = 3, _ languages: [String] = ["en-US"]) -> [String] { lines(card.host, rig, scale, languages) }
 
-    static func lines(_ view: NSView, _ rig: BreakerRig, _ scale: CGFloat = 3) -> [String] {
+    static func lines(_ view: NSView, _ rig: BreakerRig, _ scale: CGFloat = 3, _ languages: [String] = ["en-US"]) -> [String] {
         let box = view.bounds
         guard let ink = rig.ink(view, scale), let image = ink.bitmap.cgImage, box.width > 20,
             let context = CGContext(
@@ -26,7 +26,7 @@ enum BreakerReader {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
-        request.recognitionLanguages = ["en-US"]
+        request.recognitionLanguages = languages
         request.minimumTextHeight = 0.01
         try? VNImageRequestHandler(cgImage: flat).perform([request])
         return (request.results ?? []).sorted { $0.boundingBox.midY > $1.boundingBox.midY }.compactMap { $0.topCandidates(1).first?.string }
@@ -128,15 +128,22 @@ enum BreakerReader {
         return stands.isEmpty ? told.now : "\(told.now). \(stands)"
     }
 
+    /// Japanese counts as read, its full stops and the rest do not.
+    static func isWide(_ text: String) -> Bool { text.unicodeScalars.contains { (0x3040...0x30FF).contains($0.value) || (0x4E00...0x9FFF).contains($0.value) } }
+
+    static func key(_ text: String) -> String {
+        text.reduce(into: "") { $0 += isWide(String($1)) ? String($1) : core(String($1)) }
+    }
+
     /// The starts of `text` that a card may be showing when its last read line is
     /// `last`, longest first. Empty when the line is not found in it: then nothing
     /// is known.
     static func drawnStarts(of text: String, last: String) -> [String] {
-        let wanted = core(last)
+        let wanted = key(last)
         guard wanted.count >= 3 else { return [] }
         var kept = "", ends: [String.Index] = []
         for index in text.indices {
-            let part = core(String(text[index]))
+            let part = key(String(text[index]))
             if !part.isEmpty { kept += part; ends.append(contentsOf: Array(repeating: text.index(after: index), count: part.count)) }
         }
         var found: [String] = [], from = kept.startIndex

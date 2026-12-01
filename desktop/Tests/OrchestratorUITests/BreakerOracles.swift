@@ -375,10 +375,12 @@ enum Oracles {
                     }
                     if index == 3 {
                         // Words that occur twice end where the whole of what was read ends.
-                        let read = BreakerReader.lines(card, rig), seen = read.reduce(0) { $0 + BreakerReader.core($1).count }
-                        let before = BreakerReader.core(row.name + BreakerReader.stateWords(row)).count
+                        // Read in its own script too, or its lines are not seen.
+                        let languages = BreakerReader.isWide(text) ? ["ja-JP", "en-US"] : ["en-US"]
+                        let read = BreakerReader.lines(card, rig, 3, languages), seen = read.reduce(0) { $0 + BreakerReader.key($1).count }
+                        let before = BreakerReader.key(row.name + BreakerReader.stateWords(row)).count
                         let drawn = read.last.map { BreakerReader.drawnStarts(of: text, last: $0) } ?? []
-                        if let nearest = drawn.min(by: { abs(before + BreakerReader.core($0).count - seen) < abs(before + BreakerReader.core($1).count - seen) }) { tries = [nearest] }
+                        if let nearest = drawn.min(by: { abs(before + BreakerReader.key($0).count - seen) < abs(before + BreakerReader.key($1).count - seen) }) { tries = [nearest] }
                     }
                     if plain(tries[0]) == plain(text) { continue }
                     let isBad = { (shown: String) -> Bool in
