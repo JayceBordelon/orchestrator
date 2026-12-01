@@ -303,6 +303,39 @@ final class LauncherTests: XCTestCase {
         XCTAssertEqual(found["KEEP"], "a=b\nc")
     }
 
+    /// Asked of the bundled runtime, with nothing of another one in its
+    /// environment. What it can not say is never taken as a yes.
+    func testBypassIsAskedOfTheRuntimeAndNeverGuessed() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("bypass-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func launcher(_ script: String) throws -> ServerLauncher {
+            let file = folder.appendingPathComponent("runtime-\(UUID().uuidString)")
+            try "#!/bin/sh\n\(script)\n".write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+            return ServerLauncher(binary: file)
+        }
+        let said = folder.appendingPathComponent("said").path
+        let real = try launcher("""
+            env | grep ORCHESTRATOR_RT_ && exit 9
+            if [ -n "$3" ]; then echo "$1 $2 $3" > \(said); fi
+            cat \(said) 2>/dev/null | sed 's/.* //' | grep . || echo unset
+            """)
+        let first = await real.bypass()
+        XCTAssertEqual(first, .unset)
+        let on = await real.setBypass(true)
+        XCTAssertEqual(on, .on)
+        XCTAssertEqual(try String(contentsOfFile: said, encoding: .utf8), "config bypass-permissions on\n")
+        let off = await real.setBypass(false)
+        XCTAssertEqual(off, .off)
+        for script in ["exit 2", "echo on; exit 1", "echo yes", "echo"] {
+            let found = await (try launcher(script)).bypass()
+            XCTAssertNil(found, script)
+        }
+        let none = await ServerLauncher(binary: nil).setBypass(true)
+        XCTAssertNil(none)
+    }
+
     func testAShellThatHangsDoesNotHangTheApp() {
         let base = ["SHELL": "/usr/bin/tail", "PATH": "/usr/bin", "A": "1"]
         XCTAssertEqual(ServerLauncher.loginEnvironment(base: base, timeout: 0.3)["A"], "1")

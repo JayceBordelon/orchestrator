@@ -253,9 +253,10 @@ final class LiveTests: XCTestCase {
     func testBypassingPermissionsIsOneSetting() throws {
         func start(_ name: String, _ arguments: [String] = []) throws -> [String] {
             let pane = try newPane()
-            let started = try api.callBlocking(
+            let reply = try api.callBlocking(
                 "agent.start", ["name": name, "kind": "claude", "pane_id": pane, "args": arguments], timeout: 40)
-            return try XCTUnwrap(started["argv"] as? [String])
+            struct Started: Decodable { var argv: [String] }
+            return try JSONDecoder().decode(Started.self, from: reply).argv
         }
         let flag = "--dangerously-skip-permissions"
         func set(_ state: String) throws -> String {

@@ -126,6 +126,8 @@ An available shell pane must be at its interactive prompt, with the shell itself
 build agent start reviewer --kind codex --pane <returned-pane-id>
 ```
 
+Whether agents run without permission questions is one setting of the user (`build config bypass-permissions`). It is added for you, so do not pass a flag for it, and never change the setting unless the user asks. A mode you name yourself stays.
+
 Use the kind requested by the user. Run `build agent` to inspect the installed kind list and options. Pass native agent arguments only after `--`:
 
 ```bash

@@ -30,6 +30,36 @@ public final class ServerLauncher: @unchecked Sendable {
         }
     }
 
+    /// Whether agents run without permission questions.
+    public enum Bypass: String, Sendable { case on, off, unset }
+
+    /// Nil when the bundled runtime can not say.
+    public func bypass() async -> Bypass? { await config([]) }
+
+    /// What it is after that, or nil when it was not written.
+    public func setBypass(_ on: Bool) async -> Bypass? { await config([on ? "on" : "off"]) }
+
+    private func config(_ arguments: [String]) async -> Bypass? {
+        guard let binary else { return nil }
+        return await withCheckedContinuation { continuation in
+            queue.async {
+                let process = Process()
+                process.executableURL = binary
+                process.arguments = ["config", "bypass-permissions"] + arguments
+                process.environment = ProcessInfo.processInfo.environment.filter { !Self.isOurs($0.key) }
+                let output = Pipe()
+                process.standardInput = FileHandle.nullDevice
+                process.standardOutput = output
+                process.standardError = FileHandle.nullDevice
+                guard (try? process.run()) != nil else { return continuation.resume(returning: nil) }
+                let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                process.waitUntilExit()
+                let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                continuation.resume(returning: process.terminationStatus == 0 ? Bypass(rawValue: said) : nil)
+            }
+        }
+    }
+
     private static func startBlocking(_ binary: URL, location: RuntimeLocation) -> Outcome {
         var environment = loginEnvironment(base: ProcessInfo.processInfo.environment)
         environment["ORCHESTRATOR_RT_SOCKET_PATH"] = location.apiSocket

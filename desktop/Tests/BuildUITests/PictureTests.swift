@@ -201,6 +201,14 @@ final class PictureTests: XCTestCase {
         }
     }
 
+    func testTheQuestionAboutPermissions() throws {
+        try picture("bypass") {
+            let model = model()
+            model.bypass = .unset
+            return model
+        }
+    }
+
     func testHistory() throws {
         try picture("history") {
             let model = model()

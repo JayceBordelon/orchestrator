@@ -81,6 +81,19 @@ public final class AppModel: ObservableObject {
     /// Whether there is anything to send.
     @Published private(set) var canSend = false
 
+    /// Whether agents run without permission questions. Nil until it is known.
+    @Published var bypass: ServerLauncher.Bypass?
+
+    func readBypass() async { bypass = await store.launcher.bypass() }
+
+    func setBypass(_ on: Bool) {
+        Task {
+            if let now = await store.launcher.setBypass(on) { bypass = now } else {
+                notice = "The setting could not be written, so agents still ask as before."
+            }
+        }
+    }
+
     /// Whether something lies over the orchestrator's terminal.
     var hasSheet: Bool { searching != nil || showsHistory || openRows.last != nil }
 

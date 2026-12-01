@@ -10,6 +10,7 @@ struct OrchestratorPane: View {
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
+                if model.bypass == .unset { BypassQuestion(model: model) }
                 if !model.passed.isEmpty { passed }
                 ZStack {
                     if let pane = store.master {
@@ -51,5 +52,30 @@ struct OrchestratorPane: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .modifier(Tall(limit: 130))
+    }
+}
+
+/// Asked once, before any agent runs without permission questions.
+struct BypassQuestion: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        Flow {
+            VStack(alignment: .leading, spacing: 2) {
+                Fit("May agents run commands without asking you?", .title)
+                Fit(
+                    "They finish more on their own. Any of them can then run any command on this Mac, "
+                        + "also ones that delete or send something.", color: Theme.muted)
+            }
+        } trailing: {
+            HStack(spacing: Theme.unit) {
+                Button("Ask me first") { model.setBypass(false) }.buttonStyle(GlassButton())
+                Button("Let them run") { model.setBypass(true) }.buttonStyle(GlassButton())
+            }
+        }
+        .padding(2 * Theme.unit)
+        .modifier(Card())
+        .padding(Theme.unit)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

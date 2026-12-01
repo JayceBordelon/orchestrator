@@ -3,6 +3,7 @@ import SwiftUI
 
 /// Few settings, each with an effect one can see while it is open.
 struct SettingsView: View {
+    @ObservedObject var model: AppModel
     @State private var textScale = Double(Preferences.textScale)
     @State private var fontSize = Double(Preferences.fontSize)
     @State private var glow = Preferences.glow
@@ -16,6 +17,16 @@ struct SettingsView: View {
                 Toggle("Solid surfaces everywhere", isOn: $solid)
                 Toggle("Light circles what works", isOn: $glow)
                 Toggle("Show what agents send each other", isOn: $strands)
+            }
+            if let bypass = model.bypass {
+                group("Agents") {
+                    Toggle(
+                        "Run without permission questions",
+                        isOn: Binding(get: { bypass == .on }, set: { model.setBypass($0) }))
+                    Fit(
+                        "For the orchestrator and every agent from its next start on. They can then run any command.",
+                        .small, color: Theme.muted)
+                }
             }
             group("Text") {
                 Fit("Interface, \(Int((textScale * 100).rounded())) percent")
@@ -53,13 +64,13 @@ struct SettingsView: View {
 enum SettingsWindow {
     private static var open: NSWindow?
 
-    static func show() {
+    static func show(_ model: AppModel) {
         let window = open ?? NSWindow(
             contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         if open == nil {
             window.title = TestRun.isOn ? "TEST settings" : "Settings"
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: SettingsView())
+            window.contentView = NSHostingView(rootView: SettingsView(model: model))
             window.center()
             open = window
         }

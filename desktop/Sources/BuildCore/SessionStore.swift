@@ -42,7 +42,7 @@ public final class SessionStore: ObservableObject {
     public let api: ApiClient
     public var onNewQuestion: ((NewQuestion) -> Void)?
 
-    private let launcher: ServerLauncher
+    public let launcher: ServerLauncher
     private let homebrew: Homebrew
     private var wasLive = false
     private var upgradeDone = false
