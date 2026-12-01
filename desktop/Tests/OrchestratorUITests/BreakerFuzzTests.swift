@@ -13,6 +13,12 @@ import XCTest
 final class BreakerFuzzTests: XCTestCase {
     static let environment = ProcessInfo.processInfo.environment
 
+    /// Which edge of the pane jumps between two frames, over 7 pt.
+    static func jumps(_ from: CGRect, _ to: CGRect) -> String? {
+        if abs(to.minY - from.minY) > 7 { return "top" }
+        return abs(to.maxY - from.maxY) > 7 ? "foot" : nil
+    }
+
     /// Runs one case. `only` stops at the first fault of that kind.
     static func run(_ item: BreakerCase, only: String? = nil, turns: Int = 1, plant: ((BreakerRig, String) -> Void)? = nil, look: (BreakerRig, Violation) -> Void = { _, _ in }) throws -> [Violation] {
         var out: [Violation] = []
@@ -101,9 +107,7 @@ final class BreakerFuzzTests: XCTestCase {
                         }
                     }
                     let pane = rig.stage.frames.pane
-                    let jump = max(abs(pane.minY - lastPane.minY), abs(pane.maxY - lastPane.maxY))
-                    if item.moves, jump > 7 {
-                        let edge = abs(pane.minY - lastPane.minY) > 7 ? "top" : "foot"
+                    if item.moves, let edge = Self.jumps(lastPane, pane) {
                         if report([Violation(kind: "the \(edge) of the pane jumps over 7 pt in a frame", detail: "\(lastPane) to \(pane), frame \(step) after \(String(describing: event).prefix(60))")]) { return out }
                     }
                 }

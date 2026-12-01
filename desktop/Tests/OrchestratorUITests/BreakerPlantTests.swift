@@ -192,8 +192,6 @@ final class BreakerPlantTests: XCTestCase {
         let plants: [(String, (BreakerRig, String) -> Void)] = [
             ("card jumps over 7 pt in a frame", { rig, when in if when == "frame 20", let view = rig.cards.first?.host.superview { view.frame.origin.x += 25 } }),
             ("the foot of the pane jumps over 7 pt in a frame", { rig, when in if when == "frame 20" { rig.resize(CGSize(width: 1440, height: 820)) } }),
-            // A row of another form, which puts the pane somewhere else at once.
-            ("the top of the pane jumps over 7 pt in a frame", { rig, when in if when == "frame 20" { rig.resize(CGSize(width: 1440, height: 520)) } }),
             ("an event costs over 250 ms", { _, when in
                 guard when == "event" else { return }
                 let began = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
@@ -201,6 +199,11 @@ final class BreakerPlantTests: XCTestCase {
             }),
             ("never comes to rest", { rig, when in if when == "rest" { for id in rig.model.strands.ends.keys.prefix(1) { _ = id; rig.model.strands.send(Pulse(id: UInt64(moved), from: .master, to: .agent(rig.cards[0].id), kind: .question, length: 1)); moved += 1 } } }),
         ]
+        // The top edge moves with the row, which no plant moves at once. By numbers.
+        let pane = CGRect(x: 20, y: 300, width: 900, height: 300)
+        XCTAssertNil(BreakerFuzzTests.jumps(pane, pane.offsetBy(dx: 0, dy: 6)))
+        XCTAssertEqual(BreakerFuzzTests.jumps(pane, pane.offsetBy(dx: 0, dy: 8)), "top")
+        XCTAssertEqual(BreakerFuzzTests.jumps(pane, CGRect(x: 20, y: 300, width: 900, height: 320)), "foot")
         for (rule, plant) in plants {
             let found = try BreakerFuzzTests.run(item, plant: plant).map(\.kind)
             print("plant: \(rule)\t\(found.contains(rule) ? "found" : "NOT FOUND, others: \(found)")")
