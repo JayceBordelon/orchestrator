@@ -6,7 +6,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-use crate::api::schema::{AgentStatus, OrchestrationEntry, OrchestrationKind};
+use crate::api::schema::{AgentStatus, AnswerSource, OrchestrationEntry, OrchestrationKind};
 
 const MAX_ENTRIES: usize = 2000;
 /// Lines on disk before the file is rewritten with the entries still kept.
@@ -38,6 +38,14 @@ pub(crate) fn need_prompt(pane_id: &str, name: Option<&str>, fingerprint: &str) 
          for them. Pass their answer on with `orchestrator agent answer {pane_id} <1-9> --question \
          {fingerprint}`."
     )
+}
+
+/// What went into the question of an agent, and where it came from.
+pub(crate) struct Answer {
+    pub(crate) what: String,
+    pub(crate) source: AnswerSource,
+    pub(crate) from_pane_id: Option<String>,
+    pub(crate) by: Option<String>,
 }
 
 #[derive(Default)]
@@ -106,9 +114,33 @@ impl Journal {
             kind,
             pane_id: pane_id.to_owned(),
             parent_pane_id,
+            source: None,
+            by: None,
             name,
             from_pane_id,
             text: text.map(cut),
+        };
+        self.append(&entry);
+        self.keep(entry);
+    }
+
+    /// Something went into the question of an agent: what, and below it what the
+    /// screen asked.
+    pub(crate) fn record_answer(&mut self, pane_id: &str, answer: Answer, screen: &str) {
+        self.next_seq += 1;
+        // One line, so it can not shift what was asked below it.
+        let what = answer.what.replace(|ch: char| ch.is_control(), " ");
+        let entry = OrchestrationEntry {
+            seq: self.next_seq,
+            at_ms: now_ms(),
+            kind: OrchestrationKind::Answered,
+            pane_id: pane_id.to_owned(),
+            parent_pane_id: None,
+            source: Some(answer.source),
+            by: answer.by,
+            name: None,
+            from_pane_id: answer.from_pane_id,
+            text: Some(cut(&format!("{what}\n{}", screen.trim()))),
         };
         self.append(&entry);
         self.keep(entry);
@@ -132,6 +164,8 @@ impl Journal {
             kind: OrchestrationKind::Read,
             pane_id: pane_id.to_owned(),
             parent_pane_id: None,
+            source: None,
+            by: None,
             name: None,
             from_pane_id: Some(from_pane_id.to_owned()),
             text: None,

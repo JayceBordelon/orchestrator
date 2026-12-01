@@ -741,6 +741,23 @@ pub(super) fn process_name_and_parent(pid: u32) -> Option<(String, u32)> {
     Some((name, parent))
 }
 
+/// Whether a person started this process: it or a parent has a terminal.
+pub(crate) fn started_by_a_person(pid: u32) -> bool {
+    super::unix_common::process_ancestry(pid)
+        .into_iter()
+        .any(has_terminal)
+}
+
+fn has_terminal(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|stat| {
+            let rest = stat.get(stat.rfind(')')? + 2..)?.to_owned();
+            rest.split_whitespace().nth(4)?.parse::<i64>().ok()
+        })
+        .is_some_and(|terminal| terminal != 0)
+}
+
 fn process_pgrp_comm_and_state(pid: u32) -> Option<(i32, String, char)> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     process_pgrp_comm_and_state_from_stat(&stat)

@@ -7232,6 +7232,36 @@
           ],
           "type": "string"
         },
+        "AnswerSource": {
+          "description": "Where an answer to an agent's question came from.",
+          "oneOf": [
+            {
+              "const": "orchestrator",
+              "description": "Passed on by the orchestrator.",
+              "type": "string"
+            },
+            {
+              "const": "terminal",
+              "description": "Typed by the person at a client that shows the agent's terminal.",
+              "type": "string"
+            },
+            {
+              "const": "app_stop",
+              "description": "The app's Stop.",
+              "type": "string"
+            },
+            {
+              "const": "unknown",
+              "description": "Typed at a client that nothing says a person started.",
+              "type": "string"
+            },
+            {
+              "const": "other",
+              "description": "From a newer version.",
+              "type": "string"
+            }
+          ]
+        },
         "Assignment": {
           "properties": {
             "state": {
@@ -8282,6 +8312,13 @@
               "minimum": 0,
               "type": "integer"
             },
+            "by": {
+              "description": "The process of that source and what it descends from. Since 0.9.6.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "from_pane_id": {
               "description": "The pane this came from, when the sender said so. Since 0.9.6.",
               "type": [
@@ -8313,6 +8350,17 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "source": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/AnswerSource"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Where an answer came from. Only on `answered`, since 0.9.6."
             },
             "text": {
               "description": "The prompt, or the kind of agent that was started.",
@@ -8348,11 +8396,6 @@
             {
               "const": "read",
               "description": "One pane read the screen of another. Kept in memory only.",
-              "type": "string"
-            },
-            {
-              "const": "stopped",
-              "description": "The person stopped an agent that asked something. Since 0.9.6.",
               "type": "string"
             },
             {

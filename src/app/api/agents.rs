@@ -361,15 +361,13 @@ impl App {
             Ok(()) => {
                 if let Some(pane) = pane {
                     // The record holds what was asked beside what was sent.
-                    let said = format!("{option}\n{}", screen.trim());
-                    self.orchestration.record_from(
-                        crate::api::schema::OrchestrationKind::Answered,
-                        &pane,
-                        None,
-                        None,
-                        Some(&said),
-                        caller,
-                    );
+                    let answer = crate::orchestration::Answer {
+                        what: option.to_string(),
+                        source: crate::api::schema::AnswerSource::Orchestrator,
+                        from_pane_id: caller,
+                        by: None,
+                    };
+                    self.orchestration.record_answer(&pane, answer, &screen);
                 }
                 encode_success(id, ResponseResult::Ok {})
             }
@@ -387,7 +385,7 @@ impl App {
         sender: crate::api::schema::Sender,
         keys: Option<&[String]>,
     ) -> Result<Option<TypedIntoQuestion>, &'static str> {
-        use crate::api::schema::{OrchestrationKind, Sender};
+        use crate::api::schema::{AnswerSource, Sender};
         const REFUSED: &str =
             "the agent asks something, and only the person at its terminal or the \
                                orchestrator answers it. Nothing was sent";
@@ -407,19 +405,24 @@ impl App {
                     .iter()
                     .all(|key| matches!(key.as_str(), "esc" | "escape"))
         });
-        let kind = match &from {
+        let source = match &from {
             Some(from) if Some(from) == self.master_public_pane().as_ref() && *from != pane => {
-                OrchestrationKind::Answered
+                AnswerSource::Orchestrator
             }
-            None if escapes && self.attached_pids.contains(&pid) => OrchestrationKind::Stopped,
+            None if escapes && self.attached_pids.contains(&pid) => AnswerSource::AppStop,
             _ => return Err(REFUSED),
         };
         let screen = self
             .lookup_runtime_sender(ws_idx, pane_id)
             .map(|runtime| runtime.detection_text())
             .unwrap_or_default();
+        #[cfg(unix)]
+        let by = from.is_none().then(|| crate::platform::process_line(pid));
+        #[cfg(not(unix))]
+        let by = None;
         Ok(Some(TypedIntoQuestion {
-            kind,
+            source,
+            by,
             pane,
             from,
             screen,
@@ -431,21 +434,46 @@ impl App {
         question: Option<TypedIntoQuestion>,
         sent: &str,
     ) {
+        use crate::api::schema::AnswerSource;
         let Some(question) = question else { return };
-        let what = match question.kind {
-            crate::api::schema::OrchestrationKind::Stopped => "stopped by the person",
+        let what = match question.source {
+            AnswerSource::AppStop => "stopped by the person",
             _ => sent,
         };
-        // The record holds what was asked beside what was sent.
-        let said = format!("{what}\n{}", question.screen.trim());
-        self.orchestration.record_from(
-            question.kind,
-            &question.pane,
-            None,
-            None,
-            Some(&said),
-            question.from,
-        );
+        let answer = crate::orchestration::Answer {
+            what: what.to_owned(),
+            source: question.source,
+            from_pane_id: question.from,
+            by: question.by,
+        };
+        self.orchestration
+            .record_answer(&question.pane, answer, &question.screen);
+    }
+
+    /// Something typed at a client into the question of an agent, also when it is
+    /// the person's own. Must be called before it is sent.
+    pub(crate) fn record_typed_at_client(
+        &mut self,
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+        source: crate::api::schema::AnswerSource,
+        by: Option<String>,
+        what: &str,
+    ) {
+        let Some(pane) = self.public_pane_id(ws_idx, pane_id) else {
+            return;
+        };
+        let screen = self
+            .lookup_runtime_sender(ws_idx, pane_id)
+            .map(|runtime| runtime.detection_text())
+            .unwrap_or_default();
+        let answer = crate::orchestration::Answer {
+            what: what.to_owned(),
+            source,
+            from_pane_id: None,
+            by,
+        };
+        self.orchestration.record_answer(&pane, answer, &screen);
     }
 
     pub(crate) fn asks(&self, ws_idx: usize, pane_id: crate::layout::PaneId) -> bool {
@@ -722,7 +750,8 @@ impl App {
 
 /// What was typed into the question of an agent, for the journal.
 pub(super) struct TypedIntoQuestion {
-    kind: crate::api::schema::OrchestrationKind,
+    source: crate::api::schema::AnswerSource,
+    by: Option<String>,
     pane: String,
     from: Option<String>,
     screen: String,

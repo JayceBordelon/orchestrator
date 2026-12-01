@@ -123,6 +123,7 @@ fn test_headless_server_with_event_hub(event_hub: api::EventHub) -> HeadlessServ
         server_config_diagnostic: None,
         server_config_diagnostic_without_keybindings: None,
         terminal_attach_owners: HashMap::new(),
+        answers_noted: HashMap::new(),
         pending_alt_screen_reads: Vec::new(),
         deferred_alt_screen_reads: Vec::new(),
         next_activity_stamp: 1,
@@ -8455,7 +8456,9 @@ fn no_handle_internal_event_bypass_in_module() {
 /// kernel's pid, so each case names one.
 #[tokio::test]
 async fn only_an_attached_person_types_into_a_question() {
-    use api::schema::{Method, OrchestrationKind, PaneSendKeysParams, PaneSendTextParams, Sender};
+    use api::schema::{
+        AnswerSource, Method, OrchestrationKind, PaneSendKeysParams, PaneSendTextParams, Sender,
+    };
     let mut server = test_headless_server();
     let workspace = crate::workspace::Workspace::test_new("asks");
     let pane_id = workspace.tabs[0].root_pane;
@@ -8475,7 +8478,7 @@ async fn only_an_attached_person_types_into_a_question() {
             .set_detected_state(Some(crate::detect::Agent::Claude), state);
     };
     let (runtime, mut typed) =
-        crate::terminal::TerminalRuntime::test_with_channel_capacity(80, 24, 64);
+        crate::terminal::TerminalRuntime::test_with_channel_capacity(80, 24, 512);
     server
         .app
         .terminal_runtimes
@@ -8552,20 +8555,29 @@ async fn only_an_attached_person_types_into_a_question() {
     // The app's Stop, and it is in the journal.
     assert_eq!(keys(&mut server, person, &["esc"]), None);
     assert!(typed.try_recv().is_ok());
-    let steps = server.app.orchestration.after(0, 100);
-    let stopped: Vec<_> = steps
-        .iter()
-        .filter(|step| step.kind == OrchestrationKind::Stopped)
-        .collect();
+    let answers = |server: &HeadlessServer| -> Vec<_> {
+        let steps = server.app.orchestration.after(0, 1000);
+        let answers = steps
+            .into_iter()
+            .filter(|step| step.kind == OrchestrationKind::Answered);
+        answers
+            .map(|step| {
+                (
+                    step.source,
+                    step.by.is_some(),
+                    step.text.unwrap_or_default(),
+                )
+            })
+            .collect()
+    };
+    let stopped = answers(&server);
     assert_eq!(stopped.len(), 1);
-    assert!(stopped[0]
-        .text
-        .as_deref()
-        .unwrap()
-        .starts_with("stopped by the person\n"));
+    assert_eq!(stopped[0].0, Some(AnswerSource::AppStop));
+    assert!(stopped[0].1 && stopped[0].2.starts_with("stopped by the person\n"));
 
     // What the person types at that terminal goes in as ever.
     let mut input = |server: &mut HeadlessServer| {
+        while typed.try_recv().is_ok() {}
         server.handle_server_event(ServerEvent::ClientInput {
             client_id: 7,
             data: b"1".to_vec(),
@@ -8573,6 +8585,37 @@ async fn only_an_attached_person_types_into_a_question() {
         typed.try_recv().is_ok()
     };
     assert!(input(&mut server));
+    // And is in the journal, as that of someone of whom the kernel says nothing.
+    let typed_in = answers(&server);
+    assert_eq!(typed_in.len(), 2);
+    assert_eq!(typed_in[1].0, Some(AnswerSource::Unknown));
+    assert!(typed_in[1].1 && typed_in[1].2.starts_with("1\n"));
+    server.clients.get_mut(&7).unwrap().peer.person = true;
+    assert!(input(&mut server));
+    assert_eq!(answers(&server)[2].0, Some(AnswerSource::Terminal));
+    // What a terminal reports by itself is no answer.
+    for report in [
+        &b"\x1b[I"[..],
+        b"\x1b[?62;4c",
+        b"\x1b[<64;1;1M",
+        b"\x1b[<0;1;1m",
+    ] {
+        server.handle_server_event(ServerEvent::ClientInput {
+            client_id: 7,
+            data: report.to_vec(),
+        });
+    }
+    assert_eq!(answers(&server).len(), 3);
+    // A click is, and a flood is cut, so it pushes nothing out.
+    for _ in 0..200 {
+        server.handle_server_event(ServerEvent::ClientInput {
+            client_id: 7,
+            data: b"\x1b[<0;1;1M".to_vec(),
+        });
+    }
+    let flood = answers(&server);
+    assert_eq!(flood.len(), super::MAX_NOTED as usize + 2);
+    assert!(flood.last().unwrap().2.starts_with("and more"));
     // A client that an agent started types nothing and stops nothing.
     server.clients.get_mut(&7).unwrap().peer.in_a_pane = true;
     assert!(!input(&mut server));

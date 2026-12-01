@@ -13,11 +13,26 @@ pub enum OrchestrationKind {
     Read,
     Finished,
     Closed,
-    /// The person stopped an agent that asked something. Since 0.9.6.
-    Stopped,
     /// The agent said how far it is. Since 0.9.6.
     Progress,
     /// A kind from a newer version.
+    #[serde(other)]
+    Other,
+}
+
+/// Where an answer to an agent's question came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerSource {
+    /// Passed on by the orchestrator.
+    Orchestrator,
+    /// Typed by the person at a client that shows the agent's terminal.
+    Terminal,
+    /// The app's Stop.
+    AppStop,
+    /// Typed at a client that nothing says a person started.
+    Unknown,
+    /// From a newer version.
     #[serde(other)]
     Other,
 }
@@ -33,6 +48,12 @@ pub struct OrchestrationEntry {
     /// The pane the new pane was split from. Only on `spawned`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_pane_id: Option<String>,
+    /// Where an answer came from. Only on `answered`, since 0.9.6.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<AnswerSource>,
+    /// The process of that source and what it descends from. Since 0.9.6.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The pane this came from, when the sender said so. Since 0.9.6.
