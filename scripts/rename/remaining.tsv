@@ -53,6 +53,7 @@ product name	scripts/windows_conpty_enhanced_input_probe.ps1	1	making software: 
 product name	scripts/windows_cross.py	1	making software: the verb, a tool's file or a variable
 product name	scripts/windows_input/report.py	1	making software: the verb, a tool's file or a variable
 product name	scripts/windows_install_conpty_package_test.ps1	7	making software: the verb, a tool's file or a variable
+product name	skills/rules/agent.md	1	making software: a build or test run
 product name	src/api/schema/panes.rs	1	the name of before is still accepted here
 product name	src/api/schema/plugins.rs	1	a plugin's build step, which makes software
 product name	src/api/schema/tests.rs	10	sample data of a test: a folder, host, label or user called build
@@ -120,6 +121,7 @@ product name	tests/fixtures/session/legacy-pre-tabs-v2.json	1	a saved file of be
 product name	tests/machine_api.rs	6	remote hosts of before: the bridge marker on the wire, the command's old name, and sample paths
 product name	tests/machine_setup.rs	4	the name of before is still accepted here
 product name	tests/support/mod.rs	5	making software: the verb, a tool's file or a variable
+socket	src/cli/ui.rs	1	sample data of a test: a folder, host, label or user called build
 socket	src/old_name.rs	4	the compatibility layer, remove after the first month
 socket	tests/runtime_launcher.rs	2	proves that what stands from before is recognized and replaced
 source tag	distribution/agent-detection/pi.toml	1	another program: grok-build, letta's build.js, and the tag pi reports from before
