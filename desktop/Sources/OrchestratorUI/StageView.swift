@@ -54,7 +54,7 @@ private final class CardHost: NSView {
     /// of each view that was ever added to a hosting view. So one that had many
     /// changes is made anew, where no one sees it: behind the other.
     private var changes = [0, 0]
-    static let most = 40
+    static let most = 120
     /// How far the one shown has come.
     private var way = 1.0
     var host: NSHostingView<Staged<AgentCard>> { hosts[shown] }
