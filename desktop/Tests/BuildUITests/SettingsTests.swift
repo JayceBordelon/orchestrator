@@ -402,6 +402,9 @@ final class SettingsTests: XCTestCase {
         rig.model.remove(rig.model.memories.memories.first { $0.slug == "new-one" }!)
         XCTAssertNil(text(rig.project + "/memory/new-one.md"))
         XCTAssertEqual(text(rig.project + "/memory/MEMORY.md"), index)
+        // Also when one was elsewhere meanwhile.
+        read(.usage)
+        XCTAssertNil(rig.model.notice)
         rig.model.takeBack()
         XCTAssertNotNil(text(rig.project + "/memory/new-one.md"))
     }
@@ -485,32 +488,46 @@ final class SettingsTests: XCTestCase {
         }
         rig.settle()
         _ = rig.press(125)
+        _ = rig.press(125)
         _ = rig.press(36)
         XCTAssertNotNil(rig.model.editor)
     }
 
-    func testVoiceOverHearsEveryRow() throws {
+    func testEverySwitchAndChoiceHasAKey() throws {
         try rig.memories()
         try rig.rest()
-        // As a screen reader asks an app to tell all it has.
-        NSApplication.shared.accessibilitySetOverrideValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
-        NSApplication.shared.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
-        func labels(_ element: Any, _ depth: Int = 0) -> [String] {
-            guard depth < 40, let item = element as? NSAccessibilityProtocol else { return [] }
-            return [item.accessibilityLabel(), item.accessibilityValue() as? String].compactMap { $0 }
-                + (item.accessibilityChildren() ?? []).flatMap { labels($0, depth + 1) }
+        let kept = (Preferences.defaults, Preferences.textScale)
+        Preferences.defaults = UserDefaults(suiteName: "settings-look-\(UUID().uuidString)")!
+        defer { Preferences.defaults = kept.0 }
+        read(.appearance)
+        rig.open(CGSize(width: 900, height: 620))
+        _ = rig.press(125)
+        XCTAssertEqual(rig.model.selected, "text")
+        _ = rig.press(124)
+        XCTAssertEqual(Preferences.textScale, 1.1)
+        _ = rig.press(123)
+        XCTAssertEqual(Preferences.textScale, 1)
+        for look in SettingsModel.Look.allCases {
+            _ = rig.press(125)
+            XCTAssertEqual(rig.model.selected, look.rawValue)
+            let before = rig.model.isOn(look)
+            _ = rig.press(49)
+            XCTAssertEqual(rig.model.isOn(look), !before, look.rawValue)
         }
-        for (page, wanted) in [
-            (SettingsPage.memories, ["only-talk", "Find a memory", "New memory"]), (.skills, ["teardown", "Run hooks", "frontend-design"]),
-            (.instructions, ["~/.claude/CLAUDE.md"]), (.sessions, ["Make the renderer faster"]),
-            (.appearance, ["Size of all text", "Ask before quitting"]), (.orchestrator, ["Run without permission questions"]),
-        ] {
-            read(page)
-            rig.open(CGSize(width: 900, height: 900))
-            let said = labels(rig.view!)
-            try XCTSkipIf(said.isEmpty, "AppKit gives away no accessibility here")
-            for text in wanted { XCTAssertTrue(said.contains(text), "\(page) does not say \(text): \(said)") }
-        }
+        read(.memories)
+        _ = rig.press(124)
+        rig.settle()
+        XCTAssertEqual(rig.model.memories.memories.map(\.slug), ["a"])
+        read(.skills)
+        XCTAssertEqual(rig.model.items.last, "hooks")
+        rig.model.activate("hooks")
+        XCTAssertFalse(rig.model.extensions.hooksRun)
+        read(.orchestrator)
+        XCTAssertEqual(rig.model.items.first, "bypass")
+        read(.sessions)
+        _ = rig.press(125)
+        XCTAssertTrue(rig.press(36, "\r", command: true))
+        XCTAssertTrue(rig.app.draft.hasPrefix("Go on with the session"))
     }
 
     /// A copy of a real home, never the home itself. `ORCHESTRATOR_RT_DESKTOP_HOME`

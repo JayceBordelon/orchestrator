@@ -85,7 +85,9 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var editor: SettingsEditor?
     /// What was written and not saved, by file, for as long as the app runs.
     private(set) var drafts: [URL: SettingsEditor] = [:]
-    @Published var notice: Notice?
+    @Published var notice: Notice? { didSet { if let notice, !notice.changes.isEmpty { lastChanges = notice.changes } } }
+    /// Can be taken back after its notice is gone too.
+    private var lastChanges: [FileChange] = []
     @Published var findFocus = 0
 
     @Published var memories = MemoryFolder(url: URL(fileURLWithPath: "/nonexistent"))
@@ -140,6 +142,7 @@ final class SettingsModel: ObservableObject {
             query = ""
             selected = nil
             opened = nil
+            notice = nil
         }
         read(page)
         guard let item, !item.isEmpty else { return }
@@ -312,17 +315,75 @@ final class SettingsModel: ObservableObject {
     /// What the arrows go through, from the top.
     var items: [String] {
         switch page {
-        case .orchestrator: rules.map(\.id)
+        case .orchestrator: (app.bypass == nil ? [] : ["bypass"]) + rules.map(\.id)
         case .memories: shownMemories.map(\.id)
         case .instructions: instructions.flatMap(\.files).map(\.id)
-        case .skills: shownSkills.map(\.id) + shownPlugins.map(\.id)
+        case .skills:
+            shownSkills.map(\.id) + shownPlugins.map(\.id) + (shownHooks.isEmpty && extensions.hooksRun ? [] : ["hooks"])
         case .usage: []
         case .sessions: shownSessions.map(\.id)
-        case .appearance: []
+        case .appearance: ["text"] + Look.allCases.map(\.rawValue)
         }
     }
 
+    // MARK: Look
+
+    enum Look: String, CaseIterable {
+        case lights, badge, asks
+
+        var title: String {
+            switch self {
+            case .lights: "Light between agents"
+            case .badge: "Number of agents that need you in the Dock"
+            case .asks: "Ask before quitting"
+            }
+        }
+    }
+
+    func isOn(_ look: Look) -> Bool {
+        switch look {
+        case .lights: Preferences.lights
+        case .badge: Preferences.badge
+        case .asks: !Preferences.defaults.bool(forKey: "quitWithoutAsking")
+        }
+    }
+
+    func set(_ look: Look, _ on: Bool) {
+        objectWillChange.send()
+        switch look {
+        case .lights: Preferences.lights = on
+        case .badge: Preferences.badge = on
+        case .asks: Preferences.defaults.set(!on, forKey: "quitWithoutAsking")
+        }
+        NotificationCenter.default.post(name: SolidSurfaces.changed, object: nil)
+    }
+
+    func setText(_ scale: CGFloat) {
+        objectWillChange.send()
+        Preferences.textScale = (scale * 10).rounded() / 10
+        NotificationCenter.default.post(name: SolidSurfaces.changed, object: nil)
+    }
+
     // MARK: Keys
+
+    /// Left and right: the size of the text, or the memories of another project.
+    func sideways(_ step: Int) -> Bool {
+        if page == .appearance, selected == "text" {
+            setText(Preferences.textScale + CGFloat(step) * 0.1)
+            return true
+        }
+        guard page == .memories, memoryFolders.count > 1, let at = memoryFolders.firstIndex(of: memories.url) else { return false }
+        choose(memoryFolders[(at + step + memoryFolders.count) % memoryFolders.count])
+        return true
+    }
+
+    func choose(_ folder: URL) {
+        memoryFolder = folder
+        memoryType = nil
+        opened = nil
+        selected = nil
+        read()
+    }
 
     func move(_ step: Int) {
         let items = items
@@ -337,13 +398,16 @@ final class SettingsModel: ObservableObject {
     /// What a click does too.
     func activate(_ id: String) {
         selected = id
+        if id == "bypass", let bypass = app.bypass { return app.setBypass(bypass != .on) }
+        if id == "hooks" { return setHooks(!extensions.hooksRun) }
         switch page {
         case .memories, .sessions: opened = opened == id ? nil : id
         case .orchestrator, .instructions: edit(URL(fileURLWithPath: id))
         case .skills:
             if let skill = extensions.skills.first(where: { $0.id == id }) { setSkill(skill, !skill.isOn) }
             if let plugin = extensions.plugins.first(where: { $0.id == id }) { setPlugin(plugin, !plugin.isOn) }
-        case .usage, .appearance: break
+        case .appearance: if let look = Look(rawValue: id) { set(look, !isOn(look)) }
+        case .usage: break
         }
     }
 
@@ -362,9 +426,11 @@ final class SettingsModel: ObservableObject {
     }
 
     func takeBack() {
-        guard let last = notice, !last.changes.isEmpty else { return }
+        guard !lastChanges.isEmpty else { return }
+        let changes = lastChanges
+        lastChanges = []
         do {
-            for change in last.changes.reversed() { try files.undo(change) }
+            for change in changes.reversed() { try files.undo(change) }
             notice = Notice(text: "Taken back.")
         } catch {
             notice = Notice(text: "It was changed again since, so it stays as it is now.")

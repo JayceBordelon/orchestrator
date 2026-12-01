@@ -161,7 +161,7 @@ private struct SettingsPageView: View {
                     case .skills: SkillsPage(model: model)
                     case .usage: UsagePage(model: model)
                     case .sessions: SessionsPage(model: model, now: now)
-                    case .appearance: AppearancePage()
+                    case .appearance: AppearancePage(model: model)
                     }
                 }
                 .padding(layout.inset)
@@ -226,6 +226,20 @@ private struct SettingsSection: View {
             Fit(note, .small, color: Theme.muted)
         }
         .padding(.top, Theme.unit)
+    }
+}
+
+/// A row as one button for VoiceOver, with all it says.
+private struct SpokenButton: ViewModifier {
+    let isOn: Bool
+    let act: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction(.default, act)
     }
 }
 
@@ -325,7 +339,7 @@ private struct SettingsNotice: View {
         } trailing: {
             WrapLayout(spacing: Theme.unit) {
                 if !notice.changes.isEmpty { Button("Undo") { model.takeBack() }.buttonStyle(GlassButton()) }
-                if notice.tell != nil { Button("Tell the orchestrator") { model.tellOrchestrator() }.buttonStyle(GlassButton()) }
+                if notice.tell != nil { Button("Tell the orchestrator") { model.tellOrchestrator() }.buttonStyle(GlassButton()).help("⌘T") }
                 CloseButton("Dismiss") { model.notice = nil }
             }
         }
@@ -388,9 +402,8 @@ private struct FileRow: View {
                 Fit(model.drafts[file.url] != nil ? "Not saved" : file.changed == nil ? "Not there yet" : SettingsTime.words(file.changed, now: now),
                     .small, color: model.drafts[file.url] != nil ? Theme.color(.needsYou) : Theme.muted)
             }
+            .modifier(SpokenButton(isOn: model.selected == file.id) { model.activate(file.id) })
         }
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { model.activate(file.id) }
         .contextMenu { Button("Show in Finder") { model.reveal(inFinder: file.url) } }
     }
 }
@@ -407,11 +420,12 @@ private struct OrchestratorPage: View {
             SettingsSection(title: master.model, note: master.effort.isEmpty ? "" : "Effort: \(master.effort)")
         }
         if let bypass = app.bypass {
-            SettingsSwitch(
-                title: "Run without permission questions",
-                note: "For the orchestrator and every agent from its next start on. They can then run any command.",
-                isOn: bypass == .on, set: { app.setBypass($0) })
-            .padding(1.5 * Theme.unit).modifier(Card())
+            SettingsRow(model: model, id: "bypass", act: { model.selected = "bypass" }) {
+                SettingsSwitch(
+                    title: "Run without permission questions",
+                    note: "For the orchestrator and every agent from its next start on. They can then run any command.",
+                    isOn: bypass == .on, set: { app.setBypass($0) })
+            }
         }
         ForEach([("Never", model.extensions.deny), ("Ask first", model.extensions.ask), ("Always", model.extensions.allow)], id: \.0) { title, rules in
             if !rules.isEmpty {
@@ -440,10 +454,7 @@ private struct MemoriesPage: View {
             if model.memoryFolders.count > 1 {
                 ForEach(model.memoryFolders, id: \.self) { folder in
                     chip(model.memoryPlaces[folder] ?? "", model.memories.url == folder) {
-                        model.memoryFolder = folder
-                        model.memoryType = nil
-                        model.opened = nil
-                        model.read()
+                        model.choose(folder)
                     }
                 }
             }
@@ -461,7 +472,6 @@ private struct MemoriesPage: View {
         }
         ForEach(shown) { memory in
             SettingsRow(model: model, id: memory.id) { row(memory) }
-                .accessibilityAction { model.activate(memory.id) }
         }
     }
 
@@ -478,12 +488,15 @@ private struct MemoriesPage: View {
 
     @ViewBuilder private func row(_ memory: Memory) -> some View {
         VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 4) {
             Flow { Fit(BuildCore.Text.clean(memory.name), .title) } trailing: {
                 Fit(BuildCore.Text.clean(memory.type), .small, color: Theme.muted)
             }
             Fit(BuildCore.Text.clean(memory.summary), color: Theme.muted)
             ForEach(memory.faults, id: \.self) { Fit(BuildCore.Text.clean($0), .small, color: Theme.color(.needsYou)) }
             if model.drafts[memory.url] != nil { Fit("Not saved", .small, color: Theme.color(.needsYou)) }
+            }
+            .modifier(SpokenButton(isOn: model.opened == memory.id) { model.activate(memory.id) })
             if model.opened == memory.id {
                 SettingsText(text: memory.body, isProse: true).padding(.vertical, Theme.unit)
                 let known = memory.links.compactMap { link in model.memories.memories.first { $0.slug == link || $0.name == link } }
@@ -553,10 +566,11 @@ private struct SkillsPage: View {
         }
         if !hooks.isEmpty || !model.extensions.hooksRun {
             SettingsSection(title: "Hooks")
-            SettingsSwitch(
-                title: "Run hooks", note: "Off also keeps the app from knowing what the agents do.",
-                isOn: model.extensions.hooksRun, enabled: canSwitch, set: { model.setHooks($0) })
-            .padding(1.5 * Theme.unit).modifier(Card())
+            SettingsRow(model: model, id: "hooks", act: { model.selected = "hooks" }) {
+                SettingsSwitch(
+                    title: "Run hooks", note: "Off also keeps the app from knowing what the agents do.",
+                    isOn: model.extensions.hooksRun, enabled: canSwitch, set: { model.setHooks($0) })
+            }
             ForEach(hooks) { hook in
                 VStack(alignment: .leading, spacing: 4) {
                     Flow { Fit(BuildCore.Text.clean(hook.event)) } trailing: { Fit(BuildCore.Text.clean(hook.matcher), .small, color: Theme.muted) }
@@ -612,13 +626,14 @@ private struct SessionsPage: View {
                     Flow { Fit(BuildCore.Text.clean(session.title)) } trailing: {
                         Fit(SettingsTime.words(session.changed, now: now), .small, color: Theme.muted)
                     }
+                    .modifier(SpokenButton(isOn: model.opened == session.id) { model.activate(session.id) })
                     let said = model.matches.filter { $0.session == session.id }
                     ForEach(said.prefix(model.opened == session.id ? 100 : 3)) { match in
                         Fit("\(match.byPerson ? "You" : "Claude"): \(BuildCore.Text.clean(match.text))", .small, color: Theme.muted)
                     }
                     if model.opened == session.id {
                         WrapLayout(spacing: Theme.unit) {
-                            Button("Go on with it") { model.goOn(session) }.buttonStyle(GlassButton()).help("Puts it in the message")
+                            Button("Go on with it") { model.goOn(session) }.buttonStyle(GlassButton()).help("Puts it in the message, ⌘Return")
                             Button("Show in Finder") { model.reveal(inFinder: session.url) }.buttonStyle(GlassButton())
                         }
                         .padding(.top, 4)
@@ -628,7 +643,6 @@ private struct SessionsPage: View {
                     }
                 }
             }
-            .accessibilityAction { model.activate(session.id) }
         }
     }
 }
@@ -636,31 +650,25 @@ private struct SessionsPage: View {
 // MARK: Appearance
 
 private struct AppearancePage: View {
-    @State private var textScale = Double(Preferences.textScale)
-    @State private var lights = Preferences.lights
-    @State private var badge = Preferences.badge
-    @State private var asks = !Preferences.defaults.bool(forKey: "quitWithoutAsking")
+    @ObservedObject var model: SettingsModel
+
+    private var percent: Int { Int((Preferences.textScale * 100).rounded()) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2 * Theme.unit) {
+        SettingsRow(model: model, id: "text", act: { model.selected = "text" }) {
             VStack(alignment: .leading, spacing: 4) {
-                Flow { Fit("Text") } trailing: { Fit("\(Int((textScale * 100).rounded())) percent", color: Theme.muted) }
-                Slider(value: $textScale, in: 0.8...2, step: 0.1).tint(Theme.accent).labelsHidden()
-                    .accessibilityLabel("Size of all text").accessibilityValue("\(Int((textScale * 100).rounded())) percent")
+                Flow { Fit("Text") } trailing: { Fit("\(percent) percent", color: Theme.muted) }.accessibilityHidden(true)
+                Slider(value: Binding(get: { Double(Preferences.textScale) }, set: { model.setText(CGFloat($0)) }), in: 0.8...2, step: 0.1)
+                    .tint(Theme.accent).labelsHidden()
+                    .accessibilityLabel("Size of all text").accessibilityValue("\(percent) percent")
             }
-            SettingsSwitch(title: "Light between agents", isOn: lights) { lights = $0 }
-            SettingsSwitch(title: "Number of agents that need you in the Dock", isOn: badge) { badge = $0 }
-            SettingsSwitch(title: "Ask before quitting", isOn: asks) { asks = $0 }
         }
-        .padding(2 * Theme.unit).modifier(Card())
-        .onChange(of: textScale) { Preferences.textScale = textScale; apply() }
-        .onChange(of: lights) { Preferences.lights = lights; apply() }
-        .onChange(of: badge) { Preferences.badge = badge; apply() }
-        .onChange(of: asks) { Preferences.defaults.set(!asks, forKey: "quitWithoutAsking") }
-        .onReceive(NotificationCenter.default.publisher(for: SolidSurfaces.changed)) { _ in textScale = Double(Preferences.textScale) }
+        ForEach(SettingsModel.Look.allCases, id: \.rawValue) { look in
+            SettingsRow(model: model, id: look.rawValue, act: { model.selected = look.rawValue }) {
+                SettingsSwitch(title: look.title, isOn: model.isOn(look)) { model.set(look, $0) }
+            }
+        }
     }
-
-    private func apply() { NotificationCenter.default.post(name: SolidSurfaces.changed, object: nil) }
 }
 
 // MARK: Editor
@@ -787,6 +795,10 @@ final class SettingsPanelWindow: MainWindow {
         case "s" where settings.editor != nil: settings.save()
         case "f" where settings.editor == nil && settings.page.find != nil: settings.findFocus += 1
         case "n" where settings.page == .memories && settings.editor == nil: settings.newMemory()
+        case "t" where settings.notice?.tell != nil: settings.tellOrchestrator()
+        case "\r":
+            guard settings.page == .sessions, let session = settings.sessions.first(where: { $0.id == settings.selected }) else { return false }
+            settings.goOn(session)
         case "z" where !inText && settings.editor == nil: settings.takeBack()
         case "e":
             guard settings.editor == nil, settings.page == .memories, let id = settings.selected,
@@ -827,6 +839,8 @@ final class SettingsPanelWindow: MainWindow {
         switch code {
         case 125: settings.move(1)
         case 126: settings.move(-1)
+        case 123 where !isInText: return settings.sideways(-1)
+        case 124 where !isInText: return settings.sideways(1)
         case 36, 76: if let id = settings.selected { settings.activate(id) } else { return false }
         case 49 where !isInText: if let id = settings.selected { settings.activate(id) } else { return false }
         default: return false
