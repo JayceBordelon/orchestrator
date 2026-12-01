@@ -72,7 +72,7 @@ struct AgentCardText: View {
         }
         let showsTask = width >= Stage.withTask * scale
         let task = notes && showsTask && !row.task.isEmpty ? tall(row.task, .body) + 2 : 0
-        return inset.top + inset.bottom + tall(row.name, .title) + tall(row.state.word, .body) + task
+        return inset.top + inset.bottom + min(tall(row.name, .title), 3 * Lines.lineHeight(.title) * scale) + tall(row.state.word, .body) + task
             + (notes ? tall(note(row, showsTask: showsTask), .small) : 0)
     }
 
@@ -157,7 +157,6 @@ struct AgentCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(hint)
         .onHover { model.hovered = $0 ? row.id : (model.hovered == row.id ? nil : model.hovered) }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
@@ -166,7 +165,7 @@ struct AgentCard: View {
     }
 
     /// In full, also what had no room.
-    private var hint: String {
+    var hint: String {
         let time = Clock.short((now ?? Date()).timeIntervalSince(row.since))
         let parts: [String] = [row.name, "\(row.state.word) for \(time)", row.task, AgentCardText.note(row, showsTask: true)]
         return parts.filter { !$0.isEmpty }.joined(separator: "\n")
@@ -177,7 +176,7 @@ struct AgentCard: View {
         if row.state == .needsYou { model.askAbout(row.id) } else { model.toggle(row.id) }
     }
 
-    private var spoken: String {
+    var spoken: String {
         if row.state == .needsYou { return "\(row.name) needs you. Goes to your message." }
         let time = Clock.short((now ?? Date()).timeIntervalSince(row.since))
         return "\(row.name), \(row.state.word) for \(time). \(row.task) \(row.activity) \(row.place)"

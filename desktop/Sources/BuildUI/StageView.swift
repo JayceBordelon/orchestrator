@@ -213,6 +213,12 @@ final class StageView: NSView {
             cards[row.id] = host
             rowView.addSubview(host)
         }
+        // In AppKit too, where a name on the card may have lost its middle.
+        let hint = card.hint, spoken = card.spoken
+        if let host = cards[row.id]?.host {
+            if host.toolTip != hint { host.toolTip = hint }
+            if host.accessibilityLabel() != spoken { host.setAccessibilityLabel(spoken) }
+        }
     }
 
     private func wantedLook(_ row: AgentRow) -> CardLook {
@@ -281,6 +287,11 @@ final class StageView: NSView {
             if let asks { self.model.askAbout(asks.id) } else { self.model.paletteShown = true }
         }
         if stripHost.rootView.content != strip { stripHost.rootView = Staged(settings: settings, content: strip) }
+        let names = rows.map { "\($0.name), \($0.state.word)" }.joined(separator: "\n")
+        if stripHost.toolTip != names {
+            stripHost.toolTip = names
+            stripHost.setAccessibilityLabel(names)
+        }
         let shows = layout.row == .strip && !rows.isEmpty
         stripHost.isHidden = !shows
         rowView.isHidden = layout.row == .strip || layout.row == .none

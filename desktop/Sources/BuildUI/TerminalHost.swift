@@ -217,6 +217,16 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         return bounds.height - screen.frame.maxY + CGFloat(rows) * screen.cellHeight + screen.frame.minY
     }
 
+    /// The ground of what the person said is a plain grey. A diff, a quote or a
+    /// menu on a color of its own is something a program says.
+    static func isSaidGround(_ color: Attribute.Color) -> Bool {
+        switch color {
+        case let .ansi256(code): return code >= 232
+        case let .trueColor(red, green, blue): return max(red, green, blue) - min(red, green, blue) <= 8
+        default: return false
+        }
+    }
+
     private var isCaretHidden = false
 
     private func showCaret() {
@@ -238,7 +248,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
                 // The second half of a wide character has no text of its own.
                 let isHalf = cell.width == 0
                 let character = terminal.getCharacter(for: cell)
-                return (isHalf ? "" : character == "\0" ? " " : String(character), cell.attribute.bg != .defaultColor)
+                return (isHalf ? "" : character == "\0" ? " " : String(character), Self.isSaidGround(cell.attribute.bg))
             }.filter { item in
                 // One that is taller than its rows would lie over others.
                 SaidView.size(of: item.text, font: fontSize, width: screen.frame.width).height
