@@ -55,6 +55,15 @@ final class BreakerReaderTests: XCTestCase {
         }
     }
 
+    /// Where a note ends is read from its last line, whatever size it is drawn in.
+    func testWhereANoteEndsIsReadFromItsLastLine() {
+        let text = "WebFetch(https://example.com) Pneumonoultramicroscopic is one word. Next is one word: done"
+        XCTAssertEqual(BreakerReader.drawnStarts(of: text, last: "is one word"), [String(text.dropLast(5)), String(text.prefix(67))])
+        XCTAssertEqual(BreakerReader.drawnStarts(of: text, last: "Pneumonoultra").first, "WebFetch(https://example.com) Pneumonoultra")
+        XCTAssertEqual(BreakerReader.drawnStarts(of: text, last: "not in it"), [])
+        XCTAssertEqual(BreakerReader.drawnStarts(of: text, last: "is"), [])
+    }
+
     /// Half a first clause is right on a full card and wrong where there is room.
     /// Half a second clause is wrong on both.
     func testAnEarlyEndIsOnlyForFullCards() {

@@ -128,6 +128,28 @@ enum BreakerReader {
         return stands.isEmpty ? told.now : "\(told.now). \(stands)"
     }
 
+    /// The starts of `text` that a card may be showing when its last read line is
+    /// `last`, longest first. Empty when the line is not found in it: then nothing
+    /// is known.
+    static func drawnStarts(of text: String, last: String) -> [String] {
+        let wanted = core(last)
+        guard wanted.count >= 3 else { return [] }
+        var kept = "", ends: [String.Index] = []
+        for index in text.indices {
+            let part = core(String(text[index]))
+            if !part.isEmpty { kept += part; ends.append(contentsOf: Array(repeating: text.index(after: index), count: part.count)) }
+        }
+        var found: [String] = [], from = kept.startIndex
+        while let range = kept.range(of: wanted, range: from..<kept.endIndex) {
+            var end = ends[kept.distance(from: kept.startIndex, to: range.upperBound) - 1]
+            // Punctuation after it is drawn with it.
+            while end < text.endIndex, ")].!?,;:\"'`。、".contains(text[end]) { end = text.index(after: end) }
+            found.append(String(text[..<end]))
+            from = kept.index(after: range.lowerBound)
+        }
+        return found.reversed()
+    }
+
     /// Whether there is no room for two more lines under what is drawn, by pixels.
     static func isFull(_ card: BreakerRig.Card, _ rig: BreakerRig) -> Bool {
         guard let pixels = rig.ink(card.host, 1) else { return false }

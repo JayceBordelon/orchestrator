@@ -356,6 +356,23 @@ enum Oracles {
                 if shown.filter({ $0 == "…" }).count > text.filter({ $0 == "…" }).count {
                     out.append(Violation(kind: "the app's own ellipsis in a \(what)", detail: "'\(shown.suffix(50))' of '\(text.prefix(80))', \(row.name.prefix(20))"))
                 } else if plain(shown) != plain(text) {
+                    // What is drawn counts, not what this function lays out: a note may be
+                    // drawn smaller than it is laid out here, and then more of it is seen.
+                    var tries = [shown]
+                    if index == 2 {
+                        // The last line that was read of it. The note stands below it.
+                        let read = BreakerReader.lines(card, rig)
+                        if let drawn = read.reversed().lazy.map({ BreakerReader.drawnStarts(of: text, last: $0) }).first(where: { !$0.isEmpty }) { tries = [drawn[0]] }
+                    }
+                    if index == 3 {
+                        // Words that occur twice end where the whole of what was read ends.
+                        let read = BreakerReader.lines(card, rig), seen = read.reduce(0) { $0 + BreakerReader.core($1).count }
+                        let before = BreakerReader.core(row.name + BreakerReader.stateWords(row)).count
+                        let drawn = read.last.map { BreakerReader.drawnStarts(of: text, last: $0) } ?? []
+                        if let nearest = drawn.min(by: { abs(before + BreakerReader.core($0).count - seen) < abs(before + BreakerReader.core($1).count - seen) }) { tries = [nearest] }
+                    }
+                    if plain(tries[0]) == plain(text) { continue }
+                    let isBad = { (shown: String) -> Bool in
                     // Japanese may end at any character.
                     let isWide = shown.last?.unicodeScalars.first.map { $0.value > 0x2E80 && $0.value < 0xFFF0 } == true
                     let ends = isWide || shown.last.map { ".!?,:;".contains($0) } == true || plain(text).dropFirst(plain(shown).count).first.map { "(,;:.!?".contains($0) } == true
@@ -369,8 +386,10 @@ enum Oracles {
                     let wholeWords = text.split(separator: " ").reduce(into: [""]) { $0.append($0.last! + plain(String($1))) }
                     let isWord = wholeWords.contains(plain(shown)) || plain(shown).last.map { "/_-.".contains($0) } == true
                     let isEarly = index == 3 && plain(shown).count < first.count + 1 && isWord && BreakerReader.isFull(card, rig)
-                    if !plain(text).hasPrefix(plain(shown)) || !ends && !isEndless && !isPlain && !isEarly {
-                        out.append(Violation(kind: "a \(what) stops inside a clause", detail: "'\(shown.suffix(50))' of '\(text.prefix(80))'"))
+                        return !plain(text).hasPrefix(plain(shown)) || !ends && !isEndless && !isPlain && !isEarly
+                    }
+                    if tries.allSatisfy(isBad) {
+                        out.append(Violation(kind: "a \(what) stops inside a clause", detail: "'\(tries[0].suffix(50))' of '\(text.prefix(80))'"))
                     }
                 }
             }
