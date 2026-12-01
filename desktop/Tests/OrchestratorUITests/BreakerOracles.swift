@@ -164,9 +164,20 @@ enum Oracles {
         var out: [Violation] = []
         var box = scroll.convert(scroll.bounds, to: rig.stage)
         // Laid out a turn later, or a few when the Mac is busy.
-        for _ in 0..<40 where !rig.stage.frames.bar.insetBy(dx: -0.5, dy: -0.5).contains(box) {
+        // Late is one thing and left there another, so it says which, and how late.
+        let began = Date()
+        while !rig.stage.frames.bar.insetBy(dx: -0.5, dy: -0.5).contains(box), Date().timeIntervalSince(began) < 3 {
             rig.turn(1)
             box = scroll.convert(scroll.bounds, to: rig.stage)
+        }
+        let late = Date().timeIntervalSince(began)
+        if late > 0.3, late < 3 { print("late: the message field was off its bar for \(Int(late * 1000)) ms") }
+        if late >= 3 {
+            // A frame of the display, as the app would have.
+            _ = rig.frame()
+            rig.turn(3)
+            box = scroll.convert(scroll.bounds, to: rig.stage)
+            if rig.stage.frames.bar.insetBy(dx: -0.5, dy: -0.5).contains(box) { print("late: the field comes to its place with the next frame only") }
         }
         if !rig.stage.bounds.insetBy(dx: -0.5, dy: -0.5).contains(box) {
             out.append(Violation(kind: "message field off the window", detail: "\(box) in \(rig.stage.bounds)"))

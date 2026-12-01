@@ -563,6 +563,19 @@ final class BreakerBugTests: XCTestCase {
         }
     }
 
+    /// B48. However seldom the app has its turn, at rest the message field is in
+    /// its bar and the terminal has its pane's size.
+    func testB48TheFieldIsInItsBarHoweverBusyTheMacIs() throws {
+        var report = ""
+        for seed in [11741, 12390, 12949, 10441, 10641, 445, 12755] as [UInt64] { for turns in [0, 2, 3, 7] {
+            try autoreleasepool {
+                let found = try BreakerFuzzTests.run(BreakerCase(seed: seed), turns: turns)
+                for fault in found where fault.kind.contains("field") || fault.kind.contains("terminal") { report += "seed \(seed), \(turns) turns: \(fault.kind): \(fault.detail)\n" }
+            }
+        } }
+        XCTAssertEqual(report, "")
+    }
+
     /// The seeds that found something, whole, so that a test can not miss what they did.
     func testTheSeedsThatFoundSomething() throws {
         for seed in [1, 5, 31, 105, 106, 117, 160, 182, 189, 194, 249, 309, 335, 404, 412, 445, 469, 472, 10065, 11006] as [UInt64] {
