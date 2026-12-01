@@ -1739,6 +1739,108 @@ fn the_hook_of_before_still_reports_from_its_pane() {
     });
 }
 
+/// Whether the Mac lists the process as one that keeps it from idle sleep.
+#[cfg(target_os = "macos")]
+fn keeps_awake(pid: u32) -> bool {
+    let output = Command::new("/usr/bin/pmset")
+        .args(["-g", "assertions"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout).lines().any(|line| {
+        line.contains(&format!("pid {pid}(")) && line.contains("PreventUserIdleSystemSleep")
+    })
+}
+
+/// On mains only. On a battery below the floor nothing is held, and that is right.
+#[cfg(target_os = "macos")]
+fn on_mains() -> bool {
+    let output = Command::new("/usr/bin/pmset")
+        .args(["-g", "batt"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout).contains("AC Power")
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_mac_is_kept_awake_while_an_agent_works_and_not_a_second_longer() {
+    if !on_mains() {
+        eprintln!("not on mains, not tested");
+        return;
+    }
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    let panes = panes(&home, 2);
+    assert!(!keeps_awake(server));
+    report(&home, &panes[1], "working");
+    wait_until("the hold", || keeps_awake(server));
+    report(&home, &panes[1], "idle");
+    let ended = Instant::now();
+    wait_until("the release", || !keeps_awake(server));
+    assert!(
+        ended.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        ended.elapsed()
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_killed_runtime_holds_nothing_and_the_next_one_goes_on() {
+    if !on_mains() {
+        eprintln!("not on mains, not tested");
+        return;
+    }
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always" }));
+    wait_until("the hold", || keeps_awake(server));
+    unsafe { libc::kill(server as libc::pid_t, libc::SIGKILL) };
+    wait_until("the release", || !keeps_awake(server));
+    let next = home.start_server(None);
+    wait_until("the hold again", || keeps_awake(next));
+    home.api(None, "awake.set", json!({ "mode": "off" }));
+    wait_until("the release", || !keeps_awake(next));
+}
+
+/// An agent, and the orchestrator too, only reads it.
+#[test]
+fn only_the_person_changes_whether_the_mac_stays_awake() {
+    let mut home = Home::new();
+    home.start_server(None);
+    let panes = panes(&home, 2);
+    for pane in &panes {
+        for params in [
+            json!({ "mode": "always" }),
+            json!({ "mode": "off" }),
+            json!({ "lid": true, "lid_on_battery": true }),
+            json!({ "caller_pid": std::process::id(), "mode": "always" }),
+        ] {
+            let request = json!({ "id": "t", "method": "awake.set", "params": params });
+            let said = relay::as_pane(&home.socket(None), pane, &request.to_string());
+            assert_eq!(said["error"]["code"], "not_the_person", "{pane} {said}");
+        }
+    }
+    let request = json!({ "id": "t", "method": "awake.get", "params": {} });
+    let read = relay::as_pane(&home.socket(None), &panes[1], &request.to_string());
+    assert_eq!(read["result"]["awake"]["mode"], "while_working");
+    assert_eq!(read["result"]["awake"]["lid"], false);
+    for params in [
+        json!({ "mode": "until" }),
+        json!({ "mode": "until", "until_ms": 0 }),
+        json!({ "mode": "until", "until_ms": u64::MAX }),
+        json!({ "mode": "always", "until_ms": 1 }),
+        json!({ "mode": "ALWAYS" }),
+        json!({ "mode": "until", "until_ms": -1 }),
+        json!({ "lid": "yes" }),
+    ] {
+        let said = home.api_response(None, "awake.set", params.clone());
+        assert!(said.get("error").is_some(), "{params}: {said}");
+    }
+    let read = home.api(None, "awake.get", json!({}));
+    assert_eq!(read["awake"]["mode"], "while_working");
+}
+
 /// Of a process that nothing is known of, notes are taken and nothing else.
 #[test]
 fn what_an_agent_left_behind_is_nobody() {

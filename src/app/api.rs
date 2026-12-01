@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 mod agent_view;
 mod agents;
+mod awake;
 mod env;
 mod integrations;
 mod layouts;
@@ -10,7 +11,6 @@ pub(crate) mod plugins;
 pub(super) mod responses;
 mod session;
 mod tabs;
-mod awake;
 mod tasks;
 mod workspaces;
 mod worktrees;

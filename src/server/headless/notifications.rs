@@ -249,10 +249,7 @@ impl HeadlessServer {
                 "The Mac may sleep now",
                 "The battery is under 20 percent. Every agent's work is written down.",
             ),
-            Event::TooHot => (
-                "The Mac is hot",
-                "It sleeps again when the lid is closed.",
-            ),
+            Event::TooHot => ("The Mac is hot", "It sleeps again when the lid is closed."),
             Event::BatteryWarning => (
                 "Battery under 40 percent",
                 "Agents work. Under 20 percent the Mac may sleep.",

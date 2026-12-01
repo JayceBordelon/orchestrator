@@ -21,6 +21,7 @@ macro_rules! println {
 
 pub(crate) mod agent;
 mod api;
+mod awake;
 mod completion;
 mod handoff;
 mod integration;
@@ -36,7 +37,6 @@ mod spec;
 mod status;
 pub(crate) mod tab;
 mod target;
-mod awake;
 mod tasks;
 mod title;
 mod ui;
