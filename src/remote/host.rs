@@ -58,6 +58,10 @@ fn ensure_remote_server_running() -> io::Result<()> {
         ));
     }
 
+    #[cfg(unix)]
+    if let Some(pid) = crate::ipc::living_owner(&crate::api::socket_path()) {
+        return Err(crate::server::autodetect::silent_server(pid));
+    }
     let started = crate::server::autodetect::spawn_server_daemon()?;
     crate::server::autodetect::wait_for_started(
         Some(started),

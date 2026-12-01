@@ -1197,12 +1197,247 @@ fn a_runtime_without_its_api_socket_is_said_by_a_start() {
     let said = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{said}");
     assert!(
-        said.contains("does not answer") && said.contains("orchestrator runtime teardown"),
+        said.contains("its API socket") && said.contains(&format!("process {server}")),
+        "{said}"
+    );
+    assert!(
+        said.contains("Nothing was ended") && !said.contains("teardown"),
         "{said}"
     );
     assert!(output.stdout.is_empty() && alive(server));
     home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
     wait_until("the server to end", || !alive(server));
+}
+
+fn signal(pid: u32, signal: i32) {
+    // SAFETY: a server this test started.
+    assert_eq!(unsafe { libc::kill(pid as libc::pid_t, signal) }, 0);
+}
+
+/// Ends by itself, whatever a start waits for.
+fn run_within(mut command: Command, limit: Duration) -> Output {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + limit;
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() > deadline {
+            child.kill().unwrap();
+            let output = child.wait_with_output().unwrap();
+            panic!("not done in {limit:?}: {output:?}");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn a_runtime_that_stands_is_left_alone_and_a_start_waits_for_it() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    signal(server, libc::SIGSTOP);
+    let mut command = home.command(&["runtime", "start"]);
+    command.env("ORCHESTRATOR_RT_TEST_READY_MS", "4000");
+    let output = run_within(command, Duration::from_secs(30));
+    signal(server, libc::SIGCONT);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{said}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "not answering yet",
+        "{said}"
+    );
+    for part in [
+        "does not answer yet",
+        &format!("process {server}"),
+        "orchestrator-server.log",
+        "Nothing was ended",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    assert!(!said.contains("teardown"), "{said}");
+
+    // One that goes on meanwhile is there.
+    signal(server, libc::SIGSTOP);
+    let start = home
+        .command(&["runtime", "start"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(8));
+    signal(server, libc::SIGCONT);
+    let output = start.wait_with_output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "running");
+    assert_eq!(home.server_pid(None), Some(server));
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+/// The queue of a server that stands is full after some connections, and then it refuses
+/// them as a dead one does.
+#[test]
+fn a_runtime_that_stands_keeps_its_sockets_when_its_queue_is_full() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    signal(server, libc::SIGSTOP);
+    let client = home.config_dir().join("orchestrator-client.sock");
+    for socket in [home.socket(None), client.clone()] {
+        let full = (0..1000).any(|_| UnixStream::connect(&socket).is_err());
+        assert!(full, "{}", socket.display());
+    }
+    let mut command = home.command(&["runtime", "start"]);
+    command.env("ORCHESTRATOR_RT_TEST_READY_MS", "3000");
+    let output = run_within(command, Duration::from_secs(30));
+    // Nor beside it, with a terminal.
+    let mut plain = home.terminal(&[]);
+    assert!(!plain.wait_exit());
+    let text = plain.text();
+    assert!(
+        text.contains("does not answer yet") && text.contains(&format!("process {server}")),
+        "{text}"
+    );
+    signal(server, libc::SIGCONT);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "not answering yet",
+        "{said}"
+    );
+    wait_until("it to answer", || home.server_pid(None) == Some(server));
+    let stream = UnixStream::connect(&client).unwrap();
+    assert_eq!(peer_pid(&stream), Some(server));
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+/// What is recorded of a server that died is not believed.
+#[test]
+fn a_dead_server_is_started_over() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    let record = home.config_dir().join("orchestrator.sock.pid");
+    assert!(fs::read_to_string(&record)
+        .unwrap()
+        .starts_with(&format!("{server} ")));
+    signal(server, libc::SIGKILL);
+    wait_until("it to die", || !alive(server));
+    assert!(record.exists() && home.socket(None).exists());
+    // Its number was given to another program.
+    for text in [format!("{} 1", std::process::id()), "nonsense".into()] {
+        fs::write(&record, text).unwrap();
+        let output = home.run(&["runtime", "start"]);
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            "started",
+            "{said}"
+        );
+        let next = home.server_pid(None).unwrap();
+        home.owns(next);
+        signal(next, libc::SIGKILL);
+        wait_until("it to die", || !alive(next));
+    }
+    let output = home.run(&["runtime", "start"]);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "started");
+    home.owns(home.server_pid(None).unwrap());
+    home.run(&["server", "stop"]);
+    wait_until("the record to go with a server that ends", || {
+        !record.exists()
+    });
+}
+
+#[test]
+fn a_lock_of_the_start_that_is_held_stops_no_start() {
+    let mut home = Home::new();
+    let path = home.config_dir().join("orchestrator-launch.lock");
+    let held = fs::File::create(&path).unwrap();
+    held.lock().unwrap();
+    let output = run_within(home.command(&["runtime", "start"]), Duration::from_secs(40));
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "started",
+        "{said}"
+    );
+    let line = said
+        .lines()
+        .find(|line| line.contains("the lock of the start"));
+    let me = std::process::id().to_string();
+    assert!(line.is_some_and(|line| line.contains(&me)), "{said}");
+    home.owns(home.server_pid(None).unwrap());
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+/// No lock and no record of a start goes where a link leads, or waits at a pipe.
+#[test]
+fn a_start_follows_no_link() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut home = Home::new();
+    private(&home.config_dir(), 0o755);
+    let target = home.file("target");
+    fs::write(&target, "kept").unwrap();
+    let dir = home.file("folder");
+    fs::create_dir(&dir).unwrap();
+    private(&dir, 0o755);
+    let place = home.config_dir();
+    std::os::unix::fs::symlink(&target, place.join("orchestrator-launch.lock")).unwrap();
+    std::os::unix::fs::symlink(&target, place.join("orchestrator.sock.pid")).unwrap();
+    std::os::unix::fs::symlink(&dir, place.join("places")).unwrap();
+    let output = run_within(home.command(&["runtime", "start"]), Duration::from_secs(40));
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "started",
+        "{said}"
+    );
+    home.owns(home.server_pid(None).unwrap());
+    assert_eq!(fs::read_to_string(&target).unwrap(), "kept");
+    let mode = fs::metadata(&dir).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o755);
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+
+    let pipe = place.join("orchestrator-launch.lock");
+    fs::remove_file(&pipe).unwrap();
+    assert!(Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap()
+        .success());
+    let output = run_within(home.command(&["runtime", "start"]), Duration::from_secs(40));
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "started");
+    home.owns(home.server_pid(None).unwrap());
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+#[test]
+fn the_session_file_has_no_secret_of_a_title() {
+    let mut home = Home::new();
+    home.start_server(None);
+    let made = home.api(None, "workspace.create", json!({}));
+    let id = made["workspace"]["workspace_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let title = "password=hunter2x!9Qz";
+    home.api(
+        None,
+        "workspace.rename",
+        json!({ "workspace_id": id, "label": title }),
+    );
+    let file = home.config_dir().join("session.json");
+    let kept = || fs::read_to_string(&file).unwrap_or_default();
+    wait_until("the title to be kept", || kept().contains("password="));
+    assert!(
+        !kept().contains("hunter2") && kept().contains("⟦secret 1⟧"),
+        "{}",
+        kept()
+    );
+    // It is shown as it was given.
+    let list = home.api(None, "workspace.list", json!({})).to_string();
+    assert!(list.contains(title), "{list}");
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
 }
 
 /// The app shows what is said here as it is.

@@ -104,13 +104,22 @@ pub(crate) fn fresh_start(config: &crate::config::Config) -> io::Result<()> {
     let data_dir = crate::session::data_dir();
     std::fs::create_dir_all(&data_dir)?;
     // Two launches at once would otherwise end each other's fresh server.
-    let lock = std::fs::File::create(data_dir.join("orchestrator-launch.lock"))?;
-    lock.lock()?;
+    let lock = crate::ipc::locked_for_a_start(&data_dir.join("orchestrator-launch.lock"), || false);
 
     let mut old = runtime_teardown::collect(&all_runtimes(), |note| eprintln!("{note}"))?;
     // The environment can be cleared, the process tree cannot.
     if old.owner_of(std::process::id())?.is_some() {
         return Err(refusal());
+    }
+    // One that lives and takes no connection can not be ended like the others, and a new
+    // one beside it would take its sockets.
+    for runtime in all_runtimes() {
+        if let Some(pid) = crate::ipc::living_owner(&runtime.api) {
+            let refuses = |socket| runtime_teardown::server_identity(socket).is_err();
+            if refuses(&runtime.api) && refuses(&runtime.client) {
+                return Err(crate::server::autodetect::silent_server(pid));
+            }
+        }
     }
     old.protect(std::process::id());
     let startup = master_argv(&config.master_command, config.agents.bypasses());
@@ -142,11 +151,26 @@ pub(crate) fn fresh_start(config: &crate::config::Config) -> io::Result<()> {
 fn start() -> io::Result<i32> {
     let data_dir = crate::session::data_dir();
     std::fs::create_dir_all(&data_dir)?;
-    let lock = std::fs::File::create(data_dir.join("orchestrator-launch.lock"))?;
-    lock.lock()?;
-    if serves(&active_runtime())? {
-        println!("running");
-        return Ok(0);
+    let runtime = active_runtime();
+    let _lock = crate::ipc::locked_for_a_start(&data_dir.join("orchestrator-launch.lock"), || {
+        runtime_teardown::request(&runtime.api, "ping", serde_json::json!({}))
+            .is_ok_and(|result| result["type"] == "pong")
+    });
+    match found(&runtime)? {
+        Found::Serves => {
+            println!("running");
+            return Ok(0);
+        }
+        // It lives, so nothing failed and nothing is started beside it.
+        Found::Silent(pid) => {
+            println!("not answering yet");
+            eprintln!(
+                "{PRODUCT_NAME}: a runtime is there and does not answer yet. It is process {pid}, its log is {}. Nothing was ended and nothing was started.",
+                crate::server::autodetect::server_log().display()
+            );
+            return Ok(0);
+        }
+        Found::Nothing => {}
     }
     let startup = if data_dir.join("session.json").exists() {
         None
@@ -371,33 +395,82 @@ fn teardown(options: TeardownOptions) -> io::Result<i32> {
     Ok(i32::from(!outcome.survivors.is_empty()))
 }
 
-/// Whether a runtime is there that its API can be asked. One that can not is said in
-/// words: who starts wants to use it.
-fn serves(runtime: &RuntimeSockets) -> io::Result<bool> {
-    // One that is busy answers later.
-    for tries in (0..3).rev() {
-        match runtime_teardown::request(&runtime.api, "ping", serde_json::json!({})) {
-            Ok(result) if result["type"] == "pong" => return Ok(true),
+enum Found {
+    Serves,
+    /// A process that lives and did not answer in all the time a start has.
+    Silent(u32),
+    /// Nothing that lives, as far as it can be proven.
+    Nothing,
+}
+
+/// What is at the place of a runtime. One that does not answer is asked again for as long
+/// as a start may take.
+fn found(runtime: &RuntimeSockets) -> io::Result<Found> {
+    let began = Instant::now();
+    let (mut told, mut gone) = (false, 0);
+    loop {
+        let pid = match runtime_teardown::request(&runtime.api, "ping", serde_json::json!({})) {
+            Ok(result) if result["type"] == "pong" => return Ok(Found::Serves),
             Err(err)
                 if matches!(
                     err.kind(),
                     io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
                 ) =>
             {
-                if runtime_teardown::server_identity(&runtime.client).is_err() {
-                    return Ok(false);
+                // Refused is also what one says that is stopped, once enough wait for it.
+                let owner = crate::ipc::living_owner(&runtime.api);
+                let client = runtime_teardown::server_identity(&runtime.client).ok();
+                match (owner, client) {
+                    (None, None) => return Ok(Found::Nothing),
+                    (_, Some((pid, _))) if err.kind() == io::ErrorKind::NotFound => {
+                        gone += 1;
+                        // It may be between its two sockets, or at its end.
+                        if gone >= 4 {
+                            return Err(io::Error::other(format!(
+                                "a runtime is there but its API socket {} is gone. It is process {pid}, its log is {}. Nothing was ended. `{COMMAND_NAME} attach` still shows it",
+                                runtime.api.display(),
+                                crate::server::autodetect::server_log().display()
+                            )));
+                        }
+                        pid
+                    }
+                    (Some(pid), _) => pid,
+                    (None, Some((pid, _))) => pid,
                 }
-                // It may be between its two sockets, or at its end.
-                std::thread::sleep(Duration::from_millis(500));
             }
-            _ if tries > 0 => std::thread::sleep(Duration::from_millis(500)),
-            _ => {}
+            answer => match runtime_teardown::server_identity(&runtime.api) {
+                Ok((pid, _)) if all_runtimes().contains(runtime) || answer.is_err_and(is_late) => {
+                    pid
+                }
+                Ok(_) => {
+                    return Err(io::Error::other(format!(
+                        "{} does not answer like a {PRODUCT_NAME} runtime, leaving it alone",
+                        runtime.api.display()
+                    )))
+                }
+                // It ended or stopped taking connections meanwhile.
+                Err(_) => {
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+            },
+        };
+        if began.elapsed() >= crate::server::autodetect::ready_timeout() {
+            return Ok(Found::Silent(pid));
         }
+        if !told && began.elapsed() >= Duration::from_secs(3) {
+            told = true;
+            eprintln!("{PRODUCT_NAME}: waiting for the runtime that is there (process {pid})");
+        }
+        std::thread::sleep(Duration::from_millis(500));
     }
-    Err(io::Error::other(format!(
-        "a runtime is there but its API at {} does not answer. `{COMMAND_NAME} runtime teardown` ends it",
-        runtime.api.display()
-    )))
+}
+
+fn is_late(err: io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+    )
 }
 
 /// A socket override can point at any program's socket. Only one that answers

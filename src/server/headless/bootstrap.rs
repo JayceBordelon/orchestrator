@@ -89,10 +89,12 @@ pub fn run_server() -> io::Result<()> {
             tracing::error!(api_socket = %api::socket_path().display(), "Orchestrator server is already running");
             eprintln!("error: Orchestrator server is already running");
             eprintln!("api socket: {}", api::socket_path().display());
+            crate::server::autodetect::let_the_starter_see();
             std::process::exit(1);
         }
         Err(err) => {
             tracing::error!(%err, api_socket = %api::socket_path().display(), "the server could not start");
+            crate::server::autodetect::let_the_starter_see();
             return Err(err);
         }
     };
@@ -126,10 +128,12 @@ pub fn run_server() -> io::Result<()> {
                 tracing::error!(client_socket = %client_socket_path().display(), "Orchestrator server is already running");
                 eprintln!("error: Orchestrator server is already running");
                 eprintln!("client socket: {}", client_socket_path().display());
-                std::process::exit(1);
+                crate::server::autodetect::let_the_starter_see();
+            std::process::exit(1);
             }
             Err(err) => {
                 tracing::error!(%err, client_socket = %client_socket_path().display(), "the server could not start");
+            crate::server::autodetect::let_the_starter_see();
                 return Err(err);
             }
         };

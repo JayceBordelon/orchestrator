@@ -154,10 +154,7 @@ impl SocketPlace {
         use std::sync::atomic::Ordering;
 
         // A system that can not lock a folder starts as before.
-        let Some(dir) = lock_dir(dir) else {
-            return Self(None);
-        };
-        let Ok(file) = fs::File::open(&dir) else {
+        let Some((file, dir)) = lock_dir(dir) else {
             return Self(None);
         };
         let wait = if WAITED.load(Ordering::Relaxed) {
@@ -181,12 +178,7 @@ impl SocketPlace {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         if !WAITED.swap(true, Ordering::Relaxed) {
-            let holders = crate::platform::holders_of_folder(&dir);
-            let who = match holders.as_slice() {
-                [] => "which one is not known".to_owned(),
-                [pid] => format!("process {pid}"),
-                several => format!("one of the processes {several:?}"),
-            };
+            let who = holders(&dir);
             let said = format!(
                 "{WITHOUT_PLACE_MARK} ({who}), the start went on without it: {}",
                 dir.display()
@@ -208,24 +200,169 @@ impl SocketPlace {
 
 /// The folder to lock. Not one that others can open, as /tmp: they could hold it.
 #[cfg(unix)]
-fn lock_dir(dir: &Path) -> Option<std::path::PathBuf> {
+fn lock_dir(dir: &Path) -> Option<(fs::File, std::path::PathBuf)> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 
-    let private = |dir: &Path| {
-        fs::symlink_metadata(dir).is_ok_and(|meta| {
-            // SAFETY: geteuid has no preconditions.
-            meta.is_dir() && meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0
-        })
+    // A link is not followed, and what was looked at is what is locked.
+    let mine = |dir: &Path| {
+        let file = open_no_link(dir, libc::O_DIRECTORY).ok()?;
+        let meta = file.metadata().ok()?;
+        // SAFETY: geteuid has no preconditions.
+        (meta.uid() == unsafe { libc::geteuid() }).then_some((file, meta.mode() & 0o077 == 0))
     };
-    if private(dir) {
-        return Some(dir.to_owned());
+    if let Some((file, true)) = mine(dir) {
+        return Some((file, dir.to_owned()));
     }
     let own = crate::config::config_dir().join("places");
     fs::create_dir_all(own.parent()?).ok()?;
-    if fs::DirBuilder::new().mode(0o700).create(&own).is_err() && !private(&own) {
-        fs::set_permissions(&own, fs::Permissions::from_mode(0o700)).ok()?;
+    let _ = fs::DirBuilder::new().mode(0o700).create(&own);
+    let (file, is_private) = mine(&own)?;
+    if !is_private {
+        file.set_permissions(fs::Permissions::from_mode(0o700))
+            .ok()?;
     }
-    private(&own).then_some(own)
+    Some((file, own))
+}
+
+/// Opens what is there and nothing it links to, and never waits for a reader of a pipe.
+#[cfg(unix)]
+fn open_no_link(path: &Path, flags: i32) -> io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | flags)
+        .open(path)
+}
+
+/// A lock that is tried for at most `PLACE_WAIT`. Nothing when it was not had, which is
+/// said in words, with who holds it.
+#[cfg(unix)]
+pub(crate) fn locked_for_a_start(path: &Path, done: impl Fn() -> bool) -> Option<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let opened = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path);
+    let why = match opened {
+        Ok(file) => {
+            let began = std::time::Instant::now();
+            loop {
+                match file.try_lock() {
+                    Ok(()) => return Some(file),
+                    Err(fs::TryLockError::Error(err)) => break err.to_string(),
+                    Err(fs::TryLockError::WouldBlock) if done() => return None,
+                    Err(fs::TryLockError::WouldBlock) if began.elapsed() >= PLACE_WAIT => {
+                        break format!("held by {}", holders(path));
+                    }
+                    Err(fs::TryLockError::WouldBlock) => {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                }
+            }
+        }
+        Err(err) => err.to_string(),
+    };
+    eprintln!(
+        "{}: the lock of the start is not to be had ({why}), the start goes on without it: {}",
+        crate::fork_identity::PRODUCT_NAME,
+        path.display()
+    );
+    None
+}
+
+#[cfg(unix)]
+fn holders(path: &Path) -> String {
+    match crate::platform::holders_of_folder(path).as_slice() {
+        [] => "a program that is not known".to_owned(),
+        [pid] => format!("process {pid}"),
+        several => format!("one of the processes {several:?}"),
+    }
+}
+
+/// Says beside a socket who serves it. A server that does not go on refuses connections
+/// once enough of them wait, as a dead one does.
+#[cfg(unix)]
+pub(crate) fn record_owner(socket: &Path) {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let path = owner_path(socket);
+    let Some(start) = crate::platform::process_start_token(std::process::id()) else {
+        return;
+    };
+    // Anew, so what a link names is not written to.
+    let _ = fs::remove_file(&path);
+    let written = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .and_then(|mut file| {
+            io::Write::write_all(
+                &mut file,
+                format!("{} {start}", std::process::id()).as_bytes(),
+            )
+        });
+    if let Err(err) = written {
+        tracing::warn!(%err, path = %path.display(), "the owner of the socket is not recorded");
+    }
+}
+
+/// The process that is recorded for a socket and lives.
+#[cfg(unix)]
+pub(crate) fn living_owner(socket: &Path) -> Option<u32> {
+    let pid = recorded_process(&owner_path(socket))?;
+    // Any program can write a file, but is not this one.
+    let line = crate::platform::process_line(pid);
+    let name = line.split(' ').next().unwrap_or_default();
+    let own = std::env::current_exe().ok();
+    let own = own
+        .as_ref()
+        .and_then(|own| own.file_name())
+        .and_then(|own| own.to_str());
+    (own == Some(name)
+        || [
+            crate::fork_identity::COMMAND_NAME,
+            crate::old_name::COMMAND_NAME,
+        ]
+        .contains(&name))
+    .then_some(pid)
+}
+
+/// What a file names, when that process lives and started when it says.
+#[cfg(unix)]
+pub(crate) fn recorded_process(path: &Path) -> Option<u32> {
+    use std::io::Read;
+
+    let mut text = String::new();
+    open_no_link(path, 0)
+        .ok()?
+        .take(64)
+        .read_to_string(&mut text)
+        .ok()?;
+    let (pid, start) = text.trim().split_once(' ')?;
+    let (pid, start) = (pid.parse().ok()?, start.parse::<u64>().ok()?);
+    (crate::platform::process_start_token(pid) == Some(start)).then_some(pid)
+}
+
+#[cfg(unix)]
+pub(crate) fn forget_owner(socket: &Path) {
+    let path = owner_path(socket);
+    if recorded_process(&path) == Some(std::process::id()) {
+        let _ = fs::remove_file(path);
+    }
+}
+
+#[cfg(unix)]
+fn owner_path(socket: &Path) -> std::path::PathBuf {
+    let mut name = socket.as_os_str().to_owned();
+    name.push(".pid");
+    name.into()
 }
 
 pub(crate) fn prepare_socket_path(
@@ -482,7 +619,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         // A bridge's socket may be there.
-        let place = lock_dir(Path::new("/tmp")).unwrap();
+        let (_file, place) = lock_dir(Path::new("/tmp")).unwrap();
         assert_ne!(place, Path::new("/tmp"));
         let mode = fs::metadata(&place).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700, "{}", place.display());
