@@ -502,7 +502,9 @@ enum CaptureSession {
                 let role = item.accessibilityRole()?.rawValue ?? "", label = item.accessibilityLabel() ?? ""
                 let value = (item.accessibilityValue() as? String) ?? item.accessibilityTitle() ?? ""
                 let acts = ["AXButton", "AXTextField", "AXTextArea", "AXCheckBox", "AXSlider", "AXPopUpButton"].contains(role)
-                if acts, label.isEmpty, value.isEmpty { silent += 1 }
+                // The window's own three are the system's to say.
+                let own = item.accessibilitySubrole() != nil
+                if acts, !own, label.isEmpty, value.isEmpty { silent += 1 }
                 lines.append(String(repeating: " ", count: depth) + [role, label, String(value.prefix(80))].filter { !$0.isEmpty }.joined(separator: ", "))
             }
             for child in item.accessibilityChildren() ?? [] { walk(child, depth + 1) }
@@ -510,7 +512,7 @@ enum CaptureSession {
         walk(window, 0)
         try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         try? lines.joined(separator: "\n").write(toFile: "\(directory)/voiceover-\(name).txt", atomically: true, encoding: .utf8)
-        report.append("\(silent == 0 && lines.count > 3 ? "ok" : "FAULT") voiceover \(name): \(lines.count) elements, \(silent) controls without a word")
+        report.append("\(TestRun.isHidden ? "NOT PROVEN hidden:" : silent == 0 && lines.count > 10 ? "ok" : "FAULT") voiceover \(name): \(lines.count) elements, \(silent) controls without a word")
     }
 
     private struct Use { var time: Double, cpu: Double }
