@@ -31,6 +31,11 @@ fn grace_ms() -> u64 {
 
 pub(crate) const WAKE_EVERY_MS: u64 = 20 * 60_000;
 pub(crate) const MAX_WAKES: u32 = 6;
+/// The orchestrator is told this often at once of one agent, then as seldom as an
+/// agent is woken. Nothing the agent says wins more.
+const MAX_TELLS: u32 = 6;
+/// Plans of one task that count as new ones.
+const MAX_TOTALS: usize = 16;
 /// A number that has not moved for this long while the agent works says so.
 pub(crate) const STALE_PROGRESS_MS: u64 = 15 * 60_000;
 
@@ -67,10 +72,13 @@ fn refuse<T>(code: &'static str, text: impl Into<String>) -> Result<T, Refusal> 
 #[serde(default)]
 struct Stored {
     tasks: Vec<TaskInfo>,
-    /// What the orchestrator was told, so a restart does not tell it again.
-    told: HashMap<String, String>,
-    /// The most an agent ever had done. Only more than that is progress.
-    best: HashMap<String, u32>,
+    /// What the orchestrator was told of an agent, by kind, so a restart does not
+    /// tell it again.
+    told: HashMap<String, HashMap<String, String>>,
+    /// How often since the agent got further or someone answered it, and when last.
+    tells: HashMap<String, (u32, u64)>,
+    /// The most an agent ever had done of each total. Only more than that is progress.
+    best: HashMap<String, HashMap<u32, u32>>,
 }
 
 #[derive(Default)]
@@ -167,10 +175,26 @@ impl Book {
         let moved = self.progress(agent).is_none_or(|last| {
             (last.done, last.total, &last.now) != (progress.done, progress.total, &progress.now)
         });
-        let last = self.progress(agent).map_or(0, |last| last.done);
-        let best = self.stored.best.entry(agent.to_owned()).or_insert(last);
-        let further = progress.done > *best;
-        *best = progress.done.max(*best);
+        let last = self.progress(agent).map(|last| (last.total, last.done));
+        let totals = self
+            .stored
+            .best
+            .entry(agent.to_owned())
+            .or_insert_with(|| last.into_iter().collect());
+        let room = totals.len() < MAX_TOTALS;
+        let further = match totals.get_mut(&progress.total) {
+            Some(best) => {
+                let further = progress.done > *best;
+                *best = progress.done.max(*best);
+                further
+            }
+            // Another plan counts anew, as long as there are not ever more of them.
+            None if room => {
+                totals.insert(progress.total, progress.done);
+                progress.done > 0
+            }
+            None => false,
+        };
         if let Some(task) = self.get_mut(agent) {
             task.pane_id = Some(pane_id.to_owned());
             task.progress = Some(progress.clone());
@@ -182,7 +206,12 @@ impl Book {
         }
         if moved {
             self.standing.remove(agent);
-            self.stored.told.remove(agent);
+        }
+        if progress.done < progress.total {
+            self.forget(agent, "done");
+        }
+        if further {
+            self.stored.tells.remove(agent);
         }
         self.save();
         Ok(progress)
@@ -234,6 +263,10 @@ impl Book {
             progress: before.and_then(|task| task.progress),
             ..TaskInfo::reported(&agent, now)
         };
+        // A new task is a new count.
+        self.stored.best.insert(agent.clone(), HashMap::new());
+        self.stored.told.remove(&agent);
+        self.stored.tells.remove(&agent);
         self.stored.tasks.push(task.clone());
         self.save();
         Ok(task)
@@ -276,7 +309,10 @@ impl Book {
         }
         let task = task.clone();
         self.standing.remove(agent);
-        self.stored.told.remove(agent);
+        // A note is for the book alone. A question that differs is told by itself.
+        if task.question.is_none() {
+            self.forget(agent, "question");
+        }
         self.save();
         Ok(task)
     }
@@ -354,6 +390,7 @@ impl Book {
         self.standing.remove(agent);
         self.gone.remove(agent);
         self.stored.told.remove(agent);
+        self.stored.tells.remove(agent);
         self.stored.best.remove(agent);
         self.save();
         Ok(task)
@@ -379,6 +416,9 @@ impl Book {
             if let Some(best) = self.stored.best.remove(old) {
                 self.stored.best.insert(new.to_owned(), best);
             }
+            if let Some(tells) = self.stored.tells.remove(old) {
+                self.stored.tells.insert(new.to_owned(), tells);
+            }
             self.save();
         }
     }
@@ -387,6 +427,7 @@ impl Book {
     pub(crate) fn due(&mut self, seen: &[Seen], now: u64) -> Vec<Act> {
         let mut acts = Vec::new();
         let mut dropped = Vec::new();
+        let mut back = Vec::new();
         for task in &self.stored.tasks {
             let name = &task.agent;
             let Some(live) = seen.iter().find(|live| live.agent == *name) else {
@@ -401,14 +442,23 @@ impl Book {
                     acts.extend(self.tell(
                         name,
                         "gone",
+                        "",
+                        now,
                         format!("{name} is gone and its task is open: {}", task.goal),
                     ));
                 }
                 continue;
             };
             self.gone.remove(name);
+            back.push(name.clone());
             if let Some(question) = &task.question {
-                acts.extend(self.tell(name, question, format!("{name} asks you: {question}")));
+                acts.extend(self.tell(
+                    name,
+                    "question",
+                    question,
+                    now,
+                    format!("{name} asks you: {question}"),
+                ));
                 continue;
             }
             if !matches!(live.status, AgentStatus::Idle | AgentStatus::Done) {
@@ -433,6 +483,8 @@ impl Book {
                     acts.extend(self.tell(
                         name,
                         "done",
+                        &format!("{}/{}", progress.done, progress.total),
+                        now,
                         format!(
                             "{name} says it is done ({}/{}): {}. Check it and close its task.",
                             progress.done, progress.total, progress.now
@@ -463,21 +515,44 @@ impl Book {
                 });
             }
         }
+        for name in back {
+            self.forget(&name, "gone");
+        }
         for name in dropped {
             self.stored.tasks.retain(|task| task.agent != name);
             self.gone.remove(&name);
             self.stored.best.remove(&name);
+            self.stored.told.remove(&name);
+            self.stored.tells.remove(&name);
             self.save();
         }
         acts
     }
 
-    fn tell(&self, agent: &str, about: &str, text: String) -> Option<Act> {
-        let told = self.stored.told.get(agent).map(String::as_str);
-        (told != Some(about)).then(|| Act::Tell {
-            key: format!("{agent}\n{about}"),
+    fn tell(&self, agent: &str, kind: &str, about: &str, now: u64, text: String) -> Option<Act> {
+        let told = self.stored.told.get(agent).and_then(|told| told.get(kind));
+        if told.is_some_and(|told| told == about) {
+            return None;
+        }
+        let (count, last) = self.stored.tells.get(agent).copied().unwrap_or_default();
+        if count >= MAX_TELLS && now.saturating_sub(last) < WAKE_EVERY_MS {
+            return None;
+        }
+        Some(Act::Tell {
+            key: format!("{agent}\n{kind}\n{about}"),
             text: format!("[Orchestrator] {text}"),
         })
+    }
+
+    fn forget(&mut self, agent: &str, kind: &str) {
+        if let Some(told) = self.stored.told.get_mut(agent) {
+            told.remove(kind);
+        }
+    }
+
+    /// Someone other than the agent answered it, so it may ask as often again.
+    pub(crate) fn was_answered(&mut self, agent: &str) {
+        self.stored.tells.remove(agent);
     }
 
     /// It was delivered, so it counts.
@@ -495,8 +570,14 @@ impl Book {
                 }
             }
             Act::Tell { key, .. } => {
-                if let Some((agent, about)) = key.split_once('\n') {
-                    self.stored.told.insert(agent.to_owned(), about.to_owned());
+                if let Some((agent, (kind, about))) = key
+                    .split_once('\n')
+                    .and_then(|(agent, rest)| Some((agent, rest.split_once('\n')?)))
+                {
+                    let told = self.stored.told.entry(agent.to_owned()).or_default();
+                    told.insert(kind.to_owned(), about.to_owned());
+                    let tells = self.stored.tells.entry(agent.to_owned()).or_default();
+                    *tells = (tells.0.saturating_add(1), now);
                 }
             }
         }

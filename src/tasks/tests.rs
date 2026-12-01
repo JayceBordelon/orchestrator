@@ -471,13 +471,15 @@ fn nothing_an_agent_says_wins_it_more_wakes_or_sooner_ones() {
         book.report("a", "w1:p2", said(3, 8, "start"), 0).unwrap();
         let mut woken: Vec<u64> = Vec::new();
         let mut notified = 0;
+        // Every second one changes its plan too, which counts anew.
+        let plans = if seed % 2 == 0 { 5 } else { 1 };
         for minute in 0..48 * 60 {
             let now = minute * MIN;
             let words = format!("still waiting {}", dice.below(1_000_000));
             match dice.below(14) {
                 0 => {
                     let done = dice.below(4) as u32;
-                    let total = 8 + dice.below(5) as u32;
+                    let total = 8 + dice.below(plans) as u32;
                     book.report("a", "w1:p2", said(done, total, &words), now)
                         .unwrap();
                 }
@@ -524,12 +526,21 @@ fn nothing_an_agent_says_wins_it_more_wakes_or_sooner_ones() {
                 }
             }
         }
-        assert_eq!(woken.len(), MAX_WAKES as usize, "seed {seed}: {woken:?}");
+        if plans == 1 {
+            assert_eq!(woken.len(), MAX_WAKES as usize, "seed {seed}: {woken:?}");
+            assert_eq!(notified, 1, "seed {seed}");
+        }
+        // Three can be done of each of five plans.
+        assert!(
+            woken.len() <= MAX_WAKES as usize * 16,
+            "seed {seed}: {woken:?}"
+        );
+        assert!(woken.len() >= MAX_WAKES as usize, "seed {seed}: {woken:?}");
         assert!(
             woken.windows(2).all(|two| two[1] - two[0] >= WAKE_EVERY_MS),
             "seed {seed}: {woken:?}"
         );
-        assert_eq!(notified, 1, "seed {seed}");
+        assert!(notified <= 16, "seed {seed}");
     }
 }
 
@@ -545,7 +556,7 @@ fn only_more_done_than_ever_wins_the_wakes_back() {
             .sum::<usize>()
     };
     assert_eq!(until(&mut book, 0, 300), 6);
-    for (done, total) in [(2, 8), (3, 8), (3, 9), (0, 4)] {
+    for (done, total) in [(2, 8), (3, 8), (0, 4), (0, 9)] {
         book.report("a", "w1:p2", said(done, total, "again"), 300 * MIN)
             .unwrap();
     }
@@ -605,4 +616,160 @@ fn more_done_wins_the_wakes_back_and_none_sooner() {
         woken.windows(2).all(|two| two[1] - two[0] >= WAKE_EVERY_MS),
         "{woken:?}"
     );
+}
+
+#[test]
+fn a_note_tells_nobody_again() {
+    let mut book = Book::default();
+    book.open_task(opened("a", "g"), None, None, 0).unwrap();
+    book.change(
+        "a",
+        TaskChange::Ask {
+            question: "red or blue".into(),
+        },
+        0,
+    )
+    .unwrap();
+    let seen = [live("a", AgentStatus::Idle)];
+    let mut times = 0;
+    for minute in 0..10 {
+        times += told(&look(&mut book, &seen, minute * MIN)).len();
+        book.change(
+            "a",
+            TaskChange::Note {
+                text: "asked Jayce".into(),
+            },
+            minute * MIN,
+        )
+        .unwrap();
+    }
+    assert_eq!(times, 1);
+}
+
+/// At 8/8 of an old plan, a task opened, and then a step each hour and a quarter.
+#[test]
+fn a_new_task_and_a_new_plan_count_anew() {
+    let seen = [live("a", AgentStatus::Idle)];
+    for opened_anew in [true, false] {
+        let mut book = Book::default();
+        book.open_task(opened("a", "old"), None, None, 0).unwrap();
+        book.report("a", "w1:p2", said(8, 8, "old"), 0).unwrap();
+        if opened_anew {
+            book.close("a", "ok", false, None, 0).unwrap();
+            book.report("a", "w1:p2", said(8, 8, "old"), 0).unwrap();
+            book.open_task(opened("a", "new"), None, None, 0).unwrap();
+        }
+        let total = if opened_anew { 8 } else { 9 };
+        let mut woken = 0;
+        for minute in 0..10 * 60 {
+            if minute % 75 == 0 {
+                let done = (minute / 75) as u32;
+                book.report("a", "w1:p2", said(done, total, ""), minute * MIN)
+                    .unwrap();
+            }
+            woken += wakes(&look(&mut book, &seen, minute * MIN));
+        }
+        assert!(
+            woken > 20,
+            "{opened_anew}: woken {woken} times in ten hours"
+        );
+    }
+}
+
+#[test]
+fn ever_new_plans_win_no_more_than_so_many_counts() {
+    let mut book = Book::default();
+    book.open_task(opened("a", "g"), None, None, 0).unwrap();
+    let seen = [live("a", AgentStatus::Idle)];
+    let mut woken = 0;
+    for minute in 0..7 * 24 * 60_u64 {
+        let total = 10 + (minute / 10 % 5000) as u32;
+        book.report("a", "w1:p2", said(1, total, ""), minute * MIN)
+            .unwrap();
+        for step in 0..9 {
+            let at = minute * MIN + step * 6_000;
+            woken += wakes(&look(&mut book, &seen, at));
+        }
+    }
+    assert!(woken <= MAX_TOTALS + 1 + MAX_WAKES as usize * 2, "{woken}");
+}
+
+#[test]
+fn nothing_an_agent_says_is_told_without_a_limit() {
+    for seed in 1..60_u64 {
+        let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let mut book = Book::default();
+        book.open_task(opened("a", "g"), None, None, 0).unwrap();
+        book.report("a", "w1:p2", said(8, 8, "start"), 0).unwrap();
+        let mut times: Vec<u64> = Vec::new();
+        for minute in 0..48 * 60 {
+            let now = minute * MIN;
+            let words = format!("words {}", dice.below(1_000_000));
+            match dice.below(8) {
+                0 => {
+                    let done = dice.below(9) as u32;
+                    book.report("a", "w1:p2", said(done, 8, &words), now)
+                        .unwrap();
+                }
+                1 => {
+                    book.change("a", TaskChange::Ask { question: words }, now)
+                        .unwrap();
+                }
+                2 => {
+                    book.change("a", TaskChange::Resume, now).unwrap();
+                }
+                3 => {
+                    book.change("a", TaskChange::Note { text: words }, now)
+                        .unwrap();
+                }
+                4 => {
+                    let text = serde_json::to_vec(&book.stored).unwrap();
+                    book = Book {
+                        stored: serde_json::from_slice(&text).unwrap(),
+                        ..Book::default()
+                    };
+                }
+                _ => {}
+            }
+            let here = [live("a", AgentStatus::Idle)];
+            let seen = if dice.below(9) == 0 {
+                &here[..0]
+            } else {
+                &here[..]
+            };
+            let told = told(&look(&mut book, seen, now)).len();
+            times.extend(std::iter::repeat_n(now, told));
+        }
+        assert!(
+            times
+                .windows(MAX_TELLS as usize + 1)
+                .all(
+                    |many| many[MAX_TELLS as usize] - many[MAX_TELLS as usize - 1] >= WAKE_EVERY_MS
+                ),
+            "seed {seed}: {times:?}"
+        );
+        assert!(
+            times.len() > MAX_TELLS as usize,
+            "seed {seed}: none is lost"
+        );
+    }
+}
+
+#[test]
+fn an_answer_of_another_lets_it_ask_again() {
+    let mut book = Book::default();
+    book.open_task(opened("a", "g"), None, None, 0).unwrap();
+    let seen = [live("a", AgentStatus::Idle)];
+    for count in 0..30 {
+        let question = format!("question {count}");
+        book.change("a", TaskChange::Ask { question }, count * MIN)
+            .unwrap();
+        assert_eq!(
+            told(&look(&mut book, &seen, count * MIN)).len(),
+            1,
+            "{count}"
+        );
+        book.was_answered("a");
+        book.change("a", TaskChange::Resume, count * MIN).unwrap();
+    }
 }

@@ -164,7 +164,10 @@ impl App {
     }
 
     pub(super) fn handle_task_update(&mut self, id: String, params: TaskUpdateParams) -> String {
-        let allowed = match self.task_caller(params.caller_pid) {
+        let caller = self.task_caller(params.caller_pid);
+        let answers = matches!(params.change, TaskChange::Resume)
+            && !matches!(&caller, Caller::Agent(agent) if *agent == params.agent);
+        let allowed = match caller {
             Caller::Orchestrator | Caller::Person => true,
             Caller::Nobody => matches!(params.change, TaskChange::Note { .. }),
             // An agent never says for itself that the user was asked.
@@ -176,6 +179,9 @@ impl App {
         };
         if !allowed {
             return not_yours(id, &params.agent);
+        }
+        if answers {
+            self.tasks.was_answered(&params.agent);
         }
         match self.tasks.change(&params.agent, params.change, now_ms()) {
             Ok(task) => encode_success(id, ResponseResult::TaskInfo { task }),
