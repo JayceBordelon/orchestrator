@@ -135,7 +135,7 @@ final class StageTests: XCTestCase {
                 spring.step(1 / rate, close: 0.01)
                 XCTAssertLessThanOrEqual(spring.value, 100)
             }
-            XCTAssertEqual(spring.value, 76.9, accuracy: 0.2)
+            XCTAssertEqual(spring.value, 76.2, accuracy: 0.2)
         }
     }
 }

@@ -26,7 +26,7 @@ struct AgentCardText: View {
 
     /// How many lines each text gets. The name and the state come first, then
     /// what it says, then its task. Only whole lines are shown.
-    private var shares: (name: Int, task: Int, note: Int) {
+    var shares: (name: Int, task: Int, note: Int) {
         guard let height else { return (.max, showsTask ? .max : 0, .max) }
         let inset = AgentCard.inset(width, scale)
         let line = Lines.lineHeight(.body) * scale, small = Lines.lineHeight(.small) * scale
@@ -35,7 +35,9 @@ struct AgentCardText: View {
         }
         var left = height - inset.top - inset.bottom + 1
         left -= CGFloat(count(word, .body)) * line
-        let name = max(1, min(count(row.name, .title), Int(left / line)))
+        // Two lines of what it says come before a long name.
+        let says = min(CGFloat(count(self.note, .small)), 2) * small
+        let name = max(1, min(count(row.name, .title), Int((left - says) / line)))
         left -= CGFloat(name) * line
         let note = max(0, min(count(self.note, .small), Int(left / small)))
         left -= CGFloat(note) * small + 2

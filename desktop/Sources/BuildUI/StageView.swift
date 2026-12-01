@@ -71,7 +71,7 @@ private final class CardHost: NSView {
     func show(_ place: RowMotion.Place, content: NSSize, in row: CGFloat) {
         // One that is scrolled away is not moved for nothing.
         let isAway = place.frame.maxX < -40 || place.frame.minX > row + 40
-        guard !isAway || host.frame.size != content else { return }
+        if isHidden != isAway { isHidden = isAway }
         if frame != place.frame { frame = place.frame }
         if abs(alphaValue - place.opacity) > 0.002 { alphaValue = place.opacity }
         if host.frame.size != content { host.setFrameSize(content) }

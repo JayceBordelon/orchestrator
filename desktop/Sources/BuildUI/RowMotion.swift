@@ -50,7 +50,7 @@ struct RowMotion {
         var opacity: Double
     }
 
-    static let pull = 2.8
+    static let pull = 2.76
 
     private(set) var items: [Item] = []
     private(set) var width = Spring(Double(Stage.widest), pull: pull)
@@ -163,13 +163,13 @@ struct RowMotion {
     }
 
     func places(inner: CGFloat, full: CGFloat) -> [Place] {
-        let gaps = items.map { CGFloat(gap.value * $0.presence.value) }
+        let gaps = items.map { CGFloat(gap.value * max($0.presence.value, 0)) }
         // Those that join push before the shared width has followed, so a row
         // that does not scroll yields to the room there is.
         let presence = items.reduce(0) { $0 + CGFloat($1.presence.value) }
         let free = (inner - gaps.dropFirst().reduce(0, +)) / max(presence, 0.001)
         let unit = max(min(CGFloat(width.value), free), min(CGFloat(width.value), least))
-        let parts = items.map { (item: $0, width: unit * CGFloat($0.presence.value)) }
+        let parts = items.map { (item: $0, width: unit * CGFloat(max($0.presence.value, 0))) }
         let total = parts.reduce(0) { $0 + $1.width } + gaps.dropFirst().reduce(0, +)
         let room = max(total - inner, 0)
         var x = room > 0 ? -min(max(scroll, 0), room) : (inner - total) / 2

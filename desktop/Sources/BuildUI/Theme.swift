@@ -325,27 +325,61 @@ struct Lines: View {
             size = max(TextStyle.least, size - 0.5)
             found = lines(size)
         }
-        var shown = found.2 ? found.0 : found.0.map { cut($0, found.1, room) }
+        func fitted(_ lines: [String]) -> [String] {
+            style == .title ? lines.map { cut($0, found.1, room) } : lines.flatMap { split($0, found.1, room) }
+        }
+        var shown = found.2 ? found.0 : fitted(found.0)
         if shown.count > max(most, 1) {
             // As much as has room and can be read by itself. The rest is in full
             // under the pointer and when it is opened.
+            if style == .title { return (shortName(text, found.1, room, most), size) }
             let whole = broken(opening(text, font: found.1, room: room, most: most), font: found.1, room: room)
-            shown = Array(whole.prefix(max(most, 1))).map { cut($0, found.1, room) }
+            shown = Array(fitted(whole).prefix(max(most, 1)))
         }
         return (shown, size)
     }
 
-    /// Too wide even when small: its start and its end.
+    /// Too wide even when small. A name shows its start and its end, and is in
+    /// full under the pointer. Anything else goes on in the next line.
     private static func cut(_ line: String, _ font: NSFont, _ room: CGFloat) -> String {
         func fits(_ text: String) -> Bool { (text as NSString).size(withAttributes: [.font: font]).width <= room }
         guard !fits(line) else { return line }
+        let mark = "…"  // names only
         var keep = line.count - 1
         while keep > 2 {
-            let shown = line.prefix((keep + 1) / 2) + "…" + line.suffix(keep / 2)
-            if fits(String(shown)) { return String(shown) }
+            let shown = String(line.prefix((keep + 1) / 2)) + mark + String(line.suffix(keep / 2))
+            if fits(shown) { return shown }
             keep -= 1
         }
-        return "…"
+        return mark
+    }
+
+    /// A name of more lines than there are, without its middle.
+    private static func shortName(_ name: String, _ font: NSFont, _ room: CGFloat, _ most: Int) -> [String] {
+        let mark = "…"  // names only
+        var keep = name.count - 1
+        while keep > 2 {
+            let short = String(name.prefix((keep + 1) / 2)) + mark + String(name.suffix(keep / 2))
+            let lines = broken(short, font: font, room: room)
+            if lines.count <= max(most, 1) { return lines.map { cut($0, font, room) } }
+            keep -= 1
+        }
+        return [mark]
+    }
+
+    /// In pieces of whole characters that fit.
+    private static func split(_ line: String, _ font: NSFont, _ room: CGFloat) -> [String] {
+        func fits(_ text: String) -> Bool { (text as NSString).size(withAttributes: [.font: font]).width <= room }
+        guard !fits(line) else { return [line] }
+        var found: [String] = [], now = ""
+        for character in line {
+            if !now.isEmpty, !fits(now + String(character)) {
+                found.append(now)
+                now = ""
+            }
+            now.append(character)
+        }
+        return now.isEmpty ? found : found + [now]
     }
 
     /// The whole sentences that fit, else the whole clauses of the first.
@@ -364,7 +398,7 @@ struct Lines: View {
         let sentences = BuildCore.Text.sentences(text)
         if let found = longest(sentences) { return found }
         let clauses = BuildCore.Text.clauses(sentences.first ?? text)
-        if let found = longest(clauses) { return found.trimmingCharacters(in: CharacterSet(charactersIn: ",;:")) }
+        if let found = longest(clauses) { return found }
         return text
     }
 

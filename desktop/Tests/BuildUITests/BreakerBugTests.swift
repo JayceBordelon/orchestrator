@@ -284,4 +284,61 @@ final class BreakerBugTests: XCTestCase {
         defer { rig.close() }
         XCTAssertEqual(Oracles.inSight(rig), [])
     }
+
+    /// B23. No ellipsis of the app's own: whole sentences, or whole clauses.
+    func testB23NothingEndsInTheAppsOwnEllipsis() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/BuildUI")
+        for file in try FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil) where file.pathExtension == "swift" {
+            for line in try String(contentsOf: file, encoding: .utf8).split(separator: "\n") where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") && !line.hasSuffix("// names only") {
+                XCTAssertFalse(line.contains("\"…\"") || line.contains("\\u{2026}"), "\(file.lastPathComponent): \(line)")
+            }
+        }
+        let long = "Both red tests are about glyphs wider than one cell, so I sent it the three files that decide the width and asked it to stop guessing."
+        for size in [CGSize(width: 900, height: 600), CGSize(width: 1440, height: 900)] {
+            let (rig, _) = try rig(BreakerSceneTests.day.map { .join($0.0, $0.1) } + BreakerSceneTests.said + [.say(3, long), .idle(3)], size: size)
+            defer { rig.close() }
+            XCTAssertEqual(Oracles.shortened(rig).first, nil, "\(size)")
+        }
+    }
+
+    /// B24. A click on the count moves the row, and no card stays where it was.
+    func testB24ScrollingTheRowLeavesNoGhosts() throws {
+        for moves in [false, true] {
+            let rig = try BreakerRig(size: CGSize(width: 1440, height: 900), scale: 1, dark: true, moves: moves)
+            defer { rig.close() }
+            var world = BreakerWorld()
+            for index in 0..<40 { world.apply(.join("agent-\(index)", "Work")) }
+            world.apply(.ask(39, ["Run it?"], ["Yes", "No"]))
+            rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .idle)
+            rig.turn(3)
+            for _ in 0..<80 { _ = rig.frame(0.05) }
+            XCTAssertEqual(rig.ghosts, [], "before")
+            for left in [false, true] {
+                rig.clickCount(left: left)
+                rig.turn(1)
+                for _ in 0..<20 { _ = rig.frame(0.05) }
+                XCTAssertEqual(rig.ghosts, [], "after a click on the \(left ? "left" : "right") count, \(moves ? "with motion" : "without")")
+                if let out = ProcessInfo.processInfo.environment["BREAKER_OUT"], !moves { try MockupGateTests.write(try rig.picture(1), "\(out)/B24-after-\(left ? "left" : "right").png") }
+            }
+        }
+    }
+
+    /// B24. The same while the window is made smaller and larger.
+    func testB24ResizingLeavesNoGhosts() throws {
+        for moves in [false, true] {
+            let rig = try BreakerRig(size: CGSize(width: 3440, height: 1440), scale: 1, dark: true, moves: moves)
+            defer { rig.close() }
+            var world = BreakerWorld()
+            for index in 0..<40 { world.apply(.join("agent-\(index)", "Work")) }
+            rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .idle)
+            rig.turn(3)
+            for _ in 0..<80 { _ = rig.frame(0.05) }
+            for width in [900, 3440, 1180, 2560] as [CGFloat] {
+                rig.resize(CGSize(width: width, height: 900))
+                for _ in 0..<40 { _ = rig.frame(0.05) }
+                XCTAssertEqual(rig.ghosts, [], "at \(width), \(moves ? "with motion" : "without")")
+            }
+        }
+    }
 }

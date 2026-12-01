@@ -24,10 +24,17 @@ enum Oracles {
         if found.bar.height > rig.size.height * 0.5 { out.append(Violation(kind: "bar over half the window", detail: "\(found.bar) in \(window)")) }
         if found.row.height > Stage.tallest * max(rig.scale, 1) + 0.5 { out.append(Violation(kind: "row too tall", detail: "\(found.row)")) }
         let cards = rig.cards
-        for (a, b) in zip(cards, cards.dropFirst()) where a.frame.maxX > b.frame.minX + 0.01 {
+        // What is scrolled away is not moved for nothing, so only what is in sight counts.
+        func isInSight(_ card: BreakerRig.Card) -> Bool {
+            guard let around = card.host.superview, !around.isHidden, around.alphaValue > 0.02, card.frame.width > 0.5 else { return false }
+            return card.frame.minX < found.row.maxX && card.frame.maxX > found.row.minX
+        }
+        if let ghost = rig.ghosts.first { out.append(Violation(kind: "a card is drawn where it does not belong", detail: "\(rig.ghosts.count), \(ghost)")) }
+        let sighted = cards.filter(isInSight)
+        for (a, b) in zip(sighted, sighted.dropFirst()) where a.frame.maxX > b.frame.minX + 0.01 {
             out.append(Violation(kind: "cards overlap", detail: "\(a.id) \(a.frame) \(b.id) \(b.frame)"))
         }
-        for card in cards {
+        for card in sighted {
             guard let end = rig.model.strands.ends[card.id] else { continue }
             if abs(end.midX - card.frame.midX) > 0.01 || abs(end.maxY - card.frame.maxY) > 0.01 {
                 out.append(Violation(kind: "strand off its card", detail: "\(card.id) \(end) \(card.frame)"))
@@ -46,8 +53,8 @@ enum Oracles {
         // The smaller forms leave the note, and then the state.
         switch card.form {
         case .cards: return [(row.name, .title), (row.state.word, .body), (showsTask ? row.task : "", .body), (note, .small)]
-        case .small: return [(row.name, .title), (row.state.word, .body)]
-        default: return [(row.name, .title)]
+        case .small: return [(row.name, .title), (row.state.word, .body), ("", .body), ("", .small)]
+        default: return [(row.name, .title), ("", .body), ("", .body), ("", .small)]
         }
     }
 
@@ -102,7 +109,10 @@ enum Oracles {
                     let width = (part as NSString).size(withAttributes: [.font: font]).width
                     let isEndless = width > 180 * max(card.card.scale, 1) - 24
                     let breaksAnywhere = part.unicodeScalars.contains { $0.value > 0x2E80 && $0.value < 0xFFFF }
-                    if width > room, !isEndless, !breaksAnywhere {
+                    // A name gets smaller before it breaks.
+                    let smallest = NSFont(descriptor: font.fontDescriptor, size: TextStyle.least) ?? font
+                    let least = (part as NSString).size(withAttributes: [.font: smallest]).width
+                    if width > room, least > room || kind != "name", !isEndless, !breaksAnywhere {
                         out.append(Violation(
                             kind: "word broken inside, in a \(kind)",
                             detail: "'\(part)' needs \(Int(width)), a card of \(Int(card.card.width)) has \(Int(room)), \(rig.cards.count) cards in \(Int(rig.size.width))"))
@@ -298,6 +308,41 @@ enum Oracles {
         }
         if rig.cards.count <= 10, unseen > 0, rig.scale <= 1, rig.size.width >= 1180 {
             out.append(Violation(kind: "ten do not fit in one row", detail: "\(rig.cards.count) cards, \(unseen) out of sight, \(Int(rig.size.width)) wide"))
+        }
+        return out
+    }
+
+    /// What a card draws of a text: all of it, or whole sentences or clauses from
+    /// its start. Never an ellipsis the agent did not write. How the lines are
+    /// shared out is private to the card, so this repeats it.
+    static func shortened(_ rig: BreakerRig) -> [Violation] {
+        var out: [Violation] = []
+        for card in rig.cards {
+            let row = card.card.row, scale = card.card.scale, inset = AgentCard.inset(card.card.width, scale)
+            let room = card.card.width - inset.leading - inset.trailing
+            let all = texts(card.card)
+            // As the card itself shares its lines out.
+            let shares = AgentCardText(
+                row: row, width: card.card.width, scale: scale, hasNote: card.card.form == .cards, height: card.card.height).shares
+            let most = [shares.name, Int.max, shares.task, shares.note]
+            for (index, what) in ["name", "state", "task", "note"].enumerated() where !all[index].0.isEmpty && most[index] > 0 {
+                let text = all[index].0
+                let shown = Lines.layout(text, style: all[index].1, scale: scale, room: room, most: most[index]).lines.joined(separator: " ")
+                func plain(_ text: String) -> String {
+                    text.replacingOccurrences(of: "\u{200B}", with: "").replacingOccurrences(of: "\u{2011}", with: "-").filter { !$0.isWhitespace }
+                }
+                if shown.filter({ $0 == "…" }).count > text.filter({ $0 == "…" }).count {
+                    out.append(Violation(kind: "the app's own ellipsis in a \(what)", detail: "'\(shown.suffix(50))' of '\(text.prefix(80))', \(row.name.prefix(20))"))
+                } else if plain(shown) != plain(text) {
+                    let ends = shown.last.map { ".!?,:;".contains($0) } == true || plain(text).dropFirst(plain(shown).count).first.map { "(".contains($0) } == true
+                    if !plain(text).hasPrefix(plain(shown)) || !ends {
+                        out.append(Violation(kind: "a \(what) stops inside a clause", detail: "'\(shown.suffix(50))' of '\(text.prefix(80))'"))
+                    }
+                }
+            }
+            if !all[3].0.isEmpty, most[3] == 0 {
+                out.append(Violation(kind: "a card has no room for its note", detail: "\(row.name.prefix(30)), \(Int(card.card.width)) wide, \(Int(card.card.height ?? 0)) high"))
+            }
         }
         return out
     }

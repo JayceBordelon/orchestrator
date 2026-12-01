@@ -114,12 +114,20 @@ final class BreakerFuzzTests: XCTestCase {
         if report(Oracles.places(rig)) { return out }
         if report(Oracles.words(rig)) { return out }
         if report(Oracles.inSight(rig)) { return out }
+        if report(Oracles.shortened(rig)) { return out }
         if report(Oracles.field(rig)) { return out }
         if report(Oracles.pane(rig, hasContent: printed)) { return out }
         if report(Oracles.said(rig)) { return out }
         if report(Oracles.notes(rig, world)) { return out }
         if report(Oracles.cardInk(rig)) { return out }
         if item.seed % 4 == 0 || only != nil, report(Oracles.contrast(rig)) { return out }
+        // A click on each count, after all else so that it changes no seed.
+        for left in [false, true] where left ? rig.stage.counts.left > 0 : rig.stage.counts.right > 0 {
+            rig.clickCount(left: left)
+            rig.turn(1)
+            for _ in 0..<10 { _ = rig.frame(0.05) }
+            if report(Oracles.places(rig)) { return out }
+        }
         return out
     }
 

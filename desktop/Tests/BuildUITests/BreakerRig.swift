@@ -109,10 +109,25 @@ final class BreakerRig {
     var cards: [Card] {
         let hosts = MockupGateTests.findAll(NSHostingView<Staged<AgentCard>>.self, in: view)
         return hosts.compactMap { host in
-            guard let around = host.superview, !host.isHiddenOrHasHiddenAncestor else { return nil }
+            guard let around = host.superview, around.superview?.isHidden != true else { return nil }
             let frame = around.convert(around.bounds, to: stage)
             return Card(id: host.rootView.content.row.id, frame: frame, host: host, card: host.rootView.content)
         }.sorted { $0.frame.minX < $1.frame.minX }
+    }
+
+    /// What a click on a count at the row's edge does.
+    func clickCount(left: Bool) {
+        MockupGateTests.findAll(NSHostingView<Staged<EdgeCount>>.self, in: view).first { $0.rootView.content.isLeft == left }?.rootView.content.act()
+    }
+
+    /// Cards drawn in the window at a place that is not theirs.
+    var ghosts: [String] {
+        let row = stage.frames.row
+        return cards.filter { card in
+            guard let around = card.host.superview, !around.isHidden, around.alphaValue > 0.1, let end = model.strands.ends[card.id] else { return false }
+            return card.frame.width > 4 && card.frame.minX < row.maxX && card.frame.maxX > row.minX
+                && max(abs(end.midX - card.frame.midX), abs(end.maxY - card.frame.maxY)) > 1
+        }.map { "\($0.card.row.name) drawn at \(Int($0.frame.minX)), belongs at \(Int(model.strands.ends[$0.id]!.minX))" }
     }
 
     var terminal: TerminalHost? { MockupGateTests.findAll(TerminalHost.self, in: view).first { $0.paneID == "w1:p1" } }

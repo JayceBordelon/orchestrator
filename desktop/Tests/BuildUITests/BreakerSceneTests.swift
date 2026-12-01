@@ -133,6 +133,7 @@ final class BreakerSceneTests: XCTestCase {
                     var found: [Violation] = Oracles.places(rig)
                     found += Oracles.words(rig)
                     if scene.frames == nil { found += Oracles.inSight(rig) }
+                    found += Oracles.shortened(rig)
                     found += Oracles.field(rig)
                     found += Oracles.said(rig)
                     found += Oracles.notes(rig, world)
