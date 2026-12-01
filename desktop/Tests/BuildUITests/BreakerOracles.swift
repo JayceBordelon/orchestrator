@@ -45,15 +45,16 @@ enum Oracles {
 
     static func texts(_ card: AgentCard) -> [(String, TextStyle)] {
         let row = card.row, showsTask = card.width >= Stage.withTask * card.scale
-        let note: String = switch row.state {
+        var note: String = switch row.state {
         case .needsYou: row.question?.gist ?? ""
         case .done: row.activity.isEmpty ? (showsTask ? "" : row.task) : row.activity
         default: row.activity
         }
+        if row.state == .working { note = BreakerReader.working(row) }
         // The smaller forms leave the note, and then the state.
         switch card.form {
-        case .cards: return [(row.name, .title), (row.state.word, .body), (showsTask ? row.task : "", .body), (note, .small)]
-        case .small: return [(row.name, .title), (row.state.word, .body)]
+        case .cards: return [(row.name, .title), (BreakerReader.stateWords(row), .body), (showsTask ? row.task : "", .body), (note, .small)]
+        case .small: return [(row.name, .title), (BreakerReader.stateWords(row), .body)]
         default: return [(row.name, .title)]
         }
     }

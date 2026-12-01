@@ -99,6 +99,19 @@ enum BreakerReader {
         return lines
     }
 
+    /// What the rules want a card to say of progress, from what was told.
+    static func stateWords(_ row: AgentRow) -> String {
+        guard let told = row.progress, told.total > 0, [.working, .needsYou, .idle].contains(row.state) else { return row.state.word }
+        return "\(row.state.word) \(told.done)/\(told.total)"
+    }
+
+    static func working(_ row: AgentRow) -> String {
+        guard let told = row.progress else { return row.activity }
+        let stands = told.still > 0 ? "Not moved for \(told.still) min." : ""
+        if told.now.isEmpty { return stands.isEmpty ? row.activity : stands }
+        return stands.isEmpty ? told.now : "\(told.now). \(stands)"
+    }
+
     static func check(_ rig: BreakerRig) -> [Violation] {
         var out: [Violation] = []
         for card in rig.cards where card.frame.minX >= rig.stage.frames.row.minX - 1 && card.frame.maxX <= rig.stage.frames.row.maxX + 1 {
@@ -108,12 +121,12 @@ enum BreakerReader {
             let row0 = rig.stage.frames.row, counts = rig.stage.counts
             if counts.left > 0, card.frame.minX < row0.minX + 120 { continue }
             if counts.right > 0, card.frame.maxX > row0.maxX - 120 { continue }
-            let note = row.state == .needsYou ? row.question?.gist ?? "" : row.activity
+            let note = row.state == .needsYou ? row.question?.gist ?? "" : row.state == .working ? working(row) : row.activity
             // A fault is one that it reads at every size, a letter misread once is none.
             var faults: [Violation]?
             for scale in [3, 4, 2] as [CGFloat] {
                 let found = judge(
-                    name: row.name, state: row.state.word, note: note, isChip: card.card.form == .chips, hasNote: card.card.form == .cards,
+                    name: row.name, state: stateWords(row), note: note, isChip: card.card.form == .chips, hasNote: card.card.form == .cards,
                     read: lines(card, rig, scale), room: card.frame.width - 24, scale: card.card.scale)
                 faults = faults.map { old in old.filter { fault in found.contains { $0.kind == fault.kind } } } ?? found
                 if faults?.isEmpty == true { break }
