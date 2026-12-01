@@ -153,18 +153,30 @@ final class BreakerSettingsTests: XCTestCase {
         {
             out.append(Violation(kind: "the page does not say its name", detail: "'\(title)' in \(lines.prefix(6).map(\.text))"))
         }
-        if lines.contains(where: { $0.text.contains("…") || $0.text.hasSuffix("...") }) {
-            out.append(Violation(kind: "an ellipsis", detail: "\(lines.filter { $0.text.contains("…") || $0.text.hasSuffix("...") }.map(\.text))"))
-        }
-        // Two lines of text on one place.
-        for (index, line) in lines.enumerated() {
-            for other in lines[(index + 1)...] {
+        // What one reading finds and another does not is a letter misread: it counts
+        // when three scales find it in the same place.
+        let foot = rig.layout.panel.maxY - 44
+        func others() -> [[BreakerEye.Line]] { [3, 1.5].map { scale in BreakerEye.ink(view, dark: dark, scale: scale).map { BreakerEye.lines($0, dark: dark) } ?? [] } }
+        func near(_ a: CGRect, _ b: CGRect) -> Bool { abs(a.midY - b.midY) < 8 && a.insetBy(dx: -6, dy: 0).intersects(b) }
+        func isCut(_ line: BreakerEye.Line) -> Bool { line.text.contains("…") || line.text.hasSuffix("...") }
+        func overlaps(_ lines: [BreakerEye.Line]) -> [(BreakerEye.Line, BreakerEye.Line)] {
+            var found: [(BreakerEye.Line, BreakerEye.Line)] = []
+            for (index, line) in lines.enumerated() { for other in lines[(index + 1)...] {
                 let shared = line.box.insetBy(dx: 2, dy: line.box.height * 0.25).intersection(other.box.insetBy(dx: 2, dy: other.box.height * 0.25))
                 // The same words read into two lines are one text.
                 let words = Set(line.text.lowercased().split(separator: " ")).intersection(other.text.lowercased().split(separator: " "))
-                if !shared.isNull, shared.width > 6, shared.height > 3, words.isEmpty {
-                    out.append(Violation(kind: "text over text", detail: "'\(line.text)' '\(other.text)'"))
-                }
+                if !shared.isNull, shared.width > 6, shared.height > 3, words.isEmpty { found.append((line, other)) }
+            } }
+            return found
+        }
+        let cut = lines.filter { isCut($0) && $0.box.maxY < foot }, over = overlaps(lines)
+        if !cut.isEmpty || !over.isEmpty {
+            let again = others()
+            let sure = cut.filter { line in again.allSatisfy { $0.contains { isCut($0) && near($0.box, line.box) } } }
+            if !sure.isEmpty { out.append(Violation(kind: "an ellipsis", detail: "\(sure.map(\.text))")) }
+            let pairs = again.map(overlaps)
+            for (line, other) in over where pairs.allSatisfy({ $0.contains { near($0.0.box, line.box) || near($0.1.box, line.box) } }) {
+                out.append(Violation(kind: "text over text", detail: "'\(line.text)' '\(other.text)'"))
             }
         }
         // What goes out softly at the panel's foot is faint on purpose.
@@ -342,6 +354,42 @@ final class BreakerSettingsTests: XCTestCase {
                 XCTAssertTrue(all.contains { BreakerReader.share(of: want, in: $0) > 0.8 }, "\(Int(width)): '\(want)' is not read, \(all.prefix(20))")
             }
         }
+    }
+
+    /// What the oracle is there for, planted: two texts on one place, a title that is
+    /// not there, an ellipsis. It finds each, and nothing where nothing was planted.
+    func testTheOracleFindsWhatIsPlanted() throws {
+        let rig = try rig()
+        defer { rig.close() }
+        var report = ""
+        for (size, scale) in [(CGSize(width: 900, height: 640), 1), (CGSize(width: 2560, height: 1440), 1), (CGSize(width: 440, height: 700), 1.3), (CGSize(width: 2293, height: 1339), 1.6)] as [(CGSize, CGFloat)] { for dark in [true, false] {
+            // A page with room, so what is planted is over nothing else.
+            rig.model.show(.usage)
+            rig.open(size, scale: scale, dark: dark)
+            let name = "\(Int(size.width))x\(Int(size.height)) \(dark ? "dark" : "light")"
+            func label(_ text: String, _ x: CGFloat, _ y: CGFloat) -> NSTextField {
+                let field = NSTextField(labelWithString: text)
+                field.font = .systemFont(ofSize: 15 * scale, weight: .semibold)
+                field.textColor = dark ? .white : .black
+                field.sizeToFit()
+                field.frame.origin = CGPoint(x: x, y: rig.view!.isFlipped ? y : rig.view!.bounds.height - y - field.frame.height)
+                rig.view!.addSubview(field)
+                return field
+            }
+            func kinds(_ title: String? = "Usage") throws -> Set<String> { Set(try faults(rig, dark: dark, title: title).map(\.kind)) }
+            if try !kinds().isDisjoint(with: ["text over text", "an ellipsis", "the page does not say its name"]) { report += "\(name): finds something in a clean page\n" }
+            if try !kinds("Zebra crossing").contains("the page does not say its name") { report += "\(name): a missing title is not found\n" }
+            let mid = rig.layout.panel.midY + 60
+            for (right, down) in [(6, 0), (6, 3), (6, 5), (6, 8), (6, 11), (90, 0), (90, 5)] as [(CGFloat, CGFloat)] {
+                let one = label("Plainly written words", rig.layout.panel.minX + 40, mid), two = label("Other things beneath", rig.layout.panel.minX + 40 + right * scale, mid + down * scale)
+                if try !kinds().contains("text over text") { report += "\(name): two texts \(Int(right)) and \(Int(down)) apart are not found, read as \(BreakerEye.lines(BreakerEye.ink(rig.view!, dark: dark)!, dark: dark).filter { $0.box.midY > mid - 5 && $0.box.midY < mid + 40 }.map(\.text))\n" }
+                one.removeFromSuperview(); two.removeFromSuperview()
+            }
+            let three = label("Something that was cut…", rig.layout.panel.minX + 40, mid)
+            if try !kinds().contains("an ellipsis") { report += "\(name): an ellipsis is not found\n" }
+            three.removeFromSuperview()
+        } }
+        XCTAssertEqual(report, "")
     }
 
     /// The measure itself, on lines whose contrast is known.
