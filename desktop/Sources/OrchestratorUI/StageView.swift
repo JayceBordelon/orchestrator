@@ -47,34 +47,95 @@ private final class FlippedView: NSView {
 /// One agent's card: a host that is laid out for the card's width, in a frame
 /// that opens and closes around it. Its glass is drawn by the world.
 private final class CardHost: NSView {
-    let host: NSHostingView<Staged<AgentCard>>
+    /// Two, one shown. Words cross over by which of them is.
+    private var hosts: [NSHostingView<Staged<AgentCard>>]
+    private var shown = 0
+    /// SwiftUI adds a view for a line of text that comes, and AppKit keeps something
+    /// of each view that was ever added to a hosting view. So one that had many
+    /// changes is made anew, where no one sees it: behind the other.
+    private var changes = [0, 0]
+    static let most = 40
+    /// How far the one shown has come.
+    private var way = 1.0
+    var host: NSHostingView<Staged<AgentCard>> { hosts[shown] }
     override var isFlipped: Bool { true }
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {}
 
     init(_ card: Staged<AgentCard>) {
-        host = NSHostingView(rootView: card)
+        hosts = [NSHostingView(rootView: card), NSHostingView(rootView: card)]
         super.init(frame: .zero)
         wantsLayer = true
         autoresizesSubviews = false
         layer?.masksToBounds = true
         layer?.cornerRadius = Theme.Radius.card
+        hosts.forEach(put)
+        fade()
+    }
+
+    private func put(_ host: NSHostingView<Staged<AgentCard>>) {
         host.sizingOptions = []
         host.wantsLayer = true
         addSubview(host)
     }
 
+    /// The one that is not shown, as new.
+    private func renew(_ card: Staged<AgentCard>) {
+        let old = hosts[1 - shown], fresh = NSHostingView(rootView: card)
+        fresh.frame = old.frame
+        fresh.layer?.opacity = 0
+        hosts[1 - shown] = fresh
+        changes[1 - shown] = 0
+        put(fresh)
+        old.removeFromSuperview()
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    /// Its words cross over to others. By the layer and not by SwiftUI, whose own
-    /// animation of text leaves something in AppKit's hosting view each time, for good.
-    func crossOver() {
-        let fade = CATransition()
-        fade.type = .fade
-        fade.duration = Theme.Motion.settle
-        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        host.layer?.add(fade, forKey: "words")
+    /// The one that is going has no clicks and no voice.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard super.hitTest(point) != nil else { return nil }
+        return host.hitTest(convert(point, from: superview)) ?? self
+    }
+    override func accessibilityChildren() -> [Any]? { [host] }
+
+    func set(_ card: Staged<AgentCard>, crosses: Bool) {
+        changes[shown] += 1
+        guard crosses else {
+            guard changes[shown] > Self.most else {
+                host.rootView = card
+                return
+            }
+            renew(card)
+            shown = 1 - shown
+            way = 1
+            fade()
+            return
+        }
+        // One that is still on its way is at its end first.
+        if changes[1 - shown] > Self.most { renew(card) }
+        shown = 1 - shown
+        host.rootView = card
+        way = 0
+        fade()
+    }
+
+    /// One step of the crossing. True while it is on its way.
+    func cross(_ seconds: Double) -> Bool {
+        guard way < 1 else { return false }
+        way = min(1, way + seconds / Theme.Motion.settle)
+        fade()
+        return true
+    }
+
+    private func fade() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let there = way * way * (3 - 2 * way)
+        host.layer?.opacity = Float(there)
+        hosts[1 - shown].layer?.opacity = Float(1 - there)
+        CATransaction.commit()
     }
 
     /// The content keeps the size it was laid out for while the card moves, so a
@@ -85,7 +146,7 @@ private final class CardHost: NSView {
         if isHidden != isAway { isHidden = isAway }
         if frame != place.frame { frame = place.frame }
         if abs(alphaValue - place.opacity) > 0.002 { alphaValue = place.opacity }
-        if host.frame.size != content { host.setFrameSize(content) }
+        for host in hosts where host.frame.size != content { host.setFrameSize(content) }
     }
 }
 
@@ -237,8 +298,7 @@ final class StageView: NSView {
             height: full > 0 ? full : nil, form: form)
         let staged = Staged(settings: settings, name: row.id, content: card)
         if let host = cards[row.id] {
-            if host.host.rootView.content.row != row, canMove { host.crossOver() }
-            host.host.rootView = staged
+            host.set(staged, crosses: canMove && host.host.rootView.content.row != row)
         } else {
             let host = CardHost(staged)
             cards[row.id] = host
@@ -406,6 +466,7 @@ final class StageView: NSView {
 
     private func move(_ step: Double) -> Bool {
         var fades = false
+        for host in cards.values { fades = host.cross(step) || fades }
         for row in rows { fades = looks[row.id, default: CardLook()].step(to: wantedLook(row), step) || fades }
         fades = barLook.step(to: wantedBar, step) || fades
         // The world lives only while something else is drawn anyway.

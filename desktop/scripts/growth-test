@@ -1,0 +1,60 @@
+#!/bin/bash
+# What AppKit keeps of every line of text that ever came. A hidden app, ten agents
+# whose cards change all the time, and how many of its dependency objects there are
+# after a warm up and after so many minutes. They may not grow by 100 in 300 changes.
+#   growth-test <Orchestrator.app> [minutes]
+set -u
+app=${1:?app} minutes=${2:-6}
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+export DEV_HOME=/tmp/orch-growth DEV_BINARY=${DEV_BINARY:-$root/target/gate/release/orchestrator}
+run="$root/desktop/scripts/dev-runtime" server=0 pid=0
+[ ! -e "$DEV_HOME" ] || { echo "refused: $DEV_HOME exists" >&2; exit 1; }
+clean() {
+    [ $pid -gt 1 ] && kill $pid 2>/dev/null
+    "$run" server stop >/dev/null 2>&1
+    [ $server -gt 1 ] && { sleep 1; kill $server 2>/dev/null; }
+    /bin/rm -r "$DEV_HOME"
+}
+trap clean EXIT
+"$run" dir >/dev/null
+"$run" serve >/dev/null 2>&1 & server=$!
+for _ in $(seq 60); do "$run" api snapshot >/dev/null 2>&1 && break; sleep 0.2; done
+"$run" workspace create --cwd /tmp >/dev/null 2>&1; sleep 1
+"$run" pane run w1:p1 claude >/dev/null 2>&1; sleep 2
+for i in 1 2 3 4 5 6 7 8 9 10; do
+    pane=$("$run" pane split w1:p1 --direction right --cwd /tmp --no-focus 2>/dev/null | sed -n 's/.*"pane_id":"\([^"]*\)".*/\1/p')
+    "$run" agent start "a$i" --kind claude --pane "$pane" >/dev/null 2>&1
+done
+"$run" env "$app/Contents/MacOS/orchestrator-desktop" >/dev/null 2>&1 & pid=$!
+count() { heap "$pid" 2>/dev/null | awk '$4 == "NSKeyValueDependency" { print $1 }' | head -1; }
+change() { # seconds
+    local end=$(($(date +%s) + $1)) n=0
+    while [ "$(date +%s)" -lt "$end" ]; do
+        for i in 1 2 3 4 5 6 7 8 9 10; do "$run" agent prompt "a$i" "Round $n. work 1 done" >/dev/null 2>&1; n=$((n + 1)); done
+        sleep 1
+    done
+    echo $n
+}
+# Each card's views are made anew after so many changes, so it goes up and down until
+# all have been through one. What counts is the least of a third against the least of
+# the one before.
+change 90 >/dev/null
+low=() prompts=0
+for third in 1 2 3; do
+    least=999999
+    for _ in $(seq $((minutes * 2))); do
+        n=$(change 10)
+        prompts=$((prompts + n))
+        now=$(count)
+        [ -n "$now" ] || { echo "FAULT nothing was counted"; exit 1; }
+        [ "$now" -lt "$least" ] && least=$now
+    done
+    low+=("$least")
+    echo "third $third: at least $least dependencies, $prompts prompts"
+done
+before=${low[1]} after=${low[2]} prompts=$((prompts / 3))
+kill -0 $pid || { echo "FAULT the app died"; exit 1; }
+grown=$((after - before)) allowed=$((prompts / 3 + 30))
+echo "dependencies $before to $after, $grown for $prompts prompts in $minutes minutes"
+# A prompt is at least a change, so this is 100 in 300.
+[ "$grown" -lt "$allowed" ] && echo "ok" || { echo "FAULT it grows"; exit 1; }
