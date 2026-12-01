@@ -19,7 +19,7 @@ general engineering rules, and this file wins where they differ.
   `orchestrator-handoff-*.sock`. The launchd label is `dev.build.*`.
 - Source tags are `orchestrator:claude` and so on, plugins use `orchestrator-plugin.toml`,
   integration hooks are `orchestrator-agent-state.*`, and the agent skill is
-  `skills/build/SKILL.md`.
+  `skills/orchestrator/SKILL.md`.
 - Release URLs use the reserved `.invalid` domain and
   `DISTRIBUTION_ENABLED` is false. Never invent a real domain.
 
@@ -77,8 +77,8 @@ and the number of agents. `board/draw.rs` is a pure function of the view.
 `ORCHESTRATOR_RT_UI_SHOTS=dir cargo nextest run --run-ignored only board_shots`
 renders real frames to look at.
 
-Agents running inside build learn this model from `skills/build/SKILL.md`
-(printed by `build --skill`, compiled into the binary). Update it whenever the
+Agents running inside build learn this model from `skills/orchestrator/SKILL.md`
+(printed by `orchestrator --skill`, compiled into the binary). Update it whenever the
 layout model or a keybind it names changes, or agents report intended
 behavior as bugs.
 

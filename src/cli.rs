@@ -48,7 +48,7 @@ const TERMINAL_SESSION_CONTROL_USAGE: &str =
 pub(crate) const AGENT_HELP_FOOTER: &str = concat!(
     "Are you an AI? Use these resources ONLY IF your task specifically asks you to:\n",
     "  Control build panes, agents, or workspaces:\n",
-    "    SKIP if a build skill is already in your context. Otherwise run: build --skill\n",
+    "    SKIP if an orchestrator or build skill is already in your context. Otherwise run: orchestrator --skill\n",
     "  Help a human understand or set up build, or debug a problem with it:\n",
     "    read the source and docs: https://github.com/JayceBordelon/build",
 );

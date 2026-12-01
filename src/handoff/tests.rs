@@ -274,16 +274,19 @@ fn skill_is_installed_then_left_alone_then_refreshed() {
         SkillInstall::Unchanged(target.clone())
     );
 
-    fs::write(
-        &target,
-        format!("---\nname: teardown\n---\n{SKILL_MARKER}\nold\n"),
-    )
-    .unwrap();
-    assert_eq!(
-        install_skill_in(&temp.0).unwrap(),
-        SkillInstall::Refreshed(target.clone())
-    );
-    assert_eq!(fs::read_to_string(&target).unwrap(), TEARDOWN_SKILL);
+    // One of before the rename is ours as well.
+    for marker in [SKILL_MARKER, crate::old_name::SKILL_MARKER] {
+        fs::write(
+            &target,
+            format!("---\nname: teardown\n---\n{marker}\nold\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            install_skill_in(&temp.0).unwrap(),
+            SkillInstall::Refreshed(target.clone())
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), TEARDOWN_SKILL);
+    }
     let files = fs::read_dir(target.parent().unwrap()).unwrap().count();
     assert_eq!(files, 1);
 }

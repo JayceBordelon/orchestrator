@@ -44,7 +44,7 @@ const TEARDOWN_SKILL: &str = include_str!("../skills/teardown/SKILL.md");
 /// A file that contains this exact line was installed by us and may be
 /// refreshed. Deleting the line makes the file the user's own.
 const SKILL_MARKER: &str =
-    "<!-- managed by the build binary: refreshed on launch, delete this line to keep your own edits -->";
+    "<!-- managed by the orchestrator binary: refreshed on launch, delete this line to keep your own edits -->";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Consumed {
@@ -418,7 +418,11 @@ fn consume_in(dir: &Path, path: &Path) -> io::Result<Consumed> {
 
 fn is_ours(contents: &[u8]) -> bool {
     std::str::from_utf8(contents)
-        .is_ok_and(|text| text.lines().any(|line| line.trim_end() == SKILL_MARKER))
+        .is_ok_and(|text| {
+            text.lines()
+                .map(str::trim_end)
+                .any(|line| line == SKILL_MARKER || line == crate::old_name::SKILL_MARKER)
+        })
 }
 
 fn install_skill_in(claude_dir: &Path) -> io::Result<SkillInstall> {

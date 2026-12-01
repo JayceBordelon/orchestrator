@@ -188,7 +188,7 @@ fn activity_and_questions_come_from_the_agent_screen() {
         "  2. Peek history",
         "     The peek history file or feature",
         "  3. Agent skill",
-        "     skills/build/SKILL.md, the skill agents read via build --skill",
+        "     skills/orchestrator/SKILL.md, the skill agents read via build --skill",
         "  4. Type something.",
         "────────────────────────",
         "  5. Chat about this",

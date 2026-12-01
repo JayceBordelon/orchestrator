@@ -21,7 +21,7 @@ install -m 755 target/release/orchestrator ~/.local/bin/orchestrator
 build            # fresh start
 build attach     # rejoin the running runtime
 build --help
-build --skill    # what agents are told about the runtime
+orchestrator --skill    # what agents are told about the runtime
 ```
 
 Settings live in `~/.config/orchestrator/config.toml`. Print the defaults with

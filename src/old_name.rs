@@ -13,6 +13,10 @@ use portable_pty::CommandBuilder;
 const ENV_PREFIX: &str = "ORCHESTRATOR_RT";
 const OLD_ENV_PREFIX: &str = "BUILD_RT";
 
+/// Marks an installed skill that a binary from before wrote, see `handoff`.
+pub(crate) const SKILL_MARKER: &str =
+    "<!-- managed by the build binary: refreshed on launch, delete this line to keep your own edits -->";
+
 /// The old name of a runtime variable. `None` when it is not one.
 pub(crate) fn old_env_name(name: &str) -> Option<String> {
     let rest = name.strip_prefix(ENV_PREFIX)?;

@@ -1,20 +1,20 @@
 ---
-name: build-throwaway-repro
-description: Create and control a disposable named build session from inside an existing build session. Use for isolated build runtime, pane, terminal, process, API, persistence, or agent reproductions that should be driven through the CLI/API without touching the default session.
+name: orchestrator-throwaway-repro
+description: Create and control a disposable named Orchestrator session from inside an existing Orchestrator session. Use for isolated Orchestrator runtime, pane, terminal, process, API, persistence, or agent reproductions that should be driven through the CLI/API without touching the default session.
 ---
 
-# build throwaway reproduction
+# Orchestrator throwaway reproduction
 
-Use a disposable named build session when a reproduction needs a real build server, panes, PTYs, agents, or socket API without risking the user's main session.
+Use a disposable named Orchestrator session when a reproduction needs a real Orchestrator server, panes, PTYs, agents, or socket API without risking the user's main session.
 
-The temporary TUI only keeps the disposable session attached and supplies terminal geometry. Drive the reproduction from the parent session through build's CLI/API. Do not manually operate the nested TUI unless the bug specifically requires client input.
+The temporary TUI only keeps the disposable session attached and supplies terminal geometry. Drive the reproduction from the parent session through Orchestrator's CLI/API. Do not manually operate the nested TUI unless the bug specifically requires client input.
 
 ## Non-negotiable safety
 
 - Never run the reproduction in the default session.
-- Always pass `--session <session-name>` when launching. A bare `build` is a fresh start, not a disposable one.
-- Expect the disposable session to end when the user runs a bare `build` in another terminal.
-- Never stop, restart, delete, or kill the main build server.
+- Always pass `--session <session-name>` when launching. A bare `orchestrator` is a fresh start, not a disposable one.
+- Expect the disposable session to end when the user runs a bare `orchestrator` in another terminal.
+- Never stop, restart, delete, or kill the main Orchestrator server.
 - Never use `pkill`, broad process matching, or guessed PIDs for cleanup.
 - Create a unique session name. Never reuse or delete an unrelated named session.
 - Create a new outer pane and close only that pane during cleanup.
@@ -27,24 +27,24 @@ The temporary TUI only keeps the disposable session attached and supplies termin
 
 The installed binary is the authority. CLI syntax may have changed since this skill was written.
 
-Confirm the caller is inside build and inspect the relevant help before doing anything:
+Confirm the caller is inside Orchestrator and inspect the relevant help before doing anything:
 
 ```bash
 test "${ORCHESTRATOR_RT_ENV:-}" = 1
-build --version
-build --help
-build session
-build pane
-build agent
+orchestrator --version
+orchestrator --help
+orchestrator session
+orchestrator pane
+orchestrator agent
 ```
 
-Inspect nested command help before using unfamiliar or potentially mutating commands. Never run bare `build`. It ends every runtime of this user, named sessions included, and starts a fresh one. It refuses inside a pane, so a launch without `--session` fails there. Do not clear the environment to get around that refusal.
+Inspect nested command help before using unfamiliar or potentially mutating commands. Never run bare `orchestrator`. It ends every runtime of this user, named sessions included, and starts a fresh one. It refuses inside a pane, so a launch without `--session` fails there. Do not clear the environment to get around that refusal.
 
-Record which build binary and version the reproduction tests. If testing a checkout build, follow the repository's instructions for running that build instead of silently substituting the installed binary.
+Record which Orchestrator binary and version the reproduction tests. If testing a checkout build, follow the repository's instructions for running that build instead of silently substituting the installed binary.
 
 ## Create the outer pane
 
-Create a sibling shell pane in the current tab without moving focus. Use an available build layout tool when the harness provides one. Otherwise use the installed pane split command after checking its help.
+Create a sibling shell pane in the current tab without moving focus. Use an available Orchestrator layout tool when the harness provides one. Otherwise use the installed pane split command after checking its help.
 
 Use `/var/tmp` or a dedicated reproduction directory as the new pane's cwd. Save the returned outer pane ID. This is the only parent-session pane that cleanup may close.
 
@@ -90,12 +90,12 @@ env \
   -u ORCHESTRATOR_RT_TAB_ID \
   -u ORCHESTRATOR_RT_PANE_ID \
   ORCHESTRATOR_RT_CONFIG_PATH=<absolute-test-config-path> \
-  build --session <session-name>
+  orchestrator --session <session-name>
 ```
 
 Add reproduction-specific environment variables to this launch command when needed. Environment variables that configure the server must be present before the named server starts.
 
-Validate the test config with `build config check` using the same config override
+Validate the test config with `orchestrator config check` using the same config override
 before launch. After launch, read the outer pane to catch startup errors such as
 `nested build is disabled by default`; do not assume the launch succeeded merely
 because `pane run` returned successfully.
@@ -114,14 +114,14 @@ env \
   -u ORCHESTRATOR_RT_TAB_ID \
   -u ORCHESTRATOR_RT_PANE_ID \
   ORCHESTRATOR_RT_SESSION=<session-name> \
-  build pane list
+  orchestrator pane list
 ```
 
 Repeat this prefix for every command. Do not rely on shell state persisting between tool calls.
 
 Read the disposable root pane ID from `pane list`. Confirm its cwd and foreground process before starting anything in it.
 
-Named sessions isolate runtime state, sockets, panes, and persistence. They still share global build configuration and agent manifest overrides by default. Check configuration provenance when it could affect the reproduction. Do not modify shared configuration merely to make the test pass.
+Named sessions isolate runtime state, sockets, panes, and persistence. They still share global Orchestrator configuration and agent manifest overrides by default. Check configuration provenance when it could affect the reproduction. Do not modify shared configuration merely to make the test pass.
 
 ## Drive the reproduction through the API
 
@@ -134,7 +134,7 @@ Use pane commands for shells and ordinary processes:
 - `pane send-keys` for supported keys.
 - `pane get`, `pane process-info`, and `pane layout` for runtime state.
 
-Use agent commands only after build recognizes a coding agent:
+Use agent commands only after Orchestrator recognizes a coding agent:
 
 - `agent start` to launch a supported agent in an existing shell pane.
 - `agent prompt` to submit one prompt atomically.
@@ -151,7 +151,7 @@ When a needed terminal key is unsupported by the high-level command, send its te
 
 ## Start agents carefully
 
-Before launching an agent, inspect its installed `--version` and `--help`. Pass native agent arguments after build's argument separator.
+Before launching an agent, inspect its installed `--version` and `--help`. Pass native agent arguments after Orchestrator's argument separator.
 
 Use the exact model requested or approved by the user. Verify the model from the live agent screen instead of trusting an alias. Prefer low effort, safe mode, and manual permissions for a baseline when the agent supports them. Repeat with the user's real configuration only when the suspected behavior depends on hooks, plugins, or settings.
 
@@ -161,7 +161,7 @@ Use harmless operations for permission-state testing. Reject the pending action 
 
 Record enough information for another person to repeat the result:
 
-- build binary and version.
+- Orchestrator binary and version.
 - Named session and launch environment.
 - Target application or agent version and arguments.
 - Exact commands or prompts.
@@ -169,7 +169,7 @@ Record enough information for another person to repeat the result:
 - Relevant `pane read`, `agent read`, `agent explain`, API output, and session logs.
 - Whether global config or a local manifest override was active.
 
-Read the named session directory and socket from `build session list` instead of assuming their paths. Keep large evidence under `/var/tmp` unless the user asks to preserve it elsewhere.
+Read the named session directory and socket from `orchestrator session list` instead of assuming their paths. Keep large evidence under `/var/tmp` unless the user asks to preserve it elsewhere.
 
 Distinguish observed facts from proposed causes. First reproduce stock behavior, then change one variable at a time.
 
