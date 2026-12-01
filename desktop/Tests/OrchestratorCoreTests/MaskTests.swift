@@ -51,22 +51,57 @@ final class MaskTests: XCTestCase {
         "🚀", "x1!", "⟦secret 1⟧", "⟦secret* ", "⟦", "ſecret", "toKen", "\u{0663}\u{0664}", "#", "+",
     ]
 
+    /// What shows with the app's own marks taken out, which are no part of the text:
+    /// after `=` one of them reads like the rest of a secret that is hidden.
+    private static func withoutMarks(_ shown: String, of text: String, _ count: Int) -> String {
+        // Its mark has as many stars as no mark in the text has.
+        for stars in 0...text.count + 1 where count > 0 {
+            let word = "⟦secret" + String(repeating: "*", count: stars) + " "
+            guard !text.contains(word), shown.contains(word + "1⟧") else { continue }
+            return (1...count).reduce(shown) { $0.replacingOccurrences(of: "\(word)\($1)⟧", with: "\u{0}") }
+        }
+        return shown
+    }
+
+    private func check(_ text: String, _ seed: UInt64) -> Int {
+        let masked = Masked(text)
+        XCTAssertEqual(masked.restore(masked.shown), text, "seed \(seed)")
+        // Covered where it stands, not only somewhere.
+        let shown = Self.withoutMarks(masked.shown, of: text, masked.count)
+        let secrets = Before.secrets(text)
+        for secret in secrets {
+            let was = text.components(separatedBy: secret).count, now = shown.components(separatedBy: secret).count
+            XCTAssertLessThan(now, was, "seed \(seed): '\(secret)' of \(text.debugDescription) is in \(masked.shown.debugDescription)")
+        }
+        return secrets.count
+    }
+
     /// Whatever was hidden before is hidden now, and what is hidden comes back.
+    ///   MASK_SEED=12   the texts of one run again
     func testNothingIsShownThatWasHiddenBefore() {
-        var random = SystemRandomNumberGenerator(), seen = 0
+        let seed = ProcessInfo.processInfo.environment["MASK_SEED"].flatMap(UInt64.init) ?? UInt64.random(in: 1...UInt64.max / 2)
+        var random = Seed(state: seed), seen = 0
         for _ in 0..<20000 {
             let text = (0..<Int.random(in: 1...14, using: &random)).map { _ in parts.randomElement(using: &random)! }.joined()
-            let masked = Masked(text)
-            XCTAssertEqual(masked.restore(masked.shown), text)
-            // Covered where it stands, not only somewhere.
-            let shown = masked.shown
-            for secret in Before.secrets(text) {
-                seen += 1
-                let was = text.components(separatedBy: secret).count, now = shown.components(separatedBy: secret).count
-                XCTAssertLessThan(now, was, "'\(secret)' of \(text.debugDescription) is in \(shown.debugDescription)")
-            }
+            seen += check(text, seed)
         }
-        XCTAssertGreaterThan(seen, 500, "the texts have secrets in them")
+        XCTAssertGreaterThan(seen, 500, "the texts have secrets in them, seed \(seed)")
+    }
+
+    /// 55. The mark of the app in a text, right after a word that says secret.
+    func testAMarkInTheTextIsNoSecretOfAnyone() {
+        for text in ["token==⟦secret 1⟧", "password: =⟦secret 1⟧ and token=x1!aaaa", "secret==⟦secret* ", "token==⟦secret 1⟧token==⟦secret* 2⟧"] { _ = check(text, 0) }
+    }
+
+    private struct Seed: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
     }
 
     func testProseIsNotHidden() {
