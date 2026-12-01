@@ -3792,6 +3792,14 @@ impl Drop for HeadlessServer {
             .collect::<Vec<_>>();
         crate::server::clipboard_image::remove_files(staged_files);
         let _ = self.cleanup_sockets();
+        // A test has a folder for its socket alone.
+        #[cfg(test)]
+        if let Some(folder) = self.client_socket_path.parent() {
+            let name = folder.file_name().and_then(|name| name.to_str());
+            if name.is_some_and(|name| name.starts_with("hh-")) {
+                let _ = std::fs::remove_dir(folder);
+            }
+        }
     }
 }
 

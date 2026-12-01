@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Lists, and with --remove removes, what old test runs left in TMPDIR.
+
+Only folders named test-message-<UUID> or hh-<pid>-<nanoseconds>, owned by this user,
+no links, older than an hour, with nothing in them but what those tests make
+(message.json, its .tmp, a socket), and of a process that is gone.
+"""
+import os, re, stat, sys, time
+
+root = os.path.realpath(os.confstr(65537) or "")  # the user's own TMPDIR on a Mac
+assert root.startswith("/private/var/folders/"), root
+names = [
+    (re.compile(r"test-message-[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}"), re.compile(r"message\.(json|[0-9]+\.tmp)")),
+    (re.compile(r"hh-[0-9]+-[0-9]{16,20}"), re.compile(r"client\.sock")),
+]
+remove = sys.argv[1:] == ["--remove"]
+now, found, kept, removed = time.time(), {0: 0, 1: 0}, {}, 0
+
+
+def keep(why):
+    kept[why] = kept.get(why, 0) + 1
+
+
+for entry in os.scandir(root):
+    kind = next((i for i, (name, _) in enumerate(names) if name.fullmatch(entry.name)), None)
+    if kind is None:
+        continue
+    info = entry.stat(follow_symlinks=False)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        keep("not a folder of this user")
+        continue
+    if now - info.st_mtime < 3600:
+        keep("younger than an hour")
+        continue
+    if kind == 1:
+        try:
+            os.kill(int(entry.name.split("-")[1]), 0)
+            keep("its process number is in use")
+            continue
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            keep("its process number is in use")
+            continue
+    inside = [item for item in os.scandir(entry.path)]
+    if any(item.is_symlink() or item.is_dir(follow_symlinks=False) or not names[kind][1].fullmatch(item.name) for item in inside):
+        keep("something else is in it")
+        continue
+    found[kind] += 1
+    if remove:
+        for item in inside:
+            os.unlink(item.path)
+        os.rmdir(entry.path)
+        removed += 1
+print(f"test-message: {found[0]}, hh: {found[1]}, kept: {kept}, removed: {removed}")

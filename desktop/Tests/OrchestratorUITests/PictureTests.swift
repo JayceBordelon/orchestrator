@@ -113,11 +113,15 @@ final class PictureTests: XCTestCase {
         foregroundCwd: nil, agent: "claude", title: nil, terminalTitle: nil, agentStatus: .working,
         revision: 1)
 
-    /// A folder of its own for each model, removed by the system.
-    static func messages() -> MessageFile {
-        MessageFile(
-            directory: FileManager.default.temporaryDirectory.appendingPathComponent("test-message-\(UUID().uuidString)"))
-    }
+    /// Of this run, removed when it ends.
+    static let messageFolder: URL = {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("test-messages-\(getpid())")
+        atexit { try? FileManager.default.removeItem(at: PictureTests.messageFolder) }
+        return folder
+    }()
+
+    /// A folder of its own for each model.
+    static func messages() -> MessageFile { MessageFile(directory: messageFolder.appendingPathComponent(UUID().uuidString)) }
 
     func model(
         phase: Phase = .live, rows: [AgentRow]? = nil, history: Bool = true
