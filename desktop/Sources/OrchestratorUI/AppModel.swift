@@ -157,7 +157,8 @@ public final class AppModel: ObservableObject {
         store.onTraffic = { [weak self] entries in
             guard let self else { return }
             let failed = Set(self.store.rows.filter { $0.state == .failed }.map(\.id))
-            for entry in entries where entry.kind == .answered {
+            // What the person did themselves is in History only.
+            for entry in entries where entry.kind == .answered && entry.source != .terminal && entry.source != .appStop {
                 let name = self.store.rows.first { $0.id == entry.paneID }?.name ?? entry.paneID
                 self.passed.insert(Self.passedAnswer(entry, name: name), at: 0)
             }
@@ -239,19 +240,31 @@ public final class AppModel: ObservableObject {
         public let id: UInt64
         public let pane: String
         public let sentence: String
+        /// Until it is closed by hand: it was neither the person nor the orchestrator.
+        public var stays = false
     }
 
     static func passedAnswer(_ entry: JournalEntry, name: String) -> PassedAnswer {
         let parts = (entry.text ?? "").split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
         let option = parts.first.map { Text.clean(String($0)) } ?? "?"
         let question = parts.count > 1 ? Question.detect(screen: String(parts[1])) : nil
-        var sentence = "The orchestrator answered \(name) with \(option)"
+        var sent = option
         if let question, let number = Int(option), question.options.indices.contains(number - 1) {
-            sentence += ", \(question.options[number - 1])"
+            sent += ", \(question.options[number - 1])"
         }
-        sentence += "."
+        let source = entry.source ?? .orchestrator
+        var sentence = switch source {
+        case .orchestrator: "The orchestrator answered \(name) with \(sent)."
+        case .terminal: "You answered \(name) at the terminal with \(sent)."
+        case .appStop: "\(name) was stopped by you."
+        case .unknown, .other: "Something else answered for \(name) with \(sent)."
+        }
         if let asked = question?.text.last(where: { !$0.isEmpty }) { sentence += " It asked: \(asked)" }
-        return PassedAnswer(id: entry.seq, pane: entry.paneID, sentence: sentence)
+        if source.isForeign {
+            let by = Text.clean(entry.by ?? "")
+            sentence += by.isEmpty ? " The runtime does not know who." : " It came from \(by)."
+        }
+        return PassedAnswer(id: entry.seq, pane: entry.paneID, sentence: sentence, stays: source.isForeign)
     }
 
     public func dismissPassed(_ id: UInt64) { passed.removeAll { $0.id == id } }

@@ -60,6 +60,8 @@ public enum Traffic {
             return Pulse(
                 id: entry.seq, from: sender, to: agent, kind: sender == .master ? .prompt : .message,
                 length: length(entry.text))
+        // Only what the orchestrator passed on comes from it.
+        case .answered where entry.source ?? .orchestrator != .orchestrator: return nil
         case .answered: return Pulse(id: entry.seq, from: .master, to: agent, kind: .answer, length: 0.16)
         case .asked: return Pulse(id: entry.seq, from: agent, to: .master, kind: .question, length: 0.25)
         case .finished:
@@ -68,8 +70,6 @@ public enum Traffic {
                 id: entry.seq, from: agent, to: .master, kind: bad ? .failure : .report, length: 0.3)
         // What was read travels from its owner to the reader.
         case .read: return Pulse(id: entry.seq, from: agent, to: sender, kind: .read, length: 0.12)
-        // Who stopped it is the person, and the light comes from where they act.
-        case .stopped: return Pulse(id: entry.seq, from: .master, to: agent, kind: .close, length: 0.15)
         case .closed: return Pulse(id: entry.seq, from: .master, to: agent, kind: .close, length: 0.15)
         // It moved on, which is a word to the orchestrator.
         case .progress: return Pulse(id: entry.seq, from: agent, to: .master, kind: .read, length: 0.14)

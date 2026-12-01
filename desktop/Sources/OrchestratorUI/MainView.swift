@@ -62,18 +62,20 @@ struct Banner: View {
     let dismiss: () -> Void
     @State private var isRead = false
     @State private var spent = 0.0
+    /// It goes only by hand.
+    var stays = false
     var seconds = Theme.Motion.banner
     @Environment(\.isSeen) private var isSeen
 
     var body: some View {
-        Flow { Fit(text) } trailing: { Button("Dismiss", action: dismiss).buttonStyle(GlassButton()) }
+        Flow { Fit(text, color: stays ? Theme.color(.needsYou) : Theme.text) } trailing: { Button("Dismiss", action: dismiss).buttonStyle(GlassButton()) }
         .padding(.horizontal, 2 * Theme.unit)
         .padding(.vertical, Theme.unit)
         .modifier(Card())
         .padding(.horizontal, Theme.unit).padding(.bottom, Theme.unit)
         .onHover { isRead = $0 }
         .task(id: isSeen && !isRead) {
-            guard isSeen, !isRead else { return }
+            guard isSeen, !isRead, !stays else { return }
             while spent < seconds {
                 let step = min(seconds - spent, 0.5)
                 guard (try? await Task.sleep(for: .seconds(step))) != nil else { return }

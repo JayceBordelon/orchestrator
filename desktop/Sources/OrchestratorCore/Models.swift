@@ -167,7 +167,7 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
 /// One entry of the server's orchestration journal.
 public struct JournalEntry: Codable, Equatable, Sendable, Identifiable {
     public enum Kind: String, Codable, Sendable {
-        case spawned, prompted, asked, answered, working, finished, closed, read, progress, stopped, other
+        case spawned, prompted, asked, answered, working, finished, closed, read, progress, other
 
         public init(from decoder: Decoder) throws {
             let raw = try decoder.singleValueContainer().decode(String.self)
@@ -184,13 +184,28 @@ public struct JournalEntry: Codable, Equatable, Sendable, Identifiable {
     /// The pane this came from, when its sender said so.
     public var fromPaneID: String?
     public var text: String?
+    /// Where an answer came from. Nil from a runtime that does not say.
+    public var source: Source?
+    /// The process of that source, and what it descends from.
+    public var by: String?
+
+    public enum Source: String, Codable, Sendable {
+        case orchestrator, terminal, appStop = "app_stop", unknown, other
+
+        public init(from decoder: Decoder) throws {
+            self = Source(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .other
+        }
+
+        /// Neither the person nor the orchestrator.
+        public var isForeign: Bool { self == .unknown || self == .other }
+    }
 
     public var id: UInt64 { seq }
     public var date: Date { Date(timeIntervalSince1970: Double(atMs) / 1000) }
 
     enum CodingKeys: String, CodingKey {
         case seq, atMs = "at_ms", kind, paneID = "pane_id", parentPaneID = "parent_pane_id"
-        case name, text, fromPaneID = "from_pane_id"
+        case name, text, source, by, fromPaneID = "from_pane_id"
     }
 
     public init(

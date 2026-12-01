@@ -49,7 +49,7 @@ struct OrchestratorPane: View {
     private var passed: some View {
         VStack(spacing: 0) {
             ForEach(model.passed) { answer in
-                Banner(text: answer.sentence) { model.dismissPassed(answer.id) }
+                Banner(text: answer.sentence, dismiss: { model.dismissPassed(answer.id) }, stays: answer.stays)
             }
         }
         .fixedSize(horizontal: false, vertical: true)

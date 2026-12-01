@@ -308,4 +308,41 @@ final class ReviewTests: XCTestCase {
         rig.stage.minutePassed()
         XCTAssertEqual(rig.stage.shows, shows + 1, "not where no one sees it")
     }
+
+    /// Who answered is said as the runtime says it, and one that nobody knows stays.
+    func testWhoAnsweredIsSaidAsItWas() throws {
+        let screen = " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel"
+        func entry(_ source: String?, by: String? = nil) throws -> JournalEntry {
+            var object: [String: Any] = ["seq": 1, "at_ms": 1, "kind": "answered", "pane_id": "w1:p4", "text": "2\n" + screen]
+            object["source"] = source
+            object["by"] = by
+            return try JSONDecoder().decode(JournalEntry.self, from: JSONSerialization.data(withJSONObject: object))
+        }
+        func said(_ source: String?, by: String? = nil) throws -> AppModel.PassedAnswer { AppModel.passedAnswer(try entry(source, by: by), name: "tests") }
+        for source in [nil, "orchestrator"] as [String?] { XCTAssertTrue(try said(source).sentence.hasPrefix("The orchestrator answered tests with 2, No.")) }
+        XCTAssertTrue(try said("terminal").sentence.hasPrefix("You answered tests at the terminal"))
+        XCTAssertTrue(try said("app_stop").sentence.hasPrefix("tests was stopped by you."))
+        for source in ["unknown", "from a newer version"] {
+            let shown = try said(source, by: "evil\u{1b}[31m (pid 7) of zsh")
+            XCTAssertTrue(shown.sentence.hasPrefix("Something else answered for tests with 2, No."), shown.sentence)
+            XCTAssertTrue(shown.sentence.contains("(pid 7) of zsh"))
+            XCTAssertFalse(shown.sentence.unicodeScalars.contains { $0.value < 32 })
+            XCTAssertTrue(shown.stays)
+            XCTAssertNil(Traffic.pulse(try entry(source), master: "w1:p1"))
+        }
+        for source in ["terminal", "app_stop", "orchestrator"] { XCTAssertFalse(try said(source).stays) }
+        XCTAssertNotNil(Traffic.pulse(try entry("orchestrator"), master: "w1:p1"))
+        XCTAssertFalse(try said("unknown").sentence.contains("orchestrator"))
+    }
+
+    func testABannerThatStaysGoesOnlyByHand() {
+        var gone = 0
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: Banner(text: "Something else answered.", dismiss: { gone += 1 }, stays: true, seconds: 0.4).environment(\.isSeen, true))
+        window.contentView?.layoutSubtreeIfNeeded()
+        spin(2)
+        XCTAssertEqual(gone, 0)
+    }
 }
