@@ -1087,6 +1087,124 @@ fn a_start_waits_for_a_slow_server() {
     home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
 }
 
+fn private(dir: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// Any program of this user can hold the place of the sockets and never give it back.
+#[test]
+fn a_place_that_is_held_stops_no_start_and_is_said() {
+    let mut home = Home::new();
+    private(&home.config_dir(), 0o700);
+    let held = fs::File::open(home.config_dir()).unwrap();
+    held.lock().unwrap();
+
+    // The system may look through a new binary first, that is not counted.
+    home.run(&["--version"]);
+    let began = Instant::now();
+    let output = home.run(&["runtime", "start"]);
+    let took = began.elapsed();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "started",
+        "{said}"
+    );
+    assert!(took < Duration::from_secs(20), "{took:?}");
+    let me = std::process::id().to_string();
+    let line = said
+        .lines()
+        .find(|line| line.contains("is held by another program"));
+    assert!(line.is_some_and(|line| line.contains(&me)), "{said}");
+    let server = home.server_pid(None).unwrap();
+    home.owns(server);
+    let history = home
+        .api(None, "orchestration.history", json!({}))
+        .to_string();
+    let step = "the place of the sockets is held by another program";
+    assert!(
+        history.contains("\"server\"") && history.contains(step),
+        "{history}"
+    );
+
+    // One that comes to a place that is served does not wait for it.
+    let began = Instant::now();
+    let second = home.run(&["server"]);
+    assert_eq!(second.status.code(), Some(1));
+    assert!(
+        began.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(home.server_pid(None), Some(server));
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+/// Others can open such a folder and hold it, so it is not the place.
+#[test]
+fn a_folder_that_others_can_open_is_not_the_place() {
+    let mut home = Home::new();
+    private(&home.config_dir(), 0o755);
+    let held = fs::File::open(home.config_dir()).unwrap();
+    held.lock().unwrap();
+    let output = home.run(&["runtime", "start"]);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "started",
+        "{said}"
+    );
+    assert!(!said.contains("is held by another program"), "{said}");
+    let server = home.server_pid(None).unwrap();
+    home.owns(server);
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+#[test]
+fn a_server_that_ends_at_once_is_not_waited_for_and_its_log_is_shown() {
+    let home = Home::new();
+    // Its client socket can not be there.
+    fs::create_dir(home.config_dir().join("orchestrator-client.sock")).unwrap();
+    // The system may look through a new binary first, that is not counted.
+    home.run(&["--version"]);
+    let began = Instant::now();
+    let output = home.run(&["runtime", "start"]);
+    let took = began.elapsed();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(took < Duration::from_secs(15), "{took:?}");
+    assert!(
+        said.contains("the server ended while it started")
+            && said.contains("the server could not start"),
+        "{said}"
+    );
+    let left: Vec<_> = fs::read_dir(home.config_dir())
+        .unwrap()
+        .filter_map(|entry| entry.unwrap().file_name().into_string().ok())
+        .filter(|name| name.starts_with("started-"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// Who starts asks the API next, so a runtime without it is no success.
+#[test]
+fn a_runtime_without_its_api_socket_is_said_by_a_start() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    fs::remove_file(home.socket(None)).unwrap();
+    let output = home.run(&["runtime", "start"]);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("does not answer") && said.contains("orchestrator runtime teardown"),
+        "{said}"
+    );
+    assert!(output.stdout.is_empty() && alive(server));
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+    wait_until("the server to end", || !alive(server));
+}
+
 /// The app shows what is said here as it is.
 #[test]
 fn a_start_that_fails_says_why_in_words() {

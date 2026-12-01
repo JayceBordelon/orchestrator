@@ -58,8 +58,9 @@ fn ensure_remote_server_running() -> io::Result<()> {
         ));
     }
 
-    crate::server::autodetect::spawn_server_daemon()?;
-    crate::server::autodetect::wait_for_server_socket(
+    let started = crate::server::autodetect::spawn_server_daemon()?;
+    crate::server::autodetect::wait_for_started(
+        Some(started),
         &socket_path,
         crate::server::autodetect::SERVER_READY_TIMEOUT,
     )

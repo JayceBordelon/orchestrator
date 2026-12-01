@@ -144,7 +144,7 @@ fn start() -> io::Result<i32> {
     std::fs::create_dir_all(&data_dir)?;
     let lock = std::fs::File::create(data_dir.join("orchestrator-launch.lock"))?;
     lock.lock()?;
-    if is_runtime(&active_runtime())? {
+    if serves(&active_runtime())? {
         println!("running");
         return Ok(0);
     }
@@ -369,6 +369,35 @@ fn teardown(options: TeardownOptions) -> io::Result<i32> {
     let outcome = runtime_teardown::terminate(&mut processes, options.grace)?;
     println!("{outcome}");
     Ok(i32::from(!outcome.survivors.is_empty()))
+}
+
+/// Whether a runtime is there that its API can be asked. One that can not is said in
+/// words: who starts wants to use it.
+fn serves(runtime: &RuntimeSockets) -> io::Result<bool> {
+    // One that is busy answers later.
+    for tries in (0..3).rev() {
+        match runtime_teardown::request(&runtime.api, "ping", serde_json::json!({})) {
+            Ok(result) if result["type"] == "pong" => return Ok(true),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                ) =>
+            {
+                if runtime_teardown::server_identity(&runtime.client).is_err() {
+                    return Ok(false);
+                }
+                // It may be between its two sockets, or at its end.
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            _ if tries > 0 => std::thread::sleep(Duration::from_millis(500)),
+            _ => {}
+        }
+    }
+    Err(io::Error::other(format!(
+        "a runtime is there but its API at {} does not answer. `{COMMAND_NAME} runtime teardown` ends it",
+        runtime.api.display()
+    )))
 }
 
 /// A socket override can point at any program's socket. Only one that answers

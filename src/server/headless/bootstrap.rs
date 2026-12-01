@@ -35,6 +35,7 @@ fn be_slow_for_the_test() {
 
 pub fn run_server() -> io::Result<()> {
     let launcher_warning = crate::platform::leave_launcher_job();
+    crate::server::autodetect::tell_started_pid();
     #[cfg(all(unix, debug_assertions))]
     {
         end_with_the_test();
@@ -85,11 +86,15 @@ pub fn run_server() -> io::Result<()> {
     ) {
         Ok(server) => server,
         Err(err) if err.kind() == io::ErrorKind::AddrInUse => {
+            tracing::error!(api_socket = %api::socket_path().display(), "Orchestrator server is already running");
             eprintln!("error: Orchestrator server is already running");
             eprintln!("api socket: {}", api::socket_path().display());
             std::process::exit(1);
         }
-        Err(err) => return Err(err),
+        Err(err) => {
+            tracing::error!(%err, api_socket = %api::socket_path().display(), "the server could not start");
+            return Err(err);
+        }
     };
 
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -118,11 +123,15 @@ pub fn run_server() -> io::Result<()> {
         ) {
             Ok(server) => server,
             Err(err) if err.kind() == io::ErrorKind::AddrInUse => {
+                tracing::error!(client_socket = %client_socket_path().display(), "Orchestrator server is already running");
                 eprintln!("error: Orchestrator server is already running");
                 eprintln!("client socket: {}", client_socket_path().display());
                 std::process::exit(1);
             }
-            Err(err) => return Err(err),
+            Err(err) => {
+                tracing::error!(%err, client_socket = %client_socket_path().display(), "the server could not start");
+                return Err(err);
+            }
         };
 
         info!(
