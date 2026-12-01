@@ -16,6 +16,10 @@ const OLD_ENV_PREFIX: &str = "BUILD_RT";
 /// The command.
 pub(crate) const COMMAND_NAME: &str = "build";
 
+/// Labels of the jobs that start a server.
+#[cfg(target_os = "macos")]
+pub(crate) const LAUNCHD_LABEL_PREFIX: &str = "dev.build.server.";
+
 /// Help in the name it was called by, so `build` stays the same command.
 pub(crate) fn as_called(help: &str) -> std::borrow::Cow<'_, str> {
     static CALLED: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();

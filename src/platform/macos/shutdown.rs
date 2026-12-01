@@ -389,7 +389,7 @@ mod tests {
 
     impl Harness {
         fn new(case: &str, intent: HostShutdownIntentCell) -> Self {
-            let prefix = format!("dev.build.test.{}.{case}.", std::process::id());
+            let prefix = format!("dev.orchestrator.test.{}.{case}.", std::process::id());
             let watcher = Arc::new(Watcher {
                 intent,
                 requested: Arc::new(AtomicBool::new(false)),

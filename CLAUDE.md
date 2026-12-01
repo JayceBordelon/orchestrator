@@ -18,7 +18,7 @@ general engineering rules, and this file wins where they differ.
   own names such as `BUILD_ID`.
 - Config lives in `~/.config/orchestrator` (`orchestrator-dev` for debug builds), with
   `orchestrator.sock`, `orchestrator-client.sock`, `orchestrator-server.log` and
-  `orchestrator-handoff-*.sock`. The launchd label is `dev.build.*`.
+  `orchestrator-handoff-*.sock`. The launchd label is `dev.orchestrator.*`.
 - Source tags are `orchestrator:claude` and so on, plugins use `orchestrator-plugin.toml`,
   integration hooks are `orchestrator-agent-state.*`, and the agent skill is
   `skills/orchestrator/SKILL.md`.
