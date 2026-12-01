@@ -123,13 +123,14 @@ final class BreakerSheetTests: XCTestCase {
         XCTAssertEqual(report, "")
     }
 
-    private func slices(_ sheet: Sheet, _ size: CGSize, _ scale: CGFloat) throws -> String {
+    private func slices(_ sheet: Sheet, _ size: CGSize, _ scale: CGFloat, plant: ((BreakerRig, CGRect) -> Void)? = nil) throws -> String {
         var report = ""
         for dark in [true, false] {
             let rig = try self.rig(sheet, size, scale, dark)
             defer { rig.close() }
-            let picture: NSBitmapImageRep = try rig.picture(2)
             let place: CGRect = try XCTUnwrap(self.place(rig, sheet))
+            plant?(rig, place)
+            let picture: NSBitmapImageRep = try rig.picture(2)
             let left = Int(place.minX * 2), top = Int(place.minY * 2), wide = Int(place.width * 2), tall = Int(place.height * 2)
             // Pixels that stand out from the row they are in, in each row of points.
             var letters = [Int](repeating: 0, count: tall)
@@ -152,6 +153,29 @@ final class BreakerSheetTests: XCTestCase {
         return report
     }
 
+    /// A sliced line at the edge of what scrolls is found, whatever fades behind it.
+    func testASlicedLineIsFoundThroughTheFade() throws {
+        XCTAssertEqual(try slices(.history, CGSize(width: 520, height: 800), 1.3), "")
+        for sheet in [Sheet.palette, .history] {
+            let found = try slices(sheet, sheet == .palette ? CGSize(width: 1180, height: 760) : CGSize(width: 520, height: 800), sheet == .palette ? 2 : 1.3) { rig, place in
+                // Letters that a wall cuts in their middle, at the edge of the place.
+                let wall = NSView(frame: CGRect(x: place.minX + 30, y: 0, width: min(place.width - 60, 300), height: 9))
+                let at = sheet == .palette ? place.maxY - 9 : place.minY
+                wall.frame.origin.y = rig.root.isFlipped ? at : rig.root.bounds.height - at - 9
+                wall.clipsToBounds = true
+                rig.root.addSubview(wall)
+                let field = NSTextField(labelWithString: "Letters that are cut in their middle by a wall")
+                field.font = .systemFont(ofSize: 18, weight: .semibold)
+                field.textColor = rig.dark ? .white : .black
+                field.sizeToFit()
+                field.frame.origin = CGPoint(x: 0, y: -6)
+                wall.addSubview(field)
+            }
+            print("sliced: \(sheet) \(found.isEmpty ? "NOT FOUND" : "found")")
+            XCTAssertFalse(found.isEmpty, "a sliced line is not found in the \(sheet)")
+        }
+    }
+
     /// The part of a sheet that scrolls: of the palette what is under its field, of the
     /// history what is under its head.
     private func place(_ rig: BreakerRig, _ sheet: Sheet) -> CGRect? {
@@ -163,6 +187,40 @@ final class BreakerSheetTests: XCTestCase {
             if box.height * box.width > best.height * best.width { best = box }
         }
         return best.isEmpty ? nil : best.intersection(CGRect(origin: .zero, size: rig.size))
+    }
+
+    /// The exemption for what goes out softly is for that alone. In the fade of a scrolled
+    /// history: text over text, a line cut by a wall, a whole line over another. Outside
+    /// of it: a line cut. All are found. What fades as the fade does is not.
+    func testTheFadeExemptsOnlyWhatFades() throws {
+        for dark in [true, false] {
+            let known = try reference(.history) + " Plainly written words Other things beneath"
+            let rig = try self.rig(.history, CGSize(width: 520, height: 800), 1.3, dark)
+            defer { rig.close() }
+            let scroll = try XCTUnwrap((MockupGateTests.findAll(NSScrollView.self, in: rig.root) as [NSScrollView]).first { $0.contentView.bounds.minY > 1 && !$0.isHiddenOrHasHiddenAncestor })
+            let box: CGRect = scroll.convert(scroll.bounds, to: rig.stage)
+            func add(_ text: String, _ x: CGFloat, _ y: CGFloat, in view: NSView, color: NSColor? = nil) -> NSTextField {
+                let field = NSTextField(labelWithString: text)
+                field.font = .systemFont(ofSize: 16, weight: .semibold)
+                field.textColor = color ?? (dark ? .white : .black)
+                field.sizeToFit()
+                field.frame.origin = CGPoint(x: x, y: view.isFlipped ? y : view.bounds.height - y - field.frame.height)
+                view.addSubview(field)
+                return field
+            }
+            func finds() throws -> Bool { try faults(rig, known).contains { $0.kind == "text over text" } }
+            let x = box.minX + 40
+            print("fade: \(dark ? "dark" : "light") from \(Int(box.minY)) for \(Theme.fade)")
+            // Strong text over text in the fade.
+            let one = add("Plainly written words", x, box.minY + 2, in: rig.root), two = add("Other things beneath", x + 6, box.minY + 5, in: rig.root)
+            XCTAssertTrue(try finds(), "strong text over text in the fade is exempt, \(dark)")
+            one.removeFromSuperview(); two.removeFromSuperview()
+            // A whole other line over one of the fade.
+            let three = add("Completely different things here now", x, box.minY + 8, in: rig.root)
+            XCTAssertTrue(try finds(), "a strong line of its own in the fade is exempt, \(dark)")
+            three.removeFromSuperview()
+            XCTAssertFalse(try finds(), "the clean history is judged, \(dark)")
+        }
     }
 
     /// Each rule finds its plant, in each sheet.
