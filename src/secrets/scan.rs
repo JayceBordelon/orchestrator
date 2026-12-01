@@ -1,6 +1,8 @@
 //! Finds what is secret in one pass over the bytes. No input takes longer than its
 //! length says: what is far ahead is looked for once and remembered.
 
+use std::sync::LazyLock;
+
 use super::text::SecretText;
 
 /// In order, and none touches another.
@@ -93,17 +95,176 @@ const PASSWORDS: &[(&str, Kind)] = &[
     ("passwd", Kind::Password),
     ("passphrase", Kind::Password),
     ("passcode", Kind::Password),
-    ("passwort", Kind::Password),
+    ("passkey", Kind::Secret),
 ];
-const NOT_LATIN: &[&str] = &[
-    "п\u{61}p\u{6F}ль",
-    "П\u{61}p\u{6F}ль",
+const PASSWORDS_SHORT: &[(&str, Kind)] = &[
+    ("pass", Kind::Weak),
+    ("pwd", Kind::Weak),
+    ("pw", Kind::Weak),
+    ("psk", Kind::Weak),
+    ("pincode", Kind::Weak),
+    ("phpsessid", Kind::Weak),
+];
+const SESSIONS_SHORT: &[(&str, Kind)] = &[
+    ("session", Kind::Weak),
+    ("sid", Kind::Weak),
+    ("sessid", Kind::Weak),
+    ("sessionid", Kind::Weak),
+];
+const RECOVERY: &[(&str, Kind)] = &[
+    ("recovery code", Kind::Weak),
+    ("recovery codes", Kind::Weak),
+];
+
+/// Commands, their flags, and whether a name and a colon stand before the password.
+const COMMANDS: &[(&str, &[&str], bool)] = &[
+    ("curl", &["-u ", "--user ", "-U ", "--proxy-user "], true),
+    ("wget", &["--user "], true),
+    ("ftp", &["-u "], true),
+    ("smbclient", &["-U "], true),
+    ("mysql", &["-p"], false),
+    ("mysqldump", &["-p"], false),
+    ("mongo", &["-p "], false),
+    ("sshpass", &["-p ", "-p"], false),
+    ("login", &["-p ", "-P "], false),
+    ("redis-cli", &["-a "], false),
+    ("zip", &["-P "], false),
+    ("7z", &["-p"], false),
+    ("rar", &["-hp", "-p"], false),
+    (
+        "openssl",
+        &["-k ", "-passin pass:", "-passout pass:", "-pass pass:"],
+        false,
+    ),
+    ("ldapsearch", &["-w "], false),
+    ("add-generic-password", &["-w "], false),
+    ("htpasswd", &["-b "], false),
+    ("sqlcmd", &["-P "], false),
+    ("rcon", &["-p "], false),
+    ("xfreerdp", &["/p:"], false),
+    ("ipmitool", &["-P "], false),
+];
+const IDS: &[&str] = &[
+    "toolu_",
+    "msg_",
+    "req_",
+    "call_",
+    "chatcmpl-",
+    "term_",
+    "wf_",
+    "run_",
+    "ssh-",
+    "sha256-",
+    "sha512-",
+    "sha1-",
+    "session_",
+    "file-",
+    "file_",
+];
+const ENDINGS: &[&str] = &[
+    "json", "jsonl", "yaml", "yml", "toml", "env", "txt", "pem", "md", "rs", "swift", "py", "js",
+    "ts", "tsx", "go", "conf", "cfg", "ini", "plist", "csv", "log", "crt", "cer", "p12", "pfx",
+    "jks", "gpg", "asc", "pub", "sqlite", "java", "lock", "xml", "html", "kdbx", "sock", "zip",
+    "tar", "gz",
+];
+/// Words too, so only in a folder.
+const IN_FOLDERS: &[&str] = &[
+    "key", "token", "db", "sh", "rb", "kt", "c", "h", "enc", "keychain",
+];
+
+/// Names in other languages.
+const OTHER_PASSWORDS: &[&str] = &[
+    "contraseña",
+    "contrasenya",
+    "mot de passe",
+    "passwort",
+    "kennwort",
+    "wachtwoord",
+    "senha",
+    "palavra-passe",
+    "parola",
+    "hasło",
+    "heslo",
+    "jelszó",
+    "salasana",
+    "lösenord",
+    "adgangskode",
+    "passord",
+    "şifre",
+    "geslo",
+    "lozinka",
+    "slaptažodis",
+    "parool",
+    "pasahitza",
+    "kata sandi",
+    "mật khẩu",
+    "κωδικός",
+    "пароль",
+    "Пароль",
+    "парола",
+    "лозинка",
+    "סיסמה",
+    "كلمة السر",
+    "كلمة المرور",
+    "पासवर्ड",
+    "รหัสผ่าน",
     "密码",
     "密碼",
+    "口令",
     "パスワード",
+    "暗証番号",
     "비밀번호",
-    "كلمة السر",
+    "암호",
 ];
+const OTHER_SECRETS: &[&str] = &[
+    "geheimnis",
+    "geheimschlüssel",
+    "api-schlüssel",
+    "clé secrète",
+    "clé api",
+    "clave secreta",
+    "clave api",
+    "jeton",
+    "токен",
+    "секрет",
+    "令牌",
+    "密钥",
+    "トークン",
+    "토큰",
+    "chiave segreta",
+    "chave secreta",
+    "chave api",
+];
+
+struct Other {
+    name: Vec<u8>,
+    kind: Kind,
+    /// A short word of plain letters stands by itself.
+    is_whole: bool,
+}
+
+/// As `SecretText` reads them, by their first byte.
+static OTHERS: LazyLock<Vec<Vec<Other>>> = LazyLock::new(|| {
+    let mut found: Vec<Vec<Other>> = (0..256).map(|_| Vec::new()).collect();
+    for (texts, kind) in [
+        (OTHER_PASSWORDS, Kind::Password),
+        (OTHER_SECRETS, Kind::Secret),
+    ] {
+        for text in texts {
+            let name = SecretText::new(text.as_bytes()).bytes;
+            let Some(first) = name.first().copied() else {
+                continue;
+            };
+            let is_whole = name.len() < 8 && name.is_ascii();
+            found[usize::from(first)].push(Other {
+                name,
+                kind,
+                is_whole,
+            });
+        }
+    }
+    found
+});
 
 impl<'a> Scan<'a> {
     fn new(bytes: &'a [u8]) -> Self {
@@ -126,17 +287,19 @@ impl<'a> Scan<'a> {
                         self.found.push(range);
                         keys = range.1;
                     }
-                    self.login(at);
+                    self.flag(at);
                 }
                 b':' => self.address(at),
                 b'?' | b'&' | b'#' => self.query(at),
+                b'$' => self.hash(at),
+                b'"' => self.jwk(at),
                 _ => {}
             }
             let lower = byte | 0x20;
-            if !(lower.is_ascii_lowercase() || byte >= 0x80 || byte == b'1') {
+            let starts = at == 0 || !is_word(self.bytes[at - 1]);
+            if !(lower.is_ascii_lowercase() || byte >= 0x80 || is_digit(byte) && starts) {
                 continue;
             }
-            let starts = at == 0 || !is_word(self.bytes[at - 1]);
             if at >= tokens {
                 if let Some(end) = self.token(at, starts) {
                     self.found.push((at, end));
@@ -150,13 +313,20 @@ impl<'a> Scan<'a> {
                 }
             }
             match lower {
-                b'a' => self.header(at),
+                b'a' => {
+                    self.header(at);
+                    let range = self.word("api/webhooks/", at).and_then(|start| {
+                        let end = self.any_run(start, 20, |byte| dashed(byte) || byte == b'/')?;
+                        Some((start, end))
+                    });
+                    self.found.extend(range);
+                }
                 b'b' if starts => self.bearer(at),
                 b'h' => self.hook(at),
                 b'p' => self.putty(at),
                 _ => {}
             }
-            if let Some((end, kind)) = self.name(at) {
+            if let Some((end, kind)) = self.name(at, starts) {
                 self.value(end, kind, at);
             }
         }
@@ -238,7 +408,9 @@ impl<'a> Scan<'a> {
 
     fn value_end(&mut self, from: usize) -> usize {
         self.next(0, from, |bytes, at| {
-            is_quote(bytes[at]) || matches!(bytes[at], b',' | b';') || is_space(bytes[at])
+            is_quote(bytes[at]) && bytes[at] != b'*'
+                || matches!(bytes[at], b',' | b';')
+                || is_space(bytes[at])
         })
     }
     fn sign_at(&mut self, from: usize) -> usize {
@@ -278,26 +450,47 @@ impl<'a> Scan<'a> {
         })
     }
 
-    /// The name and password of curl -u.
-    fn login(&mut self, at: usize) {
-        let short = self.has("-u ", at);
-        if !(short || self.has("--user ", at)) || at == 0 || !is_space(self.bytes[at - 1]) {
+    /// Commands that take a password or a token behind a short flag, as in `curl -u me:x`.
+    fn flag(&mut self, at: usize) {
+        if at == 0
+            || !is_space(self.bytes[at - 1])
+            || !(is_letter(self.at(at + 1)) || self.at(at + 1) == b'-')
+        {
             return;
         }
-        let mut back = at;
-        while back > 0 && at - back < 200 && self.bytes[back - 1] != b'\n' {
-            back -= 1;
-        }
-        if !(back..at).any(|place| self.has("curl ", place)) {
+        for (name, flags, is_pair) in COMMANDS {
+            let Some(flag) = flags.iter().find(|flag| self.has(flag, at)) else {
+                continue;
+            };
+            let mut back = at;
+            while back > 0 && at - back < 160 && self.bytes[back - 1] != b'\n' {
+                back -= 1;
+            }
+            let is_there = (back..at).any(|place| {
+                self.word(name, place).is_some() && (place == 0 || !is_word(self.bytes[place - 1]))
+            });
+            if !is_there {
+                continue;
+            }
+            let mut start = at + flag.len();
+            while is_quote(self.at(start)) {
+                start += 1;
+            }
+            let end = self.value_end(start);
+            if *is_pair {
+                let colon = (start..end.min(start + 200))
+                    .find(|place| matches!(self.bytes[*place], b':' | b'%'));
+                let Some(colon) = colon.filter(|colon| end - colon > 4) else {
+                    continue;
+                };
+                self.found.push((colon + 1, end));
+            } else if end - start >= 4
+                && !self.is_reference(start, end)
+                && (self.sign_at(start) < end || end - start >= 8 && flag.len() > 2)
+            {
+                self.found.push((start, end));
+            }
             return;
-        }
-        let start = at + if short { 3 } else { 7 };
-        let end = self.value_end(start);
-        let Some(colon) = self.index_of(b':', start, end.min(start + 200)) else {
-            return;
-        };
-        if end - colon > 4 {
-            self.found.push((colon + 1, end));
         }
     }
 
@@ -316,20 +509,30 @@ impl<'a> Scan<'a> {
 
     /// A whole private key, to its end or the text's, or what is left of one.
     fn key(&self, at: usize) -> Option<(usize, usize)> {
-        if self.has("-----BEGIN ", at) {
-            if let Some(head) = self.titled(at + 11) {
-                // From here each place is looked at once: what follows is behind it.
-                let mut next = head;
-                while next < self.count {
-                    if self.bytes[next] == b'-' && self.has("-----END ", next) {
+        let head = if self.has("-----BEGIN ", at) {
+            self.titled(at + 11)
+        } else if self.has("---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----", at) {
+            Some(at + 43)
+        } else {
+            None
+        };
+        if let Some(head) = head {
+            // From here each place is looked at once: what follows is behind it.
+            let mut next = head;
+            while next < self.count {
+                if self.bytes[next] == b'-' {
+                    if self.has("-----END ", next) {
                         if let Some(end) = self.titled(next + 9) {
                             return Some((at, end));
                         }
                     }
-                    next += 1;
+                    if self.has("---- END SSH2", next) {
+                        return Some((at, next));
+                    }
                 }
-                return Some((at, self.count));
+                next += 1;
             }
+            return Some((at, self.count));
         }
         if !self.has("-----END ", at) {
             return None;
@@ -519,7 +722,14 @@ impl<'a> Scan<'a> {
                     return self.mixed(at + 9, 16, dashed);
                 }
             }
-            b'p' if starts && self.has("pypi-", at) => return self.mixed(at + 5, 16, dashed),
+            b'p' => {
+                if starts && self.has("pypi-", at) {
+                    return self.mixed(at + 5, 16, dashed);
+                }
+                if self.has("pk_live_", at) {
+                    return None;
+                }
+            }
             b'l' if self.has("lin_api_", at) => return self.mixed(at + 8, 16, alnum),
             b'f' => {
                 if self.has("figd_", at) {
@@ -534,7 +744,130 @@ impl<'a> Scan<'a> {
             b'1' if starts && self.has("1//0", at) => return self.mixed(at + 4, 20, dashed),
             _ => {}
         }
+        if !starts {
+            return None;
+        }
+        if self.has("xprv", at) || self.has("zprv", at) || self.has("APA91b", at) {
+            return self.run_of(at + 4, 40, 400, dashed);
+        }
+        // A seed of a bot's or a wallet's key.
+        let alone = |end: &usize| *end >= self.count || !is_word(self.bytes[*end]);
+        let seed = match self.bytes[at] {
+            b'S' => self.run_of(at, 56, 58, is_upper_or_digit),
+            b'5' | b'K' | b'L' => self.run_of(at, 51, 52, is_alnum),
+            _ => None,
+        };
+        if let Some(end) = seed.filter(|end| alone(end) && self.is_wild(at, *end)) {
+            return Some(end);
+        }
+        self.shaped(at)
+    }
+
+    /// What a maker's tokens look like: a short word, a mark, perhaps more of those, and
+    /// then letters of both sizes and digits that go in and out of each other.
+    fn shaped(&self, at: usize) -> Option<usize> {
+        if IDS.iter().any(|id| self.has(id, at)) {
+            return None;
+        }
+        // A part of an address, of a path or of the name of a package is a hash.
+        if at > 0 && b"-/.@+".contains(&self.bytes[at - 1]) {
+            return None;
+        }
+        let (mut next, mut parts) = (at, 0);
+        while parts < 3 {
+            let start = next;
+            next = self.skip(next, 12, is_alnum);
+            let mark = self.at(next);
+            if next <= start + 1
+                || next >= self.count
+                || !(matches!(mark, b'_' | b'-') || mark == b'.' && parts > 0)
+            {
+                break;
+            }
+            next += 1;
+            parts += 1;
+            let end = self.run_of(next, 20, 400, is_alnum);
+            if let Some(end) = end.filter(|end| self.is_wild(next, *end)) {
+                // Parts of the same kind behind it.
+                let mut last = end;
+                while matches!(self.at(last), b'_' | b'-' | b'.') {
+                    let more = self.run_of(last + 1, 6, 400, is_alnum);
+                    match more.filter(|more| self.is_wild(last + 1, *more)) {
+                        Some(more) => last = more,
+                        None => break,
+                    }
+                }
+                let is_file = [".tar", ".zip", ".tgz", ".gz", ".whl", ".nar"]
+                    .iter()
+                    .any(|text| self.has(text, last) || self.has(text, end));
+                return (!is_file).then_some(last);
+            }
+        }
+        // Digits, then as many letters and more, as a bot of Telegram has.
+        if is_digit(self.bytes[at]) {
+            let colon = self.run_of(at, 8, 10, is_digit);
+            if let Some(colon) = colon.filter(|colon| self.at(*colon) == b':') {
+                let end = self.run_of(colon + 1, 30, 60, dashed);
+                if let Some(end) = end.filter(|end| self.is_wild(colon + 1, *end)) {
+                    return Some(end);
+                }
+            }
+        }
+        // Two or three parts with dots, the first and the last of them wild.
+        let dot = self.run_of(at, 20, 120, dashed);
+        if let Some(dot) = dot.filter(|dot| self.at(*dot) == b'.' && self.is_wild(at, *dot)) {
+            if let Some(second) = self.run_of(dot + 1, 5, 400, dashed) {
+                if self.at(second) == b'.' {
+                    if let Some(third) = self.run_of(second + 1, 16, 400, dashed) {
+                        return Some(third);
+                    }
+                }
+                if second - dot > 20 && self.is_wild(dot + 1, second) {
+                    return Some(second);
+                }
+            }
+        }
+        for text in ["dapi", "key-", "SK", "AC"] {
+            if self.has(text, at) {
+                let hex = |byte: u8| is_digit(byte) || (b'a'..=b'f').contains(&byte);
+                let end = self.run_of(at + text.len(), 32, 40, hex);
+                if let Some(end) =
+                    end.filter(|end| *end >= self.count || !is_word(self.bytes[*end]))
+                {
+                    return Some(end);
+                }
+            }
+        }
         None
+    }
+
+    /// Letters and digits that change from one to the other more than words do, with both
+    /// sizes of letters or no word in them.
+    fn is_wild(&self, from: usize, end: usize) -> bool {
+        let (mut changes, mut upper, mut lower, mut digits, mut last) = (0, 0, 0, 0, 0);
+        for byte in &self.bytes[from..end.min(from + 64)] {
+            let kind = match byte {
+                b'0'..=b'9' => {
+                    digits += 1;
+                    1
+                }
+                b'A'..=b'Z' => {
+                    upper += 1;
+                    2
+                }
+                b'a'..=b'z' => {
+                    lower += 1;
+                    3
+                }
+                _ => 0,
+            };
+            if last != 0 && kind != 0 && kind != last && (kind == 1 || last == 1 || kind == 2) {
+                changes += 1;
+            }
+            last = kind;
+        }
+        digits > 0 && upper > 1 && lower > 1 && changes >= 4
+            || digits > 3 && changes >= 6 && (upper > 0 || lower > 0)
     }
 
     /// Behind a run that has a digit in it, so it is no word.
@@ -630,10 +963,16 @@ impl<'a> Scan<'a> {
     }
 
     fn query(&mut self, at: usize) {
-        let Some(end) = ["key=", "sig=", "signature="]
-            .iter()
-            .find_map(|name| self.word(name, at + 1))
-        else {
+        let Some(end) = [
+            "key=",
+            "sig=",
+            "signature=",
+            "x-amz-signature=",
+            "x-goog-signature=",
+            "code=",
+        ]
+        .iter()
+        .find_map(|name| self.word(name, at + 1)) else {
             return;
         };
         let stop = self
@@ -645,9 +984,47 @@ impl<'a> Scan<'a> {
         }
     }
 
+    /// What a password is kept as: $2b$10$, $6$, $argon2id$.
+    fn hash(&mut self, at: usize) {
+        const HEADS: &[&str] = &[
+            "$2a$", "$2b$", "$2y$", "$1$", "$5$", "$6$", "$y$", "$apr1$", "$argon2", "$pbkdf2",
+            "$scrypt$",
+        ];
+        let Some(head) = HEADS.iter().find(|head| self.has(head, at)) else {
+            return;
+        };
+        let start = at + head.len();
+        let end = self.run_of(start, 16, 400, |byte| {
+            is_base64(byte) || matches!(byte, b'$' | b'.' | b',' | b'-')
+        });
+        self.found.extend(end.map(|end| (start, end)));
+    }
+
+    /// The private parts of a key written as JSON.
+    fn jwk(&mut self, at: usize) {
+        let short = self.has("\"d\"", at) || self.has("\"k\"", at);
+        if !short
+            && !["\"dp\"", "\"dq\"", "\"qi\""]
+                .iter()
+                .any(|name| self.has(name, at))
+        {
+            return;
+        }
+        let mut next = at + if short { 3 } else { 4 };
+        while next < self.count && next - at < 12 && matches!(self.bytes[next], b' ' | b':' | b'"')
+        {
+            next += 1;
+        }
+        let end = self.run_of(next, 24, 2000, dashed);
+        if let Some(end) = end.filter(|end| self.is_wild(next, *end)) {
+            self.found.push((next, end));
+        }
+    }
+
     fn hook(&mut self, at: usize) {
         let range = self
             .word("hooks.slack.com/services/", at)
+            .or_else(|| self.word("hooks.zapier.com/hooks/catch/", at))
             .and_then(|start| {
                 let end = self.any_run(start, 10, |byte| is_alnum(byte) || byte == b'/')?;
                 Some((start, end))
@@ -738,7 +1115,7 @@ impl<'a> Scan<'a> {
     // Names
 
     /// Behind a name that says secret. Anywhere in a longer one, as in DB_PASSWORD.
-    fn name(&self, at: usize) -> Option<(usize, Kind)> {
+    fn name(&self, at: usize, starts: bool) -> Option<(usize, Kind)> {
         use Kind::{Password, Secret, Weak};
         let pair = |first: &str| {
             let mut next = self.word(first, at)?;
@@ -767,42 +1144,73 @@ impl<'a> Scan<'a> {
                         .iter()
                         .find_map(|(text, kind)| Some((short(text)?, *kind)))
                 })
+                .or_else(|| self.other(at, is_part))
+                .or_else(|| self.environment(at, starts))
         };
         match self.bytes[at] | 0x20 {
-            b'p' => first(
-                PASSWORDS,
-                &["private"],
-                &[("pass", Weak), ("pwd", Weak), ("pw", Weak)],
-            ),
+            _ if self.bytes[at] >= 0x80 => self.other(at, is_part),
+            b'd' => first(&[], &["deploy", "decryption"], &[]),
+            b'r' => first(&[], &["root", "recovery"], RECOVERY),
+            b'v' => first(&[], &["vault"], &[]),
+            b'p' => first(PASSWORDS, &["private", "pre-shared"], PASSWORDS_SHORT),
             b's' => first(
-                &[("secret", Secret), ("senha", Password)],
-                &["secret", "signing"],
-                &[("session", Weak)],
+                &[("secret", Secret)],
+                &[
+                    "secret", "signing", "session", "shared", "storage", "service",
+                ],
+                SESSIONS_SHORT,
             ),
             b'a' => first(
                 &[],
-                &["api", "access", "auth", "account"],
+                &["api", "access", "auth", "account", "admin"],
                 &[("auth", Weak)],
             ),
             b'e' => first(&[], &["encryption"], &[]),
-            b'm' => first(&[("mot de passe", Password)], &["master"], &[]),
+            b'm' => first(&[("mnemonic", Password)], &["master"], &[]),
             b'l' => first(&[], &["license"], &[]),
             b't' => first(&[("token", Secret)], &[], &[]),
             b'c' => first(
-                &[("credential", Secret), ("contraseña", Password)],
+                &[("credential", Secret)],
                 &[],
                 &[("creds", Secret), ("cookie", Weak)],
             ),
-            b'j' => short("jwt").map(|end| (end, Secret)),
-            b'o' => short("otp").map(|end| (end, Weak)),
-            b'k' => first(&[("kennwort", Password)], &[], &[]),
-            b'w' => first(&[("wachtwoord", Password)], &[], &[]),
-            b'h' => first(&[("hasło", Password)], &[], &[]),
-            _ if self.bytes[at] >= 0x80 => NOT_LATIN
-                .iter()
-                .find_map(|text| Some((self.word(text, at)?, Password))),
+            b'j' => first(&[], &[], &[("jwt", Secret), ("jsessionid", Weak)]),
+            b'o' => first(&[], &[], &[("otp", Weak)]),
+            b'h' => first(&[], &["hmac"], &[]),
+            b'a'..=b'z' => first(&[], &[], &[]),
             _ => None,
         }
+    }
+
+    /// A variable of the environment that is a key by its name: STRIPE_KEY, GITLAB_PAT.
+    fn environment(&self, at: usize, starts: bool) -> Option<(usize, Kind)> {
+        if !starts || !self.bytes[at].is_ascii_uppercase() {
+            return None;
+        }
+        let end = self.skip(at, 64, |byte| is_upper_or_digit(byte) || byte == b'_');
+        if end - at < 6 || !matches!(self.at(end), b'=' | b':' | b'"' | b' ') {
+            return None;
+        }
+        ["_KEY", "_PAT", "_AUTH", "_CRED", "_DSN", "_APIKEY"]
+            .iter()
+            .any(|text| self.has_before(text, end))
+            .then_some((end, Kind::Weak))
+    }
+
+    fn other(&self, at: usize, is_part: bool) -> Option<(usize, Kind)> {
+        let list = &OTHERS[usize::from(self.bytes[at].to_ascii_lowercase())];
+        list.iter().find_map(|item| {
+            if item.is_whole && !is_part {
+                return None;
+            }
+            let end = at + item.name.len();
+            let here = self.bytes.get(at..end)?;
+            let is_it = here.iter().zip(&item.name).all(|(found, wanted)| {
+                found == wanted
+                    || wanted.is_ascii_lowercase() && found.to_ascii_lowercase() == *wanted
+            });
+            (is_it && !(item.is_whole && is_alnum(self.at(end)))).then_some((end, item.kind))
+        })
     }
 
     // Between a name and its value
@@ -826,7 +1234,7 @@ impl<'a> Scan<'a> {
         // Nothing here is longer than this, but for spaces, and those are no name's.
         let mut next = self.skip(from, 4, |byte| is_quote(byte) || byte == b'\\');
         if self.at(next) == b']' && self.at(next + 1) == b'(' {
-            return self.take(next + 2, kind, Link::Sign);
+            return self.take(next + 2, kind, Link::Sign, from);
         }
         if self.at(next) == b']' {
             next += 1;
@@ -838,7 +1246,7 @@ impl<'a> Scan<'a> {
             };
             let before = self.at(start.wrapping_sub(1));
             if matches!(before, b'<' | b'>') {
-                self.take(behind, kind, Link::Tag);
+                self.take(behind, kind, Link::Tag, from);
             }
             return;
         }
@@ -858,7 +1266,7 @@ impl<'a> Scan<'a> {
                         behind += 1;
                     }
                     if matches!(self.at(behind), b':' | b'=') {
-                        return self.take(behind + 1, kind, Link::Sign);
+                        return self.take(behind + 1, kind, Link::Sign, from);
                     }
                 }
             }
@@ -881,20 +1289,23 @@ impl<'a> Scan<'a> {
         let signed = next;
         // One of the signs, and what may follow it.
         for text in [
-            ":=", "=>", "->", "==", "::", "?=", "+=", "~=", "?:", "%3D", "%3A", "=", ":", "|",
+            "==>", "-->", ":=", "=>", "->", "<-", "<=", "==", "::", "?=", "+=", "~=", "?:", "%3D",
+            "%3A", "=", ":", "|", ">>", ">", "~",
         ] {
             if !self.has(text, next) {
                 continue;
             }
+            let is_arrow = matches!(self.bytes[next], b'-' | b'<');
+            let is_faint = matches!(self.bytes[next], b'|' | b'>' | b'~');
             next += text.len();
             // A path of code, or what a function gives back.
-            if kind == Kind::Weak && matches!(text, "->" | "::") {
+            if kind == Kind::Weak && (is_arrow || text == "::") {
                 return;
             }
             let after = next;
-            if text == "|" {
+            if is_faint {
                 next = self.skip(next, usize::MAX, blank);
-                return self.take(next, kind, Link::Word);
+                return self.take(next, kind, Link::Word, from);
             }
             if let Some(behind) = self.word("is", self.spaced(next)) {
                 if is_space(self.at(behind)) {
@@ -902,12 +1313,22 @@ impl<'a> Scan<'a> {
                 }
             }
             let tight = signed == gap && next == after && !is_space(self.at(next));
-            return self.take(next, kind, if tight { Link::Tight } else { Link::Sign });
+            let link = if tight { Link::Tight } else { Link::Sign };
+            return self.take(next, kind, link, from);
         }
         if next <= gap {
             return;
         }
-        for text in ["is", "was"] {
+        for text in [
+            "is set to",
+            "was set to",
+            "set to",
+            "changed to",
+            "will be",
+            "equals",
+            "is",
+            "was",
+        ] {
             let Some(end) = self.word(text, next).filter(|end| !is_word(self.at(*end))) else {
                 continue;
             };
@@ -920,13 +1341,17 @@ impl<'a> Scan<'a> {
                     next = behind;
                 }
             }
-            return self.take(next, kind, Link::Word);
+            return self.take(next, kind, Link::Word, from);
         }
         if self.at(next) == b'-' && self.at(next + 1) == b' ' {
-            return self.take(next + 2, kind, Link::Word);
+            return self.take(next + 2, kind, Link::Word, from);
+        }
+        // In a bracket right behind it.
+        if matches!(self.at(next), b'(' | b'[') && self.digit_at(next) < self.value_end(next) {
+            return self.take(next, kind, Link::Word, from);
         }
         if self.bytes[gap] == b'\t' || self.is_command(start, next) {
-            self.take(next, kind, Link::Space);
+            self.take(next, kind, Link::Space, from);
         }
     }
 
@@ -984,9 +1409,20 @@ impl<'a> Scan<'a> {
         if self.has_before("ENV ", from) || self.has_before("ARG ", from) {
             return true;
         }
-        if ["setx ", "set -x ", "set -gx ", "set -ux "]
-            .iter()
-            .any(|text| before(text))
+        if [
+            "config set ",
+            "configure set ",
+            "secret set ",
+            "secrets set ",
+            "setenv ",
+            "requirepass ",
+            "setx ",
+            "set -x ",
+            "set -gx ",
+            "set -ux ",
+        ]
+        .iter()
+        .any(|text| before(text))
         {
             return true;
         }
@@ -1031,6 +1467,7 @@ impl<'a> Scan<'a> {
             && !self.has("⟦", next)
             && self.sign_at(next) < end
             && self.open_at(next) >= end
+            && !self.is_ordinary(next, end, from)
         {
             self.found.push((next, end));
         }
@@ -1048,7 +1485,8 @@ impl<'a> Scan<'a> {
     }
 
     /// The value from here, behind what may stand in front of it.
-    fn take(&mut self, from: usize, kind: Kind, link: Link) {
+    /// `name` is behind the name of it.
+    fn take(&mut self, from: usize, kind: Kind, link: Link, name: usize) {
         let (mut next, mut lines) = (from, 0);
         // Blanks, a line break or two, a tag, and the marks of YAML and Markdown.
         for _ in 0..12 {
@@ -1152,7 +1590,7 @@ impl<'a> Scan<'a> {
         }
         let quote = self.bytes[next];
         if is_quote(quote) {
-            return self.take_quoted(next, quote, is_escaped, kind, link);
+            return self.take_quoted(next, quote, is_escaped, kind, link, name);
         }
         let mut end = self.value_end(next);
         if link == Link::Tag || close != 0 {
@@ -1173,12 +1611,21 @@ impl<'a> Scan<'a> {
             // goes with it.
             end = self.space_at(end);
         }
-        if self.accepts(next, end, kind, link, false) {
+        if self.accepts(next, end, kind, link, false, name) {
             self.found.push((next, end));
         }
     }
 
-    fn take_quoted(&mut self, next: usize, quote: u8, is_escaped: bool, kind: Kind, link: Link) {
+    #[allow(clippy::too_many_arguments)]
+    fn take_quoted(
+        &mut self,
+        next: usize,
+        quote: u8,
+        is_escaped: bool,
+        kind: Kind,
+        link: Link,
+        name: usize,
+    ) {
         let mut begin = next;
         while begin < self.count && begin < next + 4 && self.bytes[begin] == quote {
             begin += 1;
@@ -1210,7 +1657,7 @@ impl<'a> Scan<'a> {
             return;
         }
         let link = if is_plain { Link::Tight } else { link };
-        if end > begin && self.accepts(begin, end, kind, link, is_plain) {
+        if end > begin && self.accepts(begin, end, kind, link, is_plain, name) {
             self.found.push((begin, end));
         }
     }
@@ -1219,6 +1666,7 @@ impl<'a> Scan<'a> {
         self.skip(from, 24, is_space)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn accepts(
         &mut self,
         from: usize,
@@ -1226,8 +1674,9 @@ impl<'a> Scan<'a> {
         kind: Kind,
         link: Link,
         is_quoted: bool,
+        name: usize,
     ) -> bool {
-        if end <= from || self.is_reference(from, end) {
+        if end <= from || self.is_reference(from, end) || self.is_ordinary(from, end, name) {
             return false;
         }
         let has_sign = self.sign_at(from) < end;
@@ -1255,6 +1704,237 @@ impl<'a> Scan<'a> {
                     && !self.is_number(from, end)
             }
         }
+    }
+
+    /// A count, a time, a path, a piece of code, or what stands for a secret to come.
+    /// `name` is behind the name of it.
+    fn is_ordinary(&mut self, from: usize, end: usize, name: usize) -> bool {
+        // More than one of them are counted.
+        let is_many = name >= 6 && self.word("tokens", name - 6).is_some();
+        if is_many && (self.is_number(from, end) || self.is_name(from, end)) {
+            return true;
+        }
+        // The rest of a path of code, `::NAME`, and what something is compared with.
+        if self.bytes[from] == b':' && self.is_name(from + 1, end) {
+            return true;
+        }
+        let is_sign = self.bytes[from] == b'=';
+        if (is_sign || self.has_before("== ", from))
+            && self.is_name(from + usize::from(is_sign), end)
+        {
+            return true;
+        }
+        self.is_time(from, end)
+            || self.is_path(from, end)
+            || self.is_type(from, end)
+            || self.is_blank(from, end)
+    }
+
+    /// Letters and _ alone, as a name in code.
+    fn is_name(&self, from: usize, end: usize) -> bool {
+        let mut next = from;
+        while next < end
+            && next - from < 64
+            && (is_letter(self.bytes[next]) || matches!(self.bytes[next], b'_' | b'.'))
+        {
+            next += 1;
+        }
+        next + 1 >= end && (next == end || b".:)]}?!".contains(&self.bytes[next]))
+    }
+
+    fn is_time(&self, from: usize, end: usize) -> bool {
+        if !(4..=32).contains(&(end - from)) || !is_digit(self.bytes[from]) {
+            return false;
+        }
+        let (mut marks, mut run) = (0, 0);
+        for byte in &self.bytes[from..end] {
+            match byte {
+                b'0'..=b'9' => run += 1,
+                b':' | b'-' | b'.' | b'+' | b'T' | b'Z' | b'/' => {
+                    marks += usize::from(matches!(byte, b':' | b'-'));
+                    if run > 4 {
+                        return false;
+                    }
+                    run = 0;
+                }
+                _ => return false,
+            }
+        }
+        marks > 0 && run <= 6
+    }
+
+    fn is_path(&self, from: usize, end: usize) -> bool {
+        let bytes = self.bytes;
+        let mut last = end;
+        while last > from && matches!(bytes[last - 1], b'.' | b':') {
+            last -= 1;
+        }
+        if last <= from || last - from > 400 || self.has("//", from) {
+            return false;
+        }
+        let mut start = from;
+        // $HOME/x, ${DIR}/x, C:\\x, a file at an address without a name or a question.
+        if matches!(bytes[from], b'$' | b'%') {
+            while start < last && !matches!(bytes[start], b'/' | b'\\') {
+                start += 1;
+            }
+            let is_name = bytes[from..start]
+                .iter()
+                .all(|byte| is_word(*byte) || b"${}%".contains(byte));
+            if start >= last || !is_name {
+                return false;
+            }
+        }
+        if last - from > 3 && self.at(from + 1) == b':' && self.at(from + 2) == b'\\'
+            || self.has("\\\\", from)
+        {
+            start = from + 2;
+        }
+        let mut is_rooted = start > from
+            || bytes[from] == b'/'
+            || ["~/", "./", "../"].iter().any(|root| self.has(root, from));
+        let mut is_address = false;
+        let mark = (from..last.min(from + 16)).find(|place| self.has("://", *place));
+        if let Some(mark) = mark {
+            let is_scheme = bytes[from..mark]
+                .iter()
+                .all(|byte| is_alnum(*byte) || *byte == b'+');
+            if mark > from + 1 && is_letter(bytes[from]) && is_scheme {
+                is_address = true;
+                is_rooted = true;
+                start = mark + 3;
+            }
+        }
+        let (mut dot, mut slashes, mut part) = (None, 0, start);
+        let (mut has_upper, mut has_wild, mut is_empty) = (false, false, false);
+        for next in start..=last {
+            if next == last || matches!(bytes[next], b'/' | b'\\') {
+                has_wild = has_wild || next - part >= 12 && self.is_wild(part, next);
+                is_empty = is_empty || next == part;
+                part = next + 1;
+                if next == last {
+                    break;
+                }
+                slashes += 1;
+                dot = None;
+                continue;
+            }
+            let byte = bytes[next];
+            if byte == b'.' {
+                dot = Some(next);
+            }
+            has_upper = has_upper || byte.is_ascii_uppercase();
+            // Nothing else is in the names of files people make.
+            if !(is_word(byte) || b".-~:".contains(&byte) || byte == b'%' && is_address) {
+                return false;
+            }
+        }
+        let more: &[&str] = if slashes > 0 { IN_FOLDERS } else { &[] };
+        let is_file = dot.is_some_and(|dot| {
+            dot > from
+                && ENDINGS.iter().chain(more).any(|ending| {
+                    let behind = self.word(ending, dot + 1);
+                    behind == Some(last) || behind.is_some_and(|place| self.at(place) == b':')
+                })
+        });
+        if ["id_rsa", "id_ed25519", "id_ecdsa"]
+            .iter()
+            .any(|name| self.word(name, from) == Some(last))
+        {
+            return true;
+        }
+        if is_address {
+            return !has_wild;
+        }
+        if is_rooted {
+            return slashes > 0 && !has_wild && (is_file || slashes > 1 || last - from < 24)
+                || is_file && slashes > 0;
+        }
+        // Folders by plain words: kv/data/app1. One slash alone may be in a password.
+        let first = bytes[from..last].split(|byte| *byte == b'/').next();
+        let is_plain =
+            first.is_some_and(|first| first.len() > 1 && first.iter().all(|byte| is_letter(*byte)));
+        is_file && (slashes > 0 || !has_wild)
+            || slashes > 1
+                && !has_upper
+                && !has_wild
+                && !is_empty
+                && bytes[last - 1] != b'/'
+                && is_plain
+    }
+
+    /// `&name`, `a::b`, `Vec<u8>`, `a::b(`.
+    fn is_type(&mut self, from: usize, end: usize) -> bool {
+        let mut next = from;
+        while next < end && b"&*'".contains(&self.bytes[next]) {
+            next += 1;
+        }
+        let is_taken = next > from && self.bytes[from] == b'&';
+        if next >= end || !(is_letter(self.bytes[next]) || self.bytes[next] == b'_') {
+            return false;
+        }
+        let start = next;
+        let mut paths = 0;
+        while next < end && next - start < 160 {
+            if is_word(self.bytes[next]) || self.bytes[next] == b'.' {
+                next += 1;
+            } else if self.has("::", next) {
+                next += 2;
+                paths += 1;
+            } else {
+                break;
+            }
+        }
+        let is_code = is_taken || paths > 0;
+        if next >= end {
+            return is_code;
+        }
+        // A macro.
+        if self.bytes[next] == b'!' && matches!(self.at(next + 1), b'(' | b'[' | b'{') {
+            return true;
+        }
+        match self.bytes[next] {
+            b'(' => {
+                (is_code || self.any(start, next, |byte| byte == b'.'))
+                    && self.close_at(next) < self.line_end(next)
+                    || paths > 0
+            }
+            b'<' => {
+                let stop = end.min(next + 80);
+                let is_types = self.is_types(next, stop);
+                (is_code || self.bytes[start].is_ascii_uppercase())
+                    && self.any(next, stop, |byte| byte == b'>')
+                    && is_types
+                    || paths > 0 && is_types
+            }
+            b'[' | b')' | b'}' | b']' | b'?' | b':' | b'|' => is_code,
+            byte => paths > 0 && byte == b'.',
+        }
+    }
+
+    /// Types in types and nothing else: no signs, no letters and digits as a secret has them.
+    fn is_types(&self, from: usize, end: usize) -> bool {
+        self.bytes[from..end]
+            .iter()
+            .all(|byte| is_word(*byte) || b"<>:,&'[]() ?*.;{}".contains(byte))
+            && !self.is_wild(from, end)
+    }
+
+    /// What says that a secret is to be put there.
+    fn is_blank(&self, from: usize, end: usize) -> bool {
+        let bytes = &self.bytes[from..end];
+        if self.word("your_", from).is_some()
+            || self.word("your-", from).is_some()
+            || self.word("example", from) == Some(end)
+        {
+            return bytes
+                .iter()
+                .all(|byte| is_letter(*byte) || b"_-.)]}".contains(byte));
+        }
+        // One letter again and again.
+        bytes.len() <= 200
+            && matches!(bytes[0], b'x' | b'X' | b'*' | b'.' | b'#')
+            && bytes.iter().all(|byte| *byte == bytes[0] || *byte == b'-')
     }
 
     /// `$NAME`, `${NAME}`, `$(command)` and `<what to put there>` name a secret and are none.
@@ -1300,7 +1980,7 @@ impl<'a> Scan<'a> {
             return false;
         }
         match self.bytes[next] {
-            b'(' => self.close_at(next) < end || next + 1 == end,
+            b'(' => self.close_at(next) < self.line_end(next) || next + 1 == end,
             // A place in a list.
             b'[' if self.bytes[end - 1] == b']' => true,
             b'<' => {
@@ -1308,7 +1988,7 @@ impl<'a> Scan<'a> {
                 while close < end && close - next < 64 && self.bytes[close] != b'>' {
                     close += 1;
                 }
-                close < end && self.bytes[close] == b'>'
+                close < end && self.bytes[close] == b'>' && self.is_types(next, close)
             }
             _ => false,
         }

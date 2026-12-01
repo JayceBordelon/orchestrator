@@ -473,3 +473,58 @@
 {"by":"fixui","kind":"curl -u long","secret":"hunter2x!9Qz","text":"curl --user me:hunter2x!9Qz https://x.y","want":"hidden"}
 {"by":"fixui","kind":"a password with a quote around it and spaces","secret":"correct horse battery 9","text":"\"password\": \"correct horse battery 9\"","want":"hidden"}
 {"by":"fixui","kind":"tight and letters","secret":"correcthorsebattery","text":"PASSWORD=correcthorsebattery","want":"hidden"}
+{"by":"fixui","kind":"shown","text":"cache_creation_input_tokens: 1482093","want":"shown"}
+{"by":"fixui","kind":"shown","text":"\"input_tokens\": 205348,","want":"shown"}
+{"by":"fixui","kind":"shown","text":"total tokens: 128000","want":"shown"}
+{"by":"fixui","kind":"shown","text":"session: 12:33:09","want":"shown"}
+{"by":"fixui","kind":"shown","text":"session=2026-12-01T12:33:09Z","want":"shown"}
+{"by":"fixui","kind":"shown","text":"credentials: ~/.aws/credentials","want":"shown"}
+{"by":"fixui","kind":"shown","text":"token file: ./secrets/token.json","want":"shown"}
+{"by":"fixui","kind":"shown","text":"credentials: /etc/app/creds.yaml","want":"shown"}
+{"by":"fixui","kind":"shown","text":"tokens: &entry.tokens,","want":"shown"}
+{"by":"fixui","kind":"shown","text":"let token = format!(\"{}\", id);","want":"shown"}
+{"by":"fixui","kind":"shown","text":"if token == MAX_TOKEN_VALUE {","want":"shown"}
+{"by":"fixui","kind":"shown","text":"token: &'a str,","want":"shown"}
+{"by":"fixui","kind":"shown","text":"max_tokens=DEFAULT_LIMIT","want":"shown"}
+{"by":"fixui","kind":"shown","text":"api_key: YOUR_API_KEY","want":"shown"}
+{"by":"fixui","kind":"shown","text":"password: ********","want":"shown"}
+{"by":"fixui","kind":"shown","text":"id: toolu_01AdNiAUA8euXtB1UUQXiPDR","want":"shown"}
+{"by":"fixui","kind":"shown","text":"token = a::b::next(1, 2)","want":"shown"}
+{"by":"fixui","kind":"a star in it","secret":"hunter2x!9Qz","text":"password: ab*hunter2x!9Qz","want":"hidden"}
+{"by":"fixui","kind":"a star in it, bold","secret":"hunter2x!9Qz","text":"**Password:** ab*hunter2x!9Qz","want":"hidden"}
+{"by":"fixui","kind":"maker of no list","secret":"aB3dE5fG7hI9jK1lM3nO5pQ7","text":"use zq_live_aB3dE5fG7hI9jK1lM3nO5pQ7 now","want":"hidden"}
+{"by":"fixui","kind":"maker of no list, dashes","secret":"aB3dE5fG7hI9jK1lM3nO5pQ7","text":"key ABCD-aB3dE5fG7hI9jK1lM3nO5pQ7","want":"hidden"}
+{"by":"fixui","kind":"bot","secret":"aB3dE5fG7hI9jK1lM3nO5pQ7","text":"8123456789:AAaB3dE5fG7hI9jK1lM3nO5pQ7x9Yz8","want":"hidden"}
+{"by":"fixui","kind":"hook","secret":"aB3dE5fG7hI9jK1lM3nO5pQ7","text":"https://discord.com/api/webhooks/123456789/aB3dE5fG7hI9jK1lM3nO5pQ7","want":"hidden"}
+{"by":"fixui","kind":"env key","secret":"hunter2x!9Qz","text":"STRIPE_KEY=hunter2x!9Qz","want":"hidden"}
+{"by":"fixui","kind":"env pat","secret":"hunter2x!9Qz","text":"export GITLAB_PAT='hunter2x!9Qz'","want":"hidden"}
+{"by":"fixui","kind":"other language","secret":"hunter2x!9Qz","text":"lösenord: hunter2x!9Qz","want":"hidden"}
+{"by":"fixui","kind":"other language 2","secret":"hunter2x!9Qz","text":"κωδικός = hunter2x!9Qz","want":"hidden"}
+{"by":"fixui","kind":"other language 3","secret":"hunter2x!9Qz","text":"jeton: hunter2x!9Qz","want":"hidden"}
+{"by":"fixui","kind":"command redis","secret":"hunter2x!9Qz","text":"redis-cli -a hunter2x!9Qz ping","want":"hidden"}
+{"by":"fixui","kind":"command openssl","secret":"hunter2x!9Qz","text":"openssl enc -aes-256-cbc -k hunter2x!9Qz","want":"hidden"}
+{"by":"fixui","kind":"command set","secret":"aB3dE5fG7hI9jK1lM3nO5pQ7","text":"heroku config:set X=1 && aws configure set aws_secret_access_key aB3dE5fG7hI9jK1lM3nO5pQ7","want":"hidden"}
+{"by":"fixui","kind":"command zip","secret":"hunter2x!9Qz","text":"zip -P hunter2x!9Qz a.zip b","want":"hidden"}
+{"by":"fixui","kind":"shown","text":"token: $HOME/.config/app/token.json","want":"shown"}
+{"by":"fixui","kind":"shown","text":"credentials: C:\\Users\\me\\creds.json","want":"shown"}
+{"by":"fixui","kind":"shown","text":"private key: ~/.ssh/id_ed25519","want":"shown"}
+{"by":"fixui","kind":"shown","text":"secret: kv/data/app1","want":"shown"}
+{"by":"fixui","kind":"shown","text":"credentials: s3://bucket/team/app","want":"shown"}
+{"by":"fixui","kind":"shown","text":"https://deps.files.example.org/vaxis-0.6.0-aB3dE5fG7hI9jK1lM3nO5pQ7.tar.gz","want":"shown"}
+{"by":"fixui","kind":"shown","text":"vaxis-0.6.0-BWNV_aB3dE5fG7hI9jK1lM3nO5pQ7","want":"shown"}
+{"by":"fixui","kind":"shown","text":"password: your_password_here","want":"shown"}
+{"by":"fixui","kind":"shown","text":"cert: server.p12","want":"shown"}
+{"by":"fixui","kind":"shown","text":"token: Vec<Option<u8>>,","want":"shown"}
+{"by":"fixui","kind":"generic with a secret","secret":"hunter2x!9Qz","text":"password: Vec<hunter2x!9Qz>","want":"hidden"}
+{"by":"fixui","kind":"your_ with a secret","secret":"hunter2x!9Qz","text":"password: your_hunter2x!9Qz","want":"hidden"}
+{"by":"fixui","kind":"arrow","secret":"hunter2x!9Qz","text":"password → hunter2x!9Qz","want":"hidden"}
+{"by":"fixui","kind":"long arrow","secret":"hunter2x!9Qz","text":"token ==> hunter2x!9Qz","want":"hidden"}
+{"by":"fixui","kind":"set to","secret":"hunter2x!9Qz","text":"The password is set to hunter2x!9Qz","want":"hidden"}
+{"by":"fixui","kind":"bracket","secret":"hunter2x!9Qz","text":"password (hunter2x!9Qz)","want":"hidden"}
+{"by":"fixui","kind":"square bracket","secret":"hunter2x!9Qz","text":"api key [hunter2x!9Qz]","want":"hidden"}
+{"by":"fixui","kind":"ratio","secret":"hunter2x!9Qz","text":"password∶ hunter2x!9Qz","want":"hidden"}
+{"by":"fixui","kind":"bcrypt","secret":"N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy","text":"me:$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy","want":"hidden"}
+{"by":"fixui","kind":"jwk","secret":"aB3dE5fG7hI9jK1lM3nO5pQ7","text":"{\"kty\":\"RSA\",\"d\":\"aB3dE5fG7hI9jK1lM3nO5pQ7aB3dE5fG7hI9jK1lM3nO5pQ7\"}","want":"hidden"}
+{"by":"fixui","kind":"session cookie","secret":"aB3dE5fG7hI9jK1lM3nO5pQ7","text":"Cookie: JSESSIONID=aB3dE5fG7hI9jK1lM3nO5pQ7","want":"hidden"}
+{"by":"fixui","kind":"amz","secret":"aB3dE5fG7hI9jK1lM3nO5pQ7","text":"https://x.y/b?a=1&X-Amz-Signature=aB3dE5fG7hI9jK1lM3nO5pQ7","want":"hidden"}
+{"by":"fixui","kind":"path that is a secret","secret":"hunter2x!9Qz","text":"password: ab/hunter2x!9Qz","want":"hidden"}

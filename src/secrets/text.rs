@@ -112,6 +112,9 @@ static TWINS: LazyLock<HashMap<u32, u8>> = LazyLock::new(|| {
         ("‘’‚", 0x27),
         ("–—−", 0x2d),
         ("│┃┆┊║", 0x7c),
+        ("→⇒⟶⟹←⇐≔≡➜➔", 0x3d),
+        ("∶﹕꞉ː︰", 0x3a),
+        ("•·‣", 0x2d),
     ] {
         for mark in marks.chars() {
             found.insert(u32::from(mark), to);
