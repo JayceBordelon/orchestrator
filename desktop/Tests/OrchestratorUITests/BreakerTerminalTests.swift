@@ -129,6 +129,35 @@ final class BreakerTerminalTests: XCTestCase {
         XCTAssertFalse(host.screen.hiddenRows.contains(4))
     }
 
+    /// What is drawn of the program is what its screen holds, read from the pixels,
+    /// and a text over it is seen. The pixels of a program that lost its lines too.
+    func testWhatIsDrawnIsWhatTheScreenHolds() throws {
+        for dark in [true, false] {
+            let (rig, host) = try rig(BreakerSceneTests.talk, dark: dark)
+            defer { rig.close() }
+            rig.turn(4)
+            let known = rows(host).joined(separator: " ")
+            func strange() throws -> [String] {
+                let pixels = try XCTUnwrap(BreakerEye.ink(host.screen, dark: dark, scale: 3))
+                return BreakerEye.lines(pixels, dark: dark).map(\.text).filter { $0.filter(\.isLetter).count >= 8 && BreakerReader.share(of: $0.folding(options: .diacriticInsensitive, locale: nil), in: known) < 0.7 }
+            }
+            let clean = try strange()
+            XCTAssertEqual(clean, [], "\(dark)")
+            let label = NSTextField(labelWithString: "Other things beneath it all")
+            label.font = .systemFont(ofSize: 16)
+            label.textColor = dark ? .white : .black
+            label.sizeToFit()
+            label.frame.origin = CGPoint(x: 60, y: host.screen.bounds.height / 2 + 40)
+            host.screen.addSubview(label)
+            rig.turn(1)
+            XCTAssertFalse(try strange().isEmpty, "a text over the program is not seen, \(dark)")
+            label.removeFromSuperview()
+            host.screen.isHidden = true
+            XCTAssertNotEqual(Oracles.pane(rig, hasContent: true), [], "a program that shows nothing is not seen")
+            host.screen.isHidden = false
+        }
+    }
+
     func testMegabytesKeepMemoryFlat() throws {
         let (rig, host) = try rig("")
         defer { rig.close() }

@@ -447,6 +447,16 @@ final class BreakerSettingsTests: XCTestCase {
             let three = label("Something that was cut…", rig.layout.panel.minX + 40, mid)
             if try !kinds().contains("an ellipsis") { report += "\(name): an ellipsis is not found\n" }
             three.removeFromSuperview()
+            for (edge, x, y) in [("left", -3, 200), ("right", size.width - 20, 200), ("top", 300, -8), ("foot", 300, size.height - 10)] as [(String, CGFloat, CGFloat)] {
+                let field = label("Words", x, y)
+                if try !kinds().contains("drawn at the \(edge) edge of the window") { report += "\(name): the \(edge) edge is not judged\n" }
+                field.removeFromSuperview()
+            }
+            let parts = rig.view!.subviews.filter { !$0.isHidden }
+            parts.forEach { $0.isHidden = true }
+            let found = try kinds()
+            if !found.contains("nothing can be read"), !found.contains("nothing is drawn") { report += "\(name): an empty window is not found, \(found)\n" }
+            parts.forEach { $0.isHidden = false }
         } }
         print("plant: the least likeness of a clean line is \(least)")
         XCTAssertEqual(report, "")

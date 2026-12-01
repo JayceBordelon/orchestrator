@@ -211,6 +211,11 @@ enum BreakerReader {
                     }
                 }
             }
+            // A line that starts with the hyphen of a word, as it is read.
+            let dash = lines(card, rig, 3).first { ($0.hasPrefix("-") || $0.hasPrefix("\u{2011}")) && $0.dropFirst().first?.isLetter == true }
+            if let dash, !said.split(separator: " ").contains(where: { $0.hasPrefix("-") }), lines(card, rig, 4).contains(where: { $0.hasPrefix("-") || $0.hasPrefix("\u{2011}") }) {
+                out.append(Violation(kind: "read: a line starts with a hyphen", detail: "'\(dash)' on '\(said.prefix(60))'"))
+            }
             let first = strange(3)
             if ProcessInfo.processInfo.environment["BREAKER_READ"] == "1" { print("mixed: \(card.id) reads \(lines(card, rig, 3)) of '\(said)'") }
             guard !first.isEmpty else { continue }
