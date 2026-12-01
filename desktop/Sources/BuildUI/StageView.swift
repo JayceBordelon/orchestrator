@@ -397,6 +397,7 @@ final class StageView: NSView {
     }
 
     func step(_ seconds: Double) -> Bool { move(seconds) }
+    var drift: Double { world.drift }
     var counts: (left: Int, right: Int) { (leftCount.rootView.content.count, rightCount.rootView.content.count) }
 }
 

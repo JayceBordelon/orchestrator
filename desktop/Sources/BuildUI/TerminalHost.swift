@@ -239,6 +239,9 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         showSaid()
     }
 
+    /// For tests.
+    var saidTexts: [String] { said.map(\.text) }
+
     /// Finds the person's own lines on the screen and draws them as what they
     /// are. A selection shows the rows as they came.
     func showSaid() {

@@ -715,6 +715,15 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     public var headInk: NSColor?
     public var headCharacters: Set<Character> = []
 
+    /// A color that says nothing: the default, or plain black or white.
+    func isPlainInk(_ color: Attribute.Color) -> Bool {
+        switch color {
+        case .defaultColor: return true
+        case let .trueColor(red, green, blue): return (red, green, blue) == (255, 255, 255) || (red, green, blue) == (0, 0, 0)
+        default: return false
+        }
+    }
+
     /// This controls whether the backspace should send ^? or ^H, the default is ^?
     public var backspaceSendsControlH: Bool = false
     

@@ -39,7 +39,9 @@ public final class StrandField {
     private var last = 0.0
     private var wasFollowed = false
 
-    static var now: Double { CACurrentMediaTime() }
+    /// Another clock, for recordings that are drawn slower than they play.
+    static var clock: (() -> Double)?
+    static var now: Double { clock?() ?? CACurrentMediaTime() }
 
     func place(_ space: StrandSpace, cards: [String: CGRect]) {
         self.space = space

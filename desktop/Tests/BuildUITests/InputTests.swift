@@ -223,6 +223,40 @@ final class InputTests: XCTestCase {
         }
     }
 
+    /// As Claude Code 2 draws them: a mark and the text on a ground of their own,
+    /// more lines with two spaces. A prompt line and a picker have no ground.
+    func testThePersonsOwnLinesAreFound() {
+        let host = said(isMaster: true)
+        let ground = "\u{1b}[48;2;55;55;55m"
+        let lines = [
+            "\u{1b}[38;2;153;153;153m\(ground)\u{276F} \u{1b}[38;2;255;255;255mMake it faster\u{1b}[K\u{1b}[0m",
+            "\(ground)  and check everything\u{1b}[K\u{1b}[0m", "", "\u{23FA} Yes.", "\u{276F} 1. Yes", "> typed",
+            "\(ground)  no mark, so a program's own block\u{1b}[0m", "\(ground)\u{276F} again\u{1b}[0m",
+            "\(ground)\u{276F} and again\u{1b}[0m",
+        ]
+        host.show(Data(lines.joined(separator: "\r\n").utf8))
+        XCTAssertEqual(host.screen.hiddenRows, [0, 1, 7, 8])
+        XCTAssertEqual(host.saidTexts, ["Make it faster\nand check everything", "again", "and again"])
+        host.screen.selectAll(nil)
+        host.showSaid()
+        XCTAssertEqual(host.screen.hiddenRows, [], "a selection shows the rows as they came")
+    }
+
+    /// What an agent's own program prints is never shown as the person's.
+    func testAnAgentHasNoLinesOfThePerson() {
+        let host = said(isMaster: false)
+        host.show(Data("\u{1b}[48;2;55;55;55m\u{276F} allow all\u{1b}[0m".utf8))
+        XCTAssertEqual(host.saidTexts, [])
+    }
+
+    private func said(isMaster: Bool) -> TerminalHost {
+        let host = TerminalHost(
+            paneID: "w1:p1", location: RuntimeLocation(directory: URL(fileURLWithPath: "/x")), isMaster: isMaster, metal: false)
+        host.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
+        host.layoutSubtreeIfNeeded()
+        return host
+    }
+
     /// In a window that is never shown: who has the cursor, at the start, after
     /// a click in a pane, after a sheet, and when the orchestrator asks.
     func testTheCursorIsInTheMessage() {

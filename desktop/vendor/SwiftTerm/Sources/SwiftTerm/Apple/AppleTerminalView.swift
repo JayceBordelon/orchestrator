@@ -967,7 +967,7 @@ extension TerminalView {
                     batchAttributes[ltrWritingDirectionKey] = ltrWritingDirectionValue
                 }
                 #if os(macOS)
-                if col == 0, !isSelected, let headInk, headCharacters.contains(terminal.getCharacter(for: ch)) {
+                if col == 0, !isSelected, let headInk, isPlainInk(attr.fg), headCharacters.contains(terminal.getCharacter(for: ch)) {
                     batchAttributes[.foregroundColor] = headInk
                     // The cell after it gets its own color again.
                     lastAttr = nil

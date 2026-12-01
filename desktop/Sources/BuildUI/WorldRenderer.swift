@@ -46,8 +46,10 @@ final class WorldRenderer {
         var tint: SIMD4<Float>
         /// The window in the field: its size and where it is in it.
         var field: SIMD4<Float>
-        /// Saturation, drift, opaque panes, unused.
+        /// Saturation, unused, opaque panes, unused.
         var numbers: SIMD4<Float>
+        /// How far each light is from its middle.
+        var sway = SIMD4<Float>.zero
     }
 
     private struct PaneUniform {
@@ -69,7 +71,7 @@ final class WorldRenderer {
     static let shader = """
         #include <metal_stdlib>
         using namespace metal;
-        struct Light { float4 base, first, second, third, tint, field, numbers; };
+        struct Light { float4 base, first, second, third, tint, field, numbers, sway; };
         struct Pane { float4 frame, window, body, border, halo, inner, veil, a, b, c; };
         struct V { float4 position [[position]]; float2 at; };
 
@@ -85,11 +87,10 @@ final class WorldRenderer {
         }
         static float3 world(float2 at, constant Light &l) {
             float2 field = l.field.xy, p = at + l.field.zw;
-            float t = l.numbers.y;
             float3 c = l.base.rgb;
-            c = lit(c, p, field, l.third, float2(0.70 + 0.015 * sin(t * 0.7), 0.10), float2(0.40, 0.50));
-            c = lit(c, p, field, l.second, float2(0.85, 0.80 + 0.015 * sin(t * 0.5 + 2.0)), float2(0.55, 0.70));
-            c = lit(c, p, field, l.first, float2(0.18, 0.20 + 0.012 * sin(t * 0.6 + 4.0)), float2(0.60, 0.60));
+            c = lit(c, p, field, l.third, float2(0.70 + l.sway.x, 0.10), float2(0.40, 0.50));
+            c = lit(c, p, field, l.second, float2(0.85, 0.80 + l.sway.y), float2(0.55, 0.70));
+            c = lit(c, p, field, l.first, float2(0.18, 0.20 + l.sway.z), float2(0.60, 0.60));
             c = saturated(c, l.numbers.x);
             return mix(c, l.tint.rgb, l.tint.a);
         }
@@ -129,8 +130,8 @@ final class WorldRenderer {
         static float blurred(float2 p, float2 half_, float sigma, float corner) {
             float low = p.y - half_.y, high = p.y + half_.y;
             float start = clamp(-3.0 * sigma, low, high), end = clamp(3.0 * sigma, low, high);
-            float s = (end - start) / 6.0, y = start + s * 0.5, v = 0.0;
-            for (int i = 0; i < 6; i++) {
+            float s = (end - start) / 4.0, y = start + s * 0.5, v = 0.0;
+            for (int i = 0; i < 4; i++) {
                 v += shadowX(p.x, p.y - y, sigma, corner, half_) * exp(-(y * y) / (2 * sigma * sigma)) / (2.5066283 * sigma) * s;
                 y += s;
             }
@@ -145,6 +146,8 @@ final class WorldRenderer {
             float d = box(q, half_, r);
             float inside = clamp(0.5 - d * p.window.z, 0.0, 1.0);
             float4 o = float4(0);
+            // Beyond this nothing of its shadow or its light is left.
+            if (d > 58) discard_fragment();
             if (inside < 1) {
                 float s = p.b.x * blurred(q - float2(0, 12), half_, 15, r);
                 o = over(o, l.numbers.z > 0.5 ? float3(0.05, 0.16, 0.18) : float3(0), s);
@@ -226,7 +229,10 @@ final class WorldRenderer {
             base: tones.base, first: tones.first, second: tones.second, third: tones.third, tint: tones.tint,
             field: SIMD4(
                 Float(field.width), Float(field.height), Float(field.width * 0.025), Float(field.height * 0.03)),
-            numbers: SIMD4(tones.saturation, Float(frame.drift), frame.dark ? 0 : 1, 0))
+            numbers: SIMD4(tones.saturation, 0, frame.dark ? 0 : 1, 0),
+            sway: SIMD4(
+                Float(0.015 * sin(frame.drift * 0.7)), Float(0.015 * sin(frame.drift * 0.5 + 2)),
+                Float(0.012 * sin(frame.drift * 0.6 + 4)), 0))
     }
 
     func draw(

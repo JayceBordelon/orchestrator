@@ -1,0 +1,66 @@
+diff --git a/SwiftTerm/Sources/SwiftTerm/Apple/AppleTerminalView.swift b/SwiftTerm/Sources/SwiftTerm/Apple/AppleTerminalView.swift
+index b4a539ec..2b65d065 100644
+--- a/SwiftTerm/Sources/SwiftTerm/Apple/AppleTerminalView.swift
++++ b/SwiftTerm/Sources/SwiftTerm/Apple/AppleTerminalView.swift
+@@ -852,6 +852,10 @@ extension TerminalView {
+     //
+     func buildAttributedString (row: Int, line: BufferLine, cols: Int) -> ViewLineInfo
+     {
++        #if os(macOS)
++        // The host draws these rows itself.
++        let cols = hiddenRows.contains(row - terminal.displayBuffer.yDisp) ? 0 : cols
++        #endif
+         var segments: [ViewLineSegment] = []
+         let selectionColumns = selectedColumnsRange(row: row, cols: cols)
+         var col = 0
+@@ -962,6 +966,13 @@ extension TerminalView {
+                     // renderer-specific ordering pass.
+                     batchAttributes[ltrWritingDirectionKey] = ltrWritingDirectionValue
+                 }
++                #if os(macOS)
++                if col == 0, !isSelected, let headInk, isPlainInk(attr.fg), headCharacters.contains(terminal.getCharacter(for: ch)) {
++                    batchAttributes[.foregroundColor] = headInk
++                    // The cell after it gets its own color again.
++                    lastAttr = nil
++                }
++                #endif
+                 pendingAttrs = batchAttributes
+             }
+             let currentAttributes = pendingAttrs!
+diff --git a/SwiftTerm/Sources/SwiftTerm/Mac/MacTerminalView.swift b/SwiftTerm/Sources/SwiftTerm/Mac/MacTerminalView.swift
+index 40a90bc0..551528ea 100644
+--- a/SwiftTerm/Sources/SwiftTerm/Mac/MacTerminalView.swift
++++ b/SwiftTerm/Sources/SwiftTerm/Mac/MacTerminalView.swift
+@@ -698,6 +698,32 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations,
+         didSet { if oldValue != cellBackgroundOpacity { needsDisplay = true } }
+     }
+ 
++    public var cellSize: CGSize {
++        cellDimension.map { CGSize(width: $0.width, height: $0.height) } ?? .zero
++    }
++
++    /// Rows of the screen that are left empty, because the host draws them.
++    public var hiddenRows: Set<Int> = [] {
++        didSet {
++            guard oldValue != hiddenRows else { return }
++            terminal.updateFullScreen()
++            queuePendingDisplay()
++        }
++    }
++
++    /// The color of what starts a row, if it is one of these.
++    public var headInk: NSColor?
++    public var headCharacters: Set<Character> = []
++
++    /// A color that says nothing: the default, or plain black or white.
++    func isPlainInk(_ color: Attribute.Color) -> Bool {
++        switch color {
++        case .defaultColor: return true
++        case let .trueColor(red, green, blue): return (red, green, blue) == (255, 255, 255) || (red, green, blue) == (0, 0, 0)
++        default: return false
++        }
++    }
++
+     /// This controls whether the backspace should send ^? or ^H, the default is ^?
+     public var backspaceSendsControlH: Bool = false
+     

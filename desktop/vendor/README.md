@@ -12,3 +12,5 @@ Patches, in `patches/`, applied to the tree here:
   readable on glass, and the Metal wave underline is drawn pixel by pixel.
 - `powerline-thin.patch`: the two thin powerline separators (E0B1, E0B3) are
   drawn like the filled ones instead of as a missing glyph.
+- `host-rows.patch`: rows the host draws itself (`hiddenRows`), the ink of a plain
+  mark at the start of a row (`headInk`), and the size of a cell.
