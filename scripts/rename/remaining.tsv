@@ -34,7 +34,7 @@ product name	.github/workflows/nix.yml	1	making software: the verb, a tool's fil
 product name	.pi/extensions/github-issues-autocomplete/package.json	1	making software: the verb, a tool's file or a variable
 product name	CLAUDE.md	1	the name of before is still accepted here
 product name	Cargo.toml	1	making software: the verb, a tool's file or a variable
-product name	crates/ghostty-vt/build.rs	2	making software: the verb, a tool's file or a variable
+product name	crates/ghostty-vt/build.rs	4	making software: the verb, a tool's file or a variable
 product name	crates/ghostty-vt/src/bindings.rs	3	making software: the verb, a tool's file or a variable
 product name	crates/ghostty-vt/src/lib.rs	1	making software: the verb, a tool's file or a variable
 product name	distribution/agent-detection/grok.toml	1	another program: grok-build, letta's build.js, and the tag pi reports from before

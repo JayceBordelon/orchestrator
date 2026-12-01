@@ -455,3 +455,21 @@
 {"kind":"prose","text":"re_export_everything_here","want":"shown"}
 {"kind":"prose","text":"task-forward-and-back","want":"shown"}
 {"kind":"prose","text":"sk-learn is a library","want":"shown"}
+{"by":"fixui","kind":"shown","text":"std::env::remove_var(crate::session::SESSION_ENV_VAR);","want":"shown"}
+{"by":"fixui","kind":"shown","text":"let basic = cells.basic_data().unwrap_or_default();","want":"shown"}
+{"by":"fixui","kind":"shown","text":"assert_eq!(shown.chosen(\"Password:\"), None);","want":"shown"}
+{"by":"fixui","kind":"shown","text":"session: crate::agent_resume::PersistedAgentSession,","want":"shown"}
+{"by":"fixui","kind":"shown","text":"let session = sessions[pane.0]","want":"shown"}
+{"by":"fixui","kind":"shown","text":"auth: &super::machine_diagnostics::MachineDiagnostics,","want":"shown"}
+{"by":"fixui","kind":"shown","text":"fn attach(session: &Session) -> Result<(), Error>","want":"shown"}
+{"by":"fixui","kind":"shown","text":"The token was refreshed 3 times today.","want":"shown"}
+{"by":"fixui","kind":"shown","text":"Two people know the password, and neither wrote it down.","want":"shown"}
+{"by":"fixui","kind":"shown","text":"Keys: 48 written, 2 failed","want":"shown"}
+{"by":"fixui","kind":"shown","text":"password: Optional<String>","want":"shown"}
+{"by":"fixui","kind":"shown","text":"let token = parser.next(1)","want":"shown"}
+{"by":"fixui","kind":"shown","text":"cookie: accepted","want":"shown"}
+{"by":"fixui","kind":"shown","text":"The API key belongs in the keychain, not in a file.","want":"shown"}
+{"by":"fixui","kind":"xml with a tag inside","secret":"hunter2x!9Qz","text":"<string>password</string>\n<b>hunter2x!9Qz</b>","want":"hidden"}
+{"by":"fixui","kind":"curl -u long","secret":"hunter2x!9Qz","text":"curl --user me:hunter2x!9Qz https://x.y","want":"hidden"}
+{"by":"fixui","kind":"a password with a quote around it and spaces","secret":"correct horse battery 9","text":"\"password\": \"correct horse battery 9\"","want":"hidden"}
+{"by":"fixui","kind":"tight and letters","secret":"correcthorsebattery","text":"PASSWORD=correcthorsebattery","want":"hidden"}
