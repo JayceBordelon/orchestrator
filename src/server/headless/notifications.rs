@@ -261,6 +261,49 @@ impl HeadlessServer {
         self.app.tasks_did(act);
     }
 
+    /// The person hears of the battery and of heat. A change by itself is seen.
+    pub(super) fn notify_of_awake(&mut self, word: crate::awake::Word) {
+        use crate::awake::{Event, Word};
+        let event = match word {
+            Word::Power(event) => event,
+            Word::Person(text) => return self.show_to_the_person("After the sleep", &text),
+        };
+        let (title, body) = match event {
+            Event::Changed => return,
+            Event::LetGo => ("The Mac may sleep now", "The battery is under 20 percent."),
+            Event::NotReleased => (
+                "The closed lid is NOT released",
+                "The Mac may stay awake when closed. It is tried again.",
+            ),
+            Event::NeedsRestart => (
+                "The closed lid is NOT released",
+                "The Mac may stay awake when closed. Restart the Mac to release it.",
+            ),
+            Event::LidNotHeld => (
+                "The closed lid is not held now",
+                "The Mac sleeps when it is closed.",
+            ),
+            Event::TooHot => ("The Mac is hot", "It sleeps again when the lid is closed."),
+            Event::BatteryWarning => (
+                "Battery under 40 percent",
+                "Agents work. Under 20 percent the Mac may sleep.",
+            ),
+        };
+        self.show_to_the_person(title, body);
+    }
+
+    fn show_to_the_person(&mut self, title: &str, body: &str) {
+        self.handle_notification_show_api(
+            "server:awake".into(),
+            api::schema::NotificationShowParams {
+                title: title.into(),
+                body: Some(body.into()),
+                position: None,
+                sound: api::schema::NotificationShowSound::Request,
+            },
+        );
+    }
+
     pub(super) fn handle_notification_show_api(
         &mut self,
         id: String,

@@ -16,6 +16,16 @@ pub(crate) enum HostPowerEvent {
     UnclassifiedResume,
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn power_service(dir: &std::path::Path) -> Box<dyn crate::awake::PowerService> {
+    Box::new(MacPower::new(dir))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn power_service(_dir: &std::path::Path) -> Box<dyn crate::awake::PowerService> {
+    Box::new(crate::awake::NoPower)
+}
+
 pub(crate) struct HostPowerMonitor {
     events: tokio::sync::mpsc::UnboundedReceiver<HostPowerEvent>,
     task: Option<tokio::task::JoinHandle<()>>,

@@ -20,6 +20,8 @@ pub enum OrchestrationKind {
     Stands,
     /// The agent said how far it is. Since 0.9.6.
     Progress,
+    /// Something about staying awake was set, held or released. Since 0.9.6.
+    Awake,
     /// A kind from a newer version.
     #[serde(other)]
     Other,

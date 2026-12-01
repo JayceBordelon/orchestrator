@@ -356,6 +356,10 @@ impl TerminalRuntime {
         self.0.synchronized_output_active()
     }
 
+    pub(crate) fn last_typed(&self) -> Option<std::time::Instant> {
+        self.0.last_typed()
+    }
+
     pub(crate) fn is_being_typed_into(&self) -> bool {
         self.0.is_being_typed_into()
     }

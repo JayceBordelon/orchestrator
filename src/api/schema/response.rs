@@ -297,6 +297,9 @@ pub enum ResponseResult {
     TaskInfo {
         task: super::TaskInfo,
     },
+    Awake {
+        awake: super::AwakeInfo,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

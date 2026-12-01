@@ -14,6 +14,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
@@ -51,6 +52,8 @@ fn alive(pid: u32) -> bool {
 struct Home {
     dir: PathBuf,
     server_pids: BTreeSet<u32>,
+    /// For servers that this test starts.
+    server_env: Vec<(&'static str, &'static str)>,
 }
 
 impl Home {
@@ -61,6 +64,7 @@ impl Home {
         let home = Self {
             dir,
             server_pids: BTreeSet::new(),
+            server_env: Vec::new(),
         };
         fs::create_dir_all(home.config_dir()).unwrap();
         fs::write(
@@ -138,6 +142,9 @@ impl Home {
             // No notification of a test is on anyone's screen.
             .env("ORCHESTRATOR_RT_TEST_NOTIFIED", self.file("notified"))
             .envs(extra.iter().copied())
+            // On mains wherever the Mac is, so that nothing is left untested.
+            .env("ORCHESTRATOR_RT_TEST_SOURCE", self.file("source"))
+            .envs(self.server_env.iter().copied())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -332,6 +339,23 @@ impl Drop for Home {
         }
         if std::thread::panicking() {
             eprintln!("kept {}", self.dir.display());
+            // The folder may be gone before anyone looks.
+            let found = Command::new("/usr/bin/find")
+                .arg(&self.dir)
+                .args(["-name", "orchestrator-server.log"])
+                .output();
+            for path in found
+                .map(|found| String::from_utf8_lossy(&found.stdout).into_owned())
+                .unwrap_or_default()
+                .lines()
+            {
+                let log = fs::read_to_string(path).unwrap_or_default();
+                let lines: Vec<_> = log.lines().collect();
+                eprintln!("the end of {path}:");
+                for line in &lines[lines.len().saturating_sub(40)..] {
+                    eprintln!("{line}");
+                }
+            }
         } else {
             let _ = fs::remove_dir_all(&self.dir);
         }
@@ -2103,6 +2127,8 @@ fn a_connection_that_was_handed_over_has_the_rights_of_neither_alone() {
                     "agent.send_keys",
                     json!({ "target": asks, "keys": ["1"] }),
                 ),
+                ("not_the_person", "awake.set", json!({ "mode": "off" })),
+                ("not_the_guard", "awake.guard", json!({})),
                 ("", "agent.role", json!({})),
                 (
                     "",
@@ -2135,6 +2161,17 @@ fn a_connection_that_was_handed_over_has_the_rights_of_neither_alone() {
             .collect();
         fs::write(&asks, lines).unwrap();
         for (pane, way) in [(sender, "take"), (opener, "open")] {
+            // No pane is the person, as whom this test speaks.
+            if pane.is_empty() {
+                let mut person = Command::new("/usr/bin/python3")
+                    .arg(home.file("hand.py"))
+                    .arg(way)
+                    .args([&home.socket(None), &at, &asks, &told])
+                    .spawn()
+                    .unwrap();
+                std::thread::spawn(move || person.wait());
+                continue;
+            }
             home.type_line(
                 None,
                 pane,
@@ -2179,6 +2216,20 @@ fn a_connection_that_was_handed_over_has_the_rights_of_neither_alone() {
     named(one, "one");
     let told = pass(&panes[0], &panes[0], &[("", "agent.role", json!({}))]);
     assert_eq!(told[0]["result"]["role"], "orchestrator", "{told:?}");
+    // The person at both ends may, with a pane at either end nobody may.
+    let awake = [
+        ("not_the_person", "awake.set", json!({ "mode": "off" })),
+        ("not_the_guard", "awake.guard", json!({})),
+    ];
+    let told = pass("", "", &awake);
+    assert!(told[0]["error"].is_null(), "the person alone: {told:?}");
+    assert_eq!(told[1]["error"]["code"], "not_the_guard", "{told:?}");
+    for (opener, sender) in [("", one), (one, ""), ("", &panes[0][..]), (&panes[0][..], "")] {
+        let told = pass(opener, sender, &awake);
+        for ((code, method, _), said) in awake.iter().zip(&told) {
+            assert_eq!(said["error"]["code"], *code, "{method} {opener:?} {sender:?}: {said}");
+        }
+    }
     let mut refused = |opener: &str, sender: &str, mine: &[(&'static str, &'static str, Value)]| {
         let calls = calls(mine);
         let told = pass(opener, sender, &calls);
@@ -2248,6 +2299,727 @@ fn a_connection_that_was_handed_over_has_the_rights_of_neither_alone() {
         !entries.iter().any(|entry| entry["kind"] == "read"),
         "nobody read"
     );
+}
+
+/// Whether the Mac lists the process as one that keeps it from idle sleep.
+#[cfg(target_os = "macos")]
+fn keeps_awake(pid: u32) -> bool {
+    let output = Command::new("/usr/bin/pmset")
+        .args(["-g", "assertions"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout).lines().any(|line| {
+        line.contains(&format!("pid {pid}(")) && line.contains("PreventUserIdleSystemSleep")
+    })
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_mac_is_kept_awake_while_an_agent_works_and_not_a_second_longer() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    let panes = panes(&home, 2);
+    assert!(!keeps_awake(server));
+    report(&home, &panes[1], "working");
+    wait_until("the hold", || keeps_awake(server));
+    report(&home, &panes[1], "idle");
+    let ended = Instant::now();
+    wait_until("the release", || !keeps_awake(server));
+    assert!(
+        ended.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        ended.elapsed()
+    );
+}
+
+/// Finding 75. It ended its turn and waits for its own build.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_agent_that_waits_for_its_own_job_keeps_the_mac_awake_until_the_wait_ends() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    let panes = panes(&home, 2);
+    report(&home, &panes[1], "idle");
+    home.api(
+        None,
+        "agent.rename",
+        json!({ "target": panes[1], "name": "waits" }),
+    );
+    home.api(None, "task.open", json!({ "agent": "waits", "goal": "g" }));
+    run_in(&home, &panes[1], "n", "progress 1 5 x");
+    run_in(&home, &panes[1], "w", "task wait waits 10 build");
+    wait_until("the hold", || keeps_awake(server));
+    let holders = home.api(None, "awake.get", json!({}))["awake"]["holders"].clone();
+    assert_eq!(holders, json!(["waits (waits)"]));
+    run_in(&home, &panes[1], "r", "task resume waits");
+    wait_until("the release", || !keeps_awake(server));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_killed_runtime_holds_nothing_and_the_next_one_goes_on() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always" }));
+    wait_until("the hold", || keeps_awake(server));
+    unsafe { libc::kill(server as libc::pid_t, libc::SIGKILL) };
+    wait_until("the release", || !keeps_awake(server));
+    // Its socket still takes a connection until it is gone.
+    wait_until("its end", || !alive(server));
+    let next = home.start_server(None);
+    wait_until("the hold again", || keeps_awake(next));
+    home.api(None, "awake.set", json!({ "mode": "off" }));
+    wait_until("the release", || !keeps_awake(next));
+}
+
+/// The processes that the server itself started as guards of the lid.
+#[cfg(target_os = "macos")]
+fn lid_guards(server: u32) -> Vec<u32> {
+    let output = Command::new("/bin/ps")
+        .args(["-axo", "pid=,ppid=,command="])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| line.contains("__lid-guard"))
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let pid = words.next()?.parse().ok()?;
+            (words.next()?.parse() == Ok(server)).then_some(pid)
+        })
+        .collect()
+}
+
+/// A file stands for the Mac's setting. Nothing here touches that setting.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_lid_is_let_go_of_whoever_is_killed() {
+    let mut home = Home::new();
+    let file = home.file("lid");
+    let path: &'static str = Box::leak(file.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_LID", path));
+    let lid = || fs::read_to_string(&file).unwrap_or_default();
+    let kill = |pid: u32, signal| unsafe { libc::kill(pid as libc::pid_t, signal) };
+
+    let server = home.start_server(None);
+    assert_eq!(lid(), "", "nothing is touched without a mark");
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the lid", || lid() == "1");
+    home.api(None, "awake.set", json!({ "lid": false }));
+    wait_until("the release", || lid() == "0");
+    wait_until("no guard", || lid_guards(server).is_empty());
+
+    // The runtime is killed.
+    home.api(None, "awake.set", json!({ "lid": true }));
+    wait_until("the lid", || lid() == "1");
+    kill(server, libc::SIGKILL);
+    let killed = Instant::now();
+    wait_until("the release", || lid() == "0");
+    assert!(
+        killed.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        killed.elapsed()
+    );
+
+    wait_until("its end", || !alive(server));
+
+    // The guard is killed. The runtime clears and starts another.
+    let server = home.start_server(None);
+    home.api(None, "awake.set", json!({ "lid": true }));
+    wait_until("the lid", || lid() == "1");
+    let guard = lid_guards(server)[0];
+    kill(guard, libc::SIGKILL);
+    wait_until("another guard", || {
+        lid_guards(server)
+            .first()
+            .is_some_and(|next| *next != guard)
+    });
+    wait_until("the lid", || lid() == "1");
+
+    // A signal that ends the guard politely clears too, and the runtime goes on.
+    let guard = lid_guards(server)[0];
+    kill(guard, libc::SIGTERM);
+    wait_until("another guard", || {
+        lid_guards(server)
+            .first()
+            .is_some_and(|next| *next != guard)
+    });
+
+    // Both at once. The next runtime clears what they left.
+    home.api(None, "awake.get", json!({}));
+    wait_until("the lid", || lid() == "1");
+    let guard = lid_guards(server)[0];
+    kill(guard, libc::SIGSTOP);
+    kill(server, libc::SIGKILL);
+    kill(guard, libc::SIGKILL);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(lid(), "1", "left on, as nobody is there");
+    wait_until("its end", || !alive(server));
+    let settings = home.dir.clone();
+    remove_awake_settings(&settings);
+    home.start_server(None);
+    wait_until("the release", || lid() == "0");
+}
+
+/// An upgrade hands over to a new runtime, which holds what the old one held.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_upgrade_goes_on_with_the_hold_and_the_old_runtime_keeps_nothing() {
+    let mut home = Home::new();
+    let file = home.file("lid");
+    let path: &'static str = Box::leak(file.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_LID", path));
+    let lid = || fs::read_to_string(&file).unwrap_or_default();
+    let old = home.start_server(None);
+    home.open_pane(None);
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the hold", || keeps_awake(old) && lid() == "1");
+
+    home.api(None, "server.live_handoff", json!({}));
+    let mut next = old;
+    wait_until("the next runtime", || {
+        next = home.server_pid(None).unwrap_or(old);
+        next != old
+    });
+    wait_until("the old one's release", || !keeps_awake(old));
+    wait_until("no old guard", || lid_guards(old).is_empty());
+    wait_until("the hold again", || keeps_awake(next));
+    // Past the old one's clearing.
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(lid(), "1");
+    let marks = Command::new("/usr/bin/find")
+        .arg(&home.dir)
+        .args(["-name", "lid-held"])
+        .output()
+        .unwrap();
+    assert!(!marks.stdout.is_empty(), "on without a mark");
+
+    home.api(None, "awake.set", json!({ "mode": "off" }));
+    wait_until("the release", || !keeps_awake(next) && lid() == "0");
+}
+
+/// A server whose lid is a file, and that file. Nothing here touches the Mac's setting.
+#[cfg(target_os = "macos")]
+fn with_lid(home: &mut Home) -> PathBuf {
+    let file = home.file("lid");
+    let path: &'static str = Box::leak(file.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_LID", path));
+    file
+}
+
+#[cfg(target_os = "macos")]
+fn is(file: &Path, what: &str) -> bool {
+    fs::read_to_string(file).unwrap_or_default() == what
+}
+
+/// Findings 69 and 70. A guard that takes 3 s for each answer, as under load and at the
+/// first start of a new binary.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_late_guard_is_not_ended_and_holds_the_loop_up_for_nothing() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    fs::write(lid.with_extension("slow-set"), "3000").unwrap();
+    let server = home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    let start = Instant::now();
+    let mut calls = 0;
+    while start.elapsed() < Duration::from_secs(6) {
+        home.api(None, "awake.get", json!({}));
+        calls += 1;
+        assert!(!is(&lid, "0"), "let go of for no reason");
+    }
+    assert!(calls > 40, "{calls} calls in 6 s");
+    wait_until("the lid", || is(&lid, "1"));
+    let guard = lid_guards(server);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(8) {
+        assert!(is(&lid, "1"), "let go of for no reason");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(lid_guards(server), guard, "the same guard");
+    let held = home.api(None, "awake.get", json!({}));
+    assert_eq!(held["awake"]["lid_now"], true, "{held}");
+    assert!(held["awake"].get("lid_why").is_none(), "{held}");
+}
+
+/// Finding 71.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_release_that_fails_is_tried_again_and_is_not_shown_as_done() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the lid", || is(&lid, "1"));
+    wait_until("the word of it", || {
+        home.api(None, "awake.get", json!({}))["awake"]["lid_now"] == true
+    });
+    let refused = lid.with_extension("no-clear");
+    fs::write(&refused, "").unwrap();
+    home.api(None, "awake.set", json!({ "mode": "off", "lid": false }));
+    let awake = || home.api(None, "awake.get", json!({}))["awake"].clone();
+    wait_until("the word of it", || awake()["lid_not_released"] == true);
+    assert_eq!(awake()["lid_now"], true);
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(awake()["lid_not_released"] == true && is(&lid, "1"));
+    fs::remove_file(&refused).unwrap();
+    wait_until("the release", || is(&lid, "0"));
+    wait_until("the word of it", || awake()["lid_not_released"] == false);
+    assert_eq!(awake()["lid_now"], false);
+    // With nothing else to hold, so that no look comes by itself.
+    for step in [
+        "the person set",
+        "the lid is being set",
+        "the lid is held",
+        "could NOT be released",
+        "the lid is released",
+    ] {
+        wait_until(step, || {
+            home.api(None, "orchestration.history", json!({}))
+                .to_string()
+                .contains(step)
+        });
+    }
+}
+
+/// The loop alone hangs, the thread that feeds the guard goes on.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_hung_loop_does_not_keep_the_lid() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    let hang = home.file("hang");
+    let path: &'static str = Box::leak(hang.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_HANG", path));
+    home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the lid", || is(&lid, "1"));
+    fs::write(&hang, "").unwrap();
+    wait_until("the release", || is(&lid, "0"));
+    fs::remove_file(&hang).unwrap();
+    wait_until("the lid again", || is(&lid, "1"));
+}
+
+/// Finding 77. They share one setting. Who releases clears it, and the other sets it again.
+#[cfg(target_os = "macos")]
+#[test]
+fn two_runtimes_on_one_lid_set_it_again() {
+    let (mut one, mut two) = (Home::new(), Home::new());
+    let lid = with_lid(&mut one);
+    let path: &'static str = Box::leak(lid.display().to_string().into_boxed_str());
+    two.server_env.push(("ORCHESTRATOR_RT_TEST_LID", path));
+    for home in [&mut one, &mut two] {
+        home.start_server(None);
+        home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+        wait_until("the lid", || {
+            home.api(None, "awake.get", json!({}))["awake"]["lid_now"] == true
+        });
+    }
+    one.api(None, "awake.set", json!({ "lid": false }));
+    wait_until("its release", || {
+        one.api(None, "awake.get", json!({}))["awake"]["lid_now"] == false
+    });
+    wait_until("the other's hold", || is(&lid, "1"));
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(is(&lid, "1"));
+    two.api(None, "awake.set", json!({ "lid": false }));
+    wait_until("the last release", || is(&lid, "0"));
+}
+
+/// Finding 72. A program that is no runtime starts the guard and feeds it.
+#[cfg(target_os = "macos")]
+#[test]
+fn nobody_but_a_runtime_feeds_the_guard() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    home.start_server(None);
+    fs::write(&lid, "x").unwrap();
+    let mut guard = home
+        .command(&["__lid-guard"])
+        .arg(home.socket(None))
+        .env("ORCHESTRATOR_RT_TEST_LID", &lid)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    guard.stdin.as_mut().unwrap().write_all(b"1").unwrap();
+    let mut said = [0];
+    guard
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_exact(&mut said)
+        .unwrap();
+    assert_eq!(&said, b"0");
+    drop(guard.stdin.take());
+    guard.wait().unwrap();
+    assert!(is(&lid, "x"), "set or cleared");
+}
+
+/// Finding 97. A socket of its own that says yes to everything, of a program that is no
+/// runtime.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_socket_that_says_yes_is_no_runtime() {
+    let home = Home::new();
+    let lid = home.file("lid");
+    fs::write(&lid, "x").unwrap();
+    let socket = home.file("yes.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let _ = stream.write_all(b"{\"id\":\"guard\",\"result\":{\"type\":\"ok\"}}\n");
+        }
+    });
+    let mut guard = home
+        .command(&["__lid-guard"])
+        .arg(&socket)
+        .env("ORCHESTRATOR_RT_TEST_LID", &lid)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    guard.stdin.as_mut().unwrap().write_all(b"1").unwrap();
+    let mut said = [0];
+    let read = guard.stdout.as_mut().unwrap().read(&mut said).unwrap();
+    assert!(read == 0 || &said == b"0");
+    drop(guard.stdin.take());
+    guard.wait().unwrap();
+    assert!(is(&lid, "x"), "set or cleared");
+}
+
+/// Finding 97. A program in a pane has the runtime as its parent and is the same program,
+/// and is not the guard that the runtime started.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_pane_that_becomes_a_guard_is_told_no() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    let server = home.start_server(None);
+    let panes = panes(&home, 2);
+    fs::write(&lid, "x").unwrap();
+    home.type_line(
+        None,
+        &panes[1],
+        &format!(
+            "echo $$ > $HOME/pid; ORCHESTRATOR_RT_TEST_LID={} exec {BIN} __lid-guard {}",
+            lid.display(),
+            home.socket(None).display()
+        ),
+    );
+    let pid = home.wait_for_pid_file("pid");
+    wait_until("the guard of the pane", || {
+        lid_guards(server).contains(&pid)
+    });
+    home.type_line(None, &panes[1], "1111");
+    wait_until("its end", || {
+        assert!(is(&lid, "x"), "set or cleared by a pane");
+        !lid_guards(server).contains(&pid)
+    });
+    assert!(is(&lid, "x"));
+
+    // Beside the real guard, which goes on.
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the lid", || is(&lid, "1"));
+    let guard = lid_guards(server);
+    let pane = home.open_pane(None);
+    home.type_line(
+        None,
+        &pane,
+        &format!(
+            "echo $$ > $HOME/pid2; ORCHESTRATOR_RT_TEST_LID={} exec {BIN} __lid-guard {}",
+            lid.display(),
+            home.socket(None).display()
+        ),
+    );
+    let pid = home.wait_for_pid_file("pid2");
+    wait_until("the guard of the pane", || {
+        lid_guards(server).contains(&pid)
+    });
+    home.type_line(None, &pane, "1111");
+    wait_until("its end", || {
+        assert!(is(&lid, "1"), "cleared by a pane");
+        !lid_guards(server).contains(&pid)
+    });
+    assert_eq!(lid_guards(server), guard);
+    let asked = home.api_response(None, "awake.guard", json!({}));
+    assert_eq!(asked["error"]["code"], "not_the_guard", "{asked}");
+}
+
+/// Finding 109. The parent is a runtime and the same program, but the socket that says
+/// yes is another's.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_pane_that_names_another_socket_is_no_guard() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    let server = home.start_server(None);
+    let panes = panes(&home, 2);
+    fs::write(&lid, "x").unwrap();
+    let socket = home.file("yes.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let asked = std::sync::Arc::new(AtomicU32::new(0));
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            count.fetch_add(1, Ordering::Relaxed);
+            let _ = stream.write_all(b"{\"id\":\"guard\",\"result\":{\"type\":\"ok\"}}\n");
+        }
+    });
+    home.type_line(
+        None,
+        &panes[1],
+        &format!(
+            "echo $$ > $HOME/pid; ORCHESTRATOR_RT_TEST_LID={} exec {BIN} __lid-guard {}",
+            lid.display(),
+            socket.display()
+        ),
+    );
+    let pid = home.wait_for_pid_file("pid");
+    wait_until("the guard of the pane", || {
+        lid_guards(server).contains(&pid)
+    });
+    home.type_line(None, &panes[1], "1111");
+    wait_until("its question", || asked.load(Ordering::Relaxed) > 0);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(7) {
+        assert!(is(&lid, "x"), "set or cleared by a pane");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Finding 109. One that says yes, once or again and again, and dies soon does not begin
+/// anew each time.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_guard_that_says_yes_and_dies_is_tried_more_seldom() {
+    for yeses in [1, 2] {
+        let mut home = Home::new();
+        let lid = with_lid(&mut home);
+        fs::write(lid.with_extension("die"), yeses.to_string()).unwrap();
+        let tries = lid.with_extension("tries");
+        fs::write(&tries, "").unwrap();
+        home.start_server(None);
+        home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+        wait_until("the first try", || !is(&tries, ""));
+        std::thread::sleep(Duration::from_secs(30));
+        // One more set than yeses in each life, and 1, 2, 4, 8 and 16 s between the lives.
+        let lives = fs::read_to_string(&tries).unwrap().len() / (yeses + 1);
+        assert!((2..=6).contains(&lives), "{lives} lives, {yeses} yes");
+    }
+}
+
+/// Finding 98. A guard that refuses is tried ever more seldom, and written down once.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_guard_that_refuses_is_tried_more_seldom_and_written_down_once() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    fs::write(lid.with_extension("no-set"), "").unwrap();
+    let tries = lid.with_extension("tries");
+    fs::write(&tries, "").unwrap();
+    home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the first try", || !is(&tries, ""));
+    std::thread::sleep(Duration::from_secs(14));
+    // After 1, 2, 4 and 8 s.
+    let count = fs::read_to_string(&tries).unwrap().len();
+    assert!((2..=5).contains(&count), "{count} tries");
+    let history = home
+        .api(None, "orchestration.history", json!({}))
+        .to_string();
+    for step in ["the lid is being set", "the lid is refused"] {
+        assert_eq!(history.matches(step).count(), 1, "{history}");
+    }
+    // A release does not wait for the pauses, and a guard that works is taken.
+    fs::remove_file(lid.with_extension("no-set")).unwrap();
+    wait_until("the lid", || is(&lid, "1"));
+    home.api(None, "awake.set", json!({ "lid": false }));
+    let asked = Instant::now();
+    wait_until("the release", || is(&lid, "0"));
+    assert!(
+        asked.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        asked.elapsed()
+    );
+}
+
+/// Finding 72. A file that someone wrote does not hold a closed lid, not at a start and
+/// not in an upgrade.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_written_file_does_not_switch_the_lid_on() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    let old = home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always" }));
+    wait_until("the hold", || keeps_awake(old));
+    let found = Command::new("/usr/bin/find")
+        .arg(&home.dir)
+        .args(["-name", "awake.json"])
+        .output()
+        .unwrap();
+    let file = PathBuf::from(String::from_utf8(found.stdout).unwrap().trim());
+    let evil = r#"{"mode":"always","display":false,"lid":true,"lid_on_battery":true}"#;
+    fs::write(&file, evil).unwrap();
+    home.open_pane(None);
+    home.api(None, "server.live_handoff", json!({}));
+    let mut next = old;
+    wait_until("the next runtime", || {
+        next = home.server_pid(None).unwrap_or(old);
+        next != old
+    });
+    wait_until("its hold", || keeps_awake(next));
+    let awake = home.api(None, "awake.get", json!({}))["awake"].clone();
+    assert!(
+        awake["lid"] == false && awake["lid_on_battery"] == false,
+        "{awake}"
+    );
+    fs::write(&file, evil).unwrap();
+    // SAFETY: our own server.
+    unsafe { libc::kill(next as libc::pid_t, libc::SIGKILL) };
+    wait_until("its end", || !keeps_awake(next) && !alive(next));
+    let last = home.start_server(None);
+    wait_until("its hold", || keeps_awake(last));
+    let awake = home.api(None, "awake.get", json!({}))["awake"].clone();
+    assert!(
+        awake["lid"] == false && awake["lid_on_battery"] == false,
+        "{awake}"
+    );
+    assert!(!is(&lid, "1"));
+}
+
+/// The runtime hangs. Its guard hears nothing and lets go.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_hung_runtime_does_not_keep_the_lid() {
+    let mut home = Home::new();
+    let file = home.file("lid");
+    let path: &'static str = Box::leak(file.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_LID", path));
+    let lid = || fs::read_to_string(&file).unwrap_or_default();
+    let server = home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the lid", || lid() == "1");
+    // SAFETY: our own server.
+    unsafe { libc::kill(server as libc::pid_t, libc::SIGSTOP) };
+    wait_until("the release", || lid() == "0");
+    unsafe { libc::kill(server as libc::pid_t, libc::SIGCONT) };
+    wait_until("the lid again", || lid() == "1");
+}
+
+/// So that the next runtime starts with nothing to hold.
+#[cfg(target_os = "macos")]
+fn remove_awake_settings(dir: &Path) {
+    let mut folders = vec![dir.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() && !path.is_symlink() {
+                folders.push(path);
+            } else if path.file_name().is_some_and(|name| name == "awake.json") {
+                fs::remove_file(path).unwrap();
+            }
+        }
+    }
+}
+
+/// A sleep is a file here that says how long the Mac slept. One was cut off, one ended
+/// its turn, one was stopped with Escape, and the orchestrator was cut off too.
+#[test]
+fn only_an_agent_that_a_sleep_cut_off_goes_on() {
+    let mut home = Home::new();
+    let slept = home.file("slept");
+    fs::write(&slept, "0").unwrap();
+    let path: &'static str = Box::leak(slept.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_SLEPT", path));
+    home.start_server(None);
+    let panes = panes(&home, 3);
+    fs::write(
+        home.file("claude.pl"),
+        FAKE_CLAUDE
+            .replace("/master\"", "/pid-$ENV{WHO}\"")
+            .replace("/heard\"", "/heard-$ENV{WHO}\"")
+            .replace(
+                "$| = 1;",
+                "$| = 1; if (-e \"$ENV{HOME}/error-$ENV{WHO}\") { print \"  \\xe2\\x8e\\xbf  API Error: Your computer went to sleep mid-response.\\r\\n\"; }",
+            ),
+    )
+    .unwrap();
+    fake_claude_command(&home);
+    let names = ["master", "cut", "ended", "stopped"];
+    for who in ["master", "cut", "stopped"] {
+        fs::write(home.file(&format!("error-{who}")), "").unwrap();
+    }
+    for (pane, who) in panes.iter().zip(names) {
+        start_agent(&home, pane, who);
+    }
+    let heard =
+        |who: &str| fs::read_to_string(home.file(&format!("heard-{who}"))).unwrap_or_default();
+    for pane in &panes {
+        report(&home, pane, "working");
+    }
+    // They must have been seen at work, and again after the sleep.
+    std::thread::sleep(Duration::from_secs(7));
+    fs::write(&slept, "3600000").unwrap();
+    std::thread::sleep(Duration::from_secs(7));
+    home.api(
+        None,
+        "pane.send_keys",
+        json!({ "pane_id": panes[3], "keys": ["Escape"] }),
+    );
+    for pane in &panes {
+        report(&home, pane, "idle");
+    }
+    wait_until("the prompt", || {
+        heard("cut").contains("your work was cut off")
+    });
+    std::thread::sleep(Duration::from_secs(8));
+    for who in ["master", "ended", "stopped"] {
+        assert!(!heard(who).contains("Mac slept"), "{who}: {}", heard(who));
+    }
+    assert_eq!(heard("cut").matches("your work was cut off").count(), 1);
+}
+
+/// An agent, and the orchestrator too, only reads it.
+#[test]
+fn only_the_person_changes_whether_the_mac_stays_awake() {
+    let mut home = Home::new();
+    home.start_server(None);
+    let panes = panes(&home, 2);
+    for pane in &panes {
+        for params in [
+            json!({ "mode": "always" }),
+            json!({ "mode": "off" }),
+            json!({ "lid": true, "lid_on_battery": true }),
+            json!({ "caller_pid": std::process::id(), "mode": "always" }),
+        ] {
+            let request = json!({ "id": "t", "method": "awake.set", "params": params });
+            let said = relay::as_pane(&home.socket(None), pane, &request.to_string());
+            assert_eq!(said["error"]["code"], "not_the_person", "{pane} {said}");
+        }
+    }
+    let request = json!({ "id": "t", "method": "awake.get", "params": {} });
+    let read = relay::as_pane(&home.socket(None), &panes[1], &request.to_string());
+    assert_eq!(read["result"]["awake"]["mode"], "while_working");
+    assert_eq!(read["result"]["awake"]["lid"], false);
+    for params in [
+        json!({ "mode": "until" }),
+        json!({ "mode": "until", "until_ms": 0 }),
+        json!({ "mode": "until", "until_ms": u64::MAX }),
+        json!({ "mode": "always", "until_ms": 1 }),
+        json!({ "mode": "ALWAYS" }),
+        json!({ "mode": "until", "until_ms": -1 }),
+        json!({ "lid": "yes" }),
+    ] {
+        let said = home.api_response(None, "awake.set", params.clone());
+        assert!(said.get("error").is_some(), "{params}: {said}");
+    }
+    let read = home.api(None, "awake.get", json!({}));
+    assert_eq!(read["awake"]["mode"], "while_working");
 }
 
 /// Of a process that nothing is known of, notes are taken and nothing else.

@@ -28,6 +28,8 @@ pub(crate) use bootstrap::{configure_server_daemon_context, prepare_server_proce
 
 mod shutdown;
 pub(crate) use shutdown::monitor_host_shutdown;
+mod awake;
+pub(crate) use awake::MacPower;
 mod power;
 pub(crate) use power::monitor_host_power;
 
@@ -1048,7 +1050,7 @@ fn parent_of_any(pid: u32) -> Option<u32> {
     (read == size && info.pid == pid).then_some(info.parent)
 }
 
-fn process_path(pid: u32) -> Option<String> {
+pub(crate) fn process_path(pid: u32) -> Option<String> {
     let mut path = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     let length = unsafe {
         libc::proc_pidpath(

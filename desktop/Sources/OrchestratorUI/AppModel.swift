@@ -80,6 +80,44 @@ public final class AppModel: ObservableObject {
     /// Whether agents run without permission questions. Nil until it is known.
     @Published var bypass: ServerLauncher.Bypass?
 
+    /// Whether the Mac stays awake. Nil while no runtime says it.
+    @Published var awake: Awake?
+
+    /// Counts what was asked, so an answer that is older than the last one taken, or
+    /// than the last change, does not replace it.
+    private var awakeAsked = 0, awakeTaken = 0
+
+    func readAwake() async {
+        awakeAsked += 1
+        let asked = awakeAsked
+        let now = try? await store.api.awake()
+        takeAwake(now, asked: asked)
+    }
+
+    func takeAwake(_ now: Awake?, asked: Int) {
+        guard asked > awakeTaken else { return }
+        awakeTaken = asked
+        awake = now
+    }
+
+    func nextAwakeAsk() -> Int {
+        awakeAsked += 1
+        return awakeAsked
+    }
+
+    func setAwake(_ change: [String: any Sendable]) {
+        Task {
+            do {
+                let now = try await store.api.setAwake(change)
+                // Newer than whatever was asked before its answer came.
+                takeAwake(now, asked: nextAwakeAsk())
+            } catch {
+                await readAwake()
+                notice = "The change was not taken. Only the installed app changes it."
+            }
+        }
+    }
+
     func readBypass() async { bypass = await store.launcher.bypass() }
 
     func setBypass(_ on: Bool) {

@@ -44,6 +44,8 @@ pub(crate) const MAX_WAKES: u32 = 6;
 /// The orchestrator is told this often at once of one agent, then as seldom as an
 /// agent is woken. Nothing the agent says wins more.
 const MAX_TELLS: u32 = 6;
+/// A declared wait keeps the Mac awake for no longer than this.
+const WAIT_COUNTS_MS: u64 = 2 * 60 * 60_000;
 /// Plans of one task that count as new ones.
 const MAX_TOTALS: usize = 16;
 /// A number that has not moved for this long while the agent works says so.
@@ -414,6 +416,7 @@ impl Book {
                 }
                 task.wait = Some(TaskWait {
                     until_ms: now + u64::from(minutes) * 60_000,
+                    since_ms: Some(now),
                     what: cut(&what),
                 });
             }
@@ -434,6 +437,34 @@ impl Book {
         }
         self.save();
         Ok(task)
+    }
+
+    /// An open task with n below m. One that only reported has none.
+    pub(crate) fn has_work_left(&self, agent: &str) -> bool {
+        self.get(agent).is_some_and(|task| {
+            !task.reported_only()
+                && task
+                    .progress
+                    .as_ref()
+                    .is_some_and(|progress| progress.done < progress.total)
+        })
+    }
+
+    /// Whether an agent's own job is under way, as it said. It keeps the Mac awake, so
+    /// only with work left, and not for long.
+    pub(crate) fn waits_for_its_job(&self, agent: &str, now: u64) -> bool {
+        let Some(task) = self.get(agent) else {
+            return false;
+        };
+        let asks = task.question.is_some() || task.waiting_for_user.is_some();
+        self.has_work_left(agent)
+            && !asks
+            && task.wait.as_ref().is_some_and(|wait| {
+                now < wait.until_ms
+                    && wait
+                        .since_ms
+                        .is_some_and(|since| (since..since + WAIT_COUNTS_MS).contains(&now))
+            })
     }
 
     /// Why a task is not finished. Empty when it may be closed.
@@ -862,6 +893,7 @@ impl Book {
                     question: old.question.as_deref().map(cut),
                     waiting_for_user: old.waiting_for_user.as_deref().map(cut),
                     wait: old.wait.map(|wait| TaskWait {
+                        since_ms: None,
                         until_ms: ms(wait.until),
                         what: cut(&wait.what),
                     }),

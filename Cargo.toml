@@ -20,6 +20,10 @@ include = [
     "Cargo.toml",
 ]
 
+[features]
+# Holds a closed lid for real. Only for the person's own trial, never in tests.
+lid-live = []
+
 [[bin]]
 name = "orchestrator"
 path = "src/main.rs"
