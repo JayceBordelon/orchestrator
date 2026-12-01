@@ -1782,7 +1782,7 @@ fn the_mac_is_kept_awake_while_an_agent_works_and_not_a_second_longer() {
     let ended = Instant::now();
     wait_until("the release", || !keeps_awake(server));
     assert!(
-        ended.elapsed() < Duration::from_secs(2),
+        ended.elapsed() < Duration::from_secs(1),
         "{:?}",
         ended.elapsed()
     );

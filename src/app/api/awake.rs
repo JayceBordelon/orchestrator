@@ -10,7 +10,7 @@ use crate::awake::{Event, Mode, Settings};
 use super::responses::{encode_error, encode_success};
 
 /// Released within a second of the last agent that finishes.
-const LOOK_EVERY: Duration = Duration::from_millis(900);
+const LOOK_EVERY: Duration = Duration::from_millis(500);
 /// While nothing is held there is nothing to let go of in time.
 const REST_EVERY: Duration = Duration::from_secs(5);
 

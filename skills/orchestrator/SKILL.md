@@ -176,6 +176,7 @@ If a wait fails or returns `blocked`, inspect `agent get` and `agent read` befor
 
 `orchestrator rules` prints the rules of your role. Follow them.
 
+- The Mac stays awake while agents work, and `orchestrator awake` says how it is set. Only the person changes it, so tell them when it should be different. When a sleep cut you off, you are prompted to go on by itself.
 - Say how far you are with `orchestrator progress <done> <total> "<now>"`, at the start, after each assignment and at the end. It speaks for the agent in whose pane it runs and for no other. Without arguments it shows every agent. Name the assignments with `--assignment done:<text>`, `current:`, `open:` or `blocked:`.
 - `orchestrator task open <agent> "<goal>" --done-when "<check>"` after you start an agent. You are its parent, so you change and close its task. `orchestrator task` shows what is open.
 - `orchestrator task wait <agent> <minutes> "<what>"` while a job runs by itself, `ask` when you need an answer, `resume` when it is over, `note` for what happened.
