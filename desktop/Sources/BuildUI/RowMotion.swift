@@ -57,6 +57,8 @@ struct RowMotion {
     private(set) var height = Spring(0, pull: pull)
     private(set) var gap = Spring(Double(Stage.cardGap(1)), pull: pull)
     private var didShow = false
+    /// The width no card gets narrower than, the row scrolls instead.
+    private var least = Stage.narrowest
     /// How far the row is scrolled, when its cards do not fit.
     var scroll: CGFloat = 0
 
@@ -86,6 +88,7 @@ struct RowMotion {
                 items.insert(item, at: place)
             }
         }
+        self.least = least
         width.target = Double(Stage.cardWidth(count: ids.count, inner: inner, least: least))
         gap.target = Double(Stage.cardGap(ids.count))
         height.target = ids.isEmpty ? 0 : Double(full)
@@ -128,7 +131,7 @@ struct RowMotion {
         // that does not scroll yields to the room there is.
         let presence = items.reduce(0) { $0 + CGFloat($1.presence.value) }
         let free = (inner - gaps.dropFirst().reduce(0, +)) / max(presence, 0.001)
-        let unit = scrollRoom(inner: inner) > 0 ? CGFloat(width.value) : min(CGFloat(width.value), free)
+        let unit = max(min(CGFloat(width.value), free), min(CGFloat(width.value), least))
         let parts = items.map { (item: $0, width: unit * CGFloat($0.presence.value)) }
         let total = parts.reduce(0) { $0 + $1.width } + gaps.dropFirst().reduce(0, +)
         let room = max(total - inner, 0)
@@ -146,7 +149,7 @@ struct RowMotion {
 
     /// How far the row can be scrolled.
     func scrollRoom(inner: CGFloat) -> CGFloat {
-        let count = CGFloat(items.count)
+        let count = CGFloat(items.count { !$0.isLeaving })
         // A width that was shared out fits but for rounding.
         let over = CGFloat(width.target) * count + CGFloat(gap.target) * max(count - 1, 0) - inner
         return over > 0.5 ? over : 0

@@ -227,6 +227,39 @@ final class LayoutTests: XCTestCase {
         window.contentView = nil
     }
 
+    /// Text gets the wider card when the card is there, and the narrower at once.
+    func testTextFollowsTheWidthOfItsCard() {
+        let model = model(Self.samples[1])
+        let all = Self.rows(Self.samples[1])
+        func show(_ count: Int) {
+            model.store.show(
+                phase: .live, rows: Array(all.prefix(count)), journal: [], master: PictureTests.master, masterState: .idle)
+        }
+        show(10)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let stage = StageView(model: model, settings: StageSettings(scale: 1, now: PictureTests.now))
+        stage.isShown = { true }
+        stage.frame = window.contentLayoutRect
+        window.contentView = stage
+        stage.layoutSubtreeIfNeeded()
+        let narrow = stage.textIsLaidOutFor
+        XCTAssertEqual(narrow, (1402 - 72) / 10, accuracy: 0.5)
+        show(3)
+        var steps = 0
+        while stage.step(1.0 / 120), steps < 2000 {
+            steps += 1
+            for card in stage.frames.cards.values where card.width > 20 {
+                XCTAssertLessThanOrEqual(stage.textIsLaidOutFor, narrow + 0.5 + (stage.frames.cards.count == 3 ? 400 : 0))
+            }
+        }
+        XCTAssertEqual(stage.textIsLaidOutFor, 330, accuracy: 0.5, "it has the room in the end")
+        show(10)
+        XCTAssertEqual(stage.textIsLaidOutFor, narrow, accuracy: 0.5, "at once")
+        window.contentView = nil
+    }
+
     func testPhasesAndProblemsFit() {
         for phase in [
             Phase.starting, .offline(String(repeating: "reason ", count: 60)), .versionMismatch(server: 99),

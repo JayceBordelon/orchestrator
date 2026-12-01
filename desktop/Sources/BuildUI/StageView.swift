@@ -161,10 +161,25 @@ final class StageView: NSView {
         measure()
     }
 
-    private var shownWidth: CGFloat = 0
+    /// The width texts are laid out for. A card that gets wider gets its text
+    /// for that when it is, and one that gets narrower at once, so no letter is
+    /// ever outside its card.
+    private var textWidth: CGFloat = 0
+
+    private func layText() {
+        // Those that still leave take their room too.
+        let there = Set(motion.items.map(\.id)).union(rows.map(\.id)).count
+        let room = Stage.cardWidth(count: there, inner: stage.inner, least: least)
+        let isThere = motion.isAtRest && abs(CGFloat(motion.width.value) - cardWidth) < 0.5
+        let isMoving = canMove && textWidth > 0 && !isThere
+        let wanted = isMoving ? min(cardWidth, room, textWidth) : cardWidth
+        guard wanted != textWidth else { return }
+        textWidth = wanted
+        rows.forEach(show)
+    }
 
     private func show(_ row: AgentRow) {
-        let card = AgentCard(model: model, row: row, now: settings.now, width: cardWidth, scale: settings.scale)
+        let card = AgentCard(model: model, row: row, now: settings.now, width: textWidth > 0 ? textWidth : cardWidth, scale: settings.scale)
         let staged = Staged(settings: settings, name: row.id, content: card)
         if let host = cards[row.id] {
             host.host.rootView = staged
@@ -189,12 +204,9 @@ final class StageView: NSView {
     /// How tall the row has to be for its tallest card, and where it goes.
     private func measure() {
         guard bounds.width > 1 else { return }
-        if cardWidth != shownWidth {
-            shownWidth = cardWidth
-            rows.forEach(show)
-        }
+        layText()
         let tallest = rows.map { row -> CGFloat in
-            let width = cardWidth
+            let width = textWidth
             let text = AgentCardText(row: row, width: width, scale: settings.scale)
                 .padding(AgentCard.inset(width, settings.scale)).frame(width: width)
                 .environment(\.textScale, settings.scale)
@@ -236,11 +248,17 @@ final class StageView: NSView {
             world.draw()
         }
         guard !motion.isAtRest || fades || shownPanes.isEmpty else { return false }
+        let wasMoving = !motion.isAtRest
         let moves = motion.advance(step) || fades
         for (id, host) in cards where !motion.items.contains(where: { $0.id == id }) {
             host.removeFromSuperview()
             cards[id] = nil
             looks[id] = nil
+        }
+        // Now there is room for what the cards grew for.
+        if wasMoving, motion.isAtRest, textWidth != cardWidth {
+            measure()
+            return true
         }
         place()
         return moves
@@ -401,6 +419,7 @@ final class StageView: NSView {
     }
 
     func step(_ seconds: Double) -> Bool { move(seconds) }
+    var textIsLaidOutFor: CGFloat { textWidth }
     var drift: Double { world.drift }
     var counts: (left: Int, right: Int) { (leftCount.rootView.content.count, rightCount.rootView.content.count) }
 }
