@@ -190,7 +190,9 @@ fn run_handoff_import_server(socket_path: &Path, token: &str) -> io::Result<()> 
             &mut imports,
         )?;
         crate::server::handoff::report_restored(&mut received.stream)?;
-        if std::env::var("ORCHESTRATOR_RT_TEST_HANDOFF_IMPORT_FAIL").as_deref() == Ok("after_restored") {
+        if std::env::var("ORCHESTRATOR_RT_TEST_HANDOFF_IMPORT_FAIL").as_deref()
+            == Ok("after_restored")
+        {
             return Err(io::Error::other(
                 "test handoff import failure after restored",
             ));
@@ -250,7 +252,7 @@ fn print_ready_message(api_socket: &Path, client_socket: &Path) {
         api_socket.display(),
         client_socket.display(),
         crate::session::data_dir()
-            .join("build-server.log")
+            .join("orchestrator-server.log")
             .display()
     );
     // The launching terminal may already be gone; the server keeps running.
@@ -259,5 +261,5 @@ fn print_ready_message(api_socket: &Path, client_socket: &Path) {
 
 /// Initialize logging for the server process.
 fn init_logging() {
-    crate::logging::init_file_logging("build-server.log");
+    crate::logging::init_file_logging("orchestrator-server.log");
 }

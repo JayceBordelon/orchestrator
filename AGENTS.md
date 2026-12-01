@@ -97,7 +97,7 @@ For broad refactors or release-risk regressions, classify the risk before editin
 
 When testing a new binary from inside an existing build session, use
 `cargo run -- ...` and clear inherited build socket overrides so the debug
-binary talks to the debug `build-dev` server instead of the installed
+binary talks to the debug `orchestrator-dev` server instead of the installed
 server:
 
 ```bash
@@ -106,7 +106,7 @@ env -u ORCHESTRATOR_RT_SOCKET_PATH -u ORCHESTRATOR_RT_CLIENT_SOCKET_PATH cargo r
 
 ## Agent Detection Updates
 
-Agent detection changes should use the manifest hot-reload loop. Use the project-local `build-throwaway-repro` skill to create a disposable named session and drive the real agent UI through build's CLI/API into the target state. Read the pane with `build agent read <pane> --source detection --format text` and inspect matching with `build agent explain <pane> --json`. Update the bundled manifest in `src/detect/manifests/<agent>.toml`, copy that manifest to the local override path at `~/.config/build/agent-detection/<agent>.toml`, then run `build server reload-agent-manifests` against the session under test. Before writing the override, check whether one already exists. Never overwrite or remove a pre-existing override without alignment. Once the rule is correct, remove the temporary override or restore the previous one exactly so the committed bundled manifest remains the source of truth.
+Agent detection changes should use the manifest hot-reload loop. Use the project-local `build-throwaway-repro` skill to create a disposable named session and drive the real agent UI through build's CLI/API into the target state. Read the pane with `build agent read <pane> --source detection --format text` and inspect matching with `build agent explain <pane> --json`. Update the bundled manifest in `src/detect/manifests/<agent>.toml`, copy that manifest to the local override path at `~/.config/orchestrator/agent-detection/<agent>.toml`, then run `build server reload-agent-manifests` against the session under test. Before writing the override, check whether one already exists. Never overwrite or remove a pre-existing override without alignment. Once the rule is correct, remove the temporary override or restore the previous one exactly so the committed bundled manifest remains the source of truth.
 
 Unit-test build's detection engine, not individual CLI agents' screen or title conventions. Use synthetic manifests and minimal input strings to test parsing, regions, matching, AND/OR/NOT gates, rule priority, skip-state semantics, source precedence, cache reload behavior, and update flow. Keep bundled-manifest schema validation, process identification, and integration hook/protocol tests. Do not add tests that classify captured or invented CLI screens against bundled agent rules, or freeze an agent's specific detection rule IDs and priorities.
 

@@ -13,7 +13,8 @@ fn bridge_child() {
         return;
     };
     let stream = crate::ipc::connect_local_stream(&PathBuf::from(path)).unwrap();
-    let timeout = (std::env::var_os("ORCHESTRATOR_RT_BRIDGE_TEST_LEGACY").is_none()).then_some(TIMEOUT);
+    let timeout =
+        (std::env::var_os("ORCHESTRATOR_RT_BRIDGE_TEST_LEGACY").is_none()).then_some(TIMEOUT);
     super::unix_common::forward_remote_bridge_stdio_with_timeout(stream, timeout).unwrap();
 }
 

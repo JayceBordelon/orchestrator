@@ -132,7 +132,7 @@ fn named_sessions_use_separate_servers_and_workspace_state() {
     assert!(alpha_session["socket_path"]
         .as_str()
         .unwrap()
-        .ends_with("/sessions/alpha/build.sock"));
+        .ends_with("/sessions/alpha/orchestrator.sock"));
     assert!(beta_session["session_dir"]
         .as_str()
         .unwrap()
@@ -371,7 +371,7 @@ fn status_commands_report_client_and_server_versions() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let socket_path = runtime_dir.join("build.sock");
+    let socket_path = runtime_dir.join("orchestrator.sock");
 
     let build = spawn_build(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
@@ -533,8 +533,8 @@ fn server_stop_command_shuts_down_running_server() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let socket_path = runtime_dir.join("build.sock");
-    let client_socket = runtime_dir.join("build-client.sock");
+    let socket_path = runtime_dir.join("orchestrator.sock");
+    let client_socket = runtime_dir.join("orchestrator-client.sock");
 
     let mut build = spawn_build(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
@@ -573,8 +573,8 @@ fn server_stop_then_restart_restores_pane_history() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let socket_path = runtime_dir.join("build.sock");
-    let client_socket = runtime_dir.join("build-client.sock");
+    let socket_path = runtime_dir.join("orchestrator.sock");
+    let client_socket = runtime_dir.join("orchestrator-client.sock");
     let marker = "PERSISTED_HISTORY_AFTER_STOP";
 
     let mut build = spawn_build_with_pane_history(&config_home, &runtime_dir, &socket_path);
@@ -665,7 +665,7 @@ fn unloaded_session_survives_autosave_and_shutdown_when_recovery_is_blocked() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let socket_path = runtime_dir.join("build.sock");
+    let socket_path = runtime_dir.join("orchestrator.sock");
     let data_dir = config_home.join(app_dir_name());
     fs::create_dir_all(&data_dir).unwrap();
     let session_path = data_dir.join("session.json");
@@ -683,7 +683,7 @@ fn unloaded_session_survives_autosave_and_shutdown_when_recovery_is_blocked() {
         Duration::from_secs(10),
         Duration::from_millis(25),
         || {
-            fs::read_to_string(data_dir.join("build-server.log"))
+            fs::read_to_string(data_dir.join("orchestrator-server.log"))
                 .is_ok_and(|log| log.contains("event=\"persist.save\""))
         }
     ));
@@ -702,7 +702,7 @@ fn session_appearing_after_startup_is_preserved_before_autosave() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let socket_path = runtime_dir.join("build.sock");
+    let socket_path = runtime_dir.join("orchestrator.sock");
     let data_dir = config_home.join(app_dir_name());
     let build = spawn_build(&config_home, &runtime_dir, &socket_path);
     wait_for_socket(&socket_path, Duration::from_secs(5));
@@ -720,7 +720,7 @@ fn session_appearing_after_startup_is_preserved_before_autosave() {
         Duration::from_secs(10),
         Duration::from_millis(25),
         || {
-            fs::read_to_string(data_dir.join("build-server.log"))
+            fs::read_to_string(data_dir.join("orchestrator-server.log"))
                 .is_ok_and(|log| log.contains("event=\"persist.save\""))
         }
     ));
@@ -737,8 +737,8 @@ fn server_start_restores_legacy_session_through_api_identity() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let socket_path = runtime_dir.join("build.sock");
-    let client_socket = runtime_dir.join("build-client.sock");
+    let socket_path = runtime_dir.join("orchestrator.sock");
+    let client_socket = runtime_dir.join("orchestrator-client.sock");
     let data_dir = config_home.join(app_dir_name());
     let pion_cwd = base.join("legacy-pion");
     let build_cwd = base.join("legacy-build");

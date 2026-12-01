@@ -85,7 +85,7 @@
         in
         {
           default = pkgs.mkShell {
-            name = "build-dev";
+            name = "orchestrator-dev";
             packages = with pkgs; [
               cargo-nextest
               cmake

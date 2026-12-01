@@ -1,14 +1,14 @@
 #!/bin/bash
 # Runs a debug build in a home of its own, so it can not reach the installed
 # runtime: every inherited variable is dropped, HOME is replaced, launchd is
-# kept out, and a binary that does not use the build-dev directory is refused.
+# kept out, and a binary that does not use the orchestrator-dev directory is refused.
 #   dev-runtime serve | dir | env <program> ... | <any build command> ...
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 binary=${DEV_BINARY:-$root/target/gate/release/build-cli}
 # Short, because socket paths are limited to about 100 bytes.
 home=${DEV_HOME:-/tmp/build-desktop-dev}
-directory="$home/.config/build-dev"
+directory="$home/.config/orchestrator-dev"
 mkdir -p "$directory" "$home/bin" "$home/tmp"
 chmod 700 "$home"
 cp "$root/desktop/scripts/fake-claude" "$home/bin/fake-claude"

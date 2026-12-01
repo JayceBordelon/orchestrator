@@ -562,8 +562,8 @@ pub(crate) mod unix_image_files;
 #[cfg(unix)]
 pub(crate) use unix_common::{
     begin_cli_output, end_cli_output, forward_remote_bridge_stdio, ignore_server_hangup,
-    local_stream_peer_description, local_stream_peer_pid, process_ancestry, spawn_server_signal_monitor, ChildPipe,
-    RemoteBridgeWake,
+    local_stream_peer_description, local_stream_peer_pid, process_ancestry,
+    spawn_server_signal_monitor, ChildPipe, RemoteBridgeWake,
 };
 
 /// Identity and kinship of one process, enough to tell it apart from a later
@@ -983,7 +983,10 @@ mod tests {
     #[test]
     fn parse_agent_env_hint_ignores_missing_or_unknown_agents() {
         assert_eq!(parse_agent_env_hint(b"PATH=/bin\0TERM=xterm\0"), None);
-        assert_eq!(parse_agent_env_hint(b"ORCHESTRATOR_RT_AGENT=not-an-agent\0"), None);
+        assert_eq!(
+            parse_agent_env_hint(b"ORCHESTRATOR_RT_AGENT=not-an-agent\0"),
+            None
+        );
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]

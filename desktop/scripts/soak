@@ -13,7 +13,7 @@ binary="$app/Contents/MacOS/build-desktop"
 mkdir -p "$out"
 log="$out/soak.log"
 end=$(($(date +%s) + $(printf '%.0f' "$(echo "$hours * 3600" | bc)")))
-socket=$("$run" dir)/build.sock
+socket=$("$run" dir)/orchestrator.sock
 app_kills=0; server_kills=0; app_deaths=0; server_deaths=0; minute=0
 server=0; pid=0
 

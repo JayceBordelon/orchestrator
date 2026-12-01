@@ -199,7 +199,10 @@ fn apply_pane_launch_env(cmd: &mut CommandBuilder, launch_env: &PaneLaunchEnv) {
     for (key, value) in &launch_env.extra {
         cmd.env(key, value);
     }
-    cmd.env(crate::ORCHESTRATOR_RT_ENV_VAR, crate::ORCHESTRATOR_RT_ENV_VALUE);
+    cmd.env(
+        crate::ORCHESTRATOR_RT_ENV_VAR,
+        crate::ORCHESTRATOR_RT_ENV_VALUE,
+    );
     crate::integration::apply_pane_base_env(cmd);
     crate::platform::apply_pane_runtime_marker(cmd);
     match &launch_env.identity {
@@ -3526,7 +3529,9 @@ impl PaneRuntime {
         self.terminal.synchronized_output_active()
     }
 
-    pub(crate) fn host_default_pair(&self) -> Option<(ratatui::style::Color, ratatui::style::Color)> {
+    pub(crate) fn host_default_pair(
+        &self,
+    ) -> Option<(ratatui::style::Color, ratatui::style::Color)> {
         self.terminal.host_default_pair()
     }
 

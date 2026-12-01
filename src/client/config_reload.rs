@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn init_logging() {
-    crate::logging::init_file_logging("build-client.log");
+    crate::logging::init_file_logging("orchestrator-client.log");
 }
 
 pub(super) fn apply_reload(

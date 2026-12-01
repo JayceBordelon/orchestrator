@@ -2,8 +2,8 @@
 //!
 //! The server:
 //! - Does not enter raw mode or read stdin
-//! - Creates and listens on both `build.sock` (existing JSON API) and
-//!   `build-client.sock` (new binary protocol)
+//! - Creates and listens on both `orchestrator.sock` (existing JSON API) and
+//!   `orchestrator-client.sock` (new binary protocol)
 //! - Initializes AppState and all PTYs from session restore or fresh state
 //! - Runs the main event loop (drain events, drain API requests, scheduled tasks)
 //! - Renders to a virtual ratatui Buffer in memory
@@ -331,6 +331,8 @@ impl HeadlessServer {
         let listener = bind_local_listener(&client_path)?;
         restrict_socket_permissions(&client_path)?;
         let client_socket_identity = socket_file_identity(&client_path)?;
+        #[cfg(unix)]
+        crate::old_name::link_old_sockets(&crate::api::socket_path(), &client_path);
         info!(path = %client_path.display(), "client protocol socket listening");
 
         // Set non-blocking on Unix so we can poll it from the event loop.

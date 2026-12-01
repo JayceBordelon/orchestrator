@@ -4294,7 +4294,7 @@ fn letta_session_hook_is_silent_and_encodes_default_conversation() {
         .arg("session")
         .env("ORCHESTRATOR_RT_ENV", "1")
         .env("ORCHESTRATOR_RT_PANE_ID", "w1:p2")
-        .env("ORCHESTRATOR_RT_SOCKET_PATH", "/tmp/build.sock")
+        .env("ORCHESTRATOR_RT_SOCKET_PATH", "/tmp/orchestrator.sock")
         .env("ORCHESTRATOR_RT_BIN_PATH", &fake_build)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

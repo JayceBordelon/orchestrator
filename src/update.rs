@@ -833,7 +833,8 @@ fn install_windows_update_with_installer(
 
 #[cfg(windows)]
 fn windows_installed_build_exe_path() -> Result<PathBuf, String> {
-    if let Some(install_dir) = env::var_os("ORCHESTRATOR_RT_INSTALL_DIR").filter(|value| !value.is_empty())
+    if let Some(install_dir) =
+        env::var_os("ORCHESTRATOR_RT_INSTALL_DIR").filter(|value| !value.is_empty())
     {
         return Ok(PathBuf::from(install_dir).join("build.exe"));
     }
@@ -2892,7 +2893,7 @@ mod tests {
         assert!(kept_server_notice_lines(&[], "0.10.0").is_empty());
 
         let socket_override = KeptServer {
-            label: "/tmp/build.sock",
+            label: "/tmp/orchestrator.sock",
             version: "0.9.1",
             stop_command: "build server stop",
             attach_command: None,
@@ -3279,7 +3280,9 @@ mod tests {
 
     #[test]
     fn running_inside_build_env_requires_marker() {
-        assert!(running_inside_build_env(Some(crate::ORCHESTRATOR_RT_ENV_VALUE)));
+        assert!(running_inside_build_env(Some(
+            crate::ORCHESTRATOR_RT_ENV_VALUE
+        )));
         assert!(!running_inside_build_env(None));
         assert!(!running_inside_build_env(Some("0")));
     }
@@ -3468,7 +3471,10 @@ mod tests {
     fn explicit_session_update_targets_only_that_session() {
         let _guard = env_lock().lock().unwrap();
         let config_home = set_test_config_home("explicit-session");
-        std::env::set_var(crate::api::SOCKET_PATH_ENV_VAR, "/tmp/ignored-build.sock");
+        std::env::set_var(
+            crate::api::SOCKET_PATH_ENV_VAR,
+            "/tmp/ignored-orchestrator.sock",
+        );
         std::env::remove_var(crate::session::SESSION_ENV_VAR);
         crate::session::clear_explicit_session_for_test();
         let args = vec![
@@ -3497,7 +3503,10 @@ mod tests {
     #[test]
     fn socket_override_update_targets_socket_not_env_session() {
         let _guard = env_lock().lock().unwrap();
-        std::env::set_var(crate::api::SOCKET_PATH_ENV_VAR, "/tmp/custom-build.sock");
+        std::env::set_var(
+            crate::api::SOCKET_PATH_ENV_VAR,
+            "/tmp/custom-orchestrator.sock",
+        );
         std::env::set_var(crate::session::SESSION_ENV_VAR, "work");
         crate::session::clear_explicit_session_for_test();
 
@@ -3511,7 +3520,7 @@ mod tests {
         assert_eq!(targets[0].name, None);
         assert_eq!(
             targets[0].socket_path,
-            PathBuf::from("/tmp/custom-build.sock")
+            PathBuf::from("/tmp/custom-orchestrator.sock")
         );
         assert!(targets[0]
             .stop_command

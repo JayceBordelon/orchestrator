@@ -312,7 +312,8 @@ fn request(method: Method) -> std::io::Result<Option<serde_json::Value>> {
 
 fn check() -> std::io::Result<i32> {
     let caller = std::env::var(crate::integration::ORCHESTRATOR_RT_PANE_ID_ENV_VAR).ok();
-    let inside = std::env::var(crate::ORCHESTRATOR_RT_ENV_VAR).as_deref() == Ok(crate::ORCHESTRATOR_RT_ENV_VALUE);
+    let inside = std::env::var(crate::ORCHESTRATOR_RT_ENV_VAR).as_deref()
+        == Ok(crate::ORCHESTRATOR_RT_ENV_VALUE);
     let Some(caller) = caller.filter(|pane| inside && !pane.is_empty()) else {
         eprintln!("refused: this is not a {PRODUCT_NAME} pane");
         return Ok(EXIT_REFUSED);

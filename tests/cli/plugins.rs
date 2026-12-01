@@ -670,7 +670,7 @@ mv "$ORCHESTRATOR_RT_PLUGIN_ROOT/result-$kind.tmp" "$ORCHESTRATOR_RT_PLUGIN_ROOT
     );
 
     // Model an existing installation from before generation directories.
-    let registry = config_home.join("build-dev/plugins.json");
+    let registry = config_home.join("orchestrator-dev/plugins.json");
     let mut entries: serde_json::Value =
         serde_json::from_slice(&fs::read(&registry).unwrap()).unwrap();
     let installed_root = PathBuf::from(entries[0]["plugin_root"].as_str().unwrap());
@@ -681,7 +681,9 @@ mv "$ORCHESTRATOR_RT_PLUGIN_ROOT/result-$kind.tmp" "$ORCHESTRATOR_RT_PLUGIN_ROOT
         .unwrap()
         .file_name()
         .unwrap();
-    let legacy_root = config_home.join("build-dev/plugins/github").join(component);
+    let legacy_root = config_home
+        .join("orchestrator-dev/plugins/github")
+        .join(component);
     fs::create_dir_all(legacy_root.parent().unwrap()).unwrap();
     fs::rename(&installed_root, &legacy_root).unwrap();
     entries[0]["plugin_root"] = serde_json::json!(legacy_root);
@@ -798,7 +800,7 @@ mv "$ORCHESTRATOR_RT_PLUGIN_ROOT/result-$kind.tmp" "$ORCHESTRATOR_RT_PLUGIN_ROOT
 
     // Fail registry activation after the build, preserving the working version
     // and both running consumers' directories without a restore operation.
-    let registry = config_home.join("build-dev/plugins.json");
+    let registry = config_home.join("orchestrator-dev/plugins.json");
     let original_registry = fs::read(&registry).unwrap();
     let block_write = format!("mkdir '{}'", registry.with_extension("json.tmp").display());
     fs::write(
@@ -838,7 +840,7 @@ fn plugin_link_list_unlink_cli_smoke_test() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let socket_path = runtime_dir.join("build.sock");
+    let socket_path = runtime_dir.join("orchestrator.sock");
     let plugin_dir = base.join("plugins").join("layout");
     fs::create_dir_all(&plugin_dir).unwrap();
     fs::write(
@@ -995,8 +997,8 @@ fn plugin_install_usage_errors_include_options_without_installing() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("usage: build plugin install"), "{stderr}");
         assert!(stderr.contains("[--ref REF] [--yes|-y]"), "{stderr}");
-        assert!(!config_home.join("build-dev/plugins").exists());
-        assert!(!config_home.join("build-dev/plugins.json").exists());
+        assert!(!config_home.join("orchestrator-dev/plugins").exists());
+        assert!(!config_home.join("orchestrator-dev/plugins.json").exists());
         assert!(!state_home.exists());
     }
 

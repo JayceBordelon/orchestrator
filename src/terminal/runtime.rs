@@ -364,7 +364,9 @@ impl TerminalRuntime {
         self.0.may_hold_draft()
     }
 
-    pub(crate) fn host_default_pair(&self) -> Option<(ratatui::style::Color, ratatui::style::Color)> {
+    pub(crate) fn host_default_pair(
+        &self,
+    ) -> Option<(ratatui::style::Color, ratatui::style::Color)> {
         self.0.host_default_pair()
     }
 

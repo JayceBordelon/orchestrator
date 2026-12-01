@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ORCHESTRATOR_RT_BIN="${ORCHESTRATOR_RT_BIN:-$ROOT/target/debug/build-cli}"
-BASE="${BASE:-$(mktemp -d /tmp/build-handoff-smoke.XXXXXX)}"
+BASE="${BASE:-$(mktemp -d /tmp/orchestrator-handoff-smoke.XXXXXX)}"
 CONFIG_HOME="$BASE/config"
 RUNTIME_DIR="$BASE/runtime"
 STATE_DIR="$BASE/state"
@@ -47,24 +47,24 @@ run_build() {
 session_dir() {
   local session="$1"
   if [[ "$session" == "default" ]]; then
-    printf '%s/build-dev' "$CONFIG_HOME"
+    printf '%s/orchestrator-dev' "$CONFIG_HOME"
   else
-    printf '%s/build-dev/sessions/%s' "$CONFIG_HOME" "$session"
+    printf '%s/orchestrator-dev/sessions/%s' "$CONFIG_HOME" "$session"
   fi
 }
 
 api_socket() {
-  printf '%s/build.sock' "$(session_dir "$1")"
+  printf '%s/orchestrator.sock' "$(session_dir "$1")"
 }
 
 client_socket() {
-  printf '%s/build-client.sock' "$(session_dir "$1")"
+  printf '%s/orchestrator-client.sock' "$(session_dir "$1")"
 }
 
 assert_smoke_socket() {
   local socket="$1"
   case "$socket" in
-    "$CONFIG_HOME"/build-dev/build.sock | "$CONFIG_HOME"/build-dev/sessions/*/build.sock)
+    "$CONFIG_HOME"/orchestrator-dev/orchestrator.sock | "$CONFIG_HOME"/orchestrator-dev/sessions/*/orchestrator.sock)
       ;;
     *)
       echo "refusing to use non-smoke socket: $socket" >&2
@@ -182,8 +182,8 @@ echo "using build: $ORCHESTRATOR_RT_BIN"
 echo "smoke base: $BASE"
 
 cargo build --locked --manifest-path "$ROOT/Cargo.toml" >/dev/null
-mkdir -p "$CONFIG_HOME/build-dev" "$RUNTIME_DIR" "$STATE_DIR"
-printf 'onboarding = false\n' > "$CONFIG_HOME/build-dev/config.toml"
+mkdir -p "$CONFIG_HOME/orchestrator-dev" "$RUNTIME_DIR" "$STATE_DIR"
+printf 'onboarding = false\n' > "$CONFIG_HOME/orchestrator-dev/config.toml"
 
 for session in "${sessions[@]}"; do
   echo "starting smoke session $session at $(api_socket "$session")"

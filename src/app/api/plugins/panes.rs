@@ -266,12 +266,18 @@ impl App {
             crate::api::socket_path().display().to_string(),
         ));
         env.push(("ORCHESTRATOR_RT_ENV".to_string(), "1".to_string()));
-        env.push(("ORCHESTRATOR_RT_PLUGIN_ID".to_string(), plugin.plugin_id.clone()));
+        env.push((
+            "ORCHESTRATOR_RT_PLUGIN_ID".to_string(),
+            plugin.plugin_id.clone(),
+        ));
         env.push((
             "ORCHESTRATOR_RT_PLUGIN_ENTRYPOINT_ID".to_string(),
             entrypoint.to_string(),
         ));
-        env.push(("ORCHESTRATOR_RT_PLUGIN_CONTEXT_JSON".to_string(), context_json));
+        env.push((
+            "ORCHESTRATOR_RT_PLUGIN_CONTEXT_JSON".to_string(),
+            context_json,
+        ));
         if let Ok(current_exe) = crate::platform::launch_executable() {
             env.push((
                 "ORCHESTRATOR_RT_BIN_PATH".to_string(),

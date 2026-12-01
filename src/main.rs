@@ -74,7 +74,7 @@ mod workspace;
 mod worktree;
 
 const DEFAULT_CONFIG: &str = r##"# build configuration
-# Place this file at ~/.config/build/config.toml
+# Place this file at ~/.config/orchestrator/config.toml
 
 # Show first-run notification setup on startup.
 # Missing also shows onboarding; set false after you've chosen.
@@ -465,7 +465,10 @@ pane_history = false
 const SKILL: &str = include_str!("../skills/build/SKILL.md");
 
 fn should_block_nested(config: &config::Config) -> bool {
-    should_block_nested_for_env(config, std::env::var(ORCHESTRATOR_RT_ENV_VAR).ok().as_deref())
+    should_block_nested_for_env(
+        config,
+        std::env::var(ORCHESTRATOR_RT_ENV_VAR).ok().as_deref(),
+    )
 }
 
 fn should_block_nested_for_env(config: &config::Config, build_env: Option<&str>) -> bool {
@@ -526,6 +529,17 @@ fn finish_cli(outcome: io::Result<cli::CommandOutcome>) -> io::Result<()> {
 fn main() -> io::Result<()> {
     old_name::adopt_env();
     fork_identity::detach_from_legacy_runtime_env();
+    let mut words = std::env::args().skip(1);
+    let is_server = words.next().is_some_and(|word| word == "server");
+    let rest: Vec<String> = words.collect();
+    let handoff = rest
+        .first()
+        .filter(|word| *word == "--handoff-import")
+        .and_then(|_| rest.get(1));
+    old_name::settle(
+        is_server && (rest.is_empty() || handoff.is_some()),
+        handoff.map(std::path::Path::new),
+    );
     legacy_migration::migrate_legacy_settings();
     let raw_args: Vec<String> = match args_as_utf8(std::env::args_os()) {
         Ok(args) => args,

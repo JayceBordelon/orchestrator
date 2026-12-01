@@ -22,7 +22,7 @@ pub(super) fn unique_test_dir() -> PathBuf {
 
 pub(super) fn managed_github_plugin_dir(config_home: &Path) -> PathBuf {
     config_home
-        .join("build-dev")
+        .join("orchestrator-dev")
         .join("plugins")
         .join("github-installations")
 }
@@ -146,7 +146,7 @@ pub(super) fn spawn_build_with_pane_history(
 
 pub(super) fn app_dir_name() -> &'static str {
     if cfg!(debug_assertions) {
-        "build-dev"
+        "orchestrator-dev"
     } else {
         "build"
     }
@@ -157,7 +157,7 @@ pub(super) fn named_session_socket(config_home: &Path, session: &str) -> PathBuf
         .join(app_dir_name())
         .join("sessions")
         .join(session)
-        .join("build.sock")
+        .join("orchestrator.sock")
 }
 
 pub(super) fn spawn_named_server(

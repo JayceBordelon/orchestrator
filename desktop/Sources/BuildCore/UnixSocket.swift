@@ -11,6 +11,9 @@ public final class UnixSocket: @unchecked Sendable {
 
     deinit { close() }
 
+    /// Whether anything listens there. Nothing is sent.
+    public static func accepts(_ path: String) -> Bool { (try? connect(path: path)) != nil }
+
     public static func connect(path: String) throws -> UnixSocket {
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw WireError.io(errno) }

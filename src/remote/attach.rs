@@ -1884,7 +1884,7 @@ fn remote_binary_candidates(
 
 fn windows_remote_binary_candidate_command() -> String {
     windows_powershell_script_command(&format!(
-        r#"function Emit-BuildPath([string]$CandidatePath) {{ if ([string]::IsNullOrWhiteSpace($CandidatePath) -or -not (Test-Path -LiteralPath $CandidatePath -PathType Leaf)) {{ return }}; $candidateFullPath = [System.IO.Path]::GetFullPath($CandidatePath); $encodedCandidate = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($candidateFullPath)); [Console]::Out.WriteLine('{WINDOWS_REMOTE_PATH_MARKER}' + $encodedCandidate) }}; $pathCommand = Get-Command build.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if ($null -ne $pathCommand) {{ Emit-BuildPath $pathCommand.Source }}; $userSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; Get-CimInstance Win32_Process -Filter "Name = 'build.exe' OR Name = 'build-dev.exe'" -ErrorAction SilentlyContinue | ForEach-Object {{ $owner = Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid -ErrorAction SilentlyContinue; if ($owner.ReturnValue -eq 0 -and $owner.Sid -eq $userSid) {{ Emit-BuildPath $_.ExecutablePath }} }}; $buildHome = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_HOME)) {{ Join-Path $env:USERPROFILE '.build' }} else {{ $env:ORCHESTRATOR_RT_HOME }}; $activeJunction = Get-Item -LiteralPath (Join-Path $buildHome 'packages\standalone\current') -Force -ErrorAction SilentlyContinue; if ($null -ne $activeJunction -and -not [string]::IsNullOrWhiteSpace([string]$activeJunction.Target)) {{ Emit-BuildPath (Join-Path ([string]$activeJunction.Target) 'build.exe') }}; exit 0"#
+        r#"function Emit-BuildPath([string]$CandidatePath) {{ if ([string]::IsNullOrWhiteSpace($CandidatePath) -or -not (Test-Path -LiteralPath $CandidatePath -PathType Leaf)) {{ return }}; $candidateFullPath = [System.IO.Path]::GetFullPath($CandidatePath); $encodedCandidate = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($candidateFullPath)); [Console]::Out.WriteLine('{WINDOWS_REMOTE_PATH_MARKER}' + $encodedCandidate) }}; $pathCommand = Get-Command build.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if ($null -ne $pathCommand) {{ Emit-BuildPath $pathCommand.Source }}; $userSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; Get-CimInstance Win32_Process -Filter "Name = 'build.exe' OR Name = 'orchestrator-dev.exe'" -ErrorAction SilentlyContinue | ForEach-Object {{ $owner = Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid -ErrorAction SilentlyContinue; if ($owner.ReturnValue -eq 0 -and $owner.Sid -eq $userSid) {{ Emit-BuildPath $_.ExecutablePath }} }}; $buildHome = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_HOME)) {{ Join-Path $env:USERPROFILE '.build' }} else {{ $env:ORCHESTRATOR_RT_HOME }}; $activeJunction = Get-Item -LiteralPath (Join-Path $buildHome 'packages\standalone\current') -Force -ErrorAction SilentlyContinue; if ($null -ne $activeJunction -and -not [string]::IsNullOrWhiteSpace([string]$activeJunction.Target)) {{ Emit-BuildPath (Join-Path ([string]$activeJunction.Target) 'build.exe') }}; exit 0"#
     ))
 }
 
@@ -3688,9 +3688,10 @@ mod tests {
     #[test]
     #[ignore = "requires a private loopback OpenSSH fixture"]
     fn shared_transport_loopback_fixture() {
-        let config = std::env::var_os("ORCHESTRATOR_RT_SSH_FIXTURE_CONFIG").expect("fixture SSH config");
-        let control =
-            std::env::var_os("ORCHESTRATOR_RT_SSH_FIXTURE_CONTROL").expect("fixture control socket");
+        let config =
+            std::env::var_os("ORCHESTRATOR_RT_SSH_FIXTURE_CONFIG").expect("fixture SSH config");
+        let control = std::env::var_os("ORCHESTRATOR_RT_SSH_FIXTURE_CONTROL")
+            .expect("fixture control socket");
         let directory = crate::platform::create_remote_ssh_config_dir("ctl").unwrap();
         let config_path = directory.join("config");
         fs::copy(config, &config_path).unwrap();

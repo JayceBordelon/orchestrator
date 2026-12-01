@@ -180,7 +180,7 @@ pub fn data_dir_for(name: Option<&str>) -> PathBuf {
 }
 
 pub fn api_socket_path_for(name: Option<&str>) -> PathBuf {
-    data_dir_for(name).join("build.sock")
+    data_dir_for(name).join(crate::old_name::api_socket_name())
 }
 
 pub fn active_api_socket_path() -> PathBuf {
@@ -194,7 +194,7 @@ pub fn active_api_socket_path() -> PathBuf {
 }
 
 pub fn client_socket_path_for(name: Option<&str>) -> PathBuf {
-    data_dir_for(name).join("build-client.sock")
+    data_dir_for(name).join(crate::old_name::client_socket_name())
 }
 
 pub fn list_sessions() -> std::io::Result<Vec<SessionInfo>> {
@@ -324,7 +324,7 @@ pub fn delete_session(name: &str) -> Result<SessionInfo, String> {
     let Some(dir) = exact_session_dir_for_delete(name)? else {
         return Ok(session_info(Some(name)));
     };
-    let socket_path = dir.join("build.sock");
+    let socket_path = dir.join(crate::old_name::api_socket_name());
     if is_running_at(&socket_path) {
         return Err(format!(
             "session {name} is running; stop it before deleting"
@@ -885,7 +885,7 @@ mod tests {
             active_api_socket_path(),
             config_home
                 .join(crate::config::app_dir_name())
-                .join("build.sock")
+                .join("orchestrator.sock")
         );
         std::env::remove_var("XDG_CONFIG_HOME");
         std::env::remove_var(SESSION_ENV_VAR);
@@ -936,7 +936,7 @@ mod tests {
             active_api_socket_path(),
             config_home
                 .join(crate::config::app_dir_name())
-                .join("build.sock")
+                .join("orchestrator.sock")
         );
         std::env::remove_var("XDG_CONFIG_HOME");
         std::env::remove_var(SESSION_ENV_VAR);
@@ -996,13 +996,16 @@ mod tests {
     #[test]
     fn active_restart_after_update_guidance_respects_socket_override() {
         let _guard = env_lock().lock().unwrap();
-        std::env::set_var(crate::api::SOCKET_PATH_ENV_VAR, "/tmp/custom-build.sock");
+        std::env::set_var(
+            crate::api::SOCKET_PATH_ENV_VAR,
+            "/tmp/custom-orchestrator.sock",
+        );
         std::env::remove_var(SESSION_ENV_VAR);
         clear_explicit_session_for_test();
 
         assert_eq!(
             active_restart_after_update_guidance(),
-            "Stop the old server to use the new version.\nStopping exits pane processes.\nRun `ORCHESTRATOR_RT_SOCKET_PATH=/tmp/custom-build.sock build server stop`, then restart build with the same socket override."
+            "Stop the old server to use the new version.\nStopping exits pane processes.\nRun `ORCHESTRATOR_RT_SOCKET_PATH=/tmp/custom-orchestrator.sock build server stop`, then restart build with the same socket override."
         );
 
         std::env::remove_var(crate::api::SOCKET_PATH_ENV_VAR);
@@ -1026,7 +1029,7 @@ mod tests {
                 .join(crate::config::app_dir_name())
                 .join("sessions")
                 .join("work")
-                .join("build.sock")
+                .join("orchestrator.sock")
         );
         std::env::remove_var("XDG_CONFIG_HOME");
         std::env::remove_var(SESSION_ENV_VAR);
@@ -1056,7 +1059,7 @@ mod tests {
         let _guard = env_lock().lock().unwrap();
         std::env::set_var(SESSION_ENV_VAR, "bad/name");
         clear_explicit_session_for_test();
-        std::env::set_var(crate::api::SOCKET_PATH_ENV_VAR, "/tmp/build.sock");
+        std::env::set_var(crate::api::SOCKET_PATH_ENV_VAR, "/tmp/orchestrator.sock");
         let args = vec![
             "build".to_string(),
             "workspace".to_string(),
@@ -1067,7 +1070,10 @@ mod tests {
 
         assert_eq!(cleaned, vec!["build", "workspace", "list"]);
         assert!(!explicit_session_requested());
-        assert_eq!(active_api_socket_path(), PathBuf::from("/tmp/build.sock"));
+        assert_eq!(
+            active_api_socket_path(),
+            PathBuf::from("/tmp/orchestrator.sock")
+        );
         assert_eq!(std::env::var(SESSION_ENV_VAR).as_deref(), Ok("bad/name"));
 
         std::env::remove_var(SESSION_ENV_VAR);

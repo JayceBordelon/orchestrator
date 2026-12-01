@@ -44,9 +44,11 @@ pub(crate) fn draft_after(draft: bool, bytes: &[u8]) -> bool {
 /// A short name for a screen, so a question can be named on a command line.
 pub(crate) fn screen_fingerprint(screen: &str) -> String {
     // FNV-1a, which stays the same between builds.
-    let hash = screen.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    });
+    let hash = screen
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
     format!("{hash:016x}")
 }
 

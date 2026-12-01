@@ -43,8 +43,14 @@ impl App {
                 crate::api::socket_path().display().to_string(),
             ),
             ("ORCHESTRATOR_RT_ENV".to_string(), "1".to_string()),
-            ("ORCHESTRATOR_RT_PLUGIN_ID".to_string(), plugin.plugin_id.clone()),
-            ("ORCHESTRATOR_RT_PLUGIN_CONTEXT_JSON".to_string(), context_json),
+            (
+                "ORCHESTRATOR_RT_PLUGIN_ID".to_string(),
+                plugin.plugin_id.clone(),
+            ),
+            (
+                "ORCHESTRATOR_RT_PLUGIN_CONTEXT_JSON".to_string(),
+                context_json,
+            ),
         ]);
         if let Ok(current_exe) = crate::platform::launch_executable() {
             env.push((
@@ -53,7 +59,10 @@ impl App {
             ));
         }
         if let Some(action_id) = action_id.as_ref() {
-            env.push(("ORCHESTRATOR_RT_PLUGIN_ACTION_ID".to_string(), action_id.clone()));
+            env.push((
+                "ORCHESTRATOR_RT_PLUGIN_ACTION_ID".to_string(),
+                action_id.clone(),
+            ));
         }
         if let Some(event) = event.as_ref() {
             env.push(("ORCHESTRATOR_RT_PLUGIN_EVENT".to_string(), event.clone()));
@@ -62,7 +71,10 @@ impl App {
             env.push(("ORCHESTRATOR_RT_PLUGIN_EVENT_JSON".to_string(), event_json));
         }
         if let Some(workspace_id) = context.workspace_id.as_ref() {
-            env.push(("ORCHESTRATOR_RT_WORKSPACE_ID".to_string(), workspace_id.clone()));
+            env.push((
+                "ORCHESTRATOR_RT_WORKSPACE_ID".to_string(),
+                workspace_id.clone(),
+            ));
         }
         if let Some(tab_id) = context.tab_id.as_ref() {
             env.push(("ORCHESTRATOR_RT_TAB_ID".to_string(), tab_id.clone()));

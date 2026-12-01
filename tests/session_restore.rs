@@ -67,9 +67,9 @@ fn server_restores_while_git_metadata_is_blocked() {
         let base = fs::canonicalize(base).unwrap();
         let config_home = base.join("config");
         let runtime_dir = base.join("runtime");
-        let socket_path = runtime_dir.join("build.sock");
+        let socket_path = runtime_dir.join("orchestrator.sock");
         let data_dir = config_home.join(if cfg!(debug_assertions) {
-            "build-dev"
+            "orchestrator-dev"
         } else {
             "build"
         });

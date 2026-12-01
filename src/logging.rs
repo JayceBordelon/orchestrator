@@ -34,7 +34,7 @@ pub(crate) fn init_file_logging(file_name: &str) {
 pub(crate) fn help_log_paths_summary() -> String {
     let dir = crate::session::data_dir();
     format!(
-        "{} (plus build-client.log, build-server.log)",
+        "{} (plus orchestrator-client.log, orchestrator-server.log)",
         dir.join("build.log").display()
     )
 }

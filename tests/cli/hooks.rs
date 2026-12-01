@@ -58,7 +58,7 @@ fn run_shell_hook_with_env(
 ) -> Option<serde_json::Value> {
     let base = unique_test_dir();
     fs::create_dir_all(&base).unwrap();
-    let socket_path = base.join("build.sock");
+    let socket_path = base.join("orchestrator.sock");
     let listener = UnixListener::bind(&socket_path).unwrap();
     let hook_exited = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let server_hook_exited = hook_exited.clone();
@@ -302,7 +302,10 @@ fn devin_hook_reports_session_id_from_stdin_without_state() {
     let request = run_devin_hook(
         "session",
         r#"{"hook_event_name":"SessionStart","session_id":"devin-session","source":"startup"}"#,
-        &[("ORCHESTRATOR_RT_DEVIN_LIST_JSON", r#"[{"id":"older-session"}]"#)],
+        &[(
+            "ORCHESTRATOR_RT_DEVIN_LIST_JSON",
+            r#"[{"id":"older-session"}]"#,
+        )],
     )
     .expect("devin session start should report session identity");
 

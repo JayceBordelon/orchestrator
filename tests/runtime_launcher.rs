@@ -18,7 +18,7 @@ use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use serde_json::{json, Value};
 
 const BIN: &str = env!("CARGO_BIN_EXE_build-cli");
-const NAME: &str = "build";
+const NAME: &str = "orchestrator";
 const WAIT: Duration = Duration::from_secs(30);
 
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
@@ -464,7 +464,7 @@ fn teardown_from_inside_a_pane_outlives_its_caller() {
     wait_until("the runtime to end", || {
         !doomed.iter().any(|pid| alive(*pid))
     });
-    let log = home.config_dir().join("build-teardown.log");
+    let log = home.config_dir().join("orchestrator-teardown.log");
     wait_until("the teardown report", || {
         fs::read_to_string(&log).is_ok_and(|text| text.contains("stopped"))
     });
@@ -808,7 +808,7 @@ fn an_undelivered_handoff_is_kept() {
     report_master(&home, "working");
     home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
     wait_until("the pickup to give up", || {
-        fs::read_to_string(home.config_dir().join("build-pickup.log"))
+        fs::read_to_string(home.config_dir().join("orchestrator-pickup.log"))
             .is_ok_and(|text| text.contains("stays"))
     });
     assert_eq!(latest_handoff(&home), handoff);
@@ -944,9 +944,11 @@ fn an_answer_goes_only_to_the_question_that_was_seen() {
         text[from..upto].to_owned()
     };
     // FNV-1a, as the prompt to master names the question.
-    let seen = screen(&home).bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    });
+    let seen = screen(&home)
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
     let seen = format!("{seen:016x}");
     let claim = json!({ "target": pane, "question": seen, "option": "1",
         "caller_pane_id": master, "caller_pid": 1 });
@@ -998,4 +1000,47 @@ fn a_pane_and_the_command_know_the_variables_under_both_names() {
     assert!(text.contains(&format!("env:{pane}:{pane}:1")), "{text}");
     // With the old names alone the command found this runtime and this pane.
     assert!(text.contains(&format!("\"pane_id\":\"{pane}\"")), "{text}");
+}
+
+/// A runtime of today that a command from before the rename looks for.
+#[test]
+fn the_old_socket_names_lead_to_a_runtime_of_today() {
+    let mut home = Home::new();
+    home.start_server(None);
+    let socket = home.socket(None);
+    for (old, new) in [
+        ("build.sock", &socket.clone()),
+        (
+            "build-client.sock",
+            &socket.with_file_name("orchestrator-client.sock"),
+        ),
+    ] {
+        let link = socket.with_file_name(old);
+        wait_until("the link", || link.exists());
+        assert_eq!(
+            fs::read_link(&link).unwrap(),
+            Path::new(new.file_name().unwrap())
+        );
+        UnixStream::connect(&link).unwrap();
+    }
+}
+
+/// What moves, moves once, with a copy kept, and the old path still works.
+#[test]
+fn the_first_runtime_moves_the_old_place_and_keeps_the_original() {
+    let mut home = Home::new();
+    let config = home.dir.join(".config");
+    let old = config.join("build-dev");
+    let new = config.join("orchestrator-dev");
+    // `Home` prepared the place of today, as before the rename it was the old.
+    fs::rename(&new, &old).unwrap();
+    fs::write(old.join("note.txt"), "kept").unwrap();
+    let listed = home.run(&["session", "list", "--json"]);
+    assert!(listed.status.success(), "{listed:?}");
+    assert!(!new.exists(), "a command that starts nothing moves nothing");
+    home.start_server(None);
+    for dir in [&old, &new, &config.join("build-dev.before-orchestrator")] {
+        assert_eq!(fs::read_to_string(dir.join("note.txt")).unwrap(), "kept");
+    }
+    assert_eq!(fs::read_link(&old).unwrap(), new);
 }

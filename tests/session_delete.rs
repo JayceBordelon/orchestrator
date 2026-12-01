@@ -31,7 +31,7 @@ impl SessionConfig {
 
     fn session_dir(&self, name: &str) -> PathBuf {
         let app_dir = if cfg!(debug_assertions) {
-            "build-dev"
+            "orchestrator-dev"
         } else {
             "build"
         };
@@ -149,7 +149,7 @@ fn delete_session_distinguishes_case_sensitive_siblings() {
 fn delete_session_preserves_running_session() {
     let config = SessionConfig::new();
     let dir = config.create_session("Foo");
-    let _listener = std::os::unix::net::UnixListener::bind(dir.join("build.sock")).unwrap();
+    let _listener = std::os::unix::net::UnixListener::bind(dir.join("orchestrator.sock")).unwrap();
 
     let output = config.delete("Foo");
 

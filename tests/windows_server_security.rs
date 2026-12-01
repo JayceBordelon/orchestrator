@@ -101,7 +101,7 @@ fn server_integrity_requires_startup_consent_on_both_endpoints() {
         directory,
     };
     let app_dir = if cfg!(debug_assertions) {
-        "build-dev"
+        "orchestrator-dev"
     } else {
         "build"
     };
@@ -111,8 +111,8 @@ fn server_integrity_requires_startup_consent_on_both_endpoints() {
         .join("sessions")
         .join("integrity-test");
     let endpoints = [
-        session_dir.join("build.sock"),
-        session_dir.join("build-client.sock"),
+        session_dir.join("orchestrator.sock"),
+        session_dir.join("orchestrator-client.sock"),
     ];
 
     // Reuse the named session after stopping, proving consent is process-local.

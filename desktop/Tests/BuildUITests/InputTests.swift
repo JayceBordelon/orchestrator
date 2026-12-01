@@ -23,7 +23,7 @@ final class InputTests: XCTestCase {
             var address = sockaddr_un()
             address.sun_family = sa_family_t(AF_UNIX)
             withUnsafeMutableBytes(of: &address.sun_path) {
-                $0.copyBytes(from: Array("\(directory)/build-client.sock".utf8))
+                $0.copyBytes(from: Array("\(directory)/orchestrator-client.sock".utf8))
             }
             _ = withUnsafePointer(to: &address) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {

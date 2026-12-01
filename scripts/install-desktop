@@ -141,6 +141,6 @@ case "$action" in
         [ $dock = 0 ] || remove_from_dock
         rm -rf "$target" "$keep/previous"
         rmdir "$keep" 2>/dev/null || true
-        echo "removed $target. Your runtime, its sessions and ~/.config/build are untouched."
+        echo "removed $target. Your runtime, its sessions and ~/.config/orchestrator are untouched."
         ;;
 esac

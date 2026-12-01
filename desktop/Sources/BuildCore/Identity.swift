@@ -16,11 +16,21 @@ public let bundledTestDirectory = Bundle.main.object(forInfoDictionaryKey: "Buil
 /// directory of the installed one.
 public struct RuntimeLocation: Equatable, Sendable {
     public let directory: URL
+    /// A runtime from before the rename listens under its old names.
+    public let usesOldNames: Bool
 
-    public init(directory: URL) { self.directory = directory }
+    public init(directory: URL, usesOldNames: Bool = false) {
+        self.directory = directory
+        self.usesOldNames = usesOldNames
+    }
 
-    public var apiSocket: String { directory.appendingPathComponent("build.sock").path }
-    public var clientSocket: String { directory.appendingPathComponent("build-client.sock").path }
+    public var apiSocket: String {
+        directory.appendingPathComponent(usesOldNames ? "build.sock" : "orchestrator.sock").path
+    }
+
+    public var clientSocket: String {
+        directory.appendingPathComponent(usesOldNames ? "build-client.sock" : "orchestrator-client.sock").path
+    }
 
     /// `ORCHESTRATOR_RT_DESKTOP_DIR` wins, so tests name their own runtime. The
     /// inherited `ORCHESTRATOR_RT_SOCKET_PATH` is ignored on purpose: an app started
@@ -29,13 +39,14 @@ public struct RuntimeLocation: Equatable, Sendable {
     /// A bundle made for a test names its runtime itself and has no other, so
     /// it stays away from the installed one however it is launched.
     public static func resolve(
-        environment: [String: String], home: String, bundled: String? = bundledTestDirectory
+        environment: [String: String], home: String, bundled: String? = bundledTestDirectory,
+        isUp: (String) -> Bool = { UnixSocket.accepts($0) }
     ) -> RuntimeLocation {
         if let bundled, bundled.hasPrefix("/") {
-            return RuntimeLocation(directory: URL(fileURLWithPath: bundled))
+            return found(in: [bundled], isUp: isUp)
         }
         if let override = environment["ORCHESTRATOR_RT_DESKTOP_DIR"], override.hasPrefix("/") {
-            return RuntimeLocation(directory: URL(fileURLWithPath: override))
+            return found(in: [override], isUp: isUp)
         }
         let base: String
         if let xdg = environment["XDG_CONFIG_HOME"], xdg.hasPrefix("/") {
@@ -43,6 +54,19 @@ public struct RuntimeLocation: Equatable, Sendable {
         } else {
             base = home + "/.config"
         }
-        return RuntimeLocation(directory: URL(fileURLWithPath: base + "/" + Identity.productName))
+        return found(in: [base + "/orchestrator", base + "/build"], isUp: isUp)
+    }
+
+    /// The runtime that answers, one of today before one of the old name. The
+    /// first directory under today's names when none does.
+    private static func found(in directories: [String], isUp: (String) -> Bool) -> RuntimeLocation {
+        let places = directories.map { URL(fileURLWithPath: $0) }
+        for usesOldNames in [false, true] {
+            for place in places {
+                let location = RuntimeLocation(directory: place, usesOldNames: usesOldNames)
+                if isUp(location.apiSocket) { return location }
+            }
+        }
+        return RuntimeLocation(directory: places[0])
     }
 }

@@ -13,7 +13,7 @@ final class LiveTests: XCTestCase {
 
     static var script: String { root.appendingPathComponent("desktop/scripts/dev-runtime").path }
     static var location: RuntimeLocation {
-        RuntimeLocation(directory: URL(fileURLWithPath: home + "/.config/build-dev"))
+        RuntimeLocation(directory: URL(fileURLWithPath: home + "/.config/orchestrator-dev"))
     }
     static var environment: [String: String] {
         ["DEV_HOME": home, "HOME": NSHomeDirectory(), "USER": NSUserName(), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
@@ -294,7 +294,7 @@ final class HostileSocketTests: XCTestCase {
         let directory = "/tmp/build-hostile-\(getpid())"
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: directory) }
-        let path = directory + "/build-client.sock"
+        let path = directory + "/orchestrator-client.sock"
         let listener = socket(AF_UNIX, SOCK_STREAM, 0)
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)

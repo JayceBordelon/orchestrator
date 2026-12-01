@@ -3,6 +3,10 @@
 //! Remove after the first month: nothing here is for anything but the time in
 //! which a runtime, a hook, a script or a shell from before may still be in use.
 
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use portable_pty::CommandBuilder;
 
 /// Prefix of the runtime variables now and before.
@@ -60,6 +64,236 @@ pub(crate) fn mirror_env_pairs(pairs: &mut Vec<(String, String)>) {
     pairs.extend(both);
 }
 
+/// The old directory name beside `new`, a directory of today.
+fn old_dir_name() -> &'static str {
+    if cfg!(debug_assertions) {
+        "build-dev"
+    } else {
+        "build"
+    }
+}
+
+/// Set once at the start of `main`, when everything still lives under the old
+/// name: a runtime from before is up there, or nothing was moved yet.
+static OLD_PLACE_IN_USE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn old_place_in_use() -> bool {
+    OLD_PLACE_IN_USE.load(Ordering::Relaxed)
+}
+
+/// The directory and socket names in use.
+pub(crate) fn dir_name(new: &'static str) -> &'static str {
+    if old_place_in_use() {
+        old_dir_name()
+    } else {
+        new
+    }
+}
+
+/// What the socket names in use begin with.
+pub(crate) fn socket_stem() -> &'static str {
+    if old_place_in_use() {
+        OLD_SOCKET_STEM
+    } else {
+        "orchestrator"
+    }
+}
+
+/// Where a runtime of the old name may be beside the place in use, and what
+/// its sockets begin with.
+pub(crate) fn other_place(config_dir: &Path) -> Option<(PathBuf, &'static str)> {
+    let old = config_dir.with_file_name(old_dir_name());
+    let is_dir = old.symlink_metadata().is_ok_and(|meta| meta.is_dir());
+    (!old_place_in_use() && is_dir).then_some((old, OLD_SOCKET_STEM))
+}
+
+const OLD_SOCKET_STEM: &str = "build";
+
+pub(crate) fn api_socket_name() -> &'static str {
+    if old_place_in_use() {
+        OLD_API_SOCKET
+    } else {
+        "orchestrator.sock"
+    }
+}
+
+pub(crate) fn client_socket_name() -> &'static str {
+    if old_place_in_use() {
+        OLD_CLIENT_SOCKET
+    } else {
+        "orchestrator-client.sock"
+    }
+}
+
+const OLD_API_SOCKET: &str = "build.sock";
+const OLD_CLIENT_SOCKET: &str = "build-client.sock";
+/// What an old place is called after its content moved.
+const MOVED_SUFFIX: &str = ".before-orchestrator";
+
+/// Decides where this process finds its runtime. Must run in `main` before
+/// anything reads a path. `starts_server` is whether this process becomes a
+/// runtime, which alone may move the old place.
+pub(crate) fn settle(starts_server: bool, handoff_socket: Option<&Path>) {
+    let new = crate::config::config_dir();
+    let old = new.with_file_name(old_dir_name());
+    // A runtime that hands its panes over keeps its place until it ends.
+    let takes_over = handoff_socket.is_some_and(|socket| socket.starts_with(&old));
+    if takes_over || old_runtime_is_up(&old) {
+        OLD_PLACE_IN_USE.store(true, Ordering::Relaxed);
+        return;
+    }
+    let state = crate::config::state_dir();
+    let old_state = state.with_file_name(old_dir_name());
+    if !is_unmoved(&old, &new) {
+        return;
+    }
+    if !starts_server {
+        // Only looks. The first runtime of the new name moves it.
+        OLD_PLACE_IN_USE.store(true, Ordering::Relaxed);
+        return;
+    }
+    for (from, to) in [(&old, &new), (&old_state, &state)] {
+        if !is_unmoved(from, to) {
+            continue;
+        }
+        if let Err(err) = move_place(from, to) {
+            eprintln!(
+                "warning: could not move {} to {}, staying there: {err}",
+                from.display(),
+                to.display()
+            );
+            OLD_PLACE_IN_USE.store(true, Ordering::Relaxed);
+            return;
+        }
+    }
+}
+
+fn is_unmoved(old: &Path, new: &Path) -> bool {
+    let is_own_dir = |path: &Path| path.symlink_metadata().is_ok_and(|meta| meta.is_dir());
+    is_own_dir(old) && !new.exists()
+}
+
+/// Whether anything answers on a socket of the old place, the named sessions'
+/// ones included.
+fn old_runtime_is_up(old: &Path) -> bool {
+    if !old.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+        return false;
+    }
+    let mut sockets = vec![old.join(OLD_API_SOCKET)];
+    if let Ok(sessions) = std::fs::read_dir(old.join("sessions")) {
+        sockets.extend(
+            sessions
+                .flatten()
+                .map(|session| session.path().join(OLD_API_SOCKET)),
+        );
+    }
+    sockets
+        .iter()
+        .any(|socket| socket.exists() && crate::ipc::connect_local_stream(socket).is_ok())
+}
+
+/// Copies, compares, and only then puts the copy in place. The original stays
+/// under another name, and the old path leads to the new one.
+fn move_place(old: &Path, new: &Path) -> io::Result<()> {
+    let copy = new.with_file_name(format!(
+        "{}.moving",
+        new.file_name().unwrap_or_default().to_string_lossy()
+    ));
+    let _ = std::fs::remove_dir_all(&copy);
+    let copied = copy_tree(old, &copy).and_then(|()| compare_trees(old, &copy));
+    if let Err(err) = copied {
+        let _ = std::fs::remove_dir_all(&copy);
+        return Err(err);
+    }
+    let kept = moved_original(old);
+    if kept.exists() {
+        let _ = std::fs::remove_dir_all(&copy);
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} is already there", kept.display()),
+        ));
+    }
+    std::fs::rename(old, &kept)?;
+    if let Err(err) = std::fs::rename(&copy, new) {
+        std::fs::rename(&kept, old)?;
+        return Err(err);
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(new, old)?;
+    Ok(())
+}
+
+fn moved_original(old: &Path) -> PathBuf {
+    old.with_file_name(format!(
+        "{}{MOVED_SUFFIX}",
+        old.file_name().unwrap_or_default().to_string_lossy()
+    ))
+}
+
+fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    std::fs::set_permissions(to, from.metadata()?.permissions())?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let (source, target) = (entry.path(), to.join(entry.file_name()));
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_tree(&source, &target)?;
+        } else if kind.is_symlink() {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(std::fs::read_link(&source)?, &target)?;
+        } else if kind.is_file() {
+            std::fs::copy(&source, &target)?;
+        }
+        // A socket has no content, and no one listens on it.
+    }
+    Ok(())
+}
+
+fn compare_trees(from: &Path, to: &Path) -> io::Result<()> {
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let (source, target) = (entry.path(), to.join(entry.file_name()));
+        let kind = entry.file_type()?;
+        let same = if kind.is_dir() {
+            compare_trees(&source, &target)?;
+            true
+        } else if kind.is_file() {
+            std::fs::read(&source)? == std::fs::read(&target)?
+        } else {
+            true
+        };
+        if !same {
+            return Err(io::Error::other(format!("{} differs", source.display())));
+        }
+    }
+    Ok(())
+}
+
+/// Lets a command from before the rename find a runtime of today, beside the
+/// socket it really listens on.
+#[cfg(unix)]
+pub(crate) fn link_old_sockets(api: &Path, client: &Path) {
+    if old_place_in_use() {
+        return;
+    }
+    for (socket, name) in [(api, OLD_API_SOCKET), (client, OLD_CLIENT_SOCKET)] {
+        // Only beside the name of today, so a path a user chose stays alone.
+        let ours = socket
+            .file_name()
+            .is_some_and(|file| file == "orchestrator.sock" || file == "orchestrator-client.sock");
+        let link = socket.with_file_name(name);
+        if !ours || link.symlink_metadata().is_ok_and(|meta| !meta.is_symlink()) {
+            continue;
+        }
+        let _ = std::fs::remove_file(&link);
+        if let Err(err) = std::os::unix::fs::symlink(socket.file_name().unwrap_or_default(), &link)
+        {
+            tracing::warn!(%err, link = %link.display(), "old socket name not linked");
+        }
+    }
+}
+
 /// Whether a line of an installed hook is the marker `name`, under either name.
 pub(crate) fn marker_value<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     [ENV_PREFIX, OLD_ENV_PREFIX]
@@ -104,6 +338,80 @@ mod tests {
         assert_eq!(pairs[1], ("BUILD_RT_TAB_ID".to_owned(), "t".to_owned()));
     }
 
+    #[cfg(unix)]
+    fn place(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("old-name-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("build/sessions/work")).unwrap();
+        std::fs::write(root.join("build/config.toml"), "theme = 1").unwrap();
+        std::fs::write(root.join("build/sessions/work/session.json"), "{}").unwrap();
+        root
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn moving_copies_everything_and_the_old_path_leads_there() {
+        let root = place("move");
+        let (old, new) = (root.join("build"), root.join("orchestrator"));
+        assert!(is_unmoved(&old, &new));
+        move_place(&old, &new).unwrap();
+        assert!(!is_unmoved(&old, &new));
+        for dir in [&old, &new, &root.join("build.before-orchestrator")] {
+            assert_eq!(
+                std::fs::read_to_string(dir.join("config.toml")).unwrap(),
+                "theme = 1"
+            );
+            assert!(dir.join("sessions/work/session.json").exists());
+        }
+        assert_eq!(std::fs::read_link(&old).unwrap(), new);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_move_that_can_not_finish_changes_nothing() {
+        let root = place("stay");
+        let (old, new) = (root.join("build"), root.join("orchestrator"));
+        std::fs::create_dir(root.join("build.before-orchestrator")).unwrap();
+        assert!(move_place(&old, &new).is_err());
+        assert!(old.join("config.toml").exists());
+        assert!(!new.exists() && !root.join("orchestrator.moving").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_runtime_of_the_old_name_is_found_by_its_socket() {
+        let root = place("up");
+        let old = root.join("build");
+        assert!(!old_runtime_is_up(&old));
+        let listener =
+            std::os::unix::net::UnixListener::bind(old.join("sessions/work/build.sock")).unwrap();
+        assert!(old_runtime_is_up(&old));
+        drop(listener);
+        assert!(!old_runtime_is_up(&old), "a socket no one listens on");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn old_socket_names_lead_to_the_new_ones() {
+        let root = place("link");
+        let dir = root.join("build");
+        let (api, client) = (
+            dir.join("orchestrator.sock"),
+            dir.join("orchestrator-client.sock"),
+        );
+        link_old_sockets(&api, &client);
+        link_old_sockets(&api, &client);
+        assert_eq!(
+            std::fs::read_link(dir.join("build.sock")).unwrap(),
+            Path::new("orchestrator.sock")
+        );
+        link_old_sockets(&dir.join("mine.sock"), &dir.join("mine-client.sock"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn a_marker_is_read_under_either_name() {
         for line in [
@@ -112,6 +420,9 @@ mod tests {
         ] {
             assert_eq!(marker_value(line, "INTEGRATION_VERSION"), Some("4"));
         }
-        assert_eq!(marker_value("INTEGRATION_VERSION=4", "INTEGRATION_VERSION"), None);
+        assert_eq!(
+            marker_value("INTEGRATION_VERSION=4", "INTEGRATION_VERSION"),
+            None
+        );
     }
 }

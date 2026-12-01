@@ -15,9 +15,9 @@ general engineering rules, and this file wins where they differ.
   tracing targets follow it, so log filters use `build_cli=`.
 - Environment variables use `ORCHESTRATOR_RT_`, never bare `BUILD_`, because CI tools
   own names such as `BUILD_ID`.
-- Config lives in `~/.config/build` (`build-dev` for debug builds), with
-  `build.sock`, `build-client.sock`, `build-server.log` and
-  `build-handoff-*.sock`. The launchd label is `dev.build.*`.
+- Config lives in `~/.config/orchestrator` (`orchestrator-dev` for debug builds), with
+  `orchestrator.sock`, `orchestrator-client.sock`, `orchestrator-server.log` and
+  `orchestrator-handoff-*.sock`. The launchd label is `dev.build.*`.
 - Source tags are `build:claude` and so on, plugins use `build-plugin.toml`,
   integration hooks are `build-agent-state.*`, and the agent skill is
   `skills/build/SKILL.md`.

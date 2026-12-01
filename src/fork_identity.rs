@@ -6,6 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(crate) const PRODUCT_NAME: &str = "build";
 
+/// Config and state directory name.
+pub(crate) const APP_DIR_NAME: &str = "orchestrator";
+
 /// Config and state directory name before the product was renamed.
 pub(crate) const LEGACY_APP_DIR_NAME: &str = "vcer";
 

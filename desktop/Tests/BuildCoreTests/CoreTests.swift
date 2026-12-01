@@ -308,13 +308,26 @@ final class LauncherTests: XCTestCase {
         XCTAssertEqual(ServerLauncher.loginEnvironment(base: base, timeout: 0.3)["A"], "1")
     }
 
+    func testARuntimeOfTheOldNameIsFoundAndOneOfTodayWins() {
+        let old = "/h/.config/build/build.sock", new = "/h/.config/orchestrator/orchestrator.sock"
+        func place(_ up: Set<String>) -> RuntimeLocation {
+            RuntimeLocation.resolve(environment: [:], home: "/h", bundled: nil, isUp: up.contains)
+        }
+        XCTAssertEqual(place([old]).apiSocket, old)
+        XCTAssertEqual(place([old]).clientSocket, "/h/.config/build/build-client.sock")
+        XCTAssertEqual(place([old, new]).apiSocket, new)
+        XCTAssertEqual(place([new]).apiSocket, new)
+        // Nothing is up: the place a new runtime will have.
+        XCTAssertEqual(place([]).apiSocket, new)
+    }
+
     func testTheInheritedSocketIsIgnored() {
         let location = RuntimeLocation.resolve(
-            environment: ["ORCHESTRATOR_RT_SOCKET_PATH": "/live/build.sock"], home: "/h")
-        XCTAssertEqual(location.apiSocket, "/h/.config/build/build.sock")
+            environment: ["ORCHESTRATOR_RT_SOCKET_PATH": "/live/orchestrator.sock"], home: "/h")
+        XCTAssertEqual(location.apiSocket, "/h/.config/orchestrator/orchestrator.sock")
         XCTAssertEqual(
             RuntimeLocation.resolve(environment: ["ORCHESTRATOR_RT_DESKTOP_DIR": "/t"], home: "/h")
-                .clientSocket, "/t/build-client.sock")
+                .clientSocket, "/t/orchestrator-client.sock")
     }
 
     func testLogRotates() throws {

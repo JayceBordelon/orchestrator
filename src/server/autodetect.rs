@@ -283,7 +283,7 @@ pub fn wait_for_server_socket(socket_path: &Path, timeout: Duration) -> io::Resu
             "server did not become ready within {}s (socket: {}). The background server may still be starting. Try `build attach`, or check {}",
             timeout.as_secs(),
             socket_path.display(),
-            crate::session::data_dir().join("build-server.log").display()
+            crate::session::data_dir().join("orchestrator-server.log").display()
         ),
     ))
 }
@@ -382,8 +382,10 @@ mod windows_tests {
 
     #[test]
     fn reachability_distinguishes_denied_silent_busy_and_absent_pipes() {
-        let path =
-            std::env::temp_dir().join(format!("build-startup-probe-{}.sock", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "orchestrator-startup-probe-{}.sock",
+            std::process::id()
+        ));
         let name = path.to_string_lossy();
         let denied = ListenerOptions::new()
             .name(name.to_ns_name::<GenericNamespaced>().unwrap())
@@ -470,7 +472,10 @@ mod tests {
     fn server_daemon_command_clears_socket_overrides_for_explicit_session() {
         let _guard = env_lock().lock().unwrap();
         std::env::set_var(crate::api::SOCKET_PATH_ENV_VAR, "/tmp/inherited.sock");
-        std::env::set_var("ORCHESTRATOR_RT_CLIENT_SOCKET_PATH", "/tmp/inherited-client.sock");
+        std::env::set_var(
+            "ORCHESTRATOR_RT_CLIENT_SOCKET_PATH",
+            "/tmp/inherited-client.sock",
+        );
         std::env::remove_var(crate::session::SESSION_ENV_VAR);
         crate::session::clear_explicit_session_for_test();
         let args = vec![

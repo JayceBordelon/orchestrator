@@ -203,8 +203,11 @@ fn windows_virtual_terminal_input_mode_sets_only_vti_bit() {
 #[test]
 fn windows_win32_input_mode_defaults_to_win32_and_honors_probe() {
     let _guard = env_lock().lock().unwrap();
-    let _removed =
-        EnvVarsRemovedGuard::new(&["ORCHESTRATOR_RT_WINDOWS_INPUT_PROBE", "SSH_CONNECTION", "SSH_TTY"]);
+    let _removed = EnvVarsRemovedGuard::new(&[
+        "ORCHESTRATOR_RT_WINDOWS_INPUT_PROBE",
+        "SSH_CONNECTION",
+        "SSH_TTY",
+    ]);
 
     assert!(windows_win32_input_mode_enabled());
     {

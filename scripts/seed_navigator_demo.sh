@@ -9,7 +9,7 @@ Seeds a running build server with navigator demo workspaces, tabs, panes,
 and fake agent states for recording the session navigator.
 
 Environment:
-  ORCHESTRATOR_RT_NAV_SOCKET_PATH  API socket to target. Defaults to $HOME/.config/build-dev/build.sock.
+  ORCHESTRATOR_RT_NAV_SOCKET_PATH  API socket to target. Defaults to $HOME/.config/orchestrator-dev/orchestrator.sock.
   ORCHESTRATOR_RT_NAV_CWD          Workspace cwd for created panes. Defaults to the repo root.
   ORCHESTRATOR_RT_NAV_BIN          build binary to call. Defaults to cargo run from the repo.
 USAGE
@@ -38,8 +38,8 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_dir="$(cd -- "$script_dir/.." && pwd)"
 workspace_cwd="${ORCHESTRATOR_RT_NAV_CWD:-$repo_dir}"
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
-dev_socket="$config_home/build-dev/build.sock"
-main_socket="$config_home/build/build.sock"
+dev_socket="$config_home/orchestrator-dev/orchestrator.sock"
+main_socket="$config_home/build/orchestrator.sock"
 export ORCHESTRATOR_RT_SOCKET_PATH="${ORCHESTRATOR_RT_NAV_SOCKET_PATH:-$dev_socket}"
 
 if [[ "$allow_main" != 1 && "$ORCHESTRATOR_RT_SOCKET_PATH" == "$main_socket" ]]; then

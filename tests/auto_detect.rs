@@ -87,11 +87,11 @@ fn spawn_server(
     api_socket_path: &Path,
     _client_socket_path: &Path,
 ) -> SpawnedBuild {
-    fs::create_dir_all(config_home.join("build")).unwrap();
+    fs::create_dir_all(config_home.join("orchestrator")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     register_runtime_dir(runtime_dir);
     fs::write(
-        config_home.join("build/config.toml"),
+        config_home.join("orchestrator/config.toml"),
         "onboarding = false\n",
     )
     .unwrap();
@@ -132,11 +132,11 @@ fn spawn_build_auto(
     api_socket_path: &Path,
     _client_socket_path: &Path,
 ) -> SpawnedBuild {
-    fs::create_dir_all(config_home.join("build")).unwrap();
+    fs::create_dir_all(config_home.join("orchestrator")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     register_runtime_dir(runtime_dir);
     fs::write(
-        config_home.join("build/config.toml"),
+        config_home.join("orchestrator/config.toml"),
         "onboarding = false\n",
     )
     .unwrap();
@@ -251,7 +251,7 @@ fn session_attach_without_terminal_leaves_no_session() {
     register_runtime_dir(&runtime_dir);
     let name = "no-tty";
     let app_dir = if cfg!(debug_assertions) {
-        "build-dev"
+        "orchestrator-dev"
     } else {
         "build"
     };
@@ -314,8 +314,8 @@ fn auto_detect_no_server_spawns_server_and_attaches() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("build.sock");
-    let client_socket = runtime_dir.join("build-client.sock");
+    let api_socket = runtime_dir.join("orchestrator.sock");
+    let client_socket = runtime_dir.join("orchestrator-client.sock");
 
     // Ensure no server is running initially.
     assert!(
@@ -363,8 +363,8 @@ fn auto_detect_server_running_attaches_directly() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("build.sock");
-    let client_socket = runtime_dir.join("build-client.sock");
+    let api_socket = runtime_dir.join("orchestrator.sock");
+    let client_socket = runtime_dir.join("orchestrator-client.sock");
 
     // Start a server explicitly.
     let server = spawn_server(&config_home, &runtime_dir, &api_socket, &client_socket);
@@ -415,8 +415,8 @@ fn auto_detect_socket_path_consistency() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("build.sock");
-    let client_socket = runtime_dir.join("build-client.sock");
+    let api_socket = runtime_dir.join("orchestrator.sock");
+    let client_socket = runtime_dir.join("orchestrator-client.sock");
 
     // Run `build` with custom socket paths.
     let build = spawn_build_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
@@ -457,8 +457,8 @@ fn cli_subcommands_work_through_server() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("build.sock");
-    let client_socket = runtime_dir.join("build-client.sock");
+    let api_socket = runtime_dir.join("orchestrator.sock");
+    let client_socket = runtime_dir.join("orchestrator-client.sock");
 
     // Start a server.
     let server = spawn_server(&config_home, &runtime_dir, &api_socket, &client_socket);
@@ -503,8 +503,8 @@ fn auto_detect_server_persists_and_reattaches() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("build.sock");
-    let client_socket = runtime_dir.join("build-client.sock");
+    let api_socket = runtime_dir.join("orchestrator.sock");
+    let client_socket = runtime_dir.join("orchestrator-client.sock");
 
     // Run `build` — auto-detect spawns server + attaches client.
     let mut client1 = spawn_build_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
@@ -575,12 +575,14 @@ fn auto_detect_default_socket_path_from_config_dir() {
     // Don't set ORCHESTRATOR_RT_SOCKET_PATH or ORCHESTRATOR_RT_CLIENT_SOCKET_PATH.
     // The default paths should come from the app config directory, not XDG_RUNTIME_DIR.
     let app_dir_name = if cfg!(debug_assertions) {
-        "build-dev"
+        "orchestrator-dev"
     } else {
         "build"
     };
-    let api_socket = config_home.join(app_dir_name).join("build.sock");
-    let client_socket = config_home.join(app_dir_name).join("build-client.sock");
+    let api_socket = config_home.join(app_dir_name).join("orchestrator.sock");
+    let client_socket = config_home
+        .join(app_dir_name)
+        .join("orchestrator-client.sock");
 
     // Spawn server with XDG_RUNTIME_DIR set to a different directory to prove it is ignored.
     fs::create_dir_all(config_home.join(app_dir_name)).unwrap();
@@ -647,21 +649,21 @@ fn auto_detect_writes_client_and_server_logs_to_separate_files() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("build.sock");
-    let client_socket = runtime_dir.join("build-client.sock");
+    let api_socket = runtime_dir.join("orchestrator.sock");
+    let client_socket = runtime_dir.join("orchestrator-client.sock");
 
     let spawned = spawn_build_auto(&config_home, &runtime_dir, &api_socket, &client_socket);
     wait_for_socket(&api_socket, Duration::from_secs(10));
     wait_for_socket(&client_socket, Duration::from_secs(10));
 
     let app_dir_name = if cfg!(debug_assertions) {
-        "build-dev"
+        "orchestrator-dev"
     } else {
         "build"
     };
     let log_dir = config_home.join(app_dir_name);
-    let client_log = log_dir.join("build-client.log");
-    let server_log = log_dir.join("build-server.log");
+    let client_log = log_dir.join("orchestrator-client.log");
+    let server_log = log_dir.join("orchestrator-server.log");
     let monolith_log = log_dir.join("build.log");
 
     wait_for_log_contains(
@@ -690,8 +692,8 @@ fn auto_detect_respects_nested_guard_before_auto_attach() {
     let base = unique_test_dir();
     let config_home = base.join("config");
     let runtime_dir = base.join("runtime");
-    let api_socket = runtime_dir.join("build.sock");
-    let client_socket = runtime_dir.join("build-client.sock");
+    let api_socket = runtime_dir.join("orchestrator.sock");
+    let client_socket = runtime_dir.join("orchestrator-client.sock");
 
     let server = spawn_server(&config_home, &runtime_dir, &api_socket, &client_socket);
     wait_for_socket(&api_socket, Duration::from_secs(10));

@@ -88,7 +88,7 @@ impl Harness {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let app = if cfg!(debug_assertions) {
-            "build-dev"
+            "orchestrator-dev"
         } else {
             "build"
         };
@@ -123,7 +123,7 @@ exec "$TEST_REMOTE_BUILD" "$@"
             "version": 1,
             "ssh": [{"id": PROFILE_ID, "label": "mac", "target": "fake-mac", "session": "fleet", "enabled": true}]
         })).unwrap()).unwrap();
-        let remote = UnixListener::bind(session.join("build.sock")).unwrap();
+        let remote = UnixListener::bind(session.join("orchestrator.sock")).unwrap();
         remote.set_nonblocking(true).unwrap();
         let local = UnixListener::bind(root.join("local.sock")).unwrap();
         local.set_nonblocking(true).unwrap();

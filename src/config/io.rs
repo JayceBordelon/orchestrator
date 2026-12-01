@@ -21,11 +21,11 @@ const KNOWN_TOP_LEVEL_CONFIG_KEYS: &[&str] = &[
 ];
 
 pub fn app_dir_name() -> &'static str {
-    if cfg!(debug_assertions) {
-        "build-dev"
+    crate::old_name::dir_name(if cfg!(debug_assertions) {
+        "orchestrator-dev"
     } else {
-        crate::fork_identity::PRODUCT_NAME
-    }
+        crate::fork_identity::APP_DIR_NAME
+    })
 }
 
 pub fn config_dir() -> PathBuf {

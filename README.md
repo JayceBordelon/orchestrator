@@ -27,7 +27,7 @@ build --help
 build --skill    # what agents are told about the runtime
 ```
 
-Settings live in `~/.config/build/config.toml`. Print the defaults with
+Settings live in `~/.config/orchestrator/config.toml`. Print the defaults with
 `build --default-config`.
 
 ## Ending a session

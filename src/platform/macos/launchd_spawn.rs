@@ -343,7 +343,8 @@ mod tests {
 
         assert!(plist.contains("<string>/opt/her&lt;dr&gt;</string>"));
         assert!(plist.contains("<string>a&amp;b</string>"));
-        assert!(plist.contains("<key>ORCHESTRATOR_RT_TEST_VALUE</key>\n<string>&quot;q&quot;\tx</string>"));
+        assert!(plist
+            .contains("<key>ORCHESTRATOR_RT_TEST_VALUE</key>\n<string>&quot;q&quot;\tx</string>"));
         assert!(!plist.contains("<key>HOME</key>"));
         assert!(plist.contains(&format!("<key>{DETACH_ENV}</key>")));
         assert!(plist.contains("<key>KeepAlive</key>\n<false/>"));

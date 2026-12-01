@@ -19,14 +19,16 @@ const SHELL_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 const PICKUP_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const PICKUP_POLL: Duration = Duration::from_millis(500);
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(60);
-const TEARDOWN_LOG: &str = "build-teardown.log";
-const PICKUP_LOG: &str = "build-pickup.log";
+const TEARDOWN_LOG: &str = "orchestrator-teardown.log";
+const PICKUP_LOG: &str = "orchestrator-pickup.log";
 
 /// Whether this process runs in a pane of a current or legacy runtime. The
 /// legacy marker is gone by now, so `main` recorded it before dropping it.
 fn inside_pane() -> bool {
     inside_pane_for(
-        std::env::var(crate::ORCHESTRATOR_RT_ENV_VAR).ok().as_deref(),
+        std::env::var(crate::ORCHESTRATOR_RT_ENV_VAR)
+            .ok()
+            .as_deref(),
         crate::fork_identity::started_inside_legacy_runtime(),
     )
 }
@@ -71,7 +73,10 @@ fn selects_one_runtime() -> bool {
 /// Every place a runtime of this user may listen.
 fn all_runtimes() -> Vec<RuntimeSockets> {
     let config = crate::config::config_dir();
-    let mut runtimes = runtime_teardown::runtimes_under(&config, PRODUCT_NAME);
+    let mut runtimes = runtime_teardown::runtimes_under(&config, crate::old_name::socket_stem());
+    if let Some((dir, stem)) = crate::old_name::other_place(&config) {
+        runtimes.extend(runtime_teardown::runtimes_under(&dir, stem));
+    }
     if let Some(legacy) = crate::fork_identity::legacy_config_dir(&config) {
         runtimes.extend(runtime_teardown::runtimes_under(
             &legacy,
@@ -99,7 +104,7 @@ pub(crate) fn fresh_start(config: &crate::config::Config) -> io::Result<()> {
     let data_dir = crate::session::data_dir();
     std::fs::create_dir_all(&data_dir)?;
     // Two launches at once would otherwise end each other's fresh server.
-    let lock = std::fs::File::create(data_dir.join("build-launch.lock"))?;
+    let lock = std::fs::File::create(data_dir.join("orchestrator-launch.lock"))?;
     lock.lock()?;
 
     let mut old = runtime_teardown::collect(&all_runtimes(), |note| eprintln!("{note}"))?;
@@ -137,7 +142,7 @@ pub(crate) fn fresh_start(config: &crate::config::Config) -> io::Result<()> {
 fn start() -> io::Result<i32> {
     let data_dir = crate::session::data_dir();
     std::fs::create_dir_all(&data_dir)?;
-    let lock = std::fs::File::create(data_dir.join("build-launch.lock"))?;
+    let lock = std::fs::File::create(data_dir.join("orchestrator-launch.lock"))?;
     lock.lock()?;
     if is_runtime(&active_runtime())? {
         println!("running");
@@ -485,7 +490,10 @@ mod tests {
 
     #[test]
     fn both_current_and_legacy_panes_are_recognized() {
-        assert!(inside_pane_for(Some(crate::ORCHESTRATOR_RT_ENV_VALUE), false));
+        assert!(inside_pane_for(
+            Some(crate::ORCHESTRATOR_RT_ENV_VALUE),
+            false
+        ));
         assert!(inside_pane_for(None, true));
         assert!(!inside_pane_for(None, false));
     }

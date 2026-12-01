@@ -401,7 +401,9 @@ impl App {
             self.orchestration.needs.remove(0);
             return;
         };
-        let name = self.agent_info(need_ws, need_pane).and_then(|info| info.name);
+        let name = self
+            .agent_info(need_ws, need_pane)
+            .and_then(|info| info.name);
         let params = AgentPromptParams {
             caller_pid: self
                 .lookup_runtime_sender(need_ws, need_pane)
