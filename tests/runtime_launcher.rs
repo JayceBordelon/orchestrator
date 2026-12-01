@@ -2252,22 +2252,25 @@ fn a_pane_that_names_another_socket_is_no_guard() {
     }
 }
 
-/// Finding 109. One that says yes and dies at once does not begin anew each time.
+/// Finding 109. One that says yes, once or again and again, and dies soon does not begin
+/// anew each time.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_guard_that_says_yes_and_dies_is_tried_more_seldom() {
-    let mut home = Home::new();
-    let lid = with_lid(&mut home);
-    fs::write(lid.with_extension("die"), "").unwrap();
-    let tries = lid.with_extension("tries");
-    fs::write(&tries, "").unwrap();
-    home.start_server(None);
-    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
-    wait_until("the first try", || !is(&tries, ""));
-    std::thread::sleep(Duration::from_secs(20));
-    // Two sets in each life, and 1, 2, 4 and 8 s between the lives.
-    let count = fs::read_to_string(&tries).unwrap().len();
-    assert!((4..=10).contains(&count), "{count} sets");
+    for yeses in [1, 2] {
+        let mut home = Home::new();
+        let lid = with_lid(&mut home);
+        fs::write(lid.with_extension("die"), yeses.to_string()).unwrap();
+        let tries = lid.with_extension("tries");
+        fs::write(&tries, "").unwrap();
+        home.start_server(None);
+        home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+        wait_until("the first try", || !is(&tries, ""));
+        std::thread::sleep(Duration::from_secs(30));
+        // One more set than yeses in each life, and 1, 2, 4, 8 and 16 s between the lives.
+        let lives = fs::read_to_string(&tries).unwrap().len() / (yeses + 1);
+        assert!((2..=6).contains(&lives), "{lives} lives, {yeses} yes");
+    }
 }
 
 /// Finding 98. A guard that refuses is tried ever more seldom, and written down once.

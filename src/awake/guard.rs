@@ -43,13 +43,14 @@ impl Lid for FileLid {
                 .open(beside("tries"))?;
             tries.write_all(b".")?;
         }
-        // A guard that says yes once, and dies at the next beat.
+        // A guard that says yes as often as the file says, and dies at the next beat.
         static SETS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        if on
-            && SETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 0
-            && beside("die").exists()
-        {
-            std::process::exit(9);
+        if on {
+            let before = SETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let lives = std::fs::read_to_string(beside("die"));
+            if lives.is_ok_and(|lives| lives.trim().parse() == Ok(before)) {
+                std::process::exit(9);
+            }
         }
         if beside(if on { "no-set" } else { "no-clear" }).exists() {
             return Err(io::Error::other("refused by the test"));

@@ -93,7 +93,15 @@ pub(crate) fn last_on_screen(screen: &str) -> Last {
             };
         }
         let typed = line.trim_start_matches(['❯', '>']).trim_start();
-        if line.starts_with(['⏺', '●']) || typed.starts_with(PROMPT) {
+        if let Some(said) = line.strip_prefix(['⏺', '●']) {
+            let said = said.trim_start();
+            // It may be an answer that begins so, and an error that stands there.
+            let error = said.starts_with("API Error:")
+                || said.starts_with("API Error (")
+                || said.starts_with("Not logged in");
+            return if error { Last::Unknown } else { Last::Ended };
+        }
+        if typed.starts_with(PROMPT) {
             return Last::Ended;
         }
     }

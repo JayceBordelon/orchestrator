@@ -289,7 +289,6 @@ fn the_screen_of_a_cut_off_turn() {
         // Finding 99. An answer that speaks of one, also where a line begins with it.
         "⏺ The log says: API Error twice.\n❯ ".into(),
         format!("⏺ Summary:\n  {error}\n  is now tried again.\n❯ "),
-        format!("⏺ {error}\n❯ "),
         format!("⏺ Summary:\n  > {error}\n  - {error}\n❯ "),
         // The person's own words.
         format!("⏺ Done.\n❯ {error}\n"),
@@ -355,4 +354,39 @@ fn an_unknown_line_for_a_moment_is_not_told() {
         "{:?}",
         rig.person
     );
+}
+
+/// Finding 112. Told to the person, as an answer can begin like that too.
+#[test]
+fn an_error_in_the_place_of_an_answer_may_be_one() {
+    for line in [
+        "API Error: Your computer went to sleep mid-response.",
+        "API Error (Connection error.)",
+        "Not logged in · Please run /login",
+    ] {
+        assert_eq!(
+            last_on_screen(&format!("⏺ {line}\n\n❯ ")),
+            Last::Unknown,
+            "{line}"
+        );
+        assert_eq!(
+            last_on_screen(&format!("● {line}\n❯ ")),
+            Last::Unknown,
+            "{line}"
+        );
+        assert_eq!(
+            last_on_screen(&format!("⏺ {line}\n⏺ Done.\n❯ ")),
+            Last::Ended
+        );
+    }
+    for line in [
+        "API Errors are handled now.",
+        "Done, not logged in any more.",
+    ] {
+        assert_eq!(
+            last_on_screen(&format!("⏺ {line}\n❯ ")),
+            Last::Ended,
+            "{line}"
+        );
+    }
 }
