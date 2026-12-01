@@ -129,6 +129,8 @@ final class BreakerRig {
         [view.toolTip].compactMap { $0 } + view.subviews.flatMap { hover($0) }
     }
 
+    var root: NSView { view }
+
     var strip: NSView? { MockupGateTests.findAll(NSHostingView<Staged<StripView>>.self, in: view).first }
 
     /// What a click on a count at the row's edge does.
@@ -188,15 +190,7 @@ final class BreakerRig {
         let text = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         memset(text.bitmapData!, 0, text.bytesPerRow * text.pixelsHigh)
         window.appearance?.performAsCurrentDrawingAppearance {
-            let shown = MockupGateTests.findAll(TerminalHost.self, in: view).filter { !$0.isHiddenOrHasHiddenAncestor }
-            let top = model.showsHistory || model.searching != nil ? [] : model.open.last.map { id in shown.filter { $0.paneID == id } } ?? shown
-            for terminal in top {
-                let pane = stage.frames.pane
-                context.saveGState()
-                context.clip(to: CGRect(x: pane.minX, y: size.height - pane.maxY, width: pane.width, height: pane.height))
-                PictureTests.draw(terminal, in: view, size)
-                context.restoreGState()
-            }
+            // The terminal is in the view tree, shifted by its layer while it moves.
             view.cacheDisplay(in: view.bounds, to: text)
         }
         text.draw(in: place, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
