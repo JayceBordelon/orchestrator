@@ -426,13 +426,16 @@ enum CaptureSession {
         report.append("\(field != nil ? "ok" : "FAULT") cursor at start in \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "nothing"), key window \(window.isKeyWindow), active \(NSApp.isActive)")
         let old = field?.string ?? ""
         key("h", 4, [], window)
-        report.append("\(field?.string == old + "h" ? "ok" : "FAULT") first key is in the message bar")
+        // Text is only put into the active app, so this says nothing hidden.
+        let verdict = field?.string == old + "h" ? "ok" : TestRun.isHidden ? "NOT PROVEN hidden:" : "FAULT"
+        report.append("\(verdict) first key is in the message bar")
         key("\u{7f}", 51, [], window)
         report.append("\(field?.string == old ? "ok" : "FAULT") and goes with delete")
     }
 
-    /// Every item with a shortcut, by its keys, and what it did. Not those that
-    /// leave the app, hide other apps or use the person's clipboard.
+    /// Every item of ours with a shortcut, by its keys, and what it did. Not those
+    /// that leave the app, hide other apps or use the person's clipboard. macOS adds
+    /// items of its own to Edit, as Dictation, which are never sent.
     private static func menus(_ window: MainWindow) async {
         window.makeKeyAndOrderFront(nil)
         let away: Set<String> = ["q", "h", "c", "v", "m", "w"]
@@ -440,7 +443,8 @@ enum CaptureSession {
             holder.submenu?.update()
             for item in holder.submenu?.items ?? [] where !item.isSeparatorItem {
                 let name = "\(holder.submenu?.title ?? "") > \(item.title)"
-                guard !item.keyEquivalent.isEmpty, !away.contains(item.keyEquivalent.lowercased()),
+                guard item.target is AppDelegate || item.action == #selector(NSText.selectAll(_:)),
+                    !item.keyEquivalent.isEmpty, !away.contains(item.keyEquivalent.lowercased()),
                     item.action != #selector(NSWindow.toggleFullScreen(_:)),
                     // A settings window of a hidden run would be on the screen.
                     !TestRun.isHidden || item.keyEquivalent != ","
