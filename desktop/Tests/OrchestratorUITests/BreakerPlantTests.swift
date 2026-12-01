@@ -76,7 +76,7 @@ final class BreakerPlantTests: XCTestCase {
             Plant(rule: "drawn: the message over the pane") { try self.barView($0).frame.origin.y -= 200 },
             Plant(rule: "drawn: the message off its glass") { $0.model.messageText!.enclosingScrollView!.frame.origin.y -= 60 },
             Plant(rule: "contrast under 4.5, working, dark") { self.label("Words that can not be seen well", 12, 100, in: $0.cards[1].host, color: NSColor(srgbRed: 0.1, green: 0.3, blue: 0.3, alpha: 1), size: 13) },
-            Plant(rule: "a card in sight leaves the row", agents: 10) { rig in try self.around(rig, 9).frame.origin.x += 12 },
+            Plant(rule: "a card in sight leaves the row", agents: 10) { try self.rowView($0).frame.size.width -= 40 },
             Plant(rule: "the count at the edge is wrong", agents: 24) { rig in let host = MockupGateTests.findAll(NSHostingView<Staged<EdgeCount>>.self, in: rig.root).first { !$0.rootView.content.isLeft }!; var count = host.rootView.content; count.count += 3; host.rootView = Staged(settings: host.rootView.settings, content: count) },
             Plant(rule: "ten do not fit in one row", agents: 10) { try self.around($0, 9).frame.origin.x += 400 },
             Plant(rule: "the one that asks can not be read", bar: .asks) { rig in let index = rig.cards.firstIndex { $0.card.row.state == .needsYou }!; try self.around(rig, index).frame.origin.x += 3000 },

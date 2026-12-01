@@ -199,15 +199,20 @@ enum BreakerReader {
         for card in rig.cards where card.frame.minX >= rig.stage.frames.row.minX - 1 && card.frame.maxX <= rig.stage.frames.row.maxX + 1 {
             guard (card.host.superview?.alphaValue ?? 0) > 0.9, card.host.superview?.isHidden == false else { continue }
             let said = Oracles.texts(card.card).map(\.0).joined(separator: " ")
-            guard said.unicodeScalars.allSatisfy(\.isASCII) else { continue }
+            // Other letters are not read. Other punctuation is no letter.
+            guard said.unicodeScalars.allSatisfy({ $0.isASCII || !$0.properties.isAlphabetic }) else { continue }
             guard !said.split(separator: " ").contains(where: { $0.count > 20 && !$0.contains("-") && !$0.contains("/") }) else { continue }
             func strange(_ scale: CGFloat) -> [String] {
                 lines(card, rig, scale).filter { line in
-                    let plain = line.folding(options: .diacriticInsensitive, locale: nil)
-                    return plain.filter(\.isLetter).count >= 6 && share(of: plain, in: said) < 0.82
+                    // A name cut in its middle is two stretches of it.
+                    line.replacingOccurrences(of: "...", with: "…").split(separator: "…").contains { part in
+                        let plain = part.folding(options: .diacriticInsensitive, locale: nil)
+                        return plain.filter(\.isLetter).count >= 6 && share(of: plain, in: said.folding(options: .diacriticInsensitive, locale: nil)) < 0.82
+                    }
                 }
             }
             let first = strange(3)
+            if ProcessInfo.processInfo.environment["BREAKER_READ"] == "1" { print("mixed: \(card.id) reads \(lines(card, rig, 3)) of '\(said)'") }
             guard !first.isEmpty else { continue }
             if !strange(4).isEmpty || !strange(2).isEmpty { out.append(Violation(kind: "read: text over text", detail: "'\(first[0])' of '\(said.prefix(120))'")) }
         }

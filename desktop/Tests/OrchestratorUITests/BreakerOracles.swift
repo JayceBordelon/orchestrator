@@ -249,8 +249,9 @@ enum Oracles {
             return [Violation(kind: "terminal is not its pane", detail: "\(room) \(pane)")]
         }
         let terminal = host.screen.getTerminal()
-        guard (0..<terminal.rows).contains(where: { (terminal.getLine(row: $0)?.getTrimmedLength() ?? 0) > 0 }) else { return [] }
-        guard let pixels = rig.ink(host.screen, 1), pixels.hasInk(host.screen.bounds, over: 0.1) || !rig.said.isEmpty else {
+        // Rows the person's own lines stand over are drawn by the app and not by it.
+        guard (0..<terminal.rows).contains(where: { !host.screen.hiddenRows.contains($0) && (terminal.getLine(row: $0)?.getTrimmedLength() ?? 0) > 0 }) else { return [] }
+        guard !host.screen.isHidden, let pixels = rig.ink(host.screen, 1), pixels.hasInk(host.screen.bounds, over: 0.1) else {
             return [Violation(kind: "empty pane that has content", detail: "\(host.screen.frame)")]
         }
         return []
