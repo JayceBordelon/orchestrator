@@ -638,7 +638,7 @@ extension CharData {
 @MainActor
 public final class TerminalPool {
     private var hosts: [String: TerminalHost] = [:]
-    let location: RuntimeLocation
+    private(set) var location: RuntimeLocation
     let metal: Bool
     var masterID: String?
     /// The cells of the programs, where they are only watched.
@@ -686,6 +686,13 @@ public final class TerminalPool {
     func existing(_ paneID: String) -> TerminalHost? { hosts[paneID] }
 
     public func closeAll() { keep(only: []) }
+
+    /// The runtime is in another place, so no terminal of the last one counts.
+    func move(to location: RuntimeLocation) {
+        closeAll()
+        sizes = [:]
+        self.location = location
+    }
 }
 
 struct TerminalSurface: NSViewRepresentable {

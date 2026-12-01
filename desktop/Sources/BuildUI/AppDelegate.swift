@@ -17,12 +17,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var asleep = false
 
     public override init() {
-        let location = RuntimeLocation.resolve(
+        let resolve: @Sendable () -> RuntimeLocation = { RuntimeLocation.resolve(
             environment: ProcessInfo.processInfo.environment,
             home: FileManager.default.homeDirectoryForCurrentUser.path)
+        }
+        let location = resolve()
         store = SessionStore(
             location: location, launcher: ServerLauncher(binary: ServerLauncher.bundledBinary()),
-            homebrew: Homebrew.forThisRun(environment: ProcessInfo.processInfo.environment))
+            homebrew: Homebrew.forThisRun(environment: ProcessInfo.processInfo.environment), resolve: resolve)
         // A test run can show the same cells through the other renderer.
         pool = TerminalPool(
             location: location,

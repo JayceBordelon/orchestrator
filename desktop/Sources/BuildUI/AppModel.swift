@@ -117,6 +117,12 @@ public final class AppModel: ObservableObject {
         draft = kept.draft
         draftChanged()
         outbox = kept.queue
+        store.onMoved = { [weak self] place in
+            guard let self else { return }
+            self.pool.move(to: place)
+            self.open = []
+            self.takeBackQueue()
+        }
         store.onSizes = { [weak pool] in pool?.sizes = $0 }
         store.$master.sink { [weak pool] in pool?.masterID = $0?.paneID }.store(in: &bag)
         store.$rows.sink { [weak self] rows in

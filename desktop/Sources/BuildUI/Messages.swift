@@ -90,6 +90,18 @@ extension AppModel {
         draft = ""
     }
 
+    /// What was queued for another orchestrator is not sent to this one. It is
+    /// back in the bar, for the person to send.
+    func takeBackQueue() {
+        guard !outbox.isEmpty else { return }
+        let text = outbox.joined(separator: "\n\n")
+        outbox = []
+        let now = messageText?.string ?? draft
+        let both = now.isEmpty ? text : now + "\n\n" + text
+        if let field = messageText { field.put(both, replacing: true) } else { draft = both }
+        notice = "The runtime was switched, so what was queued is back here and was not sent."
+    }
+
     /// Takes a queued message back to the bar.
     public func editQueued(_ index: Int) {
         guard outbox.indices.contains(index) else { return }

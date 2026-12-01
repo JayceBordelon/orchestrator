@@ -74,3 +74,130 @@ final class WatchTests: XCTestCase {
         } }
     }
 }
+
+/// The runtime is switched to today's names while the app looks at it.
+@MainActor
+final class MovedRuntimeTests: XCTestCase {
+    /// Answers every request with one pane, named after the runtime.
+    private final class Runtime: @unchecked Sendable {
+        let listener: Int32
+        let path: String
+        private let lock = NSLock()
+        private var _methods: [String] = []
+        var methods: [String] { lock.withLock { _methods } }
+
+        init(_ path: String, terminal: String) {
+            self.path = path
+            listener = socket(AF_UNIX, SOCK_STREAM, 0)
+            var address = sockaddr_un()
+            address.sun_family = sa_family_t(AF_UNIX)
+            withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8)) }
+            _ = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+            listen(listener, 16)
+            Thread { [self] in
+                while true {
+                    let client = accept(listener, nil, nil)
+                    guard client >= 0 else { return }
+                    Thread { [self] in answer(client, terminal) }.start()
+                }
+            }.start()
+        }
+
+        private func answer(_ client: Int32, _ terminal: String) {
+            var buffer = [UInt8](repeating: 0, count: 65536), data = Data()
+            while !data.contains(0x0A) {
+                let count = Darwin.read(client, &buffer, buffer.count)
+                guard count > 0 else { Darwin.close(client); return }
+                data.append(contentsOf: buffer[0..<count])
+            }
+            let method = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["method"] as? String ?? ""
+            lock.withLock { _methods.append(method) }
+            let reply: String
+            switch method {
+            case "session.snapshot": reply = MovedRuntimeTests.snapshot(terminal)
+            case "orchestration.history": reply = "{\"id\":\"x\",\"result\":{\"entries\":[]}}\n"
+            default: reply = "{\"id\":\"x\",\"error\":{\"code\":\"invalid_request\",\"message\":\"no\"}}\n"
+            }
+            _ = Array(reply.utf8).withUnsafeBytes { Darwin.write(client, $0.baseAddress, $0.count) }
+            Darwin.close(client)
+        }
+
+        func stop() {
+            shutdown(listener, SHUT_RDWR)
+            Darwin.close(listener)
+            unlink(path)
+        }
+    }
+
+    nonisolated static func snapshot(_ terminal: String) -> String {
+        var snapshot = EmptySnapshot.empty
+        snapshot["version"] = terminal
+        let data = try! JSONSerialization.data(withJSONObject: ["id": "x", "result": ["snapshot": snapshot]])
+        return String(decoding: data, as: UTF8.self) + "\n"
+    }
+
+    func testTheAppFindsTheSwitchedRuntimeAndSendsNothingQueued() throws {
+        let directory = "/tmp/mv\(getpid())"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let url = URL(fileURLWithPath: directory)
+        let resolve: @Sendable () -> RuntimeLocation = { RuntimeLocation.resolve(environment: ["ORCHESTRATOR_RT_DESKTOP_DIR": directory], home: directory) }
+        let old = Runtime(directory + "/build.sock", terminal: "old")
+        let store = SessionStore(location: resolve(), launcher: ServerLauncher(binary: nil), resolve: resolve)
+        let pool = TerminalPool(location: store.location, metal: false)
+        let model = AppModel(store: store, pool: pool, messages: MessageFile(directory: url.appendingPathComponent("state")))
+        model.outbox = ["for the old one", "and this"]
+        store.start()
+        defer { store.stop() }
+        func until(_ what: String, _ done: () -> Bool) {
+            let end = Date().addingTimeInterval(8)
+            while Date() < end, !done() { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            XCTAssertTrue(done(), what)
+        }
+        until("live on the old one") { store.phase == .live }
+        XCTAssertTrue(store.location.isWatched)
+        let host = pool.host("w1:p1")
+        old.stop()
+        let new = Runtime(directory + "/orchestrator.sock", terminal: "new")
+        defer { new.stop() }
+        until("found the new one") { store.phase == .live && !store.location.usesOldNames }
+        XCTAssertFalse(pool.location.isWatched)
+        XCTAssertFalse(pool.host("w1:p1") === host, "terminals of the old one are gone")
+        XCTAssertEqual(model.outbox, [])
+        XCTAssertEqual(model.draft, "for the old one\n\nand this")
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        XCTAssertFalse((old.methods + new.methods).contains("agent.prompt"))
+        pool.closeAll()
+    }
+
+    /// A runtime that only restarts is waited for, where nothing else answers.
+    func testARestartIsNotASwitch() throws {
+        let directory = "/tmp/mr\(getpid())"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let resolve: @Sendable () -> RuntimeLocation = { RuntimeLocation.resolve(environment: ["ORCHESTRATOR_RT_DESKTOP_DIR": directory], home: directory) }
+        let first = Runtime(directory + "/build.sock", terminal: "old")
+        let store = SessionStore(location: resolve(), launcher: ServerLauncher(binary: nil), resolve: resolve)
+        var moves = 0
+        store.onMoved = { _ in moves += 1 }
+        store.start()
+        defer { store.stop() }
+        func until(_ done: () -> Bool) {
+            let end = Date().addingTimeInterval(8)
+            while Date() < end, !done() { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            XCTAssertTrue(done())
+        }
+        until { store.phase == .live }
+        first.stop()
+        until { store.phase != .live }
+        let again = Runtime(directory + "/build.sock", terminal: "old")
+        defer { again.stop() }
+        until { store.phase == .live }
+        XCTAssertEqual(moves, 0)
+        XCTAssertTrue(store.location.isWatched)
+    }
+}
+
+enum EmptySnapshot {
+    nonisolated(unsafe) static let empty: [String: Any] = ["version": "0", "protocol": 22, "workspaces": [], "tabs": [], "panes": [], "agents": [], "layouts": []]
+}

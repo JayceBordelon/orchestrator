@@ -38,8 +38,11 @@ public final class SessionStore: ObservableObject {
         didSet { if oldValue && !frozen { rebuild() } }
     }
 
-    public let location: RuntimeLocation
-    public let api: ApiClient
+    @Published public private(set) var location: RuntimeLocation
+    public private(set) var api: ApiClient
+    private let resolve: (@Sendable () -> RuntimeLocation)?
+    /// The runtime was found in another place. Nothing of the last one counts.
+    public var onMoved: ((RuntimeLocation) -> Void)?
     public var onNewQuestion: ((NewQuestion) -> Void)?
 
     public let launcher: ServerLauncher
@@ -73,8 +76,10 @@ public final class SessionStore: ObservableObject {
     private var startAttempted = false
 
     public init(
-        location: RuntimeLocation, launcher: ServerLauncher, homebrew: Homebrew = Homebrew(binary: nil)
+        location: RuntimeLocation, launcher: ServerLauncher, homebrew: Homebrew = Homebrew(binary: nil),
+        resolve: (@Sendable () -> RuntimeLocation)? = nil
     ) {
+        self.resolve = resolve
         self.homebrew = homebrew
         self.location = location
         self.launcher = launcher
@@ -138,6 +143,10 @@ public final class SessionStore: ObservableObject {
         do {
             snapshot = try await api.snapshot()
         } catch {
+            if await moved() {
+                refreshAgain = true
+                return
+            }
             await disconnected(error)
             return
         }
@@ -167,6 +176,41 @@ public final class SessionStore: ObservableObject {
         if case .versionMismatch = phase {} else if phase != .live { phase = .live }
         follow(snapshot.panes.map(\.paneID))
         rebuild()
+    }
+
+    /// A runtime that was switched to another name answers in another place. Only
+    /// looked for once the one before does not answer, and only one that is up.
+    private func moved() async -> Bool {
+        guard let resolve else { return false }
+        let now = location
+        let found = await Task.detached { () -> RuntimeLocation? in
+            let found = resolve()
+            return found != now && UnixSocket.accepts(found.apiSocket) ? found : nil
+        }.value
+        guard let found, location == now else { return false }
+        Log.shared.info("runtime now at \(found.directory.path)")
+        events?.stop()
+        events = nil
+        eventPanes = []
+        location = found
+        api = ApiClient(location: found)
+        serverIdentity = nil
+        screens = [:]
+        screenRevisions = [:]
+        settling = [:]
+        journal = []
+        hasHistory = true
+        wasRead = false
+        firstSeen = [:]
+        announced = [:]
+        snapshot = nil
+        rows = []
+        master = nil
+        masterState = .unknown
+        startAttempted = false
+        phase = .starting
+        onMoved?(found)
+        return true
     }
 
     private func disconnected(_ error: Error) async {
