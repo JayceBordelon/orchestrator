@@ -313,25 +313,37 @@ final class StageView: NSView {
     /// A window that is made smaller at once is too small for what stood in it. The
     /// orchestrator has its least on the way too, and what stands around it goes as
     /// far as that takes.
+    private var keptFor = CGSize.zero
+    private var isResizing = false
+
     private func keepPane() {
         guard let layout = layoutNow, canMove, bounds.width > 1 else { return }
-        let least = min(layout.pane.height, layout.leastPane)
-        guard stage.orchestrator.height < least - 0.5 else { return }
+        // Only for that. What comes and goes in a window pushes softly, as it always did.
+        if bounds.size != keptFor {
+            isResizing = keptFor != .zero
+            keptFor = bounds.size
+        }
+        guard isResizing else { return }
+        if motion.isAtRest, above.isAtRest { isResizing = false }
+        guard stage.orchestrator.height < layout.leastPane - 0.5 else { return }
         let (motionWas, aboveWas) = (motion, above)
-        func skip(_ part: Double) {
+        func height(after part: Double) -> CGFloat {
             motion = motionWas
             above = aboveWas
             motion.skip(part)
             above.value += (above.target - above.value) * part
             above.speed *= 1 - part
+            return stage.orchestrator.height
         }
+        // Where it has less at rest, that is its least, and it eases into it.
+        let least = min(layout.leastPane, height(after: 1))
+        guard height(after: 0) < least - 0.5 else { return }
         var (low, high) = (0.0, 1.0)
         for _ in 0..<10 {
             let middle = (low + high) / 2
-            skip(middle)
-            if stage.orchestrator.height < least { low = middle } else { high = middle }
+            if height(after: middle) < least { low = middle } else { high = middle }
         }
-        skip(high)
+        _ = height(after: high)
     }
 
     /// One line in place of the row, where there is no room for more.
