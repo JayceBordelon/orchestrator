@@ -1035,6 +1035,45 @@ fn a_runtime_of_the_old_name_keeps_its_place_however_it_stands() {
     }
 }
 
+/// The kernel knows a socket by its first path, so one in a folder that was renamed under
+/// its server is found by what the server has open there.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_runtime_whose_folder_was_renamed_is_found() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    let suffix = if cfg!(debug_assertions) { "-dev" } else { "" };
+    let old = home.dir.join(format!(".config/build{suffix}"));
+    fs::rename(home.config_dir(), &old).unwrap();
+    for name in ["", "-client"] {
+        let link = old.join(format!("build{name}.sock"));
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(format!("orchestrator{name}.sock"), link).unwrap();
+    }
+    signal(server, libc::SIGSTOP);
+    for name in ["orchestrator.sock", "orchestrator-client.sock"] {
+        assert!((0..1000).any(|_| UnixStream::connect(old.join(name)).is_err()));
+    }
+    let before = tree(&old);
+    for args in [&["runtime", "start"][..], &["server"]] {
+        let mut command = home.command(args);
+        command.env("ORCHESTRATOR_RT_TEST_READY_MS", "2500");
+        run_within(command, Duration::from_secs(30));
+    }
+    let own = [".log", ".lock", "/places "];
+    let after: Vec<_> = tree(&old)
+        .into_iter()
+        .filter(|line| !own.iter().any(|own| line.contains(own)))
+        .collect();
+    let before: Vec<_> = before
+        .into_iter()
+        .filter(|line| !own.iter().any(|own| line.contains(own)))
+        .collect();
+    assert_eq!(after, before);
+    assert!(alive(server) && !home.socket(None).exists());
+    signal(server, libc::SIGKILL);
+}
+
 /// A program the runtime takes for claude, which writes down what it is told.
 const FAKE_CLAUDE: &str = r#"
 # Runs what it finds in its own file, as an agent runs its tools.
@@ -1546,7 +1585,16 @@ fn a_start_follows_no_link() {
     assert_eq!(mode & 0o777, 0o755);
     home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
 
+    // Nor does it make what a link names.
+    let nowhere = home.file("nowhere");
     let pipe = place.join("orchestrator-launch.lock");
+    fs::remove_file(&pipe).unwrap();
+    std::os::unix::fs::symlink(&nowhere, &pipe).unwrap();
+    let output = run_within(home.command(&["runtime", "start"]), Duration::from_secs(40));
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "started");
+    home.owns(home.server_pid(None).unwrap());
+    assert!(!nowhere.exists());
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
     fs::remove_file(&pipe).unwrap();
     assert!(Command::new("mkfifo")
         .arg(&pipe)

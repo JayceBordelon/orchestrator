@@ -3,7 +3,7 @@ command	scripts/seed_navigator_demo.sh	1	making software: the verb, a tool's fil
 crate	src/old_name.rs	2	the compatibility layer, remove after the first month
 directory	src/old_name.rs	1	the compatibility layer, remove after the first month
 directory	src/persist/snapshot.rs	3	a saved file of before, still read
-directory	tests/runtime_launcher.rs	4	proves that what stands from before is recognized and replaced
+directory	tests/runtime_launcher.rs	5	proves that what stands from before is recognized and replaced
 env	src/integration/rename_tests.rs	1	proves that what stands from before is recognized and replaced
 env	src/old_name.rs	7	the compatibility layer, remove after the first month
 env	tests/runtime_launcher.rs	2	proves that what stands from before is recognized and replaced
