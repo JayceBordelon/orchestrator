@@ -313,20 +313,34 @@ pub(crate) fn settle(starts_server: bool, handoff_socket: Option<&Path>) {
     let old = new.with_file_name(old_dir_name());
     // A runtime that hands its panes over keeps its place until it ends.
     let takes_over = handoff_socket.is_some_and(|socket| socket.starts_with(&old));
-    if takes_over || old_runtime_is_up(&old) {
+    if takes_over || may_be_up(&old, starts_server) {
         OLD_PLACE_IN_USE.store(true, Ordering::Relaxed);
         return;
     }
     let state = crate::config::state_dir();
     let old_state = state.with_file_name(old_dir_name());
-    if !settle_places((&old, &new), (&old_state, &state), starts_server) {
-        OLD_PLACE_IN_USE.store(true, Ordering::Relaxed);
+    match settle_places((&old, &new), (&old_state, &state), starts_server) {
+        Settled::New => {}
+        Settled::Old => OLD_PLACE_IN_USE.store(true, Ordering::Relaxed),
+        Settled::Stop(why) => {
+            eprintln!("error: {why}");
+            std::process::exit(1);
+        }
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Settled {
+    New,
+    /// The old place is in use.
+    Old,
+    /// Something is bound in a folder that was moved and could not be moved back.
+    Stop(String),
+}
+
 /// Moves what is not moved yet, each folder for itself, and finishes a move that a
-/// process began and did not live to end. False when the old place is in use.
-fn settle_places(config: (&Path, &Path), state: (&Path, &Path), starts_server: bool) -> bool {
+/// process began and did not live to end.
+fn settle_places(config: (&Path, &Path), state: (&Path, &Path), starts_server: bool) -> Settled {
     for (old, new) in [config, state] {
         if let Err(err) = finish_move(old, new) {
             eprintln!(
@@ -339,12 +353,18 @@ fn settle_places(config: (&Path, &Path), state: (&Path, &Path), starts_server: b
     let unmoved = is_unmoved(config.0, config.1);
     if !starts_server {
         // Only looks. The first runtime of the new name moves it.
-        return !unmoved;
+        return if unmoved { Settled::Old } else { Settled::New };
     }
     let config_moved = config.1.is_dir();
     for (old, new) in [config, state] {
         let moved = if is_unmoved(old, new) {
-            move_place(old, new)
+            let was = identity(old);
+            let moved = move_place(old, new);
+            if moved.is_ok() && may_be_bound(old) {
+                // It came between the question and the move.
+                return take_back(old, new, was);
+            }
+            moved
         } else if new == state.1 && config_moved && is_own_dir(old) {
             // Something made a new one before the old one could be moved.
             add_place(old, new)
@@ -358,10 +378,98 @@ fn settle_places(config: (&Path, &Path), state: (&Path, &Path), starts_server: b
                 new.display()
             );
             // The next start tries again. Until then the state is where it was.
-            return false;
+            return Settled::Old;
         }
     }
-    true
+    Settled::New
+}
+
+/// Which folder it is, whatever it is called.
+fn identity(path: &Path) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = path.symlink_metadata().ok()?;
+        meta.is_dir().then(|| (meta.dev(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// The sockets a runtime of the old name has in a folder, by the names in `seen`.
+fn sockets_in(place: &Path, seen: &Path) -> Vec<PathBuf> {
+    let of = |place: PathBuf| [place.join(OLD_API_SOCKET), place.join(OLD_CLIENT_SOCKET)];
+    let mut sockets = of(place.to_owned()).to_vec();
+    if let Ok(sessions) = std::fs::read_dir(seen.join("sessions")) {
+        sockets.extend(
+            sessions
+                .flatten()
+                .flat_map(|session| of(place.join("sessions").join(session.file_name()))),
+        );
+    }
+    sockets
+}
+
+/// Whether something has a socket bound in a folder that is called otherwise now, or it
+/// can not be told.
+fn may_be_bound(old: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        let kept = moved_original(old);
+        // The kernel knows them by their first path.
+        let mut sockets = sockets_in(old, &kept);
+        sockets.extend(sockets_in(&kept, &kept));
+        crate::ipc::socket_holder(&sockets) != crate::ipc::Holder::Nobody
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = old;
+        false
+    }
+}
+
+/// Moves a folder back under a program that has a socket bound in it.
+fn take_back(old: &Path, new: &Path, was: Option<(u64, u64)>) -> Settled {
+    let kept = moved_original(old);
+    let back = || -> io::Result<()> {
+        if was.is_none() || identity(&kept) != was {
+            return Err(io::Error::other("it is another folder by now"));
+        }
+        if std::fs::read_link(old)? != new {
+            return Err(io::Error::other("the old name leads elsewhere by now"));
+        }
+        // What was bound by the name of after the move is in the new folder.
+        if sockets_in(new, &kept)
+            .iter()
+            .any(|socket| socket.symlink_metadata().is_ok())
+        {
+            return Err(io::Error::other("a socket was made in the new one"));
+        }
+        std::fs::remove_file(old)?;
+        point();
+        // As a copy that was never put in place, which the next move makes anew.
+        std::fs::rename(new, copy_of(new))?;
+        point();
+        std::fs::rename(&kept, old)
+    };
+    match back() {
+        Ok(()) => {
+            eprintln!(
+                "warning: a program came to {} while it was moved, so it was moved back",
+                old.display()
+            );
+            Settled::Old
+        }
+        Err(err) => Settled::Stop(format!(
+            "a program may have a socket bound in {}, which was moved to {} meanwhile and can not be moved back ({err}). Nothing was started. Its content is whole in {}",
+            old.display(),
+            new.display(),
+            kept.display()
+        )),
+    }
 }
 
 fn is_own_dir(path: &Path) -> bool {
@@ -372,29 +480,44 @@ fn is_unmoved(old: &Path, new: &Path) -> bool {
     is_own_dir(old) && !new.exists()
 }
 
-/// Whether anything answers on a socket of the old place, the named sessions'
-/// ones included.
-fn old_runtime_is_up(old: &Path) -> bool {
+/// Whether a runtime may use the old place. What can not be told is not moved.
+fn may_be_up(old: &Path, starts_server: bool) -> bool {
+    match old_runtime_is_up(old) {
+        Some(is_up) => is_up,
+        None => {
+            if starts_server {
+                eprintln!(
+                    "warning: the system does not say whether a runtime uses {}. Nothing was moved",
+                    old.display()
+                );
+            }
+            true
+        }
+    }
+}
+
+/// Whether anything has a socket of the old place, the named sessions' ones included.
+/// Nothing when it can not be told.
+fn old_runtime_is_up(old: &Path) -> Option<bool> {
     if !old.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
-        return false;
+        return Some(false);
     }
-    let of = |place: PathBuf| [place.join(OLD_API_SOCKET), place.join(OLD_CLIENT_SOCKET)];
-    let mut sockets = of(old.to_owned()).to_vec();
-    if let Ok(sessions) = std::fs::read_dir(old.join("sessions")) {
-        sockets.extend(sessions.flatten().flat_map(|session| of(session.path())));
-    }
+    let sockets = sockets_in(old, old);
     if sockets
         .iter()
         .any(|socket| socket.exists() && crate::ipc::connect_local_stream(socket).is_ok())
     {
-        return true;
+        return Some(true);
     }
     // One that stands refuses connections once enough wait, and it has kept no record.
     #[cfg(unix)]
-    let lives = crate::platform::socket_server(&sockets).is_some();
+    return match crate::ipc::socket_holder(&sockets) {
+        crate::ipc::Holder::Process(_) => Some(true),
+        crate::ipc::Holder::Nobody => Some(false),
+        crate::ipc::Holder::Unknown => None,
+    };
     #[cfg(not(unix))]
-    let lives = false;
-    lives
+    Some(false)
 }
 
 /// Where a test can have a move stop, as if the process had ended there.
@@ -457,6 +580,10 @@ fn finish_move(old: &Path, new: &Path) -> io::Result<()> {
     let (copy, kept) = (copy_of(new), moved_original(old));
     if old.symlink_metadata().is_ok() || !is_own_dir(&kept) {
         return Ok(());
+    }
+    if may_be_bound(old) {
+        // Whoever is in it finds it where it was.
+        return std::fs::rename(&kept, old);
     }
     if is_own_dir(&copy) {
         if new.symlink_metadata().is_ok() {
@@ -772,6 +899,10 @@ mod tests {
         }
 
         fn settle(&self, starts_server: bool) -> bool {
+            self.settled(starts_server) == Settled::New
+        }
+
+        fn settled(&self, starts_server: bool) -> Settled {
             settle_places(
                 (&self.config.0, &self.config.1),
                 (&self.state.0, &self.state.1),
@@ -807,6 +938,104 @@ mod tests {
                 assert!(!copy_of(&pair.1).exists(), "{what}: a copy is left");
             }
         }
+    }
+
+    /// `settle` asks before it moves. Here the socket is bound as if it came right after.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn what_came_between_the_question_and_the_move_is_moved_back() {
+        use std::os::unix::net::{UnixListener, UnixStream};
+
+        for (name, at) in [
+            ("r1", "build-client.sock"),
+            ("r2", "sessions/work/build.sock"),
+        ] {
+            let places = Places::new(name);
+            let (old, new) = &places.config;
+            let was = identity(old);
+            let listener = UnixListener::bind(old.join(at)).unwrap();
+            let socket = std::fs::metadata(old.join(at)).unwrap();
+            assert_eq!(places.settled(true), Settled::Old);
+            assert_eq!(identity(old), was, "the same folder under its name");
+            assert!(!new.exists() && !moved_original(old).exists());
+            let now = std::fs::metadata(old.join(at)).unwrap();
+            assert_eq!(
+                std::os::unix::fs::MetadataExt::ino(&now),
+                std::os::unix::fs::MetadataExt::ino(&socket)
+            );
+            UnixStream::connect(old.join(at)).unwrap();
+            assert!(is_own_dir(&places.state.0), "nor is the other one moved");
+            let text = std::fs::read_to_string(old.join("config.toml")).unwrap();
+            assert_eq!(text, "theme = 1");
+
+            // And once it is gone, all of it is moved.
+            drop(listener);
+            std::fs::remove_file(old.join(at)).unwrap();
+            assert!(places.settle(true));
+            places.assert_whole(name);
+            std::fs::remove_dir_all(&places.root).unwrap();
+        }
+    }
+
+    /// Each step of the way back, and what the next start makes of it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_way_back_that_stopped_at_any_step_is_gone_to_its_end() {
+        use std::os::unix::net::{UnixListener, UnixStream};
+
+        let mut step = 0;
+        loop {
+            step += 1;
+            let places = Places::new("back");
+            let (old, _) = &places.config;
+            let was = identity(old);
+            let listener = UnixListener::bind(old.join("build.sock")).unwrap();
+            let stopped = stopped_at(step, || {
+                places.settled(true);
+            });
+            if is_own_dir(&moved_original(old)) && old.symlink_metadata().is_err() {
+                // It stopped with nothing under the old name. A process that only looks is
+                // enough, and it asks before it finishes anything.
+                places.settled(false);
+                assert_eq!(identity(old), was, "step {step}");
+                UnixStream::connect(old.join("build.sock")).unwrap();
+            }
+            drop(listener);
+            let _ = std::fs::remove_dir_all(&places.root);
+            if !stopped {
+                break;
+            }
+        }
+        assert!(step > 10, "{step}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_folder_that_can_not_be_moved_back_stops_the_start() {
+        let places = Places::new("stuck");
+        let (old, new) = &places.config;
+        let was = identity(old);
+        assert!(places.settle(true));
+        let kept = moved_original(old);
+        // Bound by the name of after the move, so it is in the new folder.
+        let listener = std::os::unix::net::UnixListener::bind(old.join("build.sock")).unwrap();
+        assert!(may_be_bound(old));
+        let Settled::Stop(why) = take_back(old, new, was) else {
+            panic!("it was moved");
+        };
+        assert!(
+            why.contains("Nothing was started") && why.contains("in the new one"),
+            "{why}"
+        );
+        assert_eq!(std::fs::read_link(old).unwrap(), *new);
+        drop(listener);
+        std::fs::remove_file(new.join("build.sock")).unwrap();
+        // Another folder under that name.
+        std::fs::rename(&kept, places.root.join("aside")).unwrap();
+        std::fs::create_dir(&kept).unwrap();
+        assert!(matches!(take_back(old, new, was), Settled::Stop(_)));
+        assert!(new.join("config.toml").exists());
+        std::fs::remove_dir_all(&places.root).unwrap();
     }
 
     /// Each step of both moves, then a process that only looks, then a start.
@@ -931,19 +1160,31 @@ mod tests {
     fn a_runtime_of_the_old_name_is_found_by_its_socket() {
         let root = place("up");
         let old = root.join("build");
-        assert!(!old_runtime_is_up(&old));
+        assert_eq!(old_runtime_is_up(&old), Some(false));
         let listener =
             std::os::unix::net::UnixListener::bind(old.join("sessions/work/build.sock")).unwrap();
-        assert!(old_runtime_is_up(&old));
+        assert_eq!(old_runtime_is_up(&old), Some(true));
         let refused = (0..1000).any(|_| {
             std::os::unix::net::UnixStream::connect(old.join("sessions/work/build.sock")).is_err()
         });
         #[cfg(target_os = "macos")]
         assert!(refused, "its queue is full");
         let _ = refused;
-        assert!(old_runtime_is_up(&old), "it takes no connection and lives");
+        assert_eq!(
+            old_runtime_is_up(&old),
+            Some(true),
+            "it takes no connection and lives"
+        );
         drop(listener);
-        assert!(!old_runtime_is_up(&old), "a socket no one listens on");
+        assert_eq!(
+            old_runtime_is_up(&old),
+            Some(false),
+            "a socket no one listens on"
+        );
+        // A link leads to a place that was not looked at.
+        std::os::unix::fs::symlink("nowhere", old.join("build-client.sock")).unwrap();
+        assert_eq!(old_runtime_is_up(&old), None);
+        assert!(may_be_up(&old, true), "what can not be told is not moved");
         std::fs::remove_dir_all(root).unwrap();
     }
 

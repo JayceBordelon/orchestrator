@@ -18,7 +18,9 @@ hooks, config.toml) is taken back around what was changed since. A run that stop
 can be run again, and undone, and so can an undo.
 """
 import argparse
+import ctypes
 import difflib
+import errno
 import fcntl
 import hashlib
 import json
@@ -26,6 +28,7 @@ import os
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -383,20 +386,71 @@ def answers(path):
 
 
 def bound_in(place):
-    """The processes that have a socket of a runtime bound in this folder, by the kernel's
-    word. One that stands refuses connections once enough wait, as a dead one does."""
-    done = subprocess.run(["/usr/sbin/lsof", "-nP", "-a", "-U", "-u", str(os.getuid()), "-Fpn"], capture_output=True, text=True)
-    if not done.stdout and done.stderr.strip():
-        raise Refused(f"lsof can not say who has a socket bound: {done.stderr.strip()}")
-    inside, found, pid = os.path.realpath(place) + os.sep, set(), None
-    for line in done.stdout.splitlines():
-        if line.startswith("p"):
-            pid = line[1:]
-        elif line.startswith("n/") and line.endswith(".sock"):
-            folder, name = os.path.split(line[1:])
-            if (os.path.realpath(folder) + os.sep + name).startswith(inside):
-                found.add(pid)
-    return sorted(found, key=int)
+    """The processes of this user that have a socket of a runtime bound in this folder, by the
+    kernel's word. One that stands refuses connections once enough wait, as a dead one does.
+    Refuses when the kernel does not say it of every process."""
+    if sys.platform != "darwin":
+        return []
+    system = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+    gone = (errno.ESRCH, errno.EBADF, errno.ENOENT)
+
+    def ask(call, size, *what):
+        buffer = ctypes.create_string_buffer(size)
+        ctypes.set_errno(0)
+        return buffer, call(*what, buffer, size), ctypes.get_errno()
+
+    def unsaid(pid):
+        raise Refused(f"the system does not say what process {pid} has open, so a runtime may be there. Nothing was changed.")
+
+    room = 4096
+    while True:
+        buffer, found, _ = ask(system.proc_listallpids, room * 4)
+        if found <= 0 or room > 1 << 22:
+            raise Refused("the system does not say which processes run, so a runtime may be there. Nothing was changed.")
+        if found < room:
+            break
+        room *= 2
+    places = {place + os.sep, os.path.realpath(place) + os.sep}
+    holders = set()
+    for pid in struct.unpack(f"{found}i", buffer.raw[:found * 4]):
+        if pid <= 0 or pid == os.getpid():
+            continue
+        short, size, why = ask(system.proc_pidinfo, 64, pid, 13, ctypes.c_uint64(0))
+        if size != 64:
+            if why not in gone:
+                unsaid(pid)
+            continue
+        if struct.unpack_from("I", short.raw, 36)[0] != os.getuid():
+            continue
+        room = 4096
+        while True:
+            open_now, size, why = ask(system.proc_pidinfo, room, pid, 1, ctypes.c_uint64(0))
+            if size < room or room > 1 << 24:
+                break
+            room *= 2
+        if size <= 0:
+            # A process on its way out has nothing open.
+            if why not in (0, *gone):
+                unsaid(pid)
+            continue
+        for at in range(0, size - size % 8, 8):
+            descriptor, kind = struct.unpack_from("iI", open_now.raw, at)
+            if kind != 2:
+                continue
+            info, size_of_it, why = ask(system.proc_pidfdinfo, 792, pid, descriptor, 3)
+            if size_of_it != 792:
+                if why not in gone:
+                    unsaid(pid)
+                continue
+            if struct.unpack_from("i", info.raw, 256)[0] != 3:
+                continue
+            path = os.fsdecode(info.raw[282:280 + 106].split(b"\0")[0])
+            if not path.endswith(".sock"):
+                continue
+            folder, name = os.path.split(path)
+            if any(full.startswith(inside) for inside in places for full in (path, os.path.join(os.path.realpath(folder), name))):
+                holders.add(pid)
+    return sorted(holders)
 
 
 def old_runtime_is_up(home):
@@ -410,7 +464,7 @@ def old_runtime_is_up(home):
         return True
     pids = bound_in(place)
     if pids:
-        raise Refused(f"something has a socket bound in ~/.config/build and does not answer: process {', '.join(pids)}. "
+        raise Refused(f"something has a socket bound in ~/.config/build and does not answer: process {', '.join(map(str, pids))}. "
                       "Nothing was changed and nothing was ended. Look at it first.")
     return False
 
@@ -1011,7 +1065,7 @@ def undo(home):
         raise Refused("a runtime is up. End it first.")
     pids = bound_in(home.at(".config/orchestrator"))
     if pids:
-        raise Refused(f"something has a socket bound in ~/.config/orchestrator and does not answer: process {', '.join(pids)}. "
+        raise Refused(f"something has a socket bound in ~/.config/orchestrator and does not answer: process {', '.join(map(str, pids))}. "
                       "Nothing was changed and nothing was ended. Look at it first.")
     plan = Undo(run)
     for entry in reversed(run.journal):

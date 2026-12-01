@@ -1074,6 +1074,167 @@ fn a_runtime_whose_folder_was_renamed_is_found() {
     signal(server, libc::SIGKILL);
 }
 
+/// When the system does not say who has a socket, nothing is moved, taken or started.
+#[test]
+fn what_can_not_be_told_is_left_as_it_is() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    signal(server, libc::SIGKILL);
+    wait_until("it to die", || !alive(server));
+    let before = tree(&home.config_dir());
+    let own = |line: &String| {
+        ![".log", ".lock", "/places "]
+            .iter()
+            .any(|own| line.contains(own))
+    };
+    let unknown = |home: &Home, args: &[&str]| {
+        let mut command = home.command(args);
+        command
+            .env("ORCHESTRATOR_RT_TEST_HOLDER_UNKNOWN", "1")
+            .env("ORCHESTRATOR_RT_TEST_READY_MS", "1500");
+        run_within(command, Duration::from_secs(30))
+    };
+    let output = unknown(&home, &["runtime", "start"]);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "not answering yet",
+        "{said}"
+    );
+    assert!(
+        said.contains("does not say") && said.contains("nothing was started"),
+        "{said}"
+    );
+    for args in [&["server"][..], &["remote-client-bridge"]] {
+        let output = unknown(&home, args);
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && said.contains("does not say"),
+            "{args:?} {said}"
+        );
+    }
+    let now = tree(&home.config_dir());
+    assert_eq!(
+        now.iter().filter(|line| own(line)).collect::<Vec<_>>(),
+        before.iter().filter(|line| own(line)).collect::<Vec<_>>()
+    );
+    // A folder of the old name is not moved either, and is when it can be told.
+    let suffix = if cfg!(debug_assertions) { "-dev" } else { "" };
+    let old = home.dir.join(format!(".config/build{suffix}"));
+    fs::rename(home.config_dir(), &old).unwrap();
+    for name in ["", "-client"] {
+        let _ = fs::remove_file(old.join(format!("build{name}.sock")));
+        fs::rename(
+            old.join(format!("orchestrator{name}.sock")),
+            old.join(format!("build{name}.sock")),
+        )
+        .unwrap();
+    }
+    let output = unknown(&home, &["server"]);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("Nothing was moved"), "{said}");
+    assert!(!home.config_dir().exists() && fs::symlink_metadata(&old).unwrap().is_dir());
+    let output = home.run(&["runtime", "start"]);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "started",
+        "{said}"
+    );
+    assert!(fs::symlink_metadata(&old).unwrap().is_symlink());
+    home.owns(home.server_pid(None).unwrap());
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+/// A kernel that refuses to say, in each way it can: the list of processes, all of the
+/// others, what they have open, what their sockets are. `control` is one that says it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_kernel_that_does_not_say_lets_nothing_be_moved_or_taken() {
+    let holder = Home::new();
+    let library = holder.file("hides.dylib");
+    let made = Command::new("cc")
+        .args(["-dynamiclib", "-o"])
+        .arg(&library)
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/support/kernel_hides.c"
+        ))
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let own = |line: &String| {
+        ![".log", ".lock", "/places ", "started-"]
+            .iter()
+            .any(|own| line.contains(own))
+    };
+    for hidden in ["list", "others", "descriptors", "sockets", "control"] {
+        // One that lives and refuses connections, in the place of before.
+        let mut home = Home::new();
+        let suffix = if cfg!(debug_assertions) { "-dev" } else { "" };
+        let old = home.dir.join(format!(".config/build{suffix}"));
+        fs::rename(home.config_dir(), &old).unwrap();
+        let sockets = [old.join("build.sock"), old.join("build-client.sock")];
+        let script = home.file("old.pl");
+        fs::write(&script, OLD_RUNTIME).unwrap();
+        let child = Command::new("perl")
+            .arg(&script)
+            .args(&sockets)
+            .env_clear()
+            .env("HOME", &home.dir)
+            .env("PATH", "/usr/bin:/bin")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        home.owns(pid);
+        std::thread::spawn(move || child.wait_with_output());
+        wait_until("the old runtime", || home.file("old-up").exists());
+        signal(pid, libc::SIGSTOP);
+        for socket in &sockets {
+            assert!((0..1000).any(|_| UnixStream::connect(socket).is_err()));
+        }
+        let start = |args: &[&str]| {
+            let mut command = home.command(args);
+            command
+                .env("DYLD_INSERT_LIBRARIES", &library)
+                .env("KERNEL_HIDES", hidden)
+                .env("ORCHESTRATOR_RT_TEST_READY_MS", "1200");
+            run_within(command, Duration::from_secs(40))
+        };
+        let before: Vec<_> = tree(&old).into_iter().filter(own).collect();
+        for args in [
+            &["runtime", "start"][..],
+            &["server"],
+            &["remote-client-bridge"],
+        ] {
+            let output = start(args);
+            let said = String::from_utf8_lossy(&output.stderr);
+            let want = if hidden == "control" {
+                format!("process {pid}")
+            } else {
+                "does not say".into()
+            };
+            assert!(said.contains(&want), "{hidden} {args:?}: {said}");
+        }
+        let after: Vec<_> = tree(&old).into_iter().filter(own).collect();
+        assert_eq!(after, before, "{hidden}");
+        assert!(alive(pid) && !home.config_dir().exists(), "{hidden}");
+
+        // Nobody has it any more, and where that can be told a start moves it.
+        signal(pid, libc::SIGKILL);
+        wait_until("the old one to end", || !alive(pid));
+        let output = start(&["runtime", "start"]);
+        let said = String::from_utf8_lossy(&output.stderr);
+        let moved = fs::symlink_metadata(&old).unwrap().is_symlink();
+        assert_eq!(moved, hidden == "control", "{hidden}: {said}");
+        if let Some(server) = home.server_pid(None) {
+            assert!(moved, "{hidden}");
+            home.owns(server);
+            home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+        }
+    }
+}
+
 /// A program the runtime takes for claude, which writes down what it is told.
 const FAKE_CLAUDE: &str = r#"
 # Runs what it finds in its own file, as an agent runs its tools.

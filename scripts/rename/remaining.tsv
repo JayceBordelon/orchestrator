@@ -3,7 +3,7 @@ command	scripts/seed_navigator_demo.sh	1	making software: the verb, a tool's fil
 crate	src/old_name.rs	2	the compatibility layer, remove after the first month
 directory	src/old_name.rs	1	the compatibility layer, remove after the first month
 directory	src/persist/snapshot.rs	3	a saved file of before, still read
-directory	tests/runtime_launcher.rs	5	proves that what stands from before is recognized and replaced
+directory	tests/runtime_launcher.rs	7	proves that what stands from before is recognized and replaced
 env	src/integration/rename_tests.rs	1	proves that what stands from before is recognized and replaced
 env	src/old_name.rs	7	the compatibility layer, remove after the first month
 env	tests/runtime_launcher.rs	2	proves that what stands from before is recognized and replaced
@@ -123,8 +123,8 @@ product name	tests/machine_setup.rs	4	the name of before is still accepted here
 product name	tests/runtime_launcher.rs	2	proves that what stands from before is recognized and replaced
 product name	tests/support/mod.rs	5	making software: the verb, a tool's file or a variable
 socket	src/cli/ui.rs	1	sample data of a test: a folder, host, label or user called build
-socket	src/old_name.rs	5	the compatibility layer, remove after the first month
-socket	tests/runtime_launcher.rs	4	proves that what stands from before is recognized and replaced
+socket	src/old_name.rs	12	the compatibility layer, remove after the first month
+socket	tests/runtime_launcher.rs	6	proves that what stands from before is recognized and replaced
 source tag	distribution/agent-detection/pi.toml	1	another program: grok-build, letta's build.js, and the tag pi reports from before
 source tag	src/detect/manifests/pi.toml	1	another program: grok-build, letta's build.js, and the tag pi reports from before
 source tag	src/integration/assets/omp/orchestrator-agent-state.ts	1	the event other extensions send under its name of before

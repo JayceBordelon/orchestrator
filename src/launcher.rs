@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::fork_identity::{COMMAND_NAME, PRODUCT_NAME};
+use crate::ipc::Holder;
 use crate::runtime_teardown::{self, RuntimeSockets};
 
 /// Private daemon-start hint: the argv of pane one, as a JSON array.
@@ -114,10 +115,10 @@ pub(crate) fn fresh_start(config: &crate::config::Config) -> io::Result<()> {
     // One that lives and takes no connection can not be ended like the others, and a new
     // one beside it would take its sockets.
     for runtime in all_runtimes() {
-        if let Some(pid) = crate::ipc::living_owner(&runtime.api) {
+        if let Some(holder) = Holder::that_may_live(&runtime.api) {
             let refuses = |socket| runtime_teardown::server_identity(socket).is_err();
             if refuses(&runtime.api) && refuses(&runtime.client) {
-                return Err(crate::server::autodetect::silent_server(pid));
+                return Err(crate::server::autodetect::silent_server(holder));
             }
         }
     }
@@ -162,12 +163,10 @@ fn start() -> io::Result<i32> {
             return Ok(0);
         }
         // It lives, so nothing failed and nothing is started beside it.
-        Found::Silent(pid) => {
+        Found::Silent(holder) => {
             println!("not answering yet");
-            eprintln!(
-                "{PRODUCT_NAME}: a runtime is there and does not answer yet. It is process {pid}, its log is {}. Nothing was ended and nothing was started.",
-                crate::server::autodetect::server_log().display()
-            );
+            let why = crate::server::autodetect::silent_server(holder);
+            eprintln!("{PRODUCT_NAME}: {why}.");
             return Ok(0);
         }
         Found::Nothing => {}
@@ -397,8 +396,9 @@ fn teardown(options: TeardownOptions) -> io::Result<i32> {
 
 enum Found {
     Serves,
-    /// A process that lives and did not answer in all the time a start has.
-    Silent(u32),
+    /// One that lives, or of which it can not be told, and that did not answer in all the
+    /// time a start has.
+    Silent(Holder),
     /// Nothing that lives, as far as it can be proven.
     Nothing,
 }
@@ -409,6 +409,7 @@ fn found(runtime: &RuntimeSockets) -> io::Result<Found> {
     let began = Instant::now();
     let (mut told, mut gone) = (false, 0);
     loop {
+        let mut unknown = false;
         let pid = match runtime_teardown::request(&runtime.api, "ping", serde_json::json!({})) {
             Ok(result) if result["type"] == "pong" => return Ok(Found::Serves),
             Err(err)
@@ -418,10 +419,18 @@ fn found(runtime: &RuntimeSockets) -> io::Result<Found> {
                 ) =>
             {
                 // Refused is also what one says that is stopped, once enough wait for it.
-                let owner = crate::ipc::living_owner(&runtime.api);
+                let owner = match Holder::that_may_live(&runtime.api) {
+                    Some(Holder::Process(pid)) => Some(pid),
+                    Some(_) => {
+                        unknown = true;
+                        None
+                    }
+                    None => None,
+                };
                 let client = runtime_teardown::server_identity(&runtime.client).ok();
                 match (owner, client) {
-                    (None, None) => return Ok(Found::Nothing),
+                    (None, None) if !unknown => return Ok(Found::Nothing),
+                    (None, None) => None,
                     (Some(pid), _) | (None, Some((pid, _)))
                         if err.kind() == io::ErrorKind::NotFound =>
                     {
@@ -434,14 +443,14 @@ fn found(runtime: &RuntimeSockets) -> io::Result<Found> {
                                 crate::server::autodetect::server_log().display()
                             )));
                         }
-                        pid
+                        Some(pid)
                     }
-                    (Some(pid), _) | (None, Some((pid, _))) => pid,
+                    (Some(pid), _) | (None, Some((pid, _))) => Some(pid),
                 }
             }
             answer => match runtime_teardown::server_identity(&runtime.api) {
                 Ok((pid, _)) if all_runtimes().contains(runtime) || answer.is_err_and(is_late) => {
-                    pid
+                    Some(pid)
                 }
                 Ok(_) => {
                     return Err(io::Error::other(format!(
@@ -457,11 +466,18 @@ fn found(runtime: &RuntimeSockets) -> io::Result<Found> {
             },
         };
         if began.elapsed() >= crate::server::autodetect::ready_timeout() {
-            return Ok(Found::Silent(pid));
+            return Ok(Found::Silent(pid.map_or(Holder::Unknown, Holder::Process)));
         }
         if !told && began.elapsed() >= Duration::from_secs(3) {
             told = true;
-            eprintln!("{PRODUCT_NAME}: waiting for the runtime that is there (process {pid})");
+            match pid {
+                Some(pid) => {
+                    eprintln!(
+                        "{PRODUCT_NAME}: waiting for the runtime that is there (process {pid})"
+                    )
+                }
+                None => eprintln!("{PRODUCT_NAME}: waiting for what may be there"),
+            }
         }
         std::thread::sleep(Duration::from_millis(500));
     }

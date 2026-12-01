@@ -489,8 +489,8 @@ pub fn auto_detect_launch(saved_federation: bool) -> io::Result<()> {
             }
         } else {
             #[cfg(unix)]
-            if let Some(pid) = crate::ipc::living_owner(&crate::api::socket_path()) {
-                return Err(silent_server(pid));
+            if let Some(holder) = crate::ipc::Holder::that_may_live(&crate::api::socket_path()) {
+                return Err(silent_server(holder));
             }
             info!("no server running, spawning server daemon");
             spawn_server_daemon().and_then(|started| {
@@ -535,11 +535,17 @@ pub fn attach_running(saved_federation: bool) -> io::Result<()> {
 
 /// One that lives and takes no connection is not started over.
 #[cfg(unix)]
-pub(crate) fn silent_server(pid: u32) -> io::Error {
+pub(crate) fn silent_server(holder: crate::ipc::Holder) -> io::Error {
+    let who = match holder {
+        crate::ipc::Holder::Process(pid) => {
+            format!("a runtime is there and does not answer yet. It is process {pid}")
+        }
+        _ => "the system does not say whether a runtime is there, and nothing answers yet".into(),
+    };
     io::Error::new(
         io::ErrorKind::TimedOut,
         format!(
-            "a runtime is there and does not answer yet. It is process {pid}, its log is {}. Nothing was ended and nothing was started",
+            "{who}, its log is {}. Nothing was ended and nothing was started",
             server_log().display()
         ),
     )

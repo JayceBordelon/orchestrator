@@ -495,10 +495,6 @@ pub fn foreground_group_leader_job(process_group_id: u32) -> Option<ForegroundJo
 }
 
 fn process_group_pids(process_group_id: u32) -> Vec<u32> {
-    listed_pids(PROC_PGRP_ONLY, process_group_id)
-}
-
-fn listed_pids(kind: u32, of: u32) -> Vec<u32> {
     let mut capacity = 16usize;
 
     for _ in 0..8 {
@@ -506,8 +502,8 @@ fn listed_pids(kind: u32, of: u32) -> Vec<u32> {
         let buffer_bytes = pids.len() * std::mem::size_of::<libc::pid_t>();
         let returned_bytes = unsafe {
             libc::proc_listpids(
-                kind,
-                of,
+                PROC_PGRP_ONLY,
+                process_group_id,
                 pids.as_mut_ptr() as *mut libc::c_void,
                 buffer_bytes as libc::c_int,
             )
@@ -935,12 +931,12 @@ fn run_clipboard_command(command: &ClipboardCommand, bytes: &[u8]) -> bool {
 
 /// Start time of `pid` in microseconds. It tells a process apart from a later
 /// one that reuses its pid.
-/// The process of this user that listens on one of these socket paths, by the kernel's
+/// The process of this user that has one of these socket paths bound, by the kernel's
 /// word. One that is stopped is found too: once its queue is full it refuses connections
 /// as a dead one does. So is one whose folder was renamed under it: the kernel knows the
 /// socket by its first path only, but a file it has open in the folder by its place now.
-pub(crate) fn socket_server(paths: &[PathBuf]) -> Option<u32> {
-    const PROC_UID_ONLY: u32 = 4;
+pub(crate) fn socket_holder(paths: &[PathBuf]) -> crate::ipc::Holder {
+    use crate::ipc::Holder;
 
     // Links resolved, and the names the folder itself has.
     let real: Vec<PathBuf> = paths
@@ -959,7 +955,7 @@ pub(crate) fn socket_server(paths: &[PathBuf]) -> Option<u32> {
             .map(|(dir, name)| dir.join(name));
         bound.is_some_and(|bound| real.contains(&bound))
     };
-    let was_moved = |pid: u32, bound: &Path| {
+    let was_moved = |pid: u32, fds: &[libc::proc_fdinfo], bound: &Path| {
         let moved = bound
             .symlink_metadata()
             .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound);
@@ -970,39 +966,134 @@ pub(crate) fn socket_server(paths: &[PathBuf]) -> Option<u32> {
             .collect();
         moved
             && !dirs.is_empty()
-            && fds_of(pid, libc::PROX_FDTYPE_VNODE)
-                .into_iter()
-                .filter_map(|fd| open_file(pid, fd))
+            && fds
+                .iter()
+                .filter(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_VNODE as u32)
+                .filter_map(|fd| open_file(pid, fd.proc_fd))
                 .any(|file| file.parent().is_some_and(|dir| dirs.contains(&dir)))
     };
-    // SAFETY: geteuid has no preconditions.
-    let pids = listed_pids(PROC_UID_ONLY, unsafe { libc::geteuid() });
-    pids.into_iter().find(|pid| {
-        fds_of(*pid, libc::PROX_FDTYPE_SOCKET)
-            .into_iter()
-            .filter_map(|fd| listening_path(*pid, fd))
-            .any(|bound| is_wanted(&bound) || was_moved(*pid, &bound))
-    })
+    let Some(pids) = complete_pids(1024) else {
+        return Holder::Unknown;
+    };
+    let mut saw_all = true;
+    for pid in pids {
+        match is_of_this_user(pid) {
+            Some(true) => {}
+            Some(false) => continue,
+            None => {
+                saw_all = false;
+                continue;
+            }
+        }
+        let Some(fds) = fds_of(pid) else {
+            saw_all = false;
+            continue;
+        };
+        for fd in fds
+            .iter()
+            .filter(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32)
+        {
+            match bound_path(pid, fd.proc_fd) {
+                Told::Is(bound) if is_wanted(&bound) || was_moved(pid, &fds, &bound) => {
+                    return Holder::Process(pid);
+                }
+                Told::Is(_) | Told::Not => {}
+                Told::Unsaid => saw_all = false,
+            }
+        }
+    }
+    if saw_all {
+        Holder::Nobody
+    } else {
+        Holder::Unknown
+    }
 }
 
-/// What a listening local socket was bound to.
-fn listening_path(pid: u32, fd: i32) -> Option<PathBuf> {
+/// What the system answers about a thing of another process.
+enum Told<T> {
+    Is(T),
+    /// It is something else, or gone since.
+    Not,
+    Unsaid,
+}
+
+fn is_gone(err: &std::io::Error) -> bool {
+    matches!(
+        err.raw_os_error(),
+        Some(libc::ESRCH | libc::EBADF | libc::ENOENT)
+    )
+}
+
+/// For a test: the list grows until every process is in it.
+#[cfg(test)]
+pub(crate) fn pids_from(first: usize) -> Option<Vec<u32>> {
+    complete_pids(first)
+}
+
+/// Every process, however many there are.
+fn complete_pids(first: usize) -> Option<Vec<u32>> {
+    let mut capacity = first;
+    while capacity <= 1 << 22 {
+        let mut pids = vec![0 as libc::pid_t; capacity];
+        // SAFETY: the buffer is as large as is said.
+        let found = unsafe {
+            libc::proc_listallpids(
+                pids.as_mut_ptr().cast(),
+                std::mem::size_of_val(pids.as_slice()) as libc::c_int,
+            )
+        };
+        let found = usize::try_from(found).ok().filter(|found| *found > 0)?;
+        if found < capacity {
+            return Some(collect_positive_pids(pids, found));
+        }
+        capacity *= 2;
+    }
+    None
+}
+
+/// Nothing when the system does not say. One that ended since is not.
+fn is_of_this_user(pid: u32) -> Option<bool> {
+    const PROC_PIDT_SHORTBSDINFO: libc::c_int = 13;
+    const UID: usize = 36;
+
+    let mut info = [0u8; 64];
+    // SAFETY: the buffer is as large as `struct proc_bsdshortinfo`.
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid as libc::c_int,
+            PROC_PIDT_SHORTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            info.len() as libc::c_int,
+        )
+    };
+    if read != info.len() as libc::c_int {
+        return is_gone(&std::io::Error::last_os_error()).then_some(false);
+    }
+    let uid = u32::from_ne_bytes([info[UID], info[UID + 1], info[UID + 2], info[UID + 3]]);
+    // SAFETY: geteuid has no preconditions.
+    Some(uid == unsafe { libc::geteuid() })
+}
+
+/// What a local socket was bound to, listening or not yet.
+fn bound_path(pid: u32, fd: i32) -> Told<PathBuf> {
     // `struct socket_fdinfo` of <sys/proc_info.h>, which libc does not have.
-    const OPTIONS: usize = 188;
     const KIND: usize = 256;
     const ADDRESS: usize = 280;
     const PROC_PIDFDSOCKETINFO: libc::c_int = 3;
     const SOCKINFO_UN: u8 = 3;
 
-    let info = fd_info::<792>(pid, fd, PROC_PIDFDSOCKETINFO)?;
-    if info[KIND..KIND + 4] != [SOCKINFO_UN, 0, 0, 0]
-        || i32::from(info[OPTIONS]) & libc::SO_ACCEPTCONN == 0
-    {
-        return None;
+    let info = match fd_info::<792>(pid, fd, PROC_PIDFDSOCKETINFO) {
+        Ok(info) => info,
+        Err(err) if is_gone(&err) => return Told::Not,
+        Err(_) => return Told::Unsaid,
+    };
+    if info[KIND..KIND + 4] != [SOCKINFO_UN, 0, 0, 0] {
+        return Told::Not;
     }
     // Its length, its family, then the path.
     let length = usize::from(info[ADDRESS]).clamp(2, 106);
-    path_in(&info[ADDRESS + 2..ADDRESS + length])
+    path_in(&info[ADDRESS + 2..ADDRESS + length]).map_or(Told::Not, Told::Is)
 }
 
 /// Where a file that is open is now.
@@ -1011,7 +1102,7 @@ fn open_file(pid: u32, fd: i32) -> Option<PathBuf> {
     const PATH: usize = 176;
     const PROC_PIDFDVNODEPATHINFO: libc::c_int = 2;
 
-    path_in(&fd_info::<1200>(pid, fd, PROC_PIDFDVNODEPATHINFO)?[PATH..])
+    path_in(&fd_info::<1200>(pid, fd, PROC_PIDFDVNODEPATHINFO).ok()?[PATH..])
 }
 
 fn path_in(bytes: &[u8]) -> Option<PathBuf> {
@@ -1019,7 +1110,7 @@ fn path_in(bytes: &[u8]) -> Option<PathBuf> {
     (!path.is_empty()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(path)))
 }
 
-fn fd_info<const SIZE: usize>(pid: u32, fd: i32, kind: libc::c_int) -> Option<[u8; SIZE]> {
+fn fd_info<const SIZE: usize>(pid: u32, fd: i32, kind: libc::c_int) -> std::io::Result<[u8; SIZE]> {
     let mut info = [0u8; SIZE];
     // SAFETY: the buffer is as large as is said.
     let read = unsafe {
@@ -1031,14 +1122,19 @@ fn fd_info<const SIZE: usize>(pid: u32, fd: i32, kind: libc::c_int) -> Option<[u
             SIZE as libc::c_int,
         )
     };
-    (read == SIZE as libc::c_int).then_some(info)
+    if read == SIZE as libc::c_int {
+        Ok(info)
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
 }
 
-fn fds_of(pid: u32, kind: libc::c_int) -> Vec<i32> {
+/// All that a process has open. Nothing when the system does not say.
+fn fds_of(pid: u32) -> Option<Vec<libc::proc_fdinfo>> {
     let size = std::mem::size_of::<libc::proc_fdinfo>();
     let list = |buffer: *mut libc::c_void, bytes: usize| {
         // SAFETY: the buffer is as large as is said, and none asks for the size.
-        unsafe {
+        let read = unsafe {
             libc::proc_pidinfo(
                 pid as libc::c_int,
                 libc::PROC_PIDLISTFDS,
@@ -1046,22 +1142,29 @@ fn fds_of(pid: u32, kind: libc::c_int) -> Vec<i32> {
                 buffer,
                 bytes as libc::c_int,
             )
-        }
+        };
+        usize::try_from(read).ok().filter(|read| *read > 0)
     };
-    let wanted = usize::try_from(list(std::ptr::null_mut(), 0)).unwrap_or(0) / size;
-    if wanted == 0 {
-        return Vec::new();
-    }
+    let gone = || is_gone(&std::io::Error::last_os_error()).then(Vec::new);
+    let Some(wanted) = list(std::ptr::null_mut(), 0) else {
+        return gone();
+    };
+    let mut capacity = wanted / size + 32;
     // Some may be opened meanwhile.
-    let mut fds = Vec::<libc::proc_fdinfo>::with_capacity(wanted + 32);
-    let bytes = list(fds.as_mut_ptr().cast(), fds.capacity() * size);
-    let count = usize::try_from(bytes).unwrap_or(0) / size;
-    // SAFETY: the kernel filled this many.
-    unsafe { fds.set_len(count.min(fds.capacity())) };
-    fds.iter()
-        .filter(|fd| fd.proc_fdtype == kind as u32)
-        .map(|fd| fd.proc_fd)
-        .collect()
+    for _ in 0..8 {
+        let mut fds = Vec::<libc::proc_fdinfo>::with_capacity(capacity);
+        let Some(bytes) = list(fds.as_mut_ptr().cast(), capacity * size) else {
+            return gone();
+        };
+        let count = (bytes / size).min(capacity);
+        // SAFETY: the kernel filled this many.
+        unsafe { fds.set_len(count) };
+        if count < capacity {
+            return Some(fds);
+        }
+        capacity *= 2;
+    }
+    None
 }
 
 /// The processes that have the folder open. The system does not say which of them holds a

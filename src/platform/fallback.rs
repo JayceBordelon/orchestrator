@@ -242,8 +242,8 @@ pub fn signal_processes(_pids: &[u32], _signal: Signal) {}
 
 /// Unsupported platform stub.
 #[cfg(unix)]
-pub(crate) fn socket_server(_paths: &[std::path::PathBuf]) -> Option<u32> {
-    None
+pub(crate) fn socket_holder(_paths: &[std::path::PathBuf]) -> crate::ipc::Holder {
+    crate::ipc::Holder::Nobody
 }
 
 #[cfg(unix)]

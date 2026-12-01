@@ -285,10 +285,62 @@ fn holders(path: &Path) -> String {
     }
 }
 
-/// The process that listens on a socket, also one that takes no connection.
+/// Who has a socket. Nobody is only said when every process was looked at that could.
 #[cfg(unix)]
-pub(crate) fn living_owner(socket: &Path) -> Option<u32> {
-    crate::platform::socket_server(&[socket.to_owned()])
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Holder {
+    Process(u32),
+    Nobody,
+    /// The system does not say. Then nothing is moved and nothing is taken.
+    Unknown,
+}
+
+/// Whoever has one of these sockets bound, also one that takes no connection.
+#[cfg(unix)]
+pub(crate) fn socket_holder(paths: &[std::path::PathBuf]) -> Holder {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("ORCHESTRATOR_RT_TEST_HOLDER_UNKNOWN").is_some() {
+        return Holder::Unknown;
+    }
+    let seen = crate::platform::socket_holder(paths);
+    if seen == Holder::Nobody && !paths.iter().all(|path| can_be_told(path)) {
+        return Holder::Unknown;
+    }
+    seen
+}
+
+/// Not of another user's file, a link, which leads to a place that was not looked at, or
+/// what is behind a closed folder.
+#[cfg(unix)]
+fn can_be_told(path: &Path) -> bool {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+
+    match fs::symlink_metadata(path) {
+        // SAFETY: geteuid has no preconditions.
+        Ok(meta) => meta.uid() == unsafe { libc::geteuid() } && meta.file_type().is_socket(),
+        Err(err) => matches!(
+            err.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        ),
+    }
+}
+
+#[cfg(unix)]
+impl Holder {
+    /// For a start: whoever has the socket, or may have it as far as can be told. Without
+    /// the file there is nothing to take, so only a process counts then.
+    pub(crate) fn that_may_live(socket: &Path) -> Option<Self> {
+        match holder_of(socket) {
+            Self::Nobody => None,
+            Self::Unknown if fs::symlink_metadata(socket).is_err() => None,
+            holder => Some(holder),
+        }
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn holder_of(socket: &Path) -> Holder {
+    socket_holder(&[socket.to_owned()])
 }
 
 /// What a file names, when that process lives and started when it says.
@@ -328,14 +380,23 @@ pub(crate) fn prepare_socket_path(
     }
     // Refused is no proof: one that stands with a full queue refuses too.
     #[cfg(unix)]
-    if let Some(pid) = living_owner(path).filter(|pid| *pid != std::process::id()) {
-        return Err(io::Error::new(
-            io::ErrorKind::AddrInUse,
-            format!(
-                "{}, process {pid} has it and does not answer",
-                busy_message(path)
-            ),
-        ));
+    match holder_of(path) {
+        Holder::Process(pid) if pid != std::process::id() => {
+            return Err(io::Error::new(
+                io::ErrorKind::AddrInUse,
+                format!(
+                    "{}, process {pid} has it and does not answer",
+                    busy_message(path)
+                ),
+            ));
+        }
+        Holder::Unknown => {
+            return Err(io::Error::other(format!(
+                "the system does not say who has the socket {}, so it was not taken",
+                path.display()
+            )));
+        }
+        Holder::Process(_) | Holder::Nobody => {}
     }
 
     if let Err(err) = fs::remove_file(path) {
@@ -566,6 +627,68 @@ pub(crate) fn restrict_socket_permissions(_path: &Path, _mode: u32) -> io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The cases of the app's UnixSocket.holder.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn who_has_a_socket_is_the_kernels_word() {
+        let dir = std::path::PathBuf::from(format!("/tmp/oh-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let socket = dir.join("s");
+        // It is bound and takes nobody.
+        let mut other = std::process::Command::new("perl")
+            .args(["-e", "use Socket; socket(S, PF_UNIX, SOCK_STREAM, 0); bind(S, sockaddr_un($ARGV[0])); $| = 1; print 'up'; sleep 60"])
+            .arg(&socket)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut up = [0; 2];
+        io::Read::read_exact(other.stdout.as_mut().unwrap(), &mut up).unwrap();
+        assert!(connect_local_stream(&socket).is_err());
+        let it = Holder::Process(other.id());
+        assert_eq!(holder_of(&socket), it);
+        assert_eq!(
+            holder_of(Path::new(&format!("/private{}", socket.display()))),
+            it
+        );
+        assert_eq!(socket_holder(&[dir.join("x"), socket.clone()]), it);
+        // One that is not there, another user's, a link, and what is in a closed folder.
+        assert_eq!(holder_of(&dir.join("sx")), Holder::Nobody);
+        assert_eq!(holder_of(Path::new("/var/run/syslog")), Holder::Unknown);
+        assert_eq!(holder_of(Path::new("/var/root/x")), Holder::Unknown);
+        std::os::unix::fs::symlink(dir.join("nowhere"), dir.join("link")).unwrap();
+        assert_eq!(holder_of(&dir.join("link")), Holder::Unknown);
+        std::os::unix::fs::symlink(&socket, dir.join("to")).unwrap();
+        assert_eq!(holder_of(&dir.join("to")), it, "a link to it is it");
+        // By a folder that is a link.
+        std::os::unix::fs::symlink(&dir, dir.join("by")).unwrap();
+        assert_eq!(holder_of(&dir.join("by/s")), it);
+        // What is unknown of one is unknown of all, and never taken.
+        assert_eq!(
+            socket_holder(&[dir.join("sx"), dir.join("link")]),
+            Holder::Unknown
+        );
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert_eq!(holder_of(&socket), Holder::Nobody);
+        drop(prepare_socket_path(&socket, |_| "busy".into()).unwrap());
+        assert!(!socket.exists(), "what a dead one left is taken");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_list_of_processes_is_complete_however_long() {
+        let all = crate::platform::pids_from(1).unwrap();
+        assert!(all.len() > 16 && all.contains(&std::process::id()));
+        let again = crate::platform::pids_from(1 << 16).unwrap();
+        assert!(
+            all.len().abs_diff(again.len()) < 100,
+            "{} {}",
+            all.len(),
+            again.len()
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_place_is_never_in_a_folder_of_everyone() {

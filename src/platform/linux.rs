@@ -670,8 +670,8 @@ pub fn foreground_process_group_id_for_tty_fd(fd: RawFd) -> Option<u32> {
 }
 
 /// Here a server that stands does not refuse a connection, so nobody is looked for.
-pub(crate) fn socket_server(_paths: &[std::path::PathBuf]) -> Option<u32> {
-    None
+pub(crate) fn socket_holder(_paths: &[std::path::PathBuf]) -> crate::ipc::Holder {
+    crate::ipc::Holder::Nobody
 }
 
 /// The processes that hold a lock (flock) on the folder, as the kernel lists them.
