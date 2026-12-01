@@ -1,11 +1,14 @@
 #![cfg(unix)]
 
+#[path = "support/place.rs"]
+mod place;
+
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 use std::sync::mpsc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 
@@ -124,18 +127,10 @@ fn setup_options(
     strict_host_key_failure: bool,
     options: SetupOptions<'_>,
 ) -> SetupResult {
-    let root = std::path::PathBuf::from(format!(
-        "/var/tmp/orchestrator-machine-setup-{}-{}-{}-{}-{}-{}",
-        std::process::id(),
-        installed,
-        answer.trim().is_empty(),
-        handoff,
-        strict_host_key_failure,
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = place::new_in(
+        std::path::Path::new("/var/tmp"),
+        "orchestrator-machine-setup",
+    );
     let app = if cfg!(debug_assertions) {
         "orchestrator-dev"
     } else {
@@ -301,15 +296,7 @@ fn setup_options(
 
 #[test]
 fn machine_add_accepts_help_argument_order() {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!(
-        "orchestrator-machine-add-order-{}-{nonce}",
-        std::process::id()
-    ));
-    fs::create_dir(&root).unwrap();
+    let root = place::new_in(&std::env::temp_dir(), "orchestrator-machine-add-order");
     let app = if cfg!(debug_assertions) {
         "orchestrator-dev"
     } else {

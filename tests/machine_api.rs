@@ -1,12 +1,14 @@
 #![cfg(all(unix, not(target_os = "macos")))]
 
+#[path = "support/place.rs"]
+mod place;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -81,12 +83,7 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let root = PathBuf::from(format!(
-            "/var/tmp/hma-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let root = place::new_in(std::path::Path::new("/var/tmp"), "hma");
         let app = if cfg!(debug_assertions) {
             "orchestrator-dev"
         } else {
