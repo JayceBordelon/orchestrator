@@ -146,9 +146,10 @@ struct HistoryView: View {
                             .disabled(only != nil || !store.rows.contains { $0.id == entry.paneID })
                         }
                     }
-                    .padding(2 * Theme.unit)
+                    .padding(2 * Theme.unit).padding(.bottom, FootFade.height / 2)
                 }
                 .defaultScrollAnchor(.bottom)
+                .modifier(FootFade())
             }
         }
         .accessibilityElement(children: .contain)

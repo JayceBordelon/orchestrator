@@ -142,7 +142,8 @@ struct ProgressLine: View {
     private func color(_ step: AgentProgress.Step) -> Color {
         switch step {
         case .done: Theme.color(.done)
-        case .current: state == .needsYou ? Theme.color(.needsYou) : Theme.color(.working)
+        // Not done yet, so it is less than one that is.
+        case .current: (state == .needsYou ? Theme.color(.needsYou) : Theme.color(.working)).opacity(0.45)
         case .blocked: Theme.color(.needsYou)
         case .open, .unknown: Theme.button
         }

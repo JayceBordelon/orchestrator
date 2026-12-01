@@ -427,3 +427,35 @@ struct Hairline: View {
         Theme.line.frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
     }
 }
+
+/// What stands in an empty field. AppKit's own placeholder has its own pale grey,
+/// whatever color it is given.
+struct Prompt: ViewModifier {
+    let text: String
+    let isEmpty: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .leading) {
+                if isEmpty {
+                    Text(text).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .accessibilityLabel(text)
+    }
+}
+
+/// What scrolls goes out softly at its foot, so no line is cut through.
+struct FootFade: ViewModifier {
+    static let height: CGFloat = 22
+
+    func body(content: Content) -> some View {
+        content.mask {
+            VStack(spacing: 0) {
+                Rectangle()
+                Theme.footFade.frame(height: Self.height)
+            }
+        }
+    }
+}

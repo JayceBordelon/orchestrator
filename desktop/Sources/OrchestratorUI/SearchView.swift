@@ -15,8 +15,10 @@ struct SearchView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: Theme.unit) {
-                TextField("", text: $query, prompt: Text("Search \(model.searchName)").foregroundStyle(Theme.muted))
-                    .textFieldStyle(.plain).font(TextStyle.field.font(scale))
+                TextField("", text: $query)
+                    .textFieldStyle(.plain)
+                    .modifier(Prompt(text: "Search \(model.searchName)", isEmpty: query.isEmpty))
+                    .font(TextStyle.field.font(scale))
                     .focused($focused)
                 CloseButton("Close search") { model.closeSearch() }
             }

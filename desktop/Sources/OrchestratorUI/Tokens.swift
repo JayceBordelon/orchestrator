@@ -95,6 +95,8 @@ enum Theme {
     static let selected = accent.opacity(0.18)
     static let button = Color(nsColor: textNS).opacity(0.09)
     static let text = Color(nsColor: textNS)
+    /// A mask that lets go at its foot.
+    static let footFade = LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
     static let muted = Color(nsColor: mutedNS)
 
     static let tealNS = dynamic(0x05695D, 0x5FE0C8)

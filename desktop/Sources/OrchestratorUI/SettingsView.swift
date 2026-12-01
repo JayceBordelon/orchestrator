@@ -62,6 +62,7 @@ struct SettingsView: View {
                 SettingsWorld(panel: layout.panel, solid: surfaces.isSolid)
                 if !layout.isNarrow {
                     ScrollView { SettingsSide(model: model) }
+                        .modifier(FootFade())
                         .frame(width: layout.side, height: layout.panel.height)
                         .offset(x: layout.edge, y: layout.panel.minY)
                 }
@@ -165,10 +166,12 @@ private struct SettingsPageView: View {
                     }
                 }
                 .padding(layout.inset)
+                .padding(.bottom, FootFade.height)
                 .frame(maxWidth: 760)
                 .frame(maxWidth: .infinity)
             }
             .id(model.page)
+            .modifier(FootFade())
             .onChange(of: model.selected) { if let id = model.selected { reader.scrollTo(id) } }
         }
     }
@@ -181,8 +184,10 @@ private struct SettingsFind: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        TextField("", text: $model.query, prompt: Text(model.page.find ?? "").foregroundStyle(Theme.muted))
-            .textFieldStyle(.plain).font(TextStyle.field.font(scale))
+        TextField("", text: $model.query)
+            .textFieldStyle(.plain)
+            .modifier(Prompt(text: model.page.find ?? "", isEmpty: model.query.isEmpty))
+            .font(TextStyle.field.font(scale))
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: Theme.Radius.field).fill(surfaces.isSolid ? Theme.panel : Theme.inset))
             .overlay(RoundedRectangle(cornerRadius: Theme.Radius.field)

@@ -215,8 +215,10 @@ struct PaletteView: View {
     var body: some View {
         let items = Self.items(query, model: model, store: store)
         VStack(spacing: 0) {
-            TextField("", text: $query, prompt: Text("Find an agent, or write a message").foregroundStyle(Theme.muted))
-                .textFieldStyle(.plain).font(TextStyle.field.font(1))
+            TextField("", text: $query)
+                .textFieldStyle(.plain)
+                .modifier(Prompt(text: "Find an agent, or write a message", isEmpty: query.isEmpty))
+                .font(TextStyle.field.font(1))
                 .padding(2 * Theme.unit)
                 .focused($focused)
                 .onSubmit { run(items) }
