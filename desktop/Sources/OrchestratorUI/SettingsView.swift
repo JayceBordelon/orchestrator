@@ -25,12 +25,12 @@ struct SettingsLayout: Equatable {
 }
 
 /// The world behind Settings, with the glass its page lies on.
-private struct SettingsWorld: NSViewRepresentable {
+struct SettingsWorld: NSViewRepresentable {
     let panel: CGRect
     let solid: Bool
 
     static func part(_ panel: CGRect, dark: Bool, solid: Bool) -> PanePart {
-        PanePart(frame: panel, radius: Theme.Radius.panel, look: Theme.Glass.pane(dark: dark, solid: solid))
+        PanePart(frame: panel, radius: Theme.Radius.panel, look: Theme.Glass.page(dark: dark, solid: solid))
     }
 
     func makeNSView(context: Context) -> WorldView { WorldView(frame: .zero) }

@@ -73,4 +73,69 @@ final class OpenFindingsTests: XCTestCase {
             XCTAssertEqual(Oracles.pane(rig, hasContent: true) + Oracles.field(rig), [], "\(size), text \(scale), \(dropped) dropped, at rest")
         } }
     }
+
+    /// B47. Every ink of Settings on the ground that is worst for it: the brightest
+    /// in the dark look and the darkest in the light one, over every size a window
+    /// can have and wherever the lights drift. By the renderer's pixels, 4.5 each.
+    func testB47TheInksOfSettingsOnTheirWorstGround() throws {
+        let renderer = try XCTUnwrap(BreakerRig.renderer)
+        typealias Tone = SIMD3<Double>
+        func lum(_ c: Tone) -> Double { Pixels.luminance((c.x, c.y, c.z, 1)) }
+        func ratio(_ a: Tone, _ b: Tone) -> Double { (max(lum(a), lum(b)) + 0.05) / (min(lum(a), lum(b)) + 0.05) }
+        func over(_ under: Tone, _ color: Tone, _ a: Double) -> Tone { color * a + under * (1 - a) }
+        func tone(_ color: NSColor, _ dark: Bool) -> (Tone, Double) {
+            var found = color
+            NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance { found = color.usingColorSpace(.sRGB)! }
+            return (Tone(Double(found.redComponent), Double(found.greenComponent), Double(found.blueComponent)), Double(found.alphaComponent))
+        }
+        var worst: [String: (ratio: Double, at: String)] = [:]
+        let widths: [CGFloat] = [440, 480, 667, 900, 1402, 1728, 2560, 5120], heights: [CGFloat] = [330, 520, 640, 900, 1595, 2459, 2880]
+        for dark in [true, false] { for width in widths { for height in heights { for (scale, drift) in [(1, 0), (0.8, 3.1), (2, 9.4)] as [(CGFloat, Double)] {
+            let size = CGSize(width: width, height: height)
+            let layout = SettingsLayout(size: size, scale: scale)
+            guard layout.panel.width > 40, layout.panel.height > 40 else { continue }
+            // A fourth of the points shows a field of light whole.
+            let part = SettingsWorld.part(layout.panel, dark: dark, solid: false)
+            let found = try XCTUnwrap(renderer.image([part], .init(size: size, scale: 0.25, dark: dark, drift: drift)))
+            // Its bytes are in another order than `Pixels` reads.
+            let plain = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: found.width, pixelsHigh: found.height, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            try XCTUnwrap(NSGraphicsContext(bitmapImageRep: plain)).cgContext.draw(found, in: CGRect(x: 0, y: 0, width: found.width, height: found.height))
+            let pixels = Pixels(plain, 0.25)
+            func extreme(_ box: CGRect) -> Tone? {
+                var best: Tone?
+                for y in stride(from: Int(box.minY / 4) + 1, to: min(Int(box.maxY / 4) - 1, pixels.height), by: 2) {
+                    for x in stride(from: Int(box.minX / 4) + 1, to: min(Int(box.maxX / 4) - 1, pixels.width), by: 2) {
+                        let c = pixels.at(x, y), t = Tone(c.r, c.g, c.b)
+                        if best == nil || (dark ? lum(t) > lum(best!) : lum(t) < lum(best!)) { best = t }
+                    }
+                }
+                return best
+            }
+            func judge(_ ground: Tone, _ place: String, _ inks: [(String, NSColor)]) {
+                for (name, ink) in inks {
+                    let r = ratio(tone(ink, dark).0, ground), key = "\(dark ? "dark" : "light") \(name) on \(place)"
+                    if r < (worst[key]?.ratio ?? .infinity) { worst[key] = (r, "\(Int(width))x\(Int(height)) text \(scale) drift \(drift)") }
+                }
+            }
+            let text = ("text", Theme.textNS), muted = ("muted", Theme.mutedNS), warm = ("warm", Theme.warmNS), accent = ("accent", Theme.tealNS), working = ("working", Theme.workingNS)
+            let white = Tone(1, 1, 1), mark = tone(Theme.textNS, dark).0
+            let inner = layout.panel.insetBy(dx: 12, dy: 12)
+            if let panel = extreme(inner) {
+                judge(panel, "panel", [text, muted, warm, accent])
+                judge(over(panel, mark, 0.09), "a chip that is on", [text])
+                judge(over(panel, white, 0.08), "card", [text, muted, warm, accent, working])
+                judge(over(over(panel, white, 0.08), white, 0.08), "a button on a card", [text, muted])
+            }
+            if !layout.isNarrow, let side = extreme(CGRect(x: layout.edge, y: layout.panel.minY, width: layout.side, height: layout.panel.height)) {
+                judge(side, "side", [text, muted])
+                judge(over(side, mark, 0.09), "the page that is on", [text])
+            }
+        } } } }
+        let report = worst.sorted { $0.value.ratio < $1.value.ratio }.map { String(format: "%.2f %@, %@", $0.value.ratio, $0.key, $0.value.at) }
+        print("b47:\n" + report.joined(separator: "\n"))
+        XCTAssertGreaterThan(worst.count, 20, "nothing was judged")
+        for (key, found) in worst where found.ratio < 4.5 { XCTFail(String(format: "%.2f %@, %@", found.ratio, key, found.at)) }
+    }
 }
