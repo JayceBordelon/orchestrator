@@ -14,7 +14,7 @@ final class BreakerFuzzTests: XCTestCase {
     static let environment = ProcessInfo.processInfo.environment
 
     /// Runs one case. `only` stops at the first fault of that kind.
-    static func run(_ item: BreakerCase, only: String? = nil, turns: Int = 1, look: (BreakerRig, Violation) -> Void = { _, _ in }) throws -> [Violation] {
+    static func run(_ item: BreakerCase, only: String? = nil, turns: Int = 1, plant: ((BreakerRig, String) -> Void)? = nil, look: (BreakerRig, Violation) -> Void = { _, _ in }) throws -> [Violation] {
         var out: [Violation] = []
         let rig = try BreakerRig(
             size: CGSize(width: item.width, height: item.height), scale: item.scale, dark: item.dark, moves: item.moves,
@@ -75,6 +75,7 @@ final class BreakerFuzzTests: XCTestCase {
                 }
             default: show()
             }
+            plant?(rig, "event")
             let cost = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - began) / 1e6
             if case .flip = event {} else if case .draft = event {} else if case .prints = event {} else if case .resize = event {} else if cost > 250, environment["BREAKER_LIGHT"] != "1" {
                 if report([Violation(kind: "an event costs over 250 ms", detail: "\(Int(cost)) ms, \(String(describing: event).prefix(80))")]) { return out }
@@ -89,6 +90,7 @@ final class BreakerFuzzTests: XCTestCase {
             for step in 0..<(item.moves ? fine + 40 : 1) {
                 let isFine = step < fine
                 let moves = rig.frame(isFine ? 1.0 / 120 : 0.05)
+                plant?(rig, "frame \(step)")
                 let frames = rig.cards
                 if isFine, !explained {
                     for card in frames where card.frame.width > 1 && card.frame.midX > rig.stage.frames.row.minX && card.frame.midX < rig.stage.frames.row.maxX {
@@ -115,7 +117,11 @@ final class BreakerFuzzTests: XCTestCase {
         rig.turn(3)
         // Ten seconds are more than any motion takes.
         var left = 200
-        while item.moves, left > 0, rig.frame(0.05) { left -= 1 }
+        while item.moves, left > 0 {
+            plant?(rig, "rest")
+            guard rig.frame(0.05) else { break }
+            left -= 1
+        }
         if left == 0, report([Violation(kind: "never comes to rest", detail: "ten seconds after the last event")]) { return out }
         rig.turn(2)
         if report(Oracles.places(rig)) { return out }

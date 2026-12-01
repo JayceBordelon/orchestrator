@@ -117,6 +117,97 @@ final class BreakerPlantTests: XCTestCase {
         XCTAssertEqual(unseen, [])
     }
 
+    /// Forms of the row that are poorer than they must be.
+    func testTheFormsAreJudged() throws {
+        for (row, rule) in [(WindowLayout.Row.small, "small cards where whole ones fit"), (.chips, "chips where cards fit"), (.strip, "a strip where chips fit"), (.none, "no row at all")] {
+            let rig = try BreakerMatrixTests.rig(CGSize(width: 1440, height: 900), row == .small ? 3 : 6, 1, .empty)
+            defer { rig.close() }
+            XCTAssertEqual(Oracles.formNow(rig), [])
+            rig.stage.settings.layout!.row = row
+            let found = Oracles.formNow(rig).map(\.kind)
+            print("plant: \(rule)\t\(found.contains(rule) ? "found" : "NOT FOUND, others: \(found)")")
+            XCTAssertTrue(found.contains(rule), "\(row): \(found)")
+        }
+    }
+
+    /// What is asked and said.
+    func testWhatIsAskedAndSaidIsJudged() throws {
+        // A bar with no line over its field, a form without notes.
+        let rig = try BreakerMatrixTests.rig(CGSize(width: 1440, height: 900), 6, 1, .asks)
+        defer { rig.close() }
+        XCTAssertFalse(Oracles.askedElsewhere(rig).map(\.kind).contains("what is asked is nowhere"))
+        rig.stage.settings.layout!.row = .chips
+        try barView(rig).frame.size.height = 41
+        XCTAssertTrue(Oracles.askedElsewhere(rig).map(\.kind).contains("what is asked is nowhere"))
+
+        var world = BreakerWorld()
+        world.apply(.join("tests", "Run them"))
+        world.apply(.join("docs", "Write them"))
+        world.apply(.say(0, "All of it passes. I am done."))
+        world.apply(.idle(0))
+        world.apply(.ask(1, ["Which one?"], ["This", "That"]))
+        rig.model.store.show(phase: .live, rows: world.rows(), journal: world.journal, master: PictureTests.master, masterState: .idle)
+        XCTAssertEqual(Oracles.notes(rig, world), [])
+        var rows = world.rows()
+        let one = rows.firstIndex { $0.name == "tests" }!, two = rows.firstIndex { $0.name == "docs" }!
+        rows[one].activity = "Something nobody said"
+        rows[two].question = nil
+        rig.model.store.show(phase: .live, rows: rows, journal: world.journal, master: PictureTests.master, masterState: .idle)
+        let found = Oracles.notes(rig, world).map(\.kind)
+        for rule in ["note is not what was said last", "question not found"] {
+            print("plant: \(rule)\t\(found.contains(rule) ? "found" : "NOT FOUND, others: \(found)")")
+            XCTAssertTrue(found.contains(rule), "\(found)")
+        }
+    }
+
+    /// The rules of the reader, by what it might have read.
+    func testWhatIsReadIsJudged() {
+        func kinds(_ read: [String], note: String = "Both red tests are about glyphs wider than one cell, so I sent it the three files. Then I ran it again.", name: String = "fitness-race", full: Bool = false) -> [String] {
+            BreakerReader.judge(name: name, state: "working", note: note, isChip: false, hasNote: true, read: read, room: 200, scale: 1, isFull: full).map(\.kind)
+        }
+        XCTAssertEqual(kinds(["fitness-race", "working", "Both red tests are about", "glyphs wider than one cell,", "so I sent it the three files.", "Then I ran it again."]), [])
+        let cases: [(String, [String], String, String)] = [
+            ("read: a name is not whole", ["fitne", "working", "Both red tests are about", "glyphs wider than one cell."], "Both red tests are about glyphs wider than one cell.", "fitness-race"),
+            ("read: no state", ["fitness-race", "Both red tests are about", "glyphs wider than one cell."], "Both red tests are about glyphs wider than one cell.", "fitness-race"),
+            ("read: an ellipsis", ["fitness-race", "working", "Both red tests are..."], "Both red tests are about glyphs wider than one cell.", "fitness-race"),
+            ("read: a name breaks inside a word", ["fitness-race-", "backgr", "ounded", "working", "Brewing."], "Brewing.", "fitness-race-backgrounded"),
+            ("read: a note is neither whole nor whole clauses", ["fitness-race", "working", "Something else entirely here"], "Both red tests are about glyphs wider than one cell, so I sent it the three files.", "fitness-race"),
+            ("read: a note goes on and stops inside a clause", ["fitness-race", "working", "Both red tests are about glyphs wider than one cell,", "so I sent it"], "Both red tests are about glyphs wider than one cell, so I sent it the three files.", "fitness-race"),
+            ("read: a note breaks inside a word", ["fitness-race", "working", "Both red tests are about gly", "phs wider than one cell."], "Both red tests are about glyphs wider than one cell.", "fitness-race"),
+        ]
+        for (rule, read, note, name) in cases {
+            let found = kinds(read, note: note, name: name)
+            print("plant: \(rule)\t\(found.contains(rule) ? "found" : "NOT FOUND, others: \(found)")")
+            XCTAssertTrue(found.contains(rule), "\(rule): \(found)")
+        }
+    }
+
+    /// The rules of the session's loop, each with what it is there for.
+    func testTheRulesOfMotionFindTheirPlants() throws {
+        var item = BreakerCase(seed: 4)
+        item.width = 1440; item.height = 900; item.scale = 1; item.dark = true; item.solid = false; item.moreContrast = false; item.moves = true
+        item.events = [.join("one", "Run it"), .join("two", "Write it"), .join("three", "Read it"), .work(0, "Reading"), .finish(1)]
+        XCTAssertEqual(try BreakerFuzzTests.run(item).map(\.kind), [], "nothing is planted")
+        var moved = 0
+        let plants: [(String, (BreakerRig, String) -> Void)] = [
+            ("card jumps over 7 pt in a frame", { rig, when in if when == "frame 20", let view = rig.cards.first?.host.superview { view.frame.origin.x += 25 } }),
+            ("the foot of the pane jumps over 7 pt in a frame", { rig, when in if when == "frame 20" { rig.resize(CGSize(width: 1440, height: 820)) } }),
+            // A row of another form, which puts the pane somewhere else at once.
+            ("the top of the pane jumps over 7 pt in a frame", { rig, when in if when == "frame 20" { rig.resize(CGSize(width: 1440, height: 520)) } }),
+            ("an event costs over 250 ms", { _, when in
+                guard when == "event" else { return }
+                let began = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+                while clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - began < 300_000_000 { moved += 1 }
+            }),
+            ("never comes to rest", { rig, when in if when == "rest" { for id in rig.model.strands.ends.keys.prefix(1) { _ = id; rig.model.strands.send(Pulse(id: UInt64(moved), from: .master, to: .agent(rig.cards[0].id), kind: .question, length: 1)); moved += 1 } } }),
+        ]
+        for (rule, plant) in plants {
+            let found = try BreakerFuzzTests.run(item, plant: plant).map(\.kind)
+            print("plant: \(rule)\t\(found.contains(rule) ? "found" : "NOT FOUND, others: \(found)")")
+            XCTAssertTrue(found.contains(rule), "\(rule): \(found)")
+        }
+    }
+
     /// The rules that are numbers alone.
     func testTheNumbersAreJudged() {
         let window = CGRect(x: 0, y: 0, width: 1000, height: 800), row = CGRect(x: 20, y: 100, width: 960, height: 200), pane = CGRect(x: 20, y: 350, width: 960, height: 300), bar = CGRect(x: 20, y: 700, width: 960, height: 60)

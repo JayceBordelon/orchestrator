@@ -510,7 +510,7 @@ enum Oracles {
         return found
     }
 
-    private static func formNow(_ rig: BreakerRig) -> [Violation] {
+    static func formNow(_ rig: BreakerRig) -> [Violation] {
         guard let layout = rig.stage.settings.layout, !rig.model.store.rows.isEmpty else { return [] }
         let scale = rig.scale, size = rig.size, count = CGFloat(rig.model.store.rows.count)
         // Between the classes the one that leaves less room, so as to be sure.
