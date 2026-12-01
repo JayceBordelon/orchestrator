@@ -102,7 +102,10 @@ final class StageView: NSView {
     private let strands: StrandView
     private let leftCount: NSHostingView<Staged<EdgeCount>>
     private let rightCount: NSHostingView<Staged<EdgeCount>>
-    private var barHeight = MessageBar.least
+    /// What stands over the field comes and goes softly. The field itself is
+    /// as tall as its text at once.
+    private var above = Spring(0, pull: Theme.Motion.bar)
+    private var barHeight: CGFloat { fieldHeight + CGFloat(above.value) }
     private var bag: Set<AnyCancellable> = []
 
     override var isFlipped: Bool { true }
@@ -212,7 +215,7 @@ final class StageView: NSView {
                 .environment(\.textScale, settings.scale)
             return NSHostingController(rootView: text).sizeThatFits(in: CGSize(width: width, height: 10_000)).height
         }.max() ?? 0
-        let limit = min(Stage.tallestRow(bounds.size, bar: barHeight), Stage.tallest * max(settings.scale, 1))
+        let limit = min(Stage.tallestRow(bounds.size, bar: fieldHeight + CGFloat(above.target)), Stage.tallest * max(settings.scale, 1))
         full = rows.isEmpty ? full : min(max(tallest.rounded(), Stage.lowest), max(limit, 60))
         motion.follow(
             rows.map(\.id), inner: stage.inner, height: full, least: least, animated: canMove)
@@ -223,9 +226,13 @@ final class StageView: NSView {
     }
 
     private func setBarHeight(_ height: CGFloat, field: CGFloat) {
-        guard abs(height - barHeight) > 0.2 || abs(field - fieldHeight) > 0.2 else { return }
-        barHeight = height
+        guard abs(height - field - CGFloat(above.target)) > 0.2 || abs(field - fieldHeight) > 0.2 else { return }
         fieldHeight = field
+        above.target = Double(max(height - field, 0))
+        if !canMove || bounds.width <= 1 {
+            above.value = above.target
+            above.speed = 0
+        }
         needsLayout = true
     }
 
@@ -247,9 +254,11 @@ final class StageView: NSView {
             drifted = 0
             world.draw()
         }
-        guard !motion.isAtRest || fades || shownPanes.isEmpty else { return false }
+        let barMoves = !above.isAtRest
+        above.step(step, close: 0.1)
+        guard !motion.isAtRest || fades || barMoves || shownPanes.isEmpty else { return false }
         let wasMoving = !motion.isAtRest
-        let moves = motion.advance(step) || fades
+        let moves = motion.advance(step) || fades || barMoves
         for (id, host) in cards where !motion.items.contains(where: { $0.id == id }) {
             host.removeFromSuperview()
             cards[id] = nil
@@ -278,6 +287,8 @@ final class StageView: NSView {
         placeCounts(row, ends)
         placePane(room)
         barHost.frame = stage.bar
+        // A line that comes is seen as far as there is room for it.
+        barHost.layer?.masksToBounds = !above.isAtRest
         strands.frame = bounds
         world.frame = bounds
         showWorld(room, row, ends)
@@ -385,8 +396,9 @@ final class StageView: NSView {
         let isFirst = pane.frame.isEmpty
         let isNewWidth = abs(pane.frame.width - room.width) > 0.5
         pane.frame = room
-        if motion.isAtRest || isFirst || isNewWidth {
-            let rest = Stage(size: bounds.size, rowHeight: CGFloat(motion.height.target), barHeight: barHeight)
+        if (motion.isAtRest && above.isAtRest) || isFirst || isNewWidth {
+            let rest = Stage(
+                size: bounds.size, rowHeight: CGFloat(motion.height.target), barHeight: fieldHeight + CGFloat(above.target))
                 .orchestrator(full: full)
             paneHost.setFrameSize(rest.size)
         }

@@ -61,6 +61,8 @@ enum Theme {
         static let turn = 9.0
         /// How fast the lights of the world drift.
         static let drift = 0.25
+        /// How hard the bar is pulled to its height, per second.
+        static let bar = 7.0
         /// How fast one look of a card becomes another, per second.
         static let state = 2.2
     }
