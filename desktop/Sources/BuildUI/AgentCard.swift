@@ -35,9 +35,8 @@ struct AgentCardText: View {
         }
         var left = height - inset.top - inset.bottom + 1
         left -= CGFloat(count(word, .body)) * line
-        // Four lines of what it says come before a long name.
-        let says = min(CGFloat(count(self.note, .small)), 4) * small
-        let name = max(left - says, line)
+        // A name has up to three lines before what it says has any.
+        let name = max(min(left, 3 * line), line)
         let drawn = Lines.layout(row.name, style: .title, scale: scale, room: room, tall: name)
         left -= CGFloat(drawn.lines.count) * Lines.drawnHeight(drawn, .title, scale, name)
         let note = max(0, min(count(self.note, .small), Int(left / small)))
