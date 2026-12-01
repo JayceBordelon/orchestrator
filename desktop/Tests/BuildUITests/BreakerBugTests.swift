@@ -495,4 +495,29 @@ final class BreakerBugTests: XCTestCase {
             }
         }
     }
+
+    /// B37. A chip is one line, whatever the name.
+    func testB37AChipIsOneLine() throws {
+        for (size, scale) in [(CGSize(width: 960, height: 640), 1.6), (CGSize(width: 900, height: 480), 1), (CGSize(width: 1400, height: 500), 1.3), (CGSize(width: 900, height: 520), 2)] as [(CGSize, CGFloat)] {
+            for name in [BreakerSceneTests.longName, String(repeating: "W", count: 60), String(repeating: "日本語", count: 20), "مراجع-الكود-الطويل-جدا-هنا-للاختبار", "a b c d e f g h i j k l m n o p q r s t u v w x y z"] {
+                let rig = try BreakerRig(size: size, scale: scale, dark: true, moves: false)
+                defer { rig.close() }
+                var world = BreakerWorld()
+                world.apply(.join(name, "Look"))
+                for index in 0..<9 { world.apply(.join("agent-\(index)", "Look")) }
+                rig.model.notice = "I rewrote the layout and reran the gate, everything passes now except one test that is about the cost of the world, which I left as it is."
+                rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .idle)
+                rig.turn(4)
+                guard rig.stage.settings.layout?.row == .chips else { continue }
+                let card = try XCTUnwrap(rig.cards.first { $0.card.row.name == rig.model.store.rows[0].name })
+                let pixels = try XCTUnwrap(rig.ink(card.host)), box = card.host.bounds
+                XCTAssertFalse(pixels.hasInk(CGRect(x: 0, y: 0, width: box.width, height: 1)), "top, \(size) \(scale) \(name.prefix(12))")
+                XCTAssertFalse(pixels.hasInk(CGRect(x: 0, y: box.height - 1, width: box.width, height: 1)), "foot, \(size) \(scale) \(name.prefix(12))")
+                if let out = ProcessInfo.processInfo.environment["BREAKER_OUT"], name == BreakerSceneTests.longName {
+                    try FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
+                    try MockupGateTests.write(try rig.picture(1), "\(out)/B37-\(Int(size.width))-\(Int(scale * 100)).png")
+                }
+            }
+        }
+    }
 }

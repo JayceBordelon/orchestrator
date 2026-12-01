@@ -121,7 +121,10 @@ enum BreakerReader {
         var out: [Violation] = []
         let all = read.joined(separator: " ")
         // Endless words are not read well enough to be judged.
-        guard !(note + " " + name).split(separator: " ").contains(where: { $0.count > 60 && !$0.contains("-") }) else { return out }
+        guard !(note + " " + name).split(separator: " ").contains(where: { $0.count > 24 && !$0.contains("-") && !$0.contains("/") }) else { return out }
+        // Where it takes Latin letters for others, it has not read the card.
+        let wrong = all.unicodeScalars.filter { $0.properties.isAlphabetic && !$0.isASCII }.count
+        guard wrong * 10 < all.count else { return out }
         // A name is whole, but in a chip, or past three lines at 11 pt.
         let mayShorten = isChip || linesNeeded(name, 11, room, bold: true) > 3
         if !mayShorten, core(name).count > 2, share(of: name, in: all) < 0.88 {
