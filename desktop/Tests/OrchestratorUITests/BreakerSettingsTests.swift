@@ -254,6 +254,30 @@ final class BreakerSettingsTests: XCTestCase {
         XCTAssertGreaterThan(scrolled, 10, "no page reaches its foot")
     }
 
+    /// What one text has for contrast at a few sizes, on its real pixels. Prints.
+    func testContrastOfTheIndexLine() throws {
+        guard ProcessInfo.processInfo.environment["BREAKER_PRINT"] != nil else { throw XCTSkip("not asked to") }
+        let rig = try rig()
+        defer { rig.close() }
+        for (size, scale) in [(CGSize(width: 480, height: 2459), 0.8), (CGSize(width: 454, height: 2535), 1.3), (CGSize(width: 667, height: 1705), 0.8), (CGSize(width: 1402, height: 1595), 1.3), (CGSize(width: 900, height: 640), 1)] as [(CGSize, CGFloat)] {
+            for dark in [true, false] {
+                rig.model.show(.memories)
+                rig.open(size, scale: scale, dark: dark)
+                let pixels = try XCTUnwrap(BreakerEye.ink(rig.view!, dark: dark)), picture = try rig.picture()
+                for line in BreakerEye.lines(pixels, dark: dark) where line.text.contains("index does not") {
+                    let box = line.box.insetBy(dx: -2, dy: -3)
+                    var tones: [(Double, NSColor)] = []
+                    for y in Int(box.minY * 2)..<Int(box.maxY * 2) { for x in Int(box.minX * 2)..<Int(box.maxX * 2) {
+                        if let c = picture.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) { tones.append((Pixels.luminance((Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent), 1)), c)) }
+                    } }
+                    tones.sort { $0.0 < $1.0 }
+                    func hex(_ c: NSColor) -> String { String(format: "%02x%02x%02x", Int(c.redComponent * 255), Int(c.greenComponent * 255), Int(c.blueComponent * 255)) }
+                    print("index: \(size) \(scale) \(dark ? "dark" : "light") eye \(BreakerEye.ratio(picture, 2, box) ?? 0) ground \(hex(tones[tones.count / 2].1)) darkest \(hex(tones[0].1)) lightest \(hex(tones[tones.count - 1].1)) pixels \(tones.count)")
+                }
+            }
+        }
+    }
+
     /// The placeholders and the lists of the palette and the search.
     func testPaletteAndSearchCanBeRead() throws {
         for dark in [true, false] { for (size, scale) in [(CGSize(width: 1440, height: 900), 1), (CGSize(width: 900, height: 520), 2), (CGSize(width: 520, height: 800), 1.3)] as [(CGSize, CGFloat)] {
