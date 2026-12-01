@@ -43,6 +43,14 @@ impl Lid for FileLid {
                 .open(beside("tries"))?;
             tries.write_all(b".")?;
         }
+        // A guard that says yes once, and dies at the next beat.
+        static SETS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if on
+            && SETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 0
+            && beside("die").exists()
+        {
+            std::process::exit(9);
+        }
         if beside(if on { "no-set" } else { "no-clear" }).exists() {
             return Err(io::Error::other("refused by the test"));
         }
@@ -681,5 +689,46 @@ mod tests {
         assert!(!is_mine(Some(me)));
         *spawned() = None;
         assert!(!is_mine(Some(me)));
+    }
+
+    fn worker(name: &str) -> Worker {
+        let dir = std::env::temp_dir().join(format!("orch-guard-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let guard = Guard::open(&dir);
+        let mut worker = Worker::new(dir, Arc::clone(&guard.shared));
+        let child = Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        worker.running = Some(Running {
+            child,
+            asked: None,
+            yes_since: None,
+        });
+        *spawned() = Some((1, 1));
+        worker
+    }
+
+    /// Finding 109. Nobody is the guard while none is wanted, in each way that one ends.
+    #[cfg(unix)]
+    #[test]
+    fn the_record_is_empty_once_a_guard_ends() {
+        let mut released = worker("released");
+        released.step(false, true);
+        assert_eq!(*spawned(), None, "released");
+
+        let mut given_up = worker("given-up");
+        given_up.give_up("gone");
+        assert_eq!(*spawned(), None, "given up");
+
+        let mut dropped = Guard::open(&released.dir);
+        dropped.thread = Some(std::thread::spawn(|| {}));
+        *spawned() = Some((1, 1));
+        drop(dropped);
+        assert_eq!(*spawned(), None, "dropped");
+        for worker in [released, given_up] {
+            let _ = std::fs::remove_dir_all(worker.dir);
+        }
     }
 }

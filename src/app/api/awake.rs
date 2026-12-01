@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::after_sleep::{Act, Seen};
+use crate::after_sleep::{Act, Last, Seen};
 use crate::api::schema::OrchestrationKind;
 use crate::api::schema::{AgentStatus, AwakeInfo, AwakeMode, AwakeSetParams, ResponseResult};
 use crate::app::App;
@@ -122,13 +122,13 @@ impl App {
             .map(|info| {
                 let name = info.name.unwrap_or_else(|| info.pane_id.clone());
                 let unfinished = self.tasks.has_work_left(&name);
-                let (cut_on_screen, typed_ago_ms) = self
+                let (last, typed_ago_ms) = self
                     .parse_pane_id(&info.pane_id)
                     .and_then(|(ws_idx, pane_id)| self.lookup_runtime_sender(ws_idx, pane_id))
                     .filter(|_| watched)
-                    .map_or((false, None), |runtime| {
+                    .map_or((Last::Ended, None), |runtime| {
                         (
-                            crate::after_sleep::is_cut_screen(&runtime.detection_text()),
+                            crate::after_sleep::last_on_screen(&runtime.detection_text()),
                             runtime
                                 .last_typed()
                                 .map(|at| at.elapsed().as_millis() as u64),
@@ -150,7 +150,7 @@ impl App {
                     status: info.agent_status,
                     rests,
                     unfinished,
-                    cut_on_screen,
+                    last,
                     typed_ago_ms,
                 }
             })

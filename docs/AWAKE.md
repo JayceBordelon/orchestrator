@@ -124,6 +124,10 @@ IOPMCopyAssertionsByProcess), so "Amphetamine is holding" can be shown without A
 - A wait that an agent declared for its own job counts as work, with n below m, for at most two
   hours. A forgotten `task resume` holds to the end of that time. Each new wait counts anew.
 
+- Known errors are prompted. "Not logged in", and any line we do not know where such an error stands,
+  is told to the person alone, "may be cut off". Nobody saw these errors on a screen: where Claude
+  puts them and how they begin is unproven until one real sleep, and changes with its version.
+
 ## Guards (from brief 3), decided here
 Battery below 20 percent on battery: let go, save layout and sessions, tell Jayce. 40 percent
 warning. Thermal serious or critical: let go of the lid part. Lid on battery: own switch, off.

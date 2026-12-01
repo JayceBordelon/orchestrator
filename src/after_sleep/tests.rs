@@ -10,7 +10,7 @@ fn agent(name: &str, status: AgentStatus) -> Seen {
         rests: false,
         unfinished: false,
         master: name == "master",
-        cut_on_screen: false,
+        last: Last::Ended,
         typed_ago_ms: None,
     }
 }
@@ -18,7 +18,7 @@ fn agent(name: &str, status: AgentStatus) -> Seen {
 /// Idle, with the error of a cut off turn on its screen.
 fn cut(name: &str) -> Seen {
     Seen {
-        cut_on_screen: true,
+        last: Last::Cut,
         ..agent(name, Idle)
     }
 }
@@ -277,7 +277,7 @@ fn the_screen_of_a_cut_off_turn() {
         ),
         "⏺ Bash(x)\n  ⎿  ok\n  ⎿  API Error: Connection error.\n❯ ".into(),
     ] {
-        assert!(is_cut_screen(&screen), "{screen}");
+        assert_eq!(last_on_screen(&screen), Last::Cut, "{screen}");
     }
     for screen in [
         // Ended its turn after an error of before.
@@ -293,11 +293,66 @@ fn the_screen_of_a_cut_off_turn() {
         format!("⏺ Summary:\n  > {error}\n  - {error}\n❯ "),
         // The person's own words.
         format!("⏺ Done.\n❯ {error}\n"),
-        // A command's output that is not one of a cut off turn.
-        "⏺ Bash(x)\n  ⎿  API Error: 529 is now retried\n❯ ".into(),
         "⏺ Done.\n❯ ".into(),
         String::new(),
     ] {
-        assert!(!is_cut_screen(&screen), "{screen}");
+        assert_eq!(last_on_screen(&screen), Last::Ended, "{screen}");
     }
+    for (line, last) in [
+        ("Not logged in · Please run /login", Last::NotLoggedIn),
+        ("API Error: 529 is now retried", Last::Unknown),
+        ("API Error: 500 Overloaded", Last::Unknown),
+        ("an error of a newer version", Last::Unknown),
+    ] {
+        assert_eq!(
+            last_on_screen(&format!("⏺ Bash(x)\n  ⎿  {line}\n❯ ")),
+            last,
+            "{line}"
+        );
+        assert_eq!(
+            last_on_screen(&format!("  ⎿  {line}\n⏺ Done.\n❯ ")),
+            Last::Ended
+        );
+    }
+}
+
+/// Finding 101. What we do not know, and what a prompt does not help, the person hears of.
+#[test]
+fn an_unknown_error_is_told_to_the_person_once_and_nobody_is_prompted() {
+    for (last, words) in [
+        (Last::NotLoggedIn, "is not logged in after the sleep."),
+        (Last::Unknown, "may be cut off by the sleep."),
+    ] {
+        for name in ["one", "master"] {
+            let mut rig = Rig::new();
+            rig.sleep(&[agent(name, Working)]);
+            let mut seen = unfinished(name);
+            seen.last = last;
+            rig.run(&[seen], HOUR);
+            assert!(rig.prompts.is_empty(), "{last:?} {name}");
+            assert_eq!(rig.person.len(), 1, "{:?}", rig.person);
+            assert!(rig.person[0].ends_with(words), "{:?}", rig.person);
+            assert_eq!(
+                rig.person[0].starts_with("The orchestrator"),
+                name == "master"
+            );
+        }
+    }
+}
+
+/// The output of a command that it goes on from is nothing.
+#[test]
+fn an_unknown_line_for_a_moment_is_not_told() {
+    let mut rig = Rig::new();
+    rig.sleep(&[agent("one", Working)]);
+    let mut seen = agent("one", Idle);
+    seen.last = Last::Unknown;
+    rig.run(&[seen], 10_000);
+    rig.run(&[agent("one", Working)], 60_000);
+    rig.run(&[agent("one", Idle)], HOUR);
+    assert!(
+        rig.prompts.is_empty() && rig.person.is_empty(),
+        "{:?}",
+        rig.person
+    );
 }

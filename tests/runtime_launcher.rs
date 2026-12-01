@@ -335,6 +335,23 @@ impl Drop for Home {
         }
         if std::thread::panicking() {
             eprintln!("kept {}", self.dir.display());
+            // The folder may be gone before anyone looks.
+            let found = Command::new("/usr/bin/find")
+                .arg(&self.dir)
+                .args(["-name", "orchestrator-server.log"])
+                .output();
+            for path in found
+                .map(|found| String::from_utf8_lossy(&found.stdout).into_owned())
+                .unwrap_or_default()
+                .lines()
+            {
+                let log = fs::read_to_string(path).unwrap_or_default();
+                let lines: Vec<_> = log.lines().collect();
+                eprintln!("the end of {path}:");
+                for line in &lines[lines.len().saturating_sub(40)..] {
+                    eprintln!("{line}");
+                }
+            }
         } else {
             let _ = fs::remove_dir_all(&self.dir);
         }
@@ -1808,6 +1825,8 @@ fn a_killed_runtime_holds_nothing_and_the_next_one_goes_on() {
     wait_until("the hold", || keeps_awake(server));
     unsafe { libc::kill(server as libc::pid_t, libc::SIGKILL) };
     wait_until("the release", || !keeps_awake(server));
+    // Its socket still takes a connection until it is gone.
+    wait_until("its end", || !alive(server));
     let next = home.start_server(None);
     wait_until("the hold again", || keeps_awake(next));
     home.api(None, "awake.set", json!({ "mode": "off" }));
@@ -1863,6 +1882,8 @@ fn the_lid_is_let_go_of_whoever_is_killed() {
         killed.elapsed()
     );
 
+    wait_until("its end", || !alive(server));
+
     // The guard is killed. The runtime clears and starts another.
     let server = home.start_server(None);
     home.api(None, "awake.set", json!({ "lid": true }));
@@ -1894,6 +1915,7 @@ fn the_lid_is_let_go_of_whoever_is_killed() {
     kill(guard, libc::SIGKILL);
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(lid(), "1", "left on, as nobody is there");
+    wait_until("its end", || !alive(server));
     let settings = home.dir.clone();
     remove_awake_settings(&settings);
     home.start_server(None);
@@ -2187,6 +2209,67 @@ fn a_pane_that_becomes_a_guard_is_told_no() {
     assert_eq!(asked["error"]["code"], "not_the_guard", "{asked}");
 }
 
+/// Finding 109. The parent is a runtime and the same program, but the socket that says
+/// yes is another's.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_pane_that_names_another_socket_is_no_guard() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    let server = home.start_server(None);
+    let panes = panes(&home, 2);
+    fs::write(&lid, "x").unwrap();
+    let socket = home.file("yes.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let asked = std::sync::Arc::new(AtomicU32::new(0));
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            count.fetch_add(1, Ordering::Relaxed);
+            let _ = stream.write_all(b"{\"id\":\"guard\",\"result\":{\"type\":\"ok\"}}\n");
+        }
+    });
+    home.type_line(
+        None,
+        &panes[1],
+        &format!(
+            "echo $$ > $HOME/pid; ORCHESTRATOR_RT_TEST_LID={} exec {BIN} __lid-guard {}",
+            lid.display(),
+            socket.display()
+        ),
+    );
+    let pid = home.wait_for_pid_file("pid");
+    wait_until("the guard of the pane", || {
+        lid_guards(server).contains(&pid)
+    });
+    home.type_line(None, &panes[1], "1111");
+    wait_until("its question", || asked.load(Ordering::Relaxed) > 0);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(7) {
+        assert!(is(&lid, "x"), "set or cleared by a pane");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Finding 109. One that says yes and dies at once does not begin anew each time.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_guard_that_says_yes_and_dies_is_tried_more_seldom() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    fs::write(lid.with_extension("die"), "").unwrap();
+    let tries = lid.with_extension("tries");
+    fs::write(&tries, "").unwrap();
+    home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the first try", || !is(&tries, ""));
+    std::thread::sleep(Duration::from_secs(20));
+    // Two sets in each life, and 1, 2, 4 and 8 s between the lives.
+    let count = fs::read_to_string(&tries).unwrap().len();
+    assert!((4..=10).contains(&count), "{count} sets");
+}
+
 /// Finding 98. A guard that refuses is tried ever more seldom, and written down once.
 #[cfg(target_os = "macos")]
 #[test]
@@ -2256,7 +2339,7 @@ fn a_written_file_does_not_switch_the_lid_on() {
     fs::write(&file, evil).unwrap();
     // SAFETY: our own server.
     unsafe { libc::kill(next as libc::pid_t, libc::SIGKILL) };
-    wait_until("its end", || !keeps_awake(next));
+    wait_until("its end", || !keeps_awake(next) && !alive(next));
     let last = home.start_server(None);
     wait_until("its hold", || keeps_awake(last));
     let awake = home.api(None, "awake.get", json!({}))["awake"].clone();

@@ -61,22 +61,43 @@ fn clock(id: libc::clockid_t) -> u64 {
     time.tv_sec as u64 * 1_000 + time.tv_nsec as u64 / 1_000_000
 }
 
-/// Whether the last thing an agent's screen says is the error of a cut off turn. It
-/// stands behind a ⎿ of its own. The words of an answer, of a person or of a list that
-/// happen to begin like it are none.
-pub(crate) fn is_cut_screen(screen: &str) -> bool {
+/// What the last thing on an agent's screen says of its turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Last {
+    /// An answer, the person's or our own words, or a stop by the person.
+    Ended,
+    /// An error of a cut off turn.
+    Cut,
+    /// A prompt would not help.
+    NotLoggedIn,
+    /// Something where such an error stands, that is none we know.
+    Unknown,
+}
+
+/// The error stands behind a ⎿ of its own. The words of an answer, of a person or of a
+/// list that happen to begin like it are none.
+pub(crate) fn last_on_screen(screen: &str) -> Last {
     for line in screen.lines().rev() {
         let line = line.trim_start();
         if let Some(said) = line.strip_prefix('⎿') {
             let said = said.trim_start();
-            return ERRORS.iter().any(|error| said.starts_with(error));
+            let begins = |known: &str| said.starts_with(known);
+            return if ERRORS.iter().any(|error| begins(error)) {
+                Last::Cut
+            } else if begins("Not logged in") || begins("API Error: Not logged in") {
+                Last::NotLoggedIn
+            } else if begins("Interrupted") {
+                Last::Ended
+            } else {
+                Last::Unknown
+            };
         }
         let typed = line.trim_start_matches(['❯', '>']).trim_start();
         if line.starts_with(['⏺', '●']) || typed.starts_with(PROMPT) {
-            return false;
+            return Last::Ended;
         }
     }
-    false
+    Last::Ended
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,8 +110,7 @@ pub(crate) struct Seen {
     /// It has an open task with n below m.
     pub(crate) unfinished: bool,
     pub(crate) master: bool,
-    /// See `is_cut_screen`.
-    pub(crate) cut_on_screen: bool,
+    pub(crate) last: Last,
     /// Since anyone typed there, on a clock that stands still in a sleep.
     pub(crate) typed_ago_ms: Option<u64>,
 }
@@ -141,6 +161,7 @@ impl AfterSleep {
         let sleep = slept.saturating_sub(before);
         if sleep >= SLEEP_MS {
             for pane_id in self.working.drain(..) {
+                tracing::info!(pane_id, sleep, "worked when the computer slept");
                 self.cut.insert(
                     pane_id,
                     Cut {
@@ -172,6 +193,7 @@ impl AfterSleep {
                 .typed_ago_ms
                 .is_some_and(|ago| ago < now.saturating_sub(cut.woke));
             if typed {
+                tracing::info!(agent.pane_id, "typed to after the sleep, left alone");
                 self.cut.remove(&agent.pane_id);
                 continue;
             }
@@ -180,20 +202,37 @@ impl AfterSleep {
                 cut.ended_since = None;
                 continue;
             }
-            if !agent.cut_on_screen {
+            if agent.last == Last::Ended {
                 cut.idle_since = None;
                 let since = *cut.ended_since.get_or_insert(now);
                 // A prompt that was just sent may not be on the screen as an answer yet.
                 if now.saturating_sub(since) >= ENDED_MS {
+                    tracing::info!(agent.pane_id, "its turn ended, not cut off by the sleep");
                     self.cut.remove(&agent.pane_id);
                 }
                 continue;
             }
             cut.ended_since = None;
-            if agent.master {
-                acts.push(Act::Person(
-                    "The orchestrator was cut off by the sleep.".into(),
-                ));
+            let name = if agent.master {
+                "The orchestrator"
+            } else {
+                &agent.name
+            };
+            let word = match agent.last {
+                Last::NotLoggedIn => Some(format!("{name} is not logged in after the sleep.")),
+                // A moment, as it may be the output of a command that it goes on from.
+                Last::Unknown => {
+                    let since = *cut.idle_since.get_or_insert(now);
+                    if now.saturating_sub(since) < idle_ms(0) {
+                        continue;
+                    }
+                    Some(format!("{name} may be cut off by the sleep."))
+                }
+                Last::Cut if agent.master => Some(format!("{name} was cut off by the sleep.")),
+                Last::Cut | Last::Ended => None,
+            };
+            if let Some(word) = word {
+                acts.push(Act::Person(word));
                 self.cut.remove(&agent.pane_id);
                 continue;
             }
