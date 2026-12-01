@@ -312,7 +312,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         let room = bounds.width - 2 * Self.inset
         let most = isMaster ? CGFloat(Preferences.maxColumns) * cellWidth + 2 : room
         let frame = NSRect(
-            x: Self.inset + ((room - min(room, most)) / 2).rounded(), y: Self.inset, width: min(room, most), height: bounds.height - Self.inset - 10)
+            x: Self.inset, y: Self.inset, width: min(room, most), height: bounds.height - Self.inset - 10)
         guard frame.width > 20, frame.height > 20, screen.frame != frame else { return }
         screen.frame = frame
     }

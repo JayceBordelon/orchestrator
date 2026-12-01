@@ -156,7 +156,7 @@ final class StageView: NSView {
     private var shownWidth: CGFloat = 0
 
     private func show(_ row: AgentRow) {
-        let card = AgentCard(model: model, row: row, now: settings.now, width: cardWidth, scale: settings.scale)
+        let card = AgentCard(model: model, row: row, now: settings.now, width: cardWidth(row), scale: settings.scale)
         let staged = Staged(settings: settings, name: row.id, content: card)
         if let host = cards[row.id] {
             host.host.rootView = staged
@@ -169,26 +169,36 @@ final class StageView: NSView {
 
     /// The width at which no name and no state breaks inside a word.
     private var least: CGFloat { AgentCard.leastWidth(rows, scale: settings.scale) }
-    private var cardWidth: CGFloat { Stage.cardWidth(count: rows.count, inner: stage.inner, least: least) }
+    private var wide: Set<String> { Set(rows.filter { $0.state == .needsYou && $0.question != nil }.map(\.id)) }
+
+    private var shareWidth: CGFloat {
+        let shares = CGFloat(rows.count) + CGFloat(wide.count) * (Stage.questionShares - 1)
+        return Stage.cardWidth(count: rows.count, shares: shares, inner: stage.inner, least: least)
+    }
+
+    private func cardWidth(_ row: AgentRow) -> CGFloat {
+        wide.contains(row.id) ? shareWidth * Stage.questionShares : shareWidth
+    }
 
     /// How tall the row has to be for its tallest card, and where it goes.
     private func measure() {
         guard bounds.width > 1 else { return }
-        let width = cardWidth
-        if width != shownWidth {
-            shownWidth = width
+        if shareWidth != shownWidth {
+            shownWidth = shareWidth
             rows.forEach(show)
         }
         let tallest = rows.map { row -> CGFloat in
+            let width = cardWidth(row)
             // Without its glass, which is costly to make.
             let text = AgentCardText(row: row, now: settings.now, width: width, scale: settings.scale)
                 .padding(AgentCard.inset).frame(width: width)
                 .environment(\.textScale, settings.scale)
             return NSHostingController(rootView: text).sizeThatFits(in: CGSize(width: width, height: 10_000)).height
         }.max() ?? 0
-        let limit = Stage.tallestRow(bounds.size, bar: barHeight)
+        let limit = min(Stage.tallestRow(bounds.size, bar: barHeight), Stage.tallest * max(settings.scale, 1))
         full = rows.isEmpty ? full : min(tallest.rounded(.up), limit)
-        motion.follow(rows.map(\.id), inner: stage.inner, height: full, least: least, animated: canMove)
+        motion.follow(
+            rows.map(\.id), wide: wide, inner: stage.inner, height: full, least: least, animated: canMove)
         if canMove { model.strands.wake() } else { motion.settle() }
         place()
     }
@@ -239,6 +249,8 @@ final class StageView: NSView {
     /// How many are out of sight on each side, and whether one of them waits. A
     /// click shows the nearest that waits, or the next ones.
     private func placeCounts(_ row: CGRect, _ ends: [String: CGRect]) {
+        var fades = (left: false, right: false)
+        defer { fadeRow(left: fades.left, right: fades.right) }
         for (host, isLeft) in [(leftCount, true), (rightCount, false)] {
             let hidden = rows.filter { item in
                 guard let card = ends[item.id] else { return false }
@@ -249,15 +261,35 @@ final class StageView: NSView {
             ) { [weak self] in self?.reveal(hidden, isLeft: isLeft) }
             if host.rootView.content != count { host.rootView = Staged(settings: settings, content: count) }
             host.isHidden = hidden.isEmpty
+            if isLeft { fades.left = !hidden.isEmpty } else { fades.right = !hidden.isEmpty }
             host.frame = CGRect(x: isLeft ? row.minX : row.maxX - 64, y: row.midY - 18, width: 64, height: 36)
         }
+    }
+
+    /// Cards fade out where a count stands, so it covers no text.
+    private func fadeRow(left: Bool, right: Bool) {
+        guard left || right, rowView.bounds.width > 200 else {
+            rowView.layer?.mask = nil
+            return
+        }
+        let mask = rowView.layer?.mask as? CAGradientLayer ?? CAGradientLayer()
+        // Room above and below for the shadows of the cards.
+        mask.frame = rowView.bounds.insetBy(dx: 0, dy: -30)
+        let width = rowView.bounds.width
+        let (none, whole) = (Theme.maskNS.withAlphaComponent(0).cgColor, Theme.maskNS.cgColor)
+        mask.startPoint = CGPoint(x: 0, y: 0.5)
+        mask.endPoint = CGPoint(x: 1, y: 0.5)
+        mask.colors = [left ? none : whole, left ? none : whole, whole, whole, right ? none : whole, right ? none : whole]
+        mask.locations = [0, 70, 120, width - 120, width - 70, width].map { NSNumber(value: Double($0 / width)) }
+        rowView.wantsLayer = true
+        rowView.layer?.mask = mask
     }
 
     private func reveal(_ hidden: [AgentRow], isLeft: Bool) {
         let wanted = hidden.first { $0.state == .needsYou } ?? (isLeft ? hidden.last : hidden.first)
         guard let wanted, let index = rows.firstIndex(where: { $0.id == wanted.id }) else { return }
-        let step = CGFloat(motion.width.target) + Stage.cardGap
-        let middle = CGFloat(index) * step + step / 2 - stage.inner / 2
+        let before = rows[..<index].reduce(CGFloat(0)) { $0 + cardWidth($1) + Stage.cardGap }
+        let middle = before + cardWidth(wanted) / 2 - stage.inner / 2
         motion.scroll = min(max(middle, 0), motion.scrollRoom(inner: stage.inner))
         place()
         model.strands.wake()

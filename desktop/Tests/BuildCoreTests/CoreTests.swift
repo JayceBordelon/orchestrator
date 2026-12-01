@@ -321,6 +321,20 @@ final class LauncherTests: XCTestCase {
         XCTAssertEqual(place([]).apiSocket, new)
     }
 
+    func testAQuestionSaysWhatMatters() {
+        let bash = Question(
+            text: ["Bash command", "", "cargo nextest run --workspace", "Run the whole test suite", "", "Do you want to proceed?"],
+            options: ["Yes", "No"])
+        XCTAssertEqual(bash.matter, ["cargo nextest run --workspace", "Run the whole test suite"])
+        XCTAssertEqual(bash.gist, "cargo nextest run --workspace?")
+        let plain = Question(text: ["Which color?"], options: ["Red", "Blue"])
+        XCTAssertEqual(plain.gist, "Which color?")
+        let edit = Question(text: ["Do you want to make this edit to src/a.rs?"], options: ["Yes"])
+        XCTAssertEqual(edit.gist, "Do you want to make this edit to src/a.rs?")
+        XCTAssertEqual(Question(text: ["Do you want to proceed?"], options: []).gist, "Do you want to proceed?")
+        XCTAssertEqual(Question(text: [], options: []).gist, "")
+    }
+
     func testTheInheritedSocketIsIgnored() {
         let location = RuntimeLocation.resolve(
             environment: ["ORCHESTRATOR_RT_SOCKET_PATH": "/live/orchestrator.sock"], home: "/h")

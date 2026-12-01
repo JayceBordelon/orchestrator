@@ -159,6 +159,8 @@ enum Theme {
         static let held = 0.50
         static let glow = 0.40
         static let faint = 0.35
+        /// The way of a message between two agents.
+        static let way = 0.42
         /// Where light passes, outside its line.
         static let halo: CGFloat = 5
     }

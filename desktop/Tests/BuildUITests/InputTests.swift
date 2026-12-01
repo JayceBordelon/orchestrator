@@ -336,7 +336,8 @@ final class FuzzTests: XCTestCase {
             }
             let name = Self.text(&random, 12)
             XCTAssertEqual(
-                Fit.breakable(name).replacingOccurrences(of: "\u{200B}", with: ""),
+                Fit.breakable(name).replacingOccurrences(of: "\u{200B}", with: "")
+                    .replacingOccurrences(of: "\u{2011}", with: "-"),
                 name.replacingOccurrences(of: "\u{200B}", with: ""), "case \(index) changes the text")
         }
     }

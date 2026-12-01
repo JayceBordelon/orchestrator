@@ -28,8 +28,7 @@ struct AgentCardText: View {
 
     private var note: String {
         switch row.state {
-        // The whole question, with its own line breaks.
-        case .needsYou: row.question?.text.filter { !$0.isEmpty }.joined(separator: "\n") ?? ""
+        case .needsYou: row.question?.matter.joined(separator: "\n") ?? ""
         case .done: row.activity.isEmpty ? (showsTask ? "" : row.task) : row.activity
         case .failed, .working, .idle: row.activity
         }

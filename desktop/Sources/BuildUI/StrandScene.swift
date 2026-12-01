@@ -48,6 +48,16 @@ enum StrandScene {
         }
         for moving in field.queue.alive {
             guard moving.pulse.kind != .spawn, let points = field.line(moving.pulse) else { continue }
+            // Between two agents there is no strand at rest, so its way shows as
+            // long as something is on it.
+            if moving.pulse.kind == .message {
+                let t = min(1, max(0, (now - moving.start) / moving.pulse.duration))
+                let way = tone(Theme.signal(.message, dark: dark), Theme.Strand.way * sin(.pi * t))
+                ribbon(Measured(points), 0, 1, Float(Theme.Stroke.strand), &out) { _ in way }
+                for end in [points.first, points.last].compactMap({ $0 }) {
+                    spot(end, Float(Theme.Stroke.port), way * 1.6, &out)
+                }
+            }
             stream(Measured(points), moving, now, dark, still, &out)
         }
         return out

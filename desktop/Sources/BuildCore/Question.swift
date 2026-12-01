@@ -14,6 +14,28 @@ public struct Question: Equatable, Sendable {
     /// Digits reach nine. With ten or more, a 1 could be the start of 10.
     public var canBeAnsweredHere: Bool { (1...9).contains(options.count) }
 
+    /// What is asked, without the name of the tool above it and without the
+    /// question every one of them ends with.
+    public var matter: [String] {
+        var blocks = text.split(whereSeparator: { $0.trimmingCharacters(in: .whitespaces).isEmpty }).map(Array.init)
+        if blocks.count > 1, let first = blocks.first, first.count == 1, first[0].split(separator: " ").count <= 3,
+            !first[0].hasSuffix("?")
+        {
+            blocks.removeFirst()
+        }
+        if blocks.count > 1, let last = blocks.last, last.count == 1, last[0].hasPrefix("Do you want to proceed") {
+            blocks.removeLast()
+        }
+        let lines = blocks.flatMap { $0 }.map { $0.trimmingCharacters(in: .whitespaces) }
+        return lines.isEmpty ? text.filter { !$0.isEmpty } : lines
+    }
+
+    /// The one line that says most, as a question.
+    public var gist: String {
+        guard let line = matter.first else { return "" }
+        return line.hasSuffix("?") ? line : line + "?"
+    }
+
     static let maxOptions = 30
     static let maxLines = 200
 

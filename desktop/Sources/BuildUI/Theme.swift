@@ -51,21 +51,21 @@ struct Fit: View {
     }
 
     /// A zero width space after each separator of a long run, so a path or an
-    /// address breaks there first. Text without long runs is left as it is.
+    /// address breaks there first. An option of a command never breaks: its
+    /// dashes become ones that hold together, for the eye only.
     static func breakable(_ text: String) -> String {
-        var run = 0
-        var long = false
-        for character in text {
-            run = character.isWhitespace ? 0 : run + 1
-            if run > 8 { long = true; break }
-        }
-        guard long else { return text }
+        guard text.contains(where: separators.contains) else { return text }
+        return text.split(separator: " ", omittingEmptySubsequences: false).map { word -> String in
+            if word.first == "-" { return word.replacingOccurrences(of: "-", with: "\u{2011}") }
+            return word.count > 8 ? breakableWord(word) : String(word)
+        }.joined(separator: " ")
+    }
+
+    private static func breakableWord(_ word: Substring) -> String {
         var out = ""
-        out.reserveCapacity(text.count + 16)
         var before: Character = " "
-        for character in text {
-            // Not between the two dashes of an option.
-            if separators.contains(before), !separators.contains(character), !character.isWhitespace,
+        for character in word {
+            if separators.contains(before), !separators.contains(character),
                 out.dropLast().last.map({ $0.isLetter || $0.isNumber }) == true
             {
                 out.append("\u{200B}")
