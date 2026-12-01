@@ -138,4 +138,52 @@ final class OpenFindingsTests: XCTestCase {
         XCTAssertGreaterThan(worst.count, 20, "nothing was judged")
         for (key, found) in worst where found.ratio < 4.6 { XCTFail(String(format: "%.2f %@, %@", found.ratio, key, found.at)) }
     }
+
+    /// B50. What nobody known did stands over everything else until it is closed by
+    /// hand, one at a time with how many more there are, and a long one keeps its button.
+    func testB50TheUnknownOneIsOnTopUntilItIsClosed() throws {
+        func entry(_ seq: UInt64, _ source: String?, by: String? = nil, kind: String = "answered", text: String = "2\n ❯ 1. Yes\n   2. No") throws -> JournalEntry {
+            var object: [String: Any] = ["seq": seq, "at_ms": 1, "kind": kind, "pane_id": "w1:p2", "text": text]
+            object["source"] = source
+            object["by"] = by
+            return try JSONDecoder().decode(JournalEntry.self, from: JSONSerialization.data(withJSONObject: object))
+        }
+        for (size, scale) in [(CGSize(width: 1440, height: 900), 1), (CGSize(width: 900, height: 600), 1), (CGSize(width: 900, height: 600), 1.6)] as [(CGSize, CGFloat)] { for dark in [true, false] {
+            let rig = try BreakerRig(size: size, scale: scale, dark: dark, moves: false)
+            defer { rig.close() }
+            var world = BreakerWorld()
+            for (name, prompt) in BreakerSceneTests.day.prefix(3) { world.apply(.join(name, prompt)) }
+            rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .idle)
+            rig.turn(5)
+            func read() throws -> String {
+                rig.turn(8)
+                return try BreakerEye.lines(XCTUnwrap(BreakerEye.ink(rig.root, dark: dark)), dark: dark, keepsCut: true).map(\.text).joined(separator: " ")
+            }
+            func has(_ want: String, _ what: String) throws {
+                let all = try read()
+                XCTAssertGreaterThanOrEqual(BreakerReader.share(of: want, in: all), 0.8, "\(size), text \(scale), \(dark ? "dark" : "light"), \(what): no '\(want)' in \(all.prefix(500))")
+            }
+            let store = rig.model.store
+            store.onTraffic([try entry(1, "unknown", by: "first (pid 811)")])
+            store.onTraffic([try entry(2, "unknown", by: "second (pid 812)")])
+            // Neither the orchestrator nor an agent that stands still pushes it away.
+            for seq in 3...8 as ClosedRange<UInt64> {
+                store.onTraffic([try entry(seq, "orchestrator")])
+                store.onTraffic([try entry(seq + 20, nil, kind: "stands", text: "It waits for a limit.")])
+            }
+            XCTAssertEqual(rig.model.held.first?.id, 2)
+            try has("It came from second", "two unknown")
+            try has("and 7 more", "two unknown and six that stand")
+            rig.model.dismissPassed(2)
+            try has("It came from first", "one closed")
+            rig.model.dismissPassed(1)
+            try has("does not go on", "both closed")
+            XCTAssertEqual(rig.model.held.filter(\.isForeign).count, 0)
+            store.onTraffic([try entry(40, "unknown", by: String(repeating: "a very long name of who it was ", count: 40))])
+            try has("Something else answered", "a long one")
+            try has("and 6 more", "a long one")
+            try has("Dismiss", "a long one")
+            XCTAssertGreaterThan(rig.stage.frames.pane.height, 100)
+        } }
+    }
 }

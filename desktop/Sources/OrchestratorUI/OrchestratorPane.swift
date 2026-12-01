@@ -46,14 +46,23 @@ struct OrchestratorPane: View {
 
     /// What the orchestrator answered for the person, at once and until
     /// dismissed.
+    /// What stays until it is closed is never among what scrolls.
     private var passed: some View {
-        VStack(spacing: 0) {
-            ForEach(model.passed) { answer in
-                Banner(text: answer.sentence, dismiss: { model.dismissPassed(answer.id) }, stays: answer.stays)
+        let held = model.held, rest = model.passed.filter { !$0.stays }
+        return VStack(spacing: 0) {
+            if let first = held.first {
+                Banner(text: first.sentence, dismiss: { model.dismissPassed(first.id) }, stays: true, more: held.count - 1).id(first.id)
+            }
+            if !rest.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(rest) { answer in
+                        Banner(text: answer.sentence, dismiss: { model.dismissPassed(answer.id) })
+                    }
+                }
+                .modifier(Tall(limit: held.isEmpty ? 130 : 70, fades: true))
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .modifier(Tall(limit: 130))
     }
 }
 
