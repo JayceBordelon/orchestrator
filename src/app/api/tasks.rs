@@ -13,6 +13,8 @@ use super::responses::{encode_error, encode_success};
 
 /// How often the book is looked at while a task is open.
 const LOOK_EVERY: Duration = Duration::from_secs(5);
+/// How often the tasks of the scripts of before are.
+const TAKE_OVER_EVERY: Duration = Duration::from_secs(60);
 
 /// Who asks, as the kernel knows it.
 enum Caller {
@@ -229,10 +231,17 @@ impl App {
         }
     }
 
-    /// When the book must be looked at again. None while there is nothing in it.
+    /// When the book must be looked at again. None while there is nothing in it and
+    /// no script of before may write some.
     pub(crate) fn next_task_look(&self, now: Instant) -> Option<Instant> {
-        (!self.tasks.tasks().is_empty())
-            .then(|| self.last_task_look.map_or(now, |last| last + LOOK_EVERY))
+        let every = if !self.tasks.tasks().is_empty() {
+            LOOK_EVERY
+        } else if self.old_tasks.is_some() {
+            TAKE_OVER_EVERY
+        } else {
+            return None;
+        };
+        Some(self.last_task_look.map_or(now, |last| last + every))
     }
 
     /// Wakes agents that stand still and tells the orchestrator what it must know.
@@ -242,6 +251,15 @@ impl App {
             return Vec::new();
         }
         self.last_task_look = Some(now);
+        if let Some(old) = self.old_tasks.clone() {
+            if self
+                .last_take_over
+                .is_none_or(|last| now.saturating_duration_since(last) >= TAKE_OVER_EVERY)
+            {
+                self.last_take_over = Some(now);
+                self.tasks.take_over(&old);
+            }
+        }
         let seen = self.live_agents();
         let mut notifications = Vec::new();
         // The orchestrator gets one prompt at a time.

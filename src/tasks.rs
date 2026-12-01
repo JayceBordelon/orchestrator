@@ -2,7 +2,7 @@
 //! outlives sessions, compaction and restarts, and wakes an agent that stands still
 //! with work left.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
@@ -91,6 +91,10 @@ struct Stored {
     told: HashMap<String, HashMap<String, String>>,
     /// How often since the agent got further or someone answered it, and when last.
     tells: HashMap<String, (u32, u64)>,
+    /// When something of an agent's task was changed here.
+    touched: HashMap<String, u64>,
+    /// Which version of a task of the scripts of before was taken over last.
+    taken_over: HashMap<String, u64>,
     /// The most an agent ever had done of each total. Only more than that is progress.
     best: HashMap<String, HashMap<u32, u32>>,
 }
@@ -102,6 +106,8 @@ pub(crate) struct Book {
     /// Since when an agent stands or is gone. Not kept, so a restart waits again.
     standing: HashMap<String, u64>,
     gone: HashMap<String, u64>,
+    /// Tasks of the scripts that can not be read, said once.
+    unreadable: HashSet<PathBuf>,
 }
 
 impl Book {
@@ -122,15 +128,103 @@ impl Book {
                     tracing::warn!(%err, kept = %kept.display(), "tasks not readable, kept aside");
                 }
             },
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                if let Some(old) = old_tasks {
-                    book.stored.tasks = imported(old);
-                    book.save();
-                }
-            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             Err(err) => tracing::warn!(%err, "tasks not read"),
         }
+        if let Some(old) = old_tasks {
+            book.take_over(old);
+        }
         book
+    }
+
+    /// What the scripts of before wrote since the last time, and nothing over what
+    /// was changed here later. They go on writing until the rename replaces them.
+    pub(crate) fn take_over(&mut self, old_tasks: &Path) {
+        let mut changed = false;
+        for (old, version) in self.imported(old_tasks) {
+            changed |= self.take_over_one(old, version);
+        }
+        let ended: Vec<String> = self
+            .stored
+            .tasks
+            .iter()
+            .map(|task| task.agent.clone())
+            .filter(|agent| {
+                self.stored.taken_over.contains_key(agent)
+                    && !old_tasks.join(format!("{agent}.json")).exists()
+            })
+            .collect();
+        let closed = match ended.is_empty() {
+            true => Vec::new(),
+            false => closed_by_scripts(old_tasks),
+        };
+        for (agent, result, closed) in closed {
+            let ours = ended.contains(&agent)
+                && self.get(&agent).is_some_and(|task| task.opened_ms < closed);
+            let touched = self.stored.touched.get(&agent).copied().unwrap_or(0);
+            if ours && touched < closed && self.close(&agent, &result, false, None, closed).is_ok()
+            {
+                changed = true;
+            }
+        }
+        if changed {
+            self.save();
+        }
+    }
+
+    fn take_over_one(&mut self, old: TaskInfo, version: u64) -> bool {
+        let agent = old.agent.clone();
+        let mut changed = false;
+        let touched = self.stored.touched.get(&agent).copied().unwrap_or(0);
+        let last = self.stored.taken_over.get(&agent).copied();
+        if last.is_none_or(|last| last < version) {
+            self.stored.taken_over.insert(agent.clone(), version);
+            changed = true;
+            match self.get_mut(&agent) {
+                // Closed here since, or opened for another.
+                None if touched >= version => {}
+                None => {
+                    if self.stored.tasks.len() < MAX_TASKS {
+                        self.stored.tasks.push(old.clone());
+                    }
+                }
+                Some(task) => {
+                    for note in &old.notes {
+                        if !task.notes.iter().any(|had| had.text == note.text) {
+                            task.notes.push(note.clone());
+                        }
+                    }
+                    let many = task.notes.len().saturating_sub(MAX_NOTES);
+                    task.notes.drain(..many);
+                    if touched < version || task.reported_only() {
+                        let kept = std::mem::replace(task, old.clone());
+                        task.notes = kept.notes;
+                        task.progress = kept.progress;
+                        task.wakes = kept.wakes;
+                        task.last_wake_ms = kept.last_wake_ms;
+                        task.notified = kept.notified;
+                        task.pane_id = old.pane_id.clone().or(kept.pane_id);
+                    }
+                }
+            }
+        }
+        let newer = self.get(&agent).is_some_and(|task| {
+            let had = task.progress.as_ref().map_or(0, |had| had.at_ms);
+            old.progress.as_ref().is_some_and(|said| said.at_ms > had)
+        });
+        if let (true, Some(said)) = (newer, old.progress) {
+            let further = self.further(&agent, &said);
+            if let Some(task) = self.get_mut(&agent) {
+                task.progress = Some(said);
+                if further {
+                    task.wakes = 0;
+                    task.notified = false;
+                }
+            }
+            self.standing.remove(&agent);
+            changed = true;
+        }
+        changed
     }
 
     pub(crate) fn tasks(&self) -> &[TaskInfo] {
@@ -189,26 +283,8 @@ impl Book {
         let moved = self.progress(agent).is_none_or(|last| {
             (last.done, last.total, &last.now) != (progress.done, progress.total, &progress.now)
         });
-        let last = self.progress(agent).map(|last| (last.total, last.done));
-        let totals = self
-            .stored
-            .best
-            .entry(agent.to_owned())
-            .or_insert_with(|| last.into_iter().collect());
-        let room = totals.len() < MAX_TOTALS;
-        let further = match totals.get_mut(&progress.total) {
-            Some(best) => {
-                let further = progress.done > *best;
-                *best = progress.done.max(*best);
-                further
-            }
-            // Another plan counts anew, as long as there are not ever more of them.
-            None if room => {
-                totals.insert(progress.total, progress.done);
-                progress.done > 0
-            }
-            None => false,
-        };
+        let further = self.further(agent, &progress);
+        self.stored.touched.insert(agent.to_owned(), now);
         if let Some(task) = self.get_mut(agent) {
             task.pane_id = Some(pane_id.to_owned());
             task.progress = Some(progress.clone());
@@ -230,6 +306,30 @@ impl Book {
         }
         self.save();
         Ok(progress)
+    }
+
+    /// Whether an agent has more done of this plan than it ever had.
+    fn further(&mut self, agent: &str, progress: &AgentProgress) -> bool {
+        let last = self.progress(agent).map(|last| (last.total, last.done));
+        let totals = self
+            .stored
+            .best
+            .entry(agent.to_owned())
+            .or_insert_with(|| last.into_iter().collect());
+        let room = totals.len() < MAX_TOTALS;
+        match totals.get_mut(&progress.total) {
+            Some(best) => {
+                let further = progress.done > *best;
+                *best = progress.done.max(*best);
+                further
+            }
+            // Another plan counts anew, as long as there are not ever more of them.
+            None if room => {
+                totals.insert(progress.total, progress.done);
+                progress.done > 0
+            }
+            None => false,
+        }
     }
 
     pub(crate) fn open_task(
@@ -278,6 +378,7 @@ impl Book {
             progress: before.and_then(|task| task.progress),
             ..TaskInfo::reported(&agent, now)
         };
+        self.stored.touched.insert(agent.clone(), now);
         // A new task is a new count.
         self.stored.best.insert(agent.clone(), HashMap::new());
         self.stored.told.remove(&agent);
@@ -323,6 +424,7 @@ impl Book {
             }
         }
         let task = task.clone();
+        self.stored.touched.insert(agent.to_owned(), now);
         self.standing.remove(agent);
         // A note is for the book alone. A question that differs is told by itself.
         if task.question.is_none() {
@@ -402,6 +504,7 @@ impl Book {
         task.closed_ms = Some(now);
         task.result = Some(cut(result));
         self.file_away(&task);
+        self.stored.touched.insert(agent.to_owned(), now);
         self.standing.remove(agent);
         self.gone.remove(agent);
         self.stored.told.remove(agent);
@@ -430,6 +533,9 @@ impl Book {
         if changed {
             if let Some(best) = self.stored.best.remove(old) {
                 self.stored.best.insert(new.to_owned(), best);
+            }
+            if let Some(touched) = self.stored.touched.remove(old) {
+                self.stored.touched.insert(new.to_owned(), touched);
             }
             if let Some(tells) = self.stored.tells.remove(old) {
                 self.stored.tells.insert(new.to_owned(), tells);
@@ -610,6 +716,116 @@ impl Book {
         self.save();
     }
 
+    /// The tasks that scripts keep, with what their agents said, and their version.
+    fn imported(&mut self, dir: &Path) -> Vec<(TaskInfo, u64)> {
+        #[derive(Deserialize)]
+        struct Old {
+            agent: String,
+            goal: String,
+            #[serde(default)]
+            notes: Vec<String>,
+            opened: f64,
+            done_when: Option<String>,
+            brief: Option<String>,
+            parent: Option<String>,
+            pane: Option<String>,
+            question: Option<String>,
+            waiting_for_user: Option<String>,
+            wait: Option<OldWait>,
+            #[serde(default)]
+            adopted: bool,
+            #[serde(default)]
+            updated: f64,
+        }
+        #[derive(Deserialize)]
+        struct OldWait {
+            until: f64,
+            what: String,
+        }
+        #[derive(Deserialize)]
+        struct OldProgress {
+            done: u32,
+            total: u32,
+            now: String,
+            at: f64,
+        }
+        let ms = |seconds: f64| (seconds.max(0.0) * 1000.0) as u64;
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut tasks: Vec<(TaskInfo, u64)> = entries
+            .flatten()
+            .filter(|entry| entry.path().extension().is_some_and(|kind| kind == "json"))
+            .filter_map(|entry| {
+                let path = entry.path();
+                let read = std::fs::read(&path)
+                    .map_err(|err| err.to_string())
+                    .and_then(|bytes| {
+                        serde_json::from_slice::<Old>(&bytes).map_err(|err| err.to_string())
+                    });
+                let old = match read {
+                    Ok(old) => old,
+                    Err(err) => {
+                        if self.unreadable.insert(path.clone()) {
+                            tracing::warn!(%err, path = %path.display(), "task of the scripts not read");
+                        }
+                        return None;
+                    }
+                };
+                self.unreadable.remove(&path);
+                if !is_name(&old.agent) {
+                    return None;
+                }
+                let said = dir
+                    .with_file_name("progress")
+                    .join(format!("{}.json", old.agent));
+                let progress = std::fs::read(said)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<OldProgress>(&bytes).ok())
+                    // What it said before the task was opened is about another.
+                    .filter(|said| said.at >= old.opened || old.adopted)
+                    .filter(|said| said.total > 0 && said.done <= said.total)
+                    .map(|said| AgentProgress {
+                        done: said.done,
+                        total: said.total,
+                        now: cut(&said.now),
+                        at_ms: ms(said.at),
+                        assignments: Vec::new(),
+                    });
+                let opened = ms(old.opened);
+                let skip = old.notes.len().saturating_sub(MAX_NOTES);
+                let version = opened.max(ms(old.updated));
+                let task = TaskInfo {
+                    goal: cut(&old.goal),
+                    done_when: old.done_when.as_deref().map(cut),
+                    brief: old.brief.as_deref().map(cut),
+                    parent: old.parent.filter(|name| is_name(name)),
+                    pane_id: old.pane,
+                    question: old.question.as_deref().map(cut),
+                    waiting_for_user: old.waiting_for_user.as_deref().map(cut),
+                    wait: old.wait.map(|wait| TaskWait {
+                        until_ms: ms(wait.until),
+                        what: cut(&wait.what),
+                    }),
+                    notes: old
+                        .notes
+                        .iter()
+                        .skip(skip)
+                        .map(|text| TaskNote {
+                            at_ms: opened,
+                            text: cut(text),
+                        })
+                        .collect(),
+                    progress,
+                    ..TaskInfo::reported(&old.agent, opened)
+                };
+                Some((task, version))
+            })
+            .collect();
+        tasks.sort_by(|(a, _), (b, _)| (a.opened_ms, &a.agent).cmp(&(b.opened_ms, &b.agent)));
+        tasks
+    }
+
     fn file_away(&self, task: &TaskInfo) {
         let Some(dir) = &self.dir else { return };
         let written = serde_json::to_string(task)
@@ -640,6 +856,26 @@ impl Book {
             tracing::warn!(%err, "tasks not written");
         }
     }
+}
+
+/// What the scripts filed away: whose, with what result, and when.
+fn closed_by_scripts(dir: &Path) -> Vec<(String, String, u64)> {
+    #[derive(Deserialize)]
+    struct Closed {
+        agent: String,
+        #[serde(default)]
+        result: String,
+        closed: f64,
+    }
+    let Ok(entries) = std::fs::read_dir(dir.join("closed")) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| std::fs::read(entry.path()).ok())
+        .filter_map(|bytes| serde_json::from_slice::<Closed>(&bytes).ok())
+        .map(|old| (old.agent, old.result, (old.closed.max(0.0) * 1000.0) as u64))
+        .collect()
 }
 
 fn wake_text(agent: &str, progress: &AgentProgress, wait: Option<&TaskWait>) -> String {
@@ -689,97 +925,6 @@ fn cut(text: &str) -> String {
         end -= 1;
     }
     text[..end].to_owned()
-}
-
-/// The tasks a script kept before the runtime did, with what their agents said.
-fn imported(dir: &Path) -> Vec<TaskInfo> {
-    #[derive(Deserialize)]
-    struct Old {
-        agent: String,
-        goal: String,
-        #[serde(default)]
-        notes: Vec<String>,
-        opened: f64,
-        done_when: Option<String>,
-        brief: Option<String>,
-        parent: Option<String>,
-        pane: Option<String>,
-        question: Option<String>,
-        waiting_for_user: Option<String>,
-        wait: Option<OldWait>,
-        #[serde(default)]
-        adopted: bool,
-    }
-    #[derive(Deserialize)]
-    struct OldWait {
-        until: f64,
-        what: String,
-    }
-    #[derive(Deserialize)]
-    struct OldProgress {
-        done: u32,
-        total: u32,
-        now: String,
-        at: f64,
-    }
-    let ms = |seconds: f64| (seconds.max(0.0) * 1000.0) as u64;
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut tasks: Vec<TaskInfo> = entries
-        .flatten()
-        .filter(|entry| entry.path().extension().is_some_and(|kind| kind == "json"))
-        .filter_map(|entry| {
-            let old: Old = serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok()?;
-            if !is_name(&old.agent) {
-                return None;
-            }
-            let said = dir
-                .with_file_name("progress")
-                .join(format!("{}.json", old.agent));
-            let progress = std::fs::read(said)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<OldProgress>(&bytes).ok())
-                // What it said before the task was opened is about another.
-                .filter(|said| said.at >= old.opened || old.adopted)
-                .filter(|said| said.total > 0 && said.done <= said.total)
-                .map(|said| AgentProgress {
-                    done: said.done,
-                    total: said.total,
-                    now: cut(&said.now),
-                    at_ms: ms(said.at),
-                    assignments: Vec::new(),
-                });
-            let opened = ms(old.opened);
-            let skip = old.notes.len().saturating_sub(MAX_NOTES);
-            Some(TaskInfo {
-                goal: cut(&old.goal),
-                done_when: old.done_when.as_deref().map(cut),
-                brief: old.brief.as_deref().map(cut),
-                parent: old.parent.filter(|name| is_name(name)),
-                pane_id: old.pane,
-                question: old.question.as_deref().map(cut),
-                waiting_for_user: old.waiting_for_user.as_deref().map(cut),
-                wait: old.wait.map(|wait| TaskWait {
-                    until_ms: ms(wait.until),
-                    what: cut(&wait.what),
-                }),
-                notes: old
-                    .notes
-                    .iter()
-                    .skip(skip)
-                    .map(|text| TaskNote {
-                        at_ms: opened,
-                        text: cut(text),
-                    })
-                    .collect(),
-                progress,
-                ..TaskInfo::reported(&old.agent, opened)
-            })
-        })
-        .collect();
-    tasks.sort_by(|a, b| (a.opened_ms, &a.agent).cmp(&(b.opened_ms, &b.agent)));
-    tasks
 }
 
 #[cfg(test)]

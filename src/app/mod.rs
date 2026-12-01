@@ -113,6 +113,9 @@ pub struct App {
     pub(crate) orchestration: crate::orchestration::Journal,
     pub(crate) tasks: crate::tasks::Book,
     pub(crate) last_task_look: Option<Instant>,
+    /// Where the scripts of before keep tasks, as long as they may.
+    pub(crate) old_tasks: Option<std::path::PathBuf>,
+    pub(crate) last_take_over: Option<Instant>,
     /// When the orchestrator last could not be told of an agent that waits.
     pub(crate) need_refused: Option<Instant>,
     /// Panes whose agent was given the rules.
@@ -718,6 +721,11 @@ impl App {
                 Default::default()
             },
             last_task_look: None,
+            old_tasks: policy
+                .persist_session
+                .then(crate::old_name::tasks_to_import)
+                .flatten(),
+            last_take_over: None,
             need_refused: None,
             ruled_panes: Default::default(),
             attached_pids: Default::default(),
