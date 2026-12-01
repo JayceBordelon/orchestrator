@@ -42,4 +42,6 @@ one the person started, and nothing on a Mac closes this fully. So nothing is si
 
 What the person types is not kept, only that they answered and a key or option they
 chose. Of everyone else 200 characters are kept, with secrets masked as in Settings.
+Masking is a help and no guarantee: a secret that nothing names and that looks like no
+known one is kept as it is.
 The journal is readable by the user alone.
