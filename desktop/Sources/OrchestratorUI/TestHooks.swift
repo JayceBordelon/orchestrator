@@ -440,21 +440,28 @@ enum CaptureSession {
         report.append("\(field?.string == old ? "ok" : "FAULT") and goes with delete")
     }
 
+    /// Only what is the app's own, and nothing that leaves it, hides others, shows a
+    /// window of its own where none may be, or uses the person's clipboard. macOS adds
+    /// Dictation, Emoji and more to the Edit menu, which are never sent.
+    static func mayBeSent(_ item: NSMenuItem, hidden: Bool = TestRun.isHidden) -> Bool {
+        let away: Set<String> = ["q", "h", "c", "v", "m", "w"]
+        return (item.target is AppDelegate || item.action == #selector(NSText.selectAll(_:)))
+            && !item.keyEquivalent.isEmpty && !away.contains(item.keyEquivalent.lowercased())
+            && item.action != #selector(NSWindow.toggleFullScreen(_:))
+            // A settings window of a hidden run would be on the screen.
+            && (!hidden || item.keyEquivalent != ",")
+    }
+
     /// Every item of ours with a shortcut, by its keys, and what it did. Not those
     /// that leave the app, hide other apps or use the person's clipboard. macOS adds
     /// items of its own to Edit, as Dictation, which are never sent.
     private static func menus(_ window: MainWindow) async {
         window.makeKeyAndOrderFront(nil)
-        let away: Set<String> = ["q", "h", "c", "v", "m", "w"]
         for holder in NSApp.mainMenu?.items ?? [] {
             holder.submenu?.update()
             for item in holder.submenu?.items ?? [] where !item.isSeparatorItem {
                 let name = "\(holder.submenu?.title ?? "") > \(item.title)"
-                guard item.target is AppDelegate || item.action == #selector(NSText.selectAll(_:)),
-                    !item.keyEquivalent.isEmpty, !away.contains(item.keyEquivalent.lowercased()),
-                    item.action != #selector(NSWindow.toggleFullScreen(_:)),
-                    // A settings window of a hidden run would be on the screen.
-                    !TestRun.isHidden || item.keyEquivalent != ","
+                guard mayBeSent(item)
                 else { report.append("listed \(name), \(item.isEnabled ? "on" : "off")"); continue }
                 guard TestRun.isHidden || TestRun.isUntouched && window.isVisible else { return }
                 key(item.keyEquivalent, 0, item.keyEquivalentModifierMask, window)

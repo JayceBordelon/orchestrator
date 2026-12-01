@@ -193,6 +193,36 @@ final class InputTests: XCTestCase {
         XCTAssertTrue(AppModel.passedAnswer(bare, name: "tests").sentence.contains("answered tests"))
     }
 
+    /// What a test session sends by its keys. Items of the system are never among it:
+    /// the first one had started Dictation.
+    func testATestSessionSendsOnlyTheAppsOwnItems() {
+        // It looks for a runtime when it is made, and here that is never the person's.
+        let name = "ORCHESTRATOR_RT_DESKTOP_DIR", before = getenv(name).map { String(cString: $0) }
+        setenv(name, "/tmp/no-runtime-\(getpid())", 1)
+        let delegate = AppDelegate()
+        if let before { setenv(name, before, 1) } else { unsetenv(name) }
+        let menu = MenuBuilder.mainMenu(target: delegate)
+        let all = menu.items.flatMap { $0.submenu?.items ?? [] }
+        for hidden in [true, false] {
+            let sent = all.filter { CaptureSession.mayBeSent($0, hidden: hidden) }
+            XCTAssertGreaterThan(sent.count, 10)
+            for item in sent {
+                XCTAssertTrue(item.target === delegate || item.title == "Select All", item.title)
+                for word in ["Quit", "Hide", "Copy", "Paste", "Close", "Minimize", "Full Screen"] { XCTAssertFalse(item.title.contains(word), item.title) }
+            }
+            XCTAssertEqual(sent.contains { $0.title == "Settings" }, !hidden)
+        }
+        // As AppKit adds them, with and without a target of its own.
+        for (title, action, key) in [("Start Dictation…", "startDictation:", "d"), ("Emoji & Symbols", "orderFrontCharacterPalette:", " "), ("Writing Tools", "showWritingTools:", "w"), ("AutoFill", "autofill:", "a")] {
+            for target in [nil, NSApplication.shared] as [AnyObject?] {
+                let item = NSMenuItem(title: title, action: Selector(action), keyEquivalent: key)
+                item.target = target
+                XCTAssertFalse(CaptureSession.mayBeSent(item, hidden: true), title)
+                XCTAssertFalse(CaptureSession.mayBeSent(item, hidden: false), title)
+            }
+        }
+    }
+
     /// Nothing is sent to an orchestrator that asks something, and what was
     /// written stays until the server took it.
     func testAMessageIsNeverLost() async {
