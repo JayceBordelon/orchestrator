@@ -773,3 +773,68 @@ fn an_answer_of_another_lets_it_ask_again() {
         book.change("a", TaskChange::Resume, count * MIN).unwrap();
     }
 }
+
+/// Finding 75. A declared wait keeps the Mac awake, only with work left and not for long.
+#[test]
+fn a_wait_for_its_own_job_counts_with_work_left_and_for_two_hours() {
+    let wait = |minutes| TaskChange::Wait {
+        minutes,
+        what: "the suite".into(),
+    };
+    let mut book = Book::default();
+    assert!(!book.waits_for_its_job("a", 0));
+    book.open_task(opened("a", "g"), None, None, 0).unwrap();
+    book.change("a", wait(10), 0).unwrap();
+    assert!(!book.waits_for_its_job("a", 1), "no n and m");
+    book.report("a", "w1:p2", said(1, 5, ""), 0).unwrap();
+    assert!(book.waits_for_its_job("a", 10 * MIN - 1));
+    assert!(!book.waits_for_its_job("a", 10 * MIN), "its time is over");
+
+    book.change("a", wait(1440), 0).unwrap();
+    assert!(book.waits_for_its_job("a", 120 * MIN - 1));
+    assert!(!book.waits_for_its_job("a", 120 * MIN));
+    assert!(!book
+        .get("a")
+        .unwrap()
+        .wait
+        .as_ref()
+        .unwrap()
+        .what
+        .is_empty());
+
+    book.change(
+        "a",
+        TaskChange::Ask {
+            question: "q".into(),
+        },
+        0,
+    )
+    .unwrap();
+    assert!(!book.waits_for_its_job("a", 1), "it asks");
+    book.change("a", TaskChange::Resume, 0).unwrap();
+    assert!(!book.waits_for_its_job("a", 1), "resumed");
+
+    book.change("a", wait(10), 0).unwrap();
+    book.report("a", "w1:p2", said(5, 5, ""), 0).unwrap();
+    assert!(!book.waits_for_its_job("a", 1), "finished");
+    book.report("b", "w1:p3", said(1, 5, ""), 0).unwrap();
+    book.change("b", wait(10), 0).unwrap();
+    assert!(!book.waits_for_its_job("b", 1), "never opened");
+}
+
+#[test]
+fn a_clock_that_is_set_back_makes_a_wait_no_longer() {
+    let mut book = Book::default();
+    book.open_task(opened("a", "g"), None, None, 0).unwrap();
+    book.report("a", "w1:p2", said(1, 5, ""), 0).unwrap();
+    book.change(
+        "a",
+        TaskChange::Wait {
+            minutes: 10,
+            what: "x".into(),
+        },
+        100 * MIN,
+    )
+    .unwrap();
+    assert!(!book.waits_for_its_job("a", 99 * MIN));
+}

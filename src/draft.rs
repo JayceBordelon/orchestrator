@@ -98,6 +98,10 @@ impl Draft {
         }
     }
 
+    pub(crate) fn last_typed(&self) -> Option<Instant> {
+        self.last_typed
+    }
+
     pub(crate) fn typed_within(&self, span: Duration, now: Instant) -> bool {
         self.last_typed
             .is_some_and(|at| now.saturating_duration_since(at) < span)

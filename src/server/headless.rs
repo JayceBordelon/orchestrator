@@ -626,8 +626,8 @@ impl HeadlessServer {
             for act in self.app.look_at_tasks(now) {
                 self.notify_of_standing_agent(&act);
             }
-            for event in self.app.look_at_awake(now) {
-                self.notify_of_awake(event);
+            for word in self.app.look_at_awake(now) {
+                self.notify_of_awake(word);
             }
             if self.process_deferred_alt_screen_reads() {
                 needs_render = true;

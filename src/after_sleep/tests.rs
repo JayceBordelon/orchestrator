@@ -8,176 +8,286 @@ fn agent(name: &str, status: AgentStatus) -> Seen {
         name: name.into(),
         status,
         rests: false,
+        unfinished: false,
         master: name == "master",
+        cut_on_screen: false,
+        typed_ago_ms: None,
     }
 }
 
-/// Looks every five seconds for `ms` and delivers everything.
-fn run(after: &mut AfterSleep, seen: &[Seen], now: &mut u64, ms: u64) -> Vec<Prompt> {
-    let end = *now + ms;
-    let mut all = Vec::new();
-    while *now < end {
-        *now += 5_000;
-        for prompt in after.look(seen, *now) {
-            after.did(&prompt, seen);
-            all.push(prompt);
-        }
+/// Idle, with the error of a cut off turn on its screen.
+fn cut(name: &str) -> Seen {
+    Seen {
+        cut_on_screen: true,
+        ..agent(name, Idle)
     }
-    all
 }
 
-fn slept(after: &mut AfterSleep, seen: &[Seen], now: &mut u64) {
-    after.look(seen, *now);
-    *now += 8 * HOUR;
+fn unfinished(name: &str) -> Seen {
+    Seen {
+        unfinished: true,
+        ..cut(name)
+    }
 }
 
 use AgentStatus::{Blocked, Done, Idle, Working};
 
-#[test]
-fn a_cut_off_agent_goes_on_and_master_hears_of_it_once() {
-    let mut after = AfterSleep::default();
-    let mut now = HOUR;
-    slept(
-        &mut after,
-        &[agent("master", Idle), agent("one", Working)],
-        &mut now,
-    );
-    let seen = [agent("master", Idle), agent("one", Idle)];
-    let prompts = run(&mut after, &seen, &mut now, 35_000);
-    assert_eq!(prompts.len(), 2, "{prompts:?}");
-    assert_eq!(prompts[0].pane_id, "p-one");
-    assert!(prompts[0].text.contains("8 h 0 min"), "{prompts:?}");
-    assert_eq!(prompts[1].pane_id, "p-master");
-    assert!(prompts[1].text.contains("continued: one"));
+struct Rig {
+    after: AfterSleep,
+    now: u64,
+    slept: u64,
+    prompts: Vec<(u64, String)>,
+    person: Vec<String>,
+}
+
+impl Rig {
+    fn new() -> Self {
+        Self {
+            after: AfterSleep::default(),
+            now: HOUR,
+            slept: 0,
+            prompts: Vec::new(),
+            person: Vec::new(),
+        }
+    }
+
+    fn look(&mut self, seen: &[Seen]) {
+        for act in self.after.look(seen, self.now, self.slept) {
+            self.after.did(&act);
+            match act {
+                Act::Prompt { pane_id, .. } => self.prompts.push((self.now, pane_id)),
+                Act::Person(text) => self.person.push(text),
+            }
+        }
+    }
+
+    /// Looks every five seconds and delivers everything.
+    fn run(&mut self, seen: &[Seen], ms: u64) {
+        let end = self.now + ms;
+        while self.now < end {
+            self.now += 5_000;
+            self.look(seen);
+        }
+    }
+
+    fn sleep(&mut self, before: &[Seen]) {
+        self.look(before);
+        self.now += 8 * HOUR;
+        self.slept += 8 * HOUR;
+    }
+
+    fn panes(&self) -> Vec<&str> {
+        self.prompts.iter().map(|(_, pane)| pane.as_str()).collect()
+    }
 }
 
 #[test]
-fn without_a_sleep_nothing_happens() {
-    let mut after = AfterSleep::default();
-    let mut now = HOUR;
-    after.look(&[agent("one", Working)], now);
-    // The next look is 59 s after the last.
-    now += 54_000;
-    assert!(run(&mut after, &[agent("one", Idle)], &mut now, HOUR).is_empty());
+fn a_cut_off_agent_goes_on_and_the_person_hears_of_it() {
+    let mut rig = Rig::new();
+    rig.sleep(&[agent("one", Working)]);
+    rig.run(&[cut("one")], 35_000);
+    assert_eq!(rig.panes(), ["p-one"]);
+    assert_eq!(rig.person.len(), 1, "{:?}", rig.person);
+    assert!(rig.person[0].contains("one"));
+}
+
+/// Finding 74. It worked at the sleep and ended its turn by itself.
+#[test]
+fn one_that_finished_is_not_told_to_go_on() {
+    for status in [Idle, Done] {
+        let mut rig = Rig::new();
+        rig.sleep(&[agent("one", Working)]);
+        rig.run(&[agent("one", status)], HOUR);
+        let mut open = agent("two", status);
+        open.unfinished = true;
+        rig.sleep(&[agent("two", Working)]);
+        rig.run(&[open], HOUR);
+        assert!(rig.prompts.is_empty() && rig.person.is_empty());
+    }
+}
+
+/// Finding 74. An error long after its own end is not the sleep's.
+#[test]
+fn an_error_after_it_went_on_by_itself_is_not_the_sleeps() {
+    let mut rig = Rig::new();
+    rig.sleep(&[agent("one", Working)]);
+    rig.run(&[agent("one", Idle)], 60_000);
+    rig.run(&[agent("one", Working)], 60_000);
+    rig.run(&[cut("one")], HOUR);
+    assert!(rig.prompts.is_empty());
+}
+
+/// Finding 74. Whoever types there has it in hand, Escape included.
+#[test]
+fn one_that_was_typed_to_after_the_wake_is_left_alone() {
+    let mut rig = Rig::new();
+    rig.sleep(&[agent("one", Working)]);
+    rig.run(&[cut("one")], 10_000);
+    let mut typed = cut("one");
+    typed.typed_ago_ms = Some(1_000);
+    rig.run(&[typed], 5_000);
+    rig.run(&[cut("one")], HOUR);
+    assert!(rig.prompts.is_empty() && rig.person.is_empty());
+}
+
+#[test]
+fn keys_from_before_the_sleep_do_not_count() {
+    let mut rig = Rig::new();
+    rig.sleep(&[agent("one", Working)]);
+    for _ in 0..7 {
+        rig.now += 5_000;
+        let mut seen = cut("one");
+        // The clock of keys stands still in a sleep.
+        seen.typed_ago_ms = Some(40_000 + rig.now - 9 * HOUR);
+        rig.look(&[seen]);
+    }
+    assert_eq!(rig.panes(), ["p-one"]);
+}
+
+/// Finding 74. Master is never prompted, the person is told at once.
+#[test]
+fn of_a_cut_off_master_the_person_is_told_at_once_and_once() {
+    let mut rig = Rig::new();
+    rig.sleep(&[agent("master", Working)]);
+    rig.run(&[cut("master")], 5_000);
+    assert_eq!(rig.person, ["The orchestrator was cut off by the sleep."]);
+    rig.run(&[cut("master")], HOUR);
+    assert_eq!(rig.person.len(), 1);
+    assert!(rig.prompts.is_empty());
+}
+
+/// Finding 74. A loop that stood still is no sleep.
+#[test]
+fn a_wall_clock_gap_without_a_sleep_is_nothing() {
+    let mut rig = Rig::new();
+    rig.look(&[agent("one", Working)]);
+    rig.now += 8 * HOUR;
+    rig.run(&[cut("one")], HOUR);
+    assert!(rig.prompts.is_empty());
+}
+
+#[test]
+fn a_short_sleep_is_nothing() {
+    let mut rig = Rig::new();
+    rig.look(&[agent("one", Working)]);
+    rig.slept += 59_000;
+    rig.run(&[cut("one")], HOUR);
+    assert!(rig.prompts.is_empty());
 }
 
 #[test]
 fn only_who_worked_before_the_sleep_is_continued() {
     for before in [Idle, Done, Blocked] {
-        let mut after = AfterSleep::default();
-        let mut now = HOUR;
-        slept(&mut after, &[agent("one", before)], &mut now);
-        assert!(run(&mut after, &[agent("one", Idle)], &mut now, HOUR).is_empty());
+        let mut rig = Rig::new();
+        rig.sleep(&[agent("one", before)]);
+        rig.run(&[cut("one")], HOUR);
+        assert!(rig.prompts.is_empty());
     }
 }
 
 #[test]
 fn who_works_asks_or_rests_after_the_sleep_is_left_alone() {
-    let mut after = AfterSleep::default();
-    let mut now = HOUR;
-    let names = ["works", "asks", "rests"];
-    let before = names.map(|name| agent(name, Working));
-    slept(&mut after, &before, &mut now);
-    let mut seen = [
-        agent("works", Working),
-        agent("asks", Blocked),
-        agent("rests", Idle),
-    ];
+    let mut rig = Rig::new();
+    rig.sleep(&["works", "asks", "rests"].map(|name| agent(name, Working)));
+    let mut seen = [cut("works"), cut("asks"), cut("rests")];
+    seen[0].status = Working;
+    seen[1].status = Blocked;
     seen[2].rests = true;
-    assert!(run(&mut after, &seen, &mut now, HOUR).is_empty());
+    rig.run(&seen, HOUR);
+    assert!(rig.prompts.is_empty());
 }
 
 #[test]
-fn one_that_fails_again_is_tried_three_times_with_longer_waits() {
-    let mut after = AfterSleep::default();
-    let mut now = HOUR;
-    slept(&mut after, &[agent("one", Working)], &mut now);
-    let start = now;
-    let mut at = Vec::new();
-    let seen = [agent("one", Idle)];
-    while now < start + HOUR {
-        now += 5_000;
-        for prompt in after.look(&seen, now) {
-            after.did(&prompt, &seen);
-            at.push(now - start);
-        }
-    }
+fn without_work_left_it_is_told_once_and_then_the_person() {
+    let mut rig = Rig::new();
+    rig.sleep(&[agent("one", Working)]);
+    rig.run(&[cut("one")], HOUR);
+    assert_eq!(rig.panes(), ["p-one"]);
+    let last: Vec<_> = rig.person.iter().filter(|t| t.contains("stands")).collect();
+    assert_eq!(last.len(), 1, "{:?}", rig.person);
+}
+
+#[test]
+fn with_work_left_it_is_told_three_times_with_longer_waits_and_then_the_person() {
+    let mut rig = Rig::new();
+    rig.sleep(&[agent("one", Working)]);
+    let start = rig.now;
+    rig.run(&[unfinished("one")], HOUR);
+    let at: Vec<_> = rig.prompts.iter().map(|(at, _)| at - start).collect();
     assert_eq!(at.len(), 3, "{at:?}");
     assert!(at[0] >= 20_000 && at[1] - at[0] >= 60_000 && at[2] - at[1] >= 180_000);
+    let last: Vec<_> = rig.person.iter().filter(|t| t.contains("stands")).collect();
+    assert_eq!(last.len(), 1, "{:?}", rig.person);
 }
 
 #[test]
 fn a_prompt_that_was_not_delivered_comes_again() {
-    let mut after = AfterSleep::default();
-    let mut now = HOUR;
-    slept(&mut after, &[agent("one", Working)], &mut now);
-    let seen = [agent("one", Idle)];
-    after.look(&seen, now);
-    now += 30_000;
-    assert_eq!(after.look(&seen, now).len(), 1);
-    now += 1_000;
-    assert_eq!(after.look(&seen, now).len(), 1);
+    let mut rig = Rig::new();
+    rig.sleep(&[agent("one", Working)]);
+    rig.after.look(&[cut("one")], rig.now, rig.slept);
+    for _ in 0..2 {
+        rig.now += 30_000;
+        let acts = rig.after.look(&[cut("one")], rig.now, rig.slept);
+        assert!(matches!(acts[..], [Act::Prompt { .. }]), "{acts:?}");
+    }
 }
 
 #[test]
 fn a_gone_agent_is_forgotten_and_a_pane_with_its_number_is_not_prompted() {
-    let mut after = AfterSleep::default();
-    let mut now = HOUR;
-    slept(&mut after, &[agent("one", Working)], &mut now);
-    after.look(&[], now);
-    assert!(run(&mut after, &[agent("one", Idle)], &mut now, HOUR).is_empty());
-}
-
-#[test]
-fn master_that_was_cut_off_itself_is_continued_and_then_told() {
-    let mut after = AfterSleep::default();
-    let mut now = HOUR;
-    let before = [agent("master", Working), agent("one", Working)];
-    slept(&mut after, &before, &mut now);
-    let seen = [agent("master", Idle), agent("one", Idle)];
-    let prompts = run(&mut after, &seen, &mut now, 35_000);
-    let to_master: Vec<_> = prompts.iter().filter(|p| p.pane_id == "p-master").collect();
-    assert_eq!(to_master.len(), 2, "{prompts:?}");
-    assert!(to_master[0].text.contains("your work was cut off"));
-    assert!(to_master[1].text.contains("continued: one"));
-}
-
-#[test]
-fn a_clock_that_is_set_back_is_no_sleep() {
-    let mut after = AfterSleep::default();
-    after.look(&[agent("one", Working)], 10 * HOUR);
-    let mut now = HOUR;
-    assert!(run(&mut after, &[agent("one", Idle)], &mut now, HOUR / 2).is_empty());
+    let mut rig = Rig::new();
+    rig.sleep(&[agent("one", Working)]);
+    rig.look(&[]);
+    rig.run(&[cut("one")], HOUR);
+    assert!(rig.prompts.is_empty());
 }
 
 #[test]
 fn many_sleeps_in_a_row_do_not_add_up() {
-    let mut after = AfterSleep::default();
-    let mut now = HOUR;
+    let mut rig = Rig::new();
     for _ in 0..10 {
-        slept(&mut after, &[agent("one", Working)], &mut now);
+        rig.sleep(&[agent("one", Working)]);
     }
-    let prompts = run(&mut after, &[agent("one", Idle)], &mut now, HOUR);
-    assert_eq!(prompts.len(), 3, "{prompts:?}");
+    rig.run(&[unfinished("one")], HOUR);
+    assert_eq!(rig.prompts.len(), 3, "{:?}", rig.prompts);
 }
 
 /// Nobody looks while nothing works, so who ended before must not be remembered.
 #[test]
 fn a_rest_between_two_works_is_no_sleep() {
-    let mut after = AfterSleep::default();
-    let mut now = HOUR;
-    after.look(&[agent("one", Working)], now);
-    assert!(after.is_pending(), "looked at once more");
-    now += 5_000;
-    after.look(&[agent("one", Idle)], now);
-    assert!(!after.is_pending());
-    now += 3 * HOUR;
-    after.look(&[agent("two", Working), agent("one", Idle)], now);
-    assert!(run(
-        &mut after,
-        &[agent("one", Idle), agent("two", Idle)],
-        &mut now,
-        HOUR
-    )
-    .is_empty());
+    let mut rig = Rig::new();
+    rig.look(&[agent("one", Working)]);
+    assert!(rig.after.is_pending(), "looked at once more");
+    rig.look(&[agent("one", Idle)]);
+    assert!(!rig.after.is_pending());
+    rig.now += 3 * HOUR;
+    rig.slept += 3 * HOUR;
+    rig.look(&[agent("two", Working), agent("one", Idle)]);
+    rig.run(&[cut("one"), cut("two")], HOUR);
+    assert!(rig.prompts.is_empty());
+}
+
+#[test]
+fn the_screen_of_a_cut_off_turn() {
+    let error = "API Error: Your computer went to sleep mid-response. The response above may be incomplete.";
+    for screen in [
+        format!("⏺ Reading.\n  ⎿  {error}\n\n❯ \n  ? for shortcuts"),
+        format!("⏺ Reading.\n\n⏺ {error}\n\n────\n❯ \n────"),
+        "⏺ {x}\n  ⎿  API Error (Connection error.)\n❯ ".into(),
+    ] {
+        assert!(is_cut_screen(&screen), "{screen}");
+    }
+    for screen in [
+        // Ended its turn after an error of before.
+        format!("  ⎿  {error}\n⏺ Done, all tests pass.\n❯ "),
+        // Told already, and nothing new since.
+        format!("  ⎿  {error}\n❯ [Orchestrator] The Mac slept for 8 h.\n"),
+        // The person stopped it.
+        format!("  ⎿  {error}\n  ⎿  Interrupted · What should Claude do instead?\n❯ "),
+        // It speaks of one.
+        "⏺ The log says: API Error twice.\n❯ ".into(),
+        "⏺ Done.\n❯ ".into(),
+        String::new(),
+    ] {
+        assert!(!is_cut_screen(&screen), "{screen}");
+    }
 }

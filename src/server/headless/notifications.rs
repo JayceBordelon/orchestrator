@@ -241,20 +241,25 @@ impl HeadlessServer {
     }
 
     /// The person hears of the battery and of heat. A change by itself is seen.
-    pub(super) fn notify_of_awake(&mut self, event: crate::awake::Event) {
-        use crate::awake::Event;
+    pub(super) fn notify_of_awake(&mut self, word: crate::awake::Word) {
+        use crate::awake::{Event, Word};
+        let event = match word {
+            Word::Power(event) => event,
+            Word::Person(text) => return self.show_to_the_person("After the sleep", &text),
+        };
         let (title, body) = match event {
             Event::Changed => return,
-            Event::LetGo => (
-                "The Mac may sleep now",
-                "The battery is under 20 percent. Every agent's work is written down.",
-            ),
+            Event::LetGo => ("The Mac may sleep now", "The battery is under 20 percent."),
             Event::TooHot => ("The Mac is hot", "It sleeps again when the lid is closed."),
             Event::BatteryWarning => (
                 "Battery under 40 percent",
                 "Agents work. Under 20 percent the Mac may sleep.",
             ),
         };
+        self.show_to_the_person(title, body);
+    }
+
+    fn show_to_the_person(&mut self, title: &str, body: &str) {
         self.handle_notification_show_api(
             "server:awake".into(),
             api::schema::NotificationShowParams {

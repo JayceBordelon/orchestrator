@@ -78,6 +78,9 @@ pub struct TaskNote {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TaskWait {
     pub until_ms: u64,
+    /// When it was declared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_ms: Option<u64>,
     pub what: String,
 }
 

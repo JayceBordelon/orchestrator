@@ -108,6 +108,13 @@ pub(crate) enum Event {
     BatteryWarning,
 }
 
+/// What the server shows to the person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Word {
+    Power(Event),
+    Person(String),
+}
+
 pub(crate) struct Keeper<P> {
     power: P,
     settings: Settings,

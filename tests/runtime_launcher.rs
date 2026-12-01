@@ -1788,6 +1788,37 @@ fn the_mac_is_kept_awake_while_an_agent_works_and_not_a_second_longer() {
     );
 }
 
+/// Finding 75. It ended its turn and waits for its own build.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_agent_that_waits_for_its_own_job_keeps_the_mac_awake_until_the_wait_ends() {
+    if !on_mains() {
+        eprintln!("not on mains, not tested");
+        return;
+    }
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    let panes = panes(&home, 2);
+    report(&home, &panes[1], "idle");
+    home.api(
+        None,
+        "agent.rename",
+        json!({ "target": panes[1], "name": "waits" }),
+    );
+    home.api(
+        None,
+        "task.open",
+        json!({ "agent": "waits", "goal": "g" }),
+    );
+    run_in(&home, &panes[1], "n", "progress 1 5 x");
+    run_in(&home, &panes[1], "w", "task wait waits 10 build");
+    wait_until("the hold", || keeps_awake(server));
+    let holders = home.api(None, "awake.get", json!({}))["awake"]["holders"].clone();
+    assert_eq!(holders, json!(["waits (waits)"]));
+    run_in(&home, &panes[1], "r", "task resume waits");
+    wait_until("the release", || !keeps_awake(server));
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn a_killed_runtime_holds_nothing_and_the_next_one_goes_on() {
@@ -1976,42 +2007,61 @@ fn remove_awake_settings(dir: &Path) {
     }
 }
 
-/// The runtime is stopped for longer than it ever rests, as a sleep does.
+/// A sleep is a file here that says how long the Mac slept. One was cut off, one ended
+/// its turn, one was stopped with Escape, and the orchestrator was cut off too.
 #[test]
-fn an_agent_that_a_sleep_cut_off_goes_on_and_the_orchestrator_hears_of_it() {
+fn only_an_agent_that_a_sleep_cut_off_goes_on() {
     let mut home = Home::new();
-    home.server_env
-        .push(("ORCHESTRATOR_RT_SLEEP_GAP_MS", "8000"));
-    let server = home.start_server(None);
-    let panes = panes(&home, 2);
+    let slept = home.file("slept");
+    fs::write(&slept, "0").unwrap();
+    let path: &'static str = Box::leak(slept.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_SLEPT", path));
+    home.start_server(None);
+    let panes = panes(&home, 3);
     fs::write(
         home.file("claude.pl"),
         FAKE_CLAUDE
             .replace("/master\"", "/pid-$ENV{WHO}\"")
-            .replace("/heard\"", "/heard-$ENV{WHO}\""),
+            .replace("/heard\"", "/heard-$ENV{WHO}\"")
+            .replace(
+                "$| = 1;",
+                "$| = 1; if (-e \"$ENV{HOME}/error-$ENV{WHO}\") { print \"API Error: Your computer went to sleep mid-response.\\r\\n\"; }",
+            ),
     )
     .unwrap();
     fake_claude_command(&home);
-    for (pane, who) in panes.iter().zip(["master", "cut", "idle"]) {
+    let names = ["master", "cut", "ended", "stopped"];
+    for who in ["master", "cut", "stopped"] {
+        fs::write(home.file(&format!("error-{who}")), "").unwrap();
+    }
+    for (pane, who) in panes.iter().zip(names) {
         start_agent(&home, pane, who);
     }
     let heard =
         |who: &str| fs::read_to_string(home.file(&format!("heard-{who}"))).unwrap_or_default();
-    report(&home, &panes[1], "working");
-    // It must have been seen at work.
-    std::thread::sleep(Duration::from_secs(6));
-    // SAFETY: our own server.
-    unsafe { libc::kill(server as libc::pid_t, libc::SIGSTOP) };
-    std::thread::sleep(Duration::from_secs(10));
-    unsafe { libc::kill(server as libc::pid_t, libc::SIGCONT) };
-    report(&home, &panes[1], "idle");
+    for pane in &panes {
+        report(&home, pane, "working");
+    }
+    // They must have been seen at work, and again after the sleep.
+    std::thread::sleep(Duration::from_secs(7));
+    fs::write(&slept, "3600000").unwrap();
+    std::thread::sleep(Duration::from_secs(7));
+    home.api(
+        None,
+        "pane.send_keys",
+        json!({ "pane_id": panes[3], "keys": ["Escape"] }),
+    );
+    for pane in &panes {
+        report(&home, pane, "idle");
+    }
     wait_until("the prompt", || {
         heard("cut").contains("your work was cut off")
     });
-    wait_until("the word to the orchestrator", || {
-        heard("master").contains("continued: cut")
-    });
-    assert!(!heard("idle").contains("cut off"), "it did not work");
+    std::thread::sleep(Duration::from_secs(8));
+    for who in ["master", "ended", "stopped"] {
+        assert!(!heard(who).contains("Mac slept"), "{who}: {}", heard(who));
+    }
+    assert_eq!(heard("cut").matches("your work was cut off").count(), 1);
 }
 
 /// An agent, and the orchestrator too, only reads it.

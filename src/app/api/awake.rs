@@ -2,10 +2,10 @@
 
 use std::time::{Duration, Instant};
 
-use crate::after_sleep::Seen;
+use crate::after_sleep::{Act, Seen};
 use crate::api::schema::{AgentStatus, AwakeInfo, AwakeMode, AwakeSetParams, ResponseResult};
 use crate::app::App;
-use crate::awake::{Event, Mode, Settings};
+use crate::awake::{Event, Mode, Settings, Word};
 
 use super::responses::{encode_error, encode_success};
 
@@ -75,17 +75,52 @@ impl App {
             awake_now: held.system,
             display_now: held.display,
             lid_now: held.lid,
+            holders: self.awake_holders(),
             lid_available: self.awake.has_lid(),
         }
+    }
+
+    /// Who works, and who waits for a job of its own.
+    fn awake_holders(&self) -> Vec<String> {
+        let now = now_ms();
+        self.collect_agent_infos()
+            .into_iter()
+            .filter_map(|info| {
+                let works = info.agent_status == AgentStatus::Working;
+                let name = info.name.unwrap_or(info.pane_id);
+                if works {
+                    Some(name)
+                } else {
+                    self.tasks
+                        .waits_for_its_job(&name, now)
+                        .then(|| format!("{name} (waits)"))
+                }
+            })
+            .collect()
     }
 
     fn seen_by_after_sleep(&self) -> Vec<Seen> {
         let master = self.master_public_pane();
         let now = now_ms();
+        // The screens are read only after a sleep.
+        let watched = self.after_sleep.reads_screens();
         self.collect_agent_infos()
             .into_iter()
             .map(|info| {
                 let name = info.name.unwrap_or_else(|| info.pane_id.clone());
+                let unfinished = self.tasks.has_work_left(&name);
+                let (cut_on_screen, typed_ago_ms) = self
+                    .parse_pane_id(&info.pane_id)
+                    .and_then(|(ws_idx, pane_id)| self.lookup_runtime_sender(ws_idx, pane_id))
+                    .filter(|_| watched)
+                    .map_or((false, None), |runtime| {
+                        (
+                            crate::after_sleep::is_cut_screen(&runtime.detection_text()),
+                            runtime
+                                .last_typed()
+                                .map(|at| at.elapsed().as_millis() as u64),
+                        )
+                    });
                 let rests = self.tasks.get(&name).is_some_and(|task| {
                     task.question.is_some()
                         || task.waiting_for_user.is_some()
@@ -101,6 +136,9 @@ impl App {
                     name,
                     status: info.agent_status,
                     rests,
+                    unfinished,
+                    cut_on_screen,
+                    typed_ago_ms,
                 }
             })
             .collect()
@@ -121,30 +159,41 @@ impl App {
                 .terminals
                 .values()
                 .any(|terminal| terminal.state == crate::detect::AgentState::Working)
-                || self.after_sleep.is_pending();
+                || self.after_sleep.is_pending()
+                || self
+                    .tasks
+                    .tasks()
+                    .iter()
+                    .any(|task| self.tasks.waits_for_its_job(&task.agent, now_ms()));
         watches.then(|| self.last_awake_look.map_or(now, |last| last + every))
     }
 
-    pub(crate) fn look_at_awake(&mut self, now: Instant) -> Vec<Event> {
+    pub(crate) fn look_at_awake(&mut self, now: Instant) -> Vec<Word> {
         if self.next_awake_look(now).is_none_or(|due| now < due) {
             return Vec::new();
         }
         self.last_awake_look = Some(now);
+        let mut words = Vec::new();
         let seen = self.seen_by_after_sleep();
-        for prompt in self.after_sleep.look(&seen, now_ms()) {
-            if self.prompt_pane(prompt.pane_id.clone(), prompt.text.clone()) {
-                self.after_sleep.did(&prompt, &seen);
+        let slept = crate::after_sleep::slept_ms();
+        for act in self.after_sleep.look(&seen, now_ms(), slept) {
+            match &act {
+                Act::Prompt { pane_id, text, .. } => {
+                    if self.prompt_pane(pane_id.clone(), text.clone()) {
+                        self.after_sleep.did(&act);
+                    }
+                }
+                Act::Person(text) => words.push(Word::Person(text.clone())),
             }
         }
-        let works = seen
-            .iter()
-            .any(|agent| agent.status == AgentStatus::Working);
+        let works = !self.awake_holders().is_empty();
         let events = self.awake.look(works, now_ms());
         if events.contains(&Event::LetGo) {
             // The Mac may sleep from here on.
             self.save_session_now();
         }
-        events
+        words.extend(events.into_iter().map(Word::Power));
+        words
     }
 }
 

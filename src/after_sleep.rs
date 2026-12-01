@@ -1,32 +1,76 @@
 //! Agents that a sleep of the Mac cut off in the middle of their work go on by
 //! themselves. A request that was under way then fails, and its agent stands idle.
+//! Whoever ended its turn, was stopped, or is the orchestrator is never told to.
 
 use std::collections::HashMap;
 
 use crate::api::schema::AgentStatus;
 
-/// The runtime looks every few seconds, so a longer gap was a sleep.
-fn gap_ms() -> u64 {
-    // For tests on a real runtime.
-    #[cfg(debug_assertions)]
-    if let Ok(Ok(gap)) = std::env::var("ORCHESTRATOR_RT_SLEEP_GAP_MS").map(|text| text.parse()) {
-        return gap;
-    }
-    60_000
-}
-
+/// A shorter sleep does not cut a request off.
+const SLEEP_MS: u64 = 60_000;
 /// Idle for this long before each try. The network may take a while to come back.
 const IDLE_MS: [u64; 3] = [20_000, 60_000, 180_000];
+/// Idle for this long without the error on its screen: it ended by itself.
+const ENDED_MS: u64 = 20_000;
 /// Who still works after this long went on by itself.
 const WATCH_MS: u64 = 15 * 60_000;
 
-fn idle_ms(tries: usize) -> Option<u64> {
-    let idle = *IDLE_MS.get(tries)?;
+const ERROR: &str = "API Error";
+const PROMPT: &str = "[Orchestrator] The Mac slept for";
+
+fn idle_ms(tries: usize) -> u64 {
+    let idle = IDLE_MS[tries.min(IDLE_MS.len() - 1)];
+    // For tests on a real runtime.
     #[cfg(debug_assertions)]
-    if std::env::var_os("ORCHESTRATOR_RT_SLEEP_GAP_MS").is_some() {
-        return Some(idle / 20);
+    if std::env::var_os("ORCHESTRATOR_RT_TEST_SLEPT").is_some() {
+        return idle / 20;
     }
-    Some(idle)
+    idle
+}
+
+/// How long this computer slept since it started, in milliseconds. A process or a
+/// loop that stood still is not in it.
+pub(crate) fn slept_ms() -> u64 {
+    #[cfg(debug_assertions)]
+    if let Some(path) = std::env::var_os("ORCHESTRATOR_RT_TEST_SLEPT") {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        return text.trim().parse().unwrap_or(0);
+    }
+    #[cfg(target_os = "macos")]
+    return clock(libc::CLOCK_MONOTONIC).saturating_sub(clock(libc::CLOCK_UPTIME_RAW));
+    #[cfg(target_os = "linux")]
+    return clock(libc::CLOCK_BOOTTIME).saturating_sub(clock(libc::CLOCK_MONOTONIC));
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    0
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn clock(id: libc::clockid_t) -> u64 {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: the kernel fills the struct.
+    unsafe { libc::clock_gettime(id, &mut time) };
+    time.tv_sec as u64 * 1_000 + time.tv_nsec as u64 / 1_000_000
+}
+
+/// Whether the last thing on an agent's screen is the error of a cut off turn. An
+/// answer, a stop by the person or our own prompt below it means it is over.
+pub(crate) fn is_cut_screen(screen: &str) -> bool {
+    for line in screen.lines().rev() {
+        let text = line.trim_start_matches(|c: char| c.is_whitespace() || "⎿❯>".contains(c));
+        if text.starts_with(ERROR) {
+            return true;
+        }
+        if text.starts_with(PROMPT) || text.starts_with("Interrupted") {
+            return false;
+        }
+        if let Some(said) = text.strip_prefix(['⏺', '●']) {
+            return said.trim_start().starts_with(ERROR);
+        }
+    }
+    false
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,31 +80,42 @@ pub(crate) struct Seen {
     pub(crate) status: AgentStatus,
     /// It waits for a job or an answer, or reported that it is finished.
     pub(crate) rests: bool,
+    /// It has an open task with n below m.
+    pub(crate) unfinished: bool,
     pub(crate) master: bool,
+    /// See `is_cut_screen`.
+    pub(crate) cut_on_screen: bool,
+    /// Since anyone typed there, on a clock that stands still in a sleep.
+    pub(crate) typed_ago_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Prompt {
-    pub(crate) pane_id: String,
-    pub(crate) text: String,
+pub(crate) enum Act {
+    Prompt {
+        pane_id: String,
+        name: String,
+        text: String,
+    },
+    /// A notification.
+    Person(String),
 }
 
 #[derive(Debug)]
 struct Cut {
     tries: usize,
     idle_since: Option<u64>,
-    until: u64,
+    ended_since: Option<u64>,
+    woke: u64,
     slept_ms: u64,
 }
 
 #[derive(Default)]
 pub(crate) struct AfterSleep {
-    last_look: Option<u64>,
+    slept_before: Option<u64>,
     working: Vec<String>,
     cut: HashMap<String, Cut>,
-    /// What master was not told yet.
+    /// What the person was not told yet.
     continued: Vec<String>,
-    slept_ms: u64,
 }
 
 impl AfterSleep {
@@ -70,20 +125,24 @@ impl AfterSleep {
         !self.cut.is_empty() || !self.continued.is_empty() || !self.working.is_empty()
     }
 
-    /// `now` is the clock on the wall, which goes on during a sleep.
-    pub(crate) fn look(&mut self, seen: &[Seen], now: u64) -> Vec<Prompt> {
-        let slept = self.last_look.map_or(0, |last| now.saturating_sub(last));
-        self.last_look = Some(now);
-        if slept >= gap_ms() {
-            self.slept_ms = slept;
+    pub(crate) fn reads_screens(&self) -> bool {
+        !self.cut.is_empty()
+    }
+
+    /// `slept` is the sum of all sleeps, see `slept_ms`.
+    pub(crate) fn look(&mut self, seen: &[Seen], now: u64, slept: u64) -> Vec<Act> {
+        let before = self.slept_before.replace(slept).unwrap_or(slept);
+        let sleep = slept.saturating_sub(before);
+        if sleep >= SLEEP_MS {
             for pane_id in self.working.drain(..) {
                 self.cut.insert(
                     pane_id,
                     Cut {
                         tries: 0,
                         idle_since: None,
-                        until: now + WATCH_MS,
-                        slept_ms: slept,
+                        ended_since: None,
+                        woke: now,
+                        slept_ms: sleep,
                     },
                 );
             }
@@ -95,71 +154,86 @@ impl AfterSleep {
             .collect();
         // Not in a pane whose agent is gone, and not for ever.
         self.cut.retain(|pane_id, cut| {
-            now < cut.until && seen.iter().any(|agent| agent.pane_id == *pane_id)
+            now < cut.woke + WATCH_MS && seen.iter().any(|agent| agent.pane_id == *pane_id)
         });
-        let mut prompts = Vec::new();
+        let mut acts = Vec::new();
         for agent in seen {
             let Some(cut) = self.cut.get_mut(&agent.pane_id) else {
                 continue;
             };
+            // Whoever types there has it in hand.
+            let typed = agent
+                .typed_ago_ms
+                .is_some_and(|ago| ago < now.saturating_sub(cut.woke));
+            if typed {
+                self.cut.remove(&agent.pane_id);
+                continue;
+            }
             if agent.rests || !matches!(agent.status, AgentStatus::Idle | AgentStatus::Done) {
                 cut.idle_since = None;
+                cut.ended_since = None;
+                continue;
+            }
+            if !agent.cut_on_screen {
+                cut.idle_since = None;
+                let since = *cut.ended_since.get_or_insert(now);
+                // A prompt that was just sent may not be on the screen as an answer yet.
+                if now.saturating_sub(since) >= ENDED_MS {
+                    self.cut.remove(&agent.pane_id);
+                }
+                continue;
+            }
+            cut.ended_since = None;
+            if agent.master {
+                acts.push(Act::Person(
+                    "The orchestrator was cut off by the sleep.".into(),
+                ));
+                self.cut.remove(&agent.pane_id);
                 continue;
             }
             let since = *cut.idle_since.get_or_insert(now);
-            let Some(idle) = idle_ms(cut.tries) else {
+            if now.saturating_sub(since) < idle_ms(cut.tries) {
                 continue;
-            };
-            if now.saturating_sub(since) >= idle {
-                prompts.push(Prompt {
+            }
+            if cut.tries == 0 || (agent.unfinished && cut.tries < IDLE_MS.len()) {
+                acts.push(Act::Prompt {
                     pane_id: agent.pane_id.clone(),
+                    name: agent.name.clone(),
                     text: format!(
-                        "[Orchestrator] The Mac slept for {} and your work was cut off. Go on \
-                         where you were. If you were finished, report it with `orchestrator progress`.",
+                        "{PROMPT} {} and your work was cut off. Go on where you were. If you \
+                         were finished, report it with `orchestrator progress`.",
                         length(cut.slept_ms)
                     ),
                 });
+            } else {
+                acts.push(Act::Person(format!(
+                    "{} was cut off by the sleep and still stands.",
+                    agent.name
+                )));
+                self.cut.remove(&agent.pane_id);
             }
         }
         if !self.continued.is_empty() {
-            if let Some(master) = seen.iter().find(|agent| agent.master) {
-                let rests = matches!(master.status, AgentStatus::Idle | AgentStatus::Done);
-                if rests
-                    && !prompts
-                        .iter()
-                        .any(|prompt| prompt.pane_id == master.pane_id)
-                {
-                    prompts.push(Prompt {
-                        pane_id: master.pane_id.clone(),
-                        text: format!(
-                            "[Orchestrator] The Mac slept for {}. Cut off and continued: {}. Tell the \
-                             person in a few words.",
-                            length(self.slept_ms),
-                            self.continued.join(", ")
-                        ),
-                    });
-                }
-            }
+            let names = std::mem::take(&mut self.continued).join(", ");
+            acts.push(Act::Person(format!(
+                "Cut off by the sleep and told to go on: {names}."
+            )));
         }
-        prompts
+        acts
     }
 
     /// It was delivered, so it counts.
-    pub(crate) fn did(&mut self, prompt: &Prompt, seen: &[Seen]) {
-        let Some(agent) = seen.iter().find(|agent| agent.pane_id == prompt.pane_id) else {
+    pub(crate) fn did(&mut self, act: &Act) {
+        let Act::Prompt { pane_id, name, .. } = act else {
             return;
         };
-        if let Some(cut) = self.cut.get_mut(&prompt.pane_id) {
-            if prompt.text.contains("your work was cut off") {
-                cut.tries += 1;
-                cut.idle_since = None;
-                if !agent.master && !self.continued.contains(&agent.name) {
-                    self.continued.push(agent.name.clone());
-                }
-                return;
+        if let Some(cut) = self.cut.get_mut(pane_id) {
+            if cut.tries == 0 {
+                self.continued.push(name.clone());
             }
+            cut.tries += 1;
+            cut.idle_since = None;
         }
-        self.continued.clear();
     }
 }
 

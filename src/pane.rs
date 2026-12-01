@@ -3720,6 +3720,10 @@ impl PaneRuntime {
         Ok(())
     }
 
+    pub(crate) fn last_typed(&self) -> Option<std::time::Instant> {
+        self.draft.borrow().last_typed()
+    }
+
     /// Whether someone typed here a moment ago or left text unsent.
     pub(crate) fn is_being_typed_into(&self) -> bool {
         let now = std::time::Instant::now();

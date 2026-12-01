@@ -41,6 +41,9 @@ pub struct AwakeInfo {
     pub awake_now: bool,
     pub display_now: bool,
     pub lid_now: bool,
+    /// Who works or waits for its own job.
+    #[serde(default)]
+    pub holders: Vec<String>,
     /// Whether this runtime can hold a closed lid at all.
     pub lid_available: bool,
 }
