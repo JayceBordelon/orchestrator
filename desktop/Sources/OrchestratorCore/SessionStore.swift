@@ -394,7 +394,7 @@ public final class SessionStore: ObservableObject {
         announce(snapshot)
     }
 
-    private func announce(_ snapshot: SessionSnapshot) {
+    func announce(_ snapshot: SessionSnapshot) {
         let blocked = snapshot.agents.filter {
             $0.agentStatus == .blocked && $0.paneID != snapshot.masterPane?.paneID
         }

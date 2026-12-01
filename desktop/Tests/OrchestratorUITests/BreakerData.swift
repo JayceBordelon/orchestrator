@@ -182,7 +182,7 @@ struct BreakerWorld {
     /// can be made smaller without changing what is left.
     enum Event {
         case join(String, String), rename(Int, String), ask(Int, [String], [String]), work(Int, String)
-        case say(Int, String), tool(Int, String), finish(Int), idle(Int), fail(Int), leave(Int), comeBack(Int), child(Int, String)
+        case say(Int, String), tool(Int, String), finish(Int), idle(Int), fail(Int), leave(Int), comeBack(Int), end(Int), child(Int, String)
         case flip(Int), runtimeRestart, reconnecting, live
         case resize(Int, Int), prints(String), draft(String), queue(String), notice(String), masterState(AgentState)
         case progress(Int, Int, Int, String, Int)
@@ -240,6 +240,10 @@ struct BreakerWorld {
             if let agent = change(index, { $0.state = .done; $0.completed = 7 }) { note(.finished, agent) }
         case let .idle(index): _ = change(index) { $0.state = .idle; $0.completed = nil }
         case let .fail(index): _ = change(index) { if $0.state == .working || $0.state == .blocked { $0.isGone = true } }
+        // It finished, was told more, and is gone before it began.
+        case let .end(index):
+            if let agent = change(index, { $0.state = .done; $0.completed = 7 }) { note(.finished, agent); note(.prompted, agent, "And now the docs") }
+            _ = change(index) { $0.isGone = true }
         case let .comeBack(index): _ = change(index) { $0.isGone = false }
         case let .leave(index):
             guard !agents.isEmpty else { return }

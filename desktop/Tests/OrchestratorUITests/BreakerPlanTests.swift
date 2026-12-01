@@ -22,6 +22,7 @@ final class BreakerPlanTests: XCTestCase {
             case .failed: world.apply(.fail(1))
             case .done: world.apply(.finish(1))
             case .idle: world.apply(.idle(1))
+            case .ended: world.apply(.end(1))
             case .working: break
             }
         }

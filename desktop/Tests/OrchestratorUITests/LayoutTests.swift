@@ -30,7 +30,8 @@ final class LayoutTests: XCTestCase {
     ]
 
     static func rows(_ sample: (name: String, text: String, place: String)) -> [AgentRow] {
-        RowState.allCases.enumerated().flatMap { index, state in
+        // Ten. One that ended looks as one that is idle, with a shorter word.
+        RowState.allCases.filter { $0 != .ended }.enumerated().flatMap { index, state in
             [0, 1].map { copy in
                 AgentRow(
                     id: "w1:p\(index * 2 + copy + 2)", number: index * 2 + copy + 1, name: sample.name,

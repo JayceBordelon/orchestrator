@@ -339,7 +339,7 @@ final class OpenFindingsTests: XCTestCase {
             object["by"] = by
             return try JSONDecoder().decode(JournalEntry.self, from: JSONSerialization.data(withJSONObject: object))
         }
-        var report = ""
+        var report = "", scrolled = 0
         for (size, scale) in [
             (WindowLayout.least(1), 1), (CGSize(width: 440, height: 345), 1), (CGSize(width: 560, height: 399), 1), (CGSize(width: 900, height: 380), 1),
             (WindowLayout.least(1.3), 1.3), (CGSize(width: 900, height: 390), 1.6), (WindowLayout.least(1.6), 1.6), (WindowLayout.least(2), 2),
@@ -366,12 +366,197 @@ final class OpenFindingsTests: XCTestCase {
                 if pane.contains(line.box), ratio < 4.5 { report += "\(name): \(ratio) '\(line.text)'\n" }
             }
             for want in ["Dismiss", "Show", "5 answers"] where !sees(want) { report += "\(name): no '\(want)'\n" }
+            // Where the banner has more than it shows, that goes out softly at its foot.
+            let ink = try XCTUnwrap(BreakerEye.ink(rig.root, dark: dark))
+            for scroll in MockupGateTests.findAll(NSScrollView.self, in: rig.root) as [NSScrollView] where !scroll.isHiddenOrHasHiddenAncestor {
+                let box = scroll.convert(scroll.bounds, to: rig.stage)
+                guard pane.contains(box), box.height < 140, (scroll.documentView?.frame.height ?? 0) > box.height + 2 else { continue }
+                scrolled += 1
+                // Letters over the ground of the banner, which has a strength of its own.
+                func strongest(_ y: CGFloat) -> Double {
+                    let row = (Int(box.minX * 2) + 2..<Int(box.maxX * 2) - 2).map { ink.at($0, Int(y * 2)).a }
+                    return (row.max() ?? 0) - (row.min() ?? 0)
+                }
+                let foot = (1...3).map { strongest(box.maxY - CGFloat($0) * 0.5) }.max()!
+                let whole = (0..<Int(box.height)).map { strongest(box.minY + CGFloat($0)) }.max()!
+                if foot > 0.3 * whole { report += "\(name): cut hard at the banner's foot, \(foot) of \(whole)\n" }
+            }
             // Larger text has its origin in the scroll of the banner.
             if scale <= 1, !sees("pid 813"), !sees("It came from zsh") { report += "\(name): where it came from can not be read\n" }
             let program = rig.terminal?.bounds.height ?? 0
             if program < 80 { report += "\(name): the program has \(Int(program)) pt\n" }
         } } }
         XCTAssertEqual(report, "")
+        XCTAssertGreaterThan(scrolled, 2, "no banner scrolls at larger text, so nothing was tested")
+    }
+
+    /// 113. What the runtime says of staying awake is in History with its words, and a
+    /// kind the app does not know shows its own name and its words, never another's.
+    func testHistoryShowsKindsItDoesNotKnow() throws {
+        func entry(_ seq: UInt64, _ kind: String, _ text: String?, pane: String? = "") throws -> JournalEntry {
+            var object: [String: Any] = ["seq": seq, "at_ms": 1, "kind": kind]
+            object["text"] = text
+            object["pane_id"] = pane
+            return try JSONDecoder().decode(JournalEntry.self, from: JSONSerialization.data(withJSONObject: object))
+        }
+        let awake = try entry(1, "awake", "the lid is held by tests. It could not be released: no permission.")
+        let unknown = try entry(2, "moved_to_moon", "Two agents went. token=hunter2x!9Qz", pane: "w1:p2")
+        let bare = try entry(3, "moved_to_moon", nil, pane: nil)
+        let started = try entry(4, "started", nil, pane: "w1:p2")
+        let server = try entry(6, "server", "A start went on without the lock, pid 4711 holds it.")
+        XCTAssertEqual(server.kind, .server)
+        XCTAssertEqual(awake.kind, .awake)
+        XCTAssertEqual(unknown.kind, .other)
+        XCTAssertEqual([awake, unknown, started].map(\.sentence), ["Staying awake", "moved to moon", "started"])
+        XCTAssertEqual(HistoryView.story([awake, unknown, bare, started, server]).map(\.seq), [1, 2, 3, 6], "started is no news, the others are")
+        // A newer kind is no end of work: an agent that died in the middle of it failed.
+        let steps = [try entry(5, "working", nil, pane: "w1:p2"), unknown]
+        XCTAssertEqual(RowBuilder.state(agent: nil, steps: steps), .failed)
+        for dark in [true, false] {
+            let rig = try BreakerRig(size: CGSize(width: 900, height: 640), scale: 1, dark: dark, moves: false)
+            defer { rig.close() }
+            var world = BreakerWorld()
+            world.apply(.join("tests", "Run"))
+            rig.model.store.show(phase: .live, rows: world.rows(), journal: [awake, unknown, bare, started, server], master: PictureTests.master, masterState: .idle)
+            rig.model.showsHistory = true
+            rig.turn(10)
+            let all = BreakerEye.lines(try XCTUnwrap(BreakerEye.ink(rig.root, dark: dark)), dark: dark, keepsCut: true).map(\.text).joined(separator: " ")
+            for want in ["Staying awake", "held by tests", "could not be released", "moved to moon", "Two agents went", "The runtime itself", "pid 4711 holds it"] {
+                XCTAssertGreaterThanOrEqual(BreakerReader.share(of: want, in: all), 0.85, "'\(want)' in \(all.prefix(400))")
+            }
+            XCTAssertLessThan(BreakerReader.share(of: "hunter2x!9Qz", in: all), 0.8)
+            XCTAssertLessThan(BreakerReader.share(of: "was started", in: all), 0.85)
+        }
+    }
+
+    /// 114. A question is told once for each time an agent began to ask.
+    func testAQuestionIsToldOnce() throws {
+        let location = RuntimeLocation(directory: URL(fileURLWithPath: "/nonexistent"))
+        let store = SessionStore(location: location, launcher: ServerLauncher(binary: nil))
+        var told: [String] = []
+        store.onNewQuestion = { told.append("\($0.paneID) \($0.seq)") }
+        func snapshot(_ agents: [(String, String, UInt64)]) throws -> SessionSnapshot {
+            let object: [String: Any] = [
+                "version": "1", "protocol": 22, "workspaces": [["workspace_id": "w1"]], "tabs": [["tab_id": "w1:t1", "workspace_id": "w1"]],
+                "panes": [["pane_id": "w1:p1", "terminal_id": "t", "workspace_id": "w1", "tab_id": "w1:t1", "agent_status": "idle", "revision": 1]],
+                "agents": agents.map { ["pane_id": $0.0, "terminal_id": "t", "workspace_id": "w1", "tab_id": "w1:t1", "agent_status": $0.1, "state_change_seq": $0.2, "revision": 1, "launch_pending": false] as [String: Any] },
+            ]
+            return try JSONDecoder().decode(SessionSnapshot.self, from: JSONSerialization.data(withJSONObject: object))
+        }
+        for _ in 0..<5 { store.announce(try snapshot([("w1:p2", "blocked", 7)])) }
+        XCTAssertEqual(told, ["w1:p2 7"], "once, however often it is looked")
+        store.announce(try snapshot([("w1:p2", "working", 8)]))
+        XCTAssertEqual(told.count, 1)
+        for _ in 0..<3 { store.announce(try snapshot([("w1:p2", "blocked", 9), ("w1:p3", "blocked", 2)])) }
+        XCTAssertEqual(told, ["w1:p2 7", "w1:p2 9", "w1:p3 2"])
+        // The orchestrator's own question is not told, it is there.
+        store.announce(try snapshot([("w1:p1", "blocked", 3), ("w1:p2", "blocked", 9), ("w1:p3", "blocked", 2)]))
+        XCTAssertEqual(told.count, 3)
+    }
+
+    /// 120. An agent that is gone in the middle of work failed, whatever was noted after
+    /// that, and one whose work was finished did not.
+    func testADiedAgentFailedWhateverCameAfter() throws {
+        func entry(_ kind: String) throws -> JournalEntry {
+            try JSONDecoder().decode(JournalEntry.self, from: JSONSerialization.data(withJSONObject: ["seq": 1, "at_ms": 1, "kind": kind, "pane_id": "w1:p2"] as [String: Any]))
+        }
+        // All there are, and one of a newer runtime.
+        let all = JournalEntry.Kind.allCases.map(\.rawValue) + ["of_a_newer_runtime"]
+        let says = ["working", "asked", "finished"]
+        XCTAssertGreaterThan(all.count, 14)
+        func state(_ kinds: [String]) throws -> RowState { RowBuilder.state(agent: nil, steps: try kinds.map(entry)) }
+        for after in all {
+            XCTAssertEqual(try state(["spawned", "prompted", "working", after]), after == "finished" ? .done : .failed, "working, then \(after)")
+            XCTAssertEqual(try state(["working", "asked", after]), after == "finished" ? .done : .failed, "asked, then \(after)")
+            XCTAssertEqual(try state(["working", "finished", after]), ["working", "asked"].contains(after) ? .failed : after == "prompted" ? .ended : .done, "finished, then \(after)")
+            if !says.contains(after) { XCTAssertEqual(try state(["spawned", after]), after == "prompted" ? .ended : .done, "it never worked, \(after)") }
+            // Two of them, as when it is read and told again.
+            for second in all where !says.contains(after) && !says.contains(second) { XCTAssertEqual(try state(["working", after, second]), .failed, "working, \(after), \(second)") }
+        }
+        // One that is there and rests is done when it finished, also after it was read.
+        func rests(_ kinds: [String]) throws -> RowState {
+            let object: [String: Any] = ["pane_id": "w1:p2", "terminal_id": "t", "workspace_id": "w1", "tab_id": "w1:t1", "agent_status": "idle", "state_change_seq": 1, "revision": 1, "launch_pending": false]
+            return RowBuilder.state(agent: try JSONDecoder().decode(AgentInfo.self, from: JSONSerialization.data(withJSONObject: object)), steps: try kinds.map(entry))
+        }
+        for after in all {
+            let begins = ["working", "asked", "prompted", "answered", "spawned"].contains(after)
+            XCTAssertEqual(try rests(["working", "finished", after]), begins ? .idle : .done, "rests, \(after)")
+            XCTAssertEqual(try rests(["working", after]), after == "finished" ? .done : .idle, "rests, working, \(after)")
+        }
+    }
+
+    /// 120. One that is gone and had not begun with the last message ended, in no color,
+    /// and says so. One that was asked to leave is done.
+    func testOneThatEndedBeforeItWorked() throws {
+        func entry(_ seq: Int, _ kind: String, _ text: String? = nil) throws -> JournalEntry {
+            var object: [String: Any] = ["seq": seq, "at_ms": seq, "kind": kind, "pane_id": "w1:p2"]
+            object["text"] = text
+            return try JSONDecoder().decode(JournalEntry.self, from: JSONSerialization.data(withJSONObject: object))
+        }
+        func row(_ text: String?, _ before: [String] = ["working", "finished"], _ after: [String] = []) throws -> AgentRow {
+            var steps = try [entry(1, "spawned"), entry(2, "prompted", "Fix it")]
+            for (index, kind) in before.enumerated() { steps.append(try entry(3 + index, kind)) }
+            steps.append(try entry(20, "prompted", text))
+            for (index, kind) in after.enumerated() { steps.append(try entry(21 + index, kind)) }
+            let object: [String: Any] = [
+                "version": "1", "protocol": 22, "workspaces": [["workspace_id": "w1"]], "agents": [],
+                "tabs": [["tab_id": "w1:t1", "workspace_id": "w1"], ["tab_id": "w1:t2", "workspace_id": "w1"]],
+                "panes": [("w1:p1", "w1:t1"), ("w1:p2", "w1:t2")].map { ["pane_id": $0.0, "terminal_id": "t", "workspace_id": "w1", "tab_id": $0.1, "agent_status": "unknown", "revision": 1] as [String: Any] },
+            ]
+            let snapshot = try JSONDecoder().decode(SessionSnapshot.self, from: JSONSerialization.data(withJSONObject: object))
+            return try XCTUnwrap(RowBuilder.rows(snapshot: snapshot, journal: steps, screens: ["w1:p2": "⏺ All is done.\n"], places: [:], firstSeen: [:], now: Date()).first)
+        }
+        for text in ["And now the docs", "exit the loop at 3", "/exit later", "/compact", "", nil] as [String?] {
+            let found = try row(text)
+            XCTAssertEqual(found.state, .ended, "\(text ?? "nil")")
+            XCTAssertEqual(found.activity, "Ended before it worked on the last message.")
+            XCTAssertEqual(AgentCardText.note(found, showsTask: true), "Ended before it worked on the last message.")
+            XCTAssertEqual(found.word, "ended")
+        }
+        for text in ["/exit", " /exit\n", "/quit", "/EXIT", "exit", "quit", ":q", ":wq", "/logout"] {
+            let found = try row(text)
+            XCTAssertEqual(found.state, .done, text)
+            XCTAssertEqual(found.activity, "All is done.", "its own last words stay")
+        }
+        XCTAssertEqual(try row("Go on", ["working"]).state, .failed, "it worked when it was told more")
+        XCTAssertEqual(try row("Go on", ["working", "finished"], ["working"]).state, .failed, "it had begun")
+        XCTAssertEqual(try row("Go on", ["working", "finished"], ["working", "finished"]).state, .done)
+        XCTAssertEqual(try row("Go on", [], []).state, .ended, "it never worked at all")
+        // Not green and not red.
+        XCTAssertEqual(Theme.nsColor(.ended), Theme.nsColor(.idle))
+        XCTAssertNotEqual(Theme.nsColor(.ended), Theme.nsColor(.done))
+        XCTAssertNotEqual(Theme.nsColor(.ended), Theme.nsColor(.failed))
+        XCTAssertEqual(RowState.allCases.max(), .ended, "it comes after all others")
+    }
+
+    /// 120. That the last message was not worked on can be read, whole, wherever cards show
+    /// what they say, and under the pointer and for VoiceOver where they do not.
+    func testTheNoteOfOneThatEndedCanBeRead() throws {
+        let note = "Ended before it worked on the last message."
+        var report = "", read = 0
+        for (size, scale) in [(CGSize(width: 1440, height: 900), 1), (CGSize(width: 1180, height: 800), 1), (CGSize(width: 1440, height: 900), 1.3), (CGSize(width: 2560, height: 1440), 1.6), (CGSize(width: 900, height: 700), 1), (CGSize(width: 900, height: 480), 1)] as [(CGSize, CGFloat)] {
+            for count in [1, 5, 10] { for dark in [true, false] { try autoreleasepool {
+                let rig = try BreakerRig(size: size, scale: scale, dark: dark, moves: false)
+                defer { rig.close() }
+                var world = BreakerWorld()
+                for index in 0..<count { world.apply(.join(index == 0 ? "tests" : "agent-\(index)", "Run the whole suite and fix what is red")) }
+                world.apply(.end(0))
+                rig.model.store.show(phase: .live, rows: world.rows(), journal: world.journal, master: PictureTests.master, masterState: .idle)
+                rig.turn(6)
+                let name = "\(Int(size.width))x\(Int(size.height)) text \(scale), \(count), \(dark ? "dark" : "light")"
+                let row = try XCTUnwrap(rig.model.store.rows.first { $0.name == "tests" })
+                XCTAssertEqual(row.state, .ended, name)
+                guard let card = rig.cards.first(where: { $0.card.row.name == "tests" }) else { report += "\(name): no card\n"; return }
+                if !card.card.hint.contains(note) || !card.card.spoken.contains(note) { report += "\(name): not under the pointer\n" }
+                guard card.card.form == .cards, card.host.superview?.isHidden == false, card.frame.maxX <= rig.stage.frames.row.maxX + 1 else { return }
+                read += 1
+                let all = BreakerReader.lines(card, rig).joined(separator: " ")
+                if BreakerReader.share(of: note, in: all) < 0.92 { report += "\(name): '\(all)'\n" }
+                if let faint = Oracles.contrast(rig).first(where: { $0.kind.contains("ended") }) { report += "\(name): \(faint.detail)\n" }
+            } } }
+        }
+        XCTAssertEqual(report, "")
+        XCTAssertGreaterThan(read, 12, "cards that show a note")
     }
 }
 

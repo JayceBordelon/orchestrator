@@ -128,7 +128,7 @@ final class StrandTests: XCTestCase {
         let now = StrandField.now
         _ = field.advance(now)
         field.follow([])
-        XCTAssertEqual(field.leaving.count, 5)
+        XCTAssertEqual(field.leaving.count, RowState.allCases.count)
         XCTAssertFalse(StrandScene.vertices(field, now: now + 0.2, dark: true, still: false).isEmpty)
         _ = field.advance(now + 2)
         XCTAssertTrue(field.leaving.isEmpty)
