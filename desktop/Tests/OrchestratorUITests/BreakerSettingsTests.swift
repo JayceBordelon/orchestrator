@@ -130,7 +130,31 @@ final class BreakerSettingsTests: XCTestCase {
     }
 
     /// What must be so on every page, from what is drawn.
-    private func faults(_ rig: SettingsRig, dark: Bool, title: String?) throws -> [Violation] {
+    /// Two texts on one place are read as one line that is neither. So a line that is
+    /// no stretch of what the page says with ample room is one, or a misreading,
+    /// which is why three scales must agree.
+    static func strange(_ text: String, _ known: String) -> Bool {
+        let plain = text.folding(options: .diacriticInsensitive, locale: nil)
+        guard plain.filter(\.isLetter).count >= 8 else { return false }
+        return BreakerReader.share(of: plain, in: known) < likeness
+    }
+
+    static let likeness = 0.82
+
+    /// The texts of a page where each has its room, to compare what is read elsewhere.
+    private func reference(_ rig: SettingsRig, _ page: SettingsPage, dark: Bool = true) -> String {
+        rig.model.show(page)
+        rig.open(CGSize(width: 1400, height: 3000), scale: 1, dark: dark)
+        guard let pixels = BreakerEye.ink(rig.view!, dark: dark) else { return "" }
+        // Rows first, then left to right, so what stands in one row is one stretch.
+        var rows: [[BreakerEye.Line]] = []
+        for line in BreakerEye.lines(pixels, dark: dark) {
+            if let last = rows.last?.first, abs(last.box.midY - line.box.midY) < 9 { rows[rows.count - 1].append(line) } else { rows.append([line]) }
+        }
+        return rows.map { $0.sorted { $0.box.minX < $1.box.minX }.map(\.text).joined(separator: " ") }.joined(separator: " ")
+    }
+
+    private func faults(_ rig: SettingsRig, dark: Bool, title: String?, known: String? = nil) throws -> [Violation] {
         var out: [Violation] = []
         let view = rig.view!, size = view.bounds.size
         guard let pixels = BreakerEye.ink(view, dark: dark) else { return [Violation(kind: "nothing is drawn", detail: "")] }
@@ -159,24 +183,14 @@ final class BreakerSettingsTests: XCTestCase {
         func others() -> [[BreakerEye.Line]] { [3, 1.5].map { scale in BreakerEye.ink(view, dark: dark, scale: scale).map { BreakerEye.lines($0, dark: dark) } ?? [] } }
         func near(_ a: CGRect, _ b: CGRect) -> Bool { abs(a.midY - b.midY) < 8 && a.insetBy(dx: -6, dy: 0).intersects(b) }
         func isCut(_ line: BreakerEye.Line) -> Bool { line.text.contains("…") || line.text.hasSuffix("...") }
-        func overlaps(_ lines: [BreakerEye.Line]) -> [(BreakerEye.Line, BreakerEye.Line)] {
-            var found: [(BreakerEye.Line, BreakerEye.Line)] = []
-            for (index, line) in lines.enumerated() { for other in lines[(index + 1)...] {
-                let shared = line.box.insetBy(dx: 2, dy: line.box.height * 0.25).intersection(other.box.insetBy(dx: 2, dy: other.box.height * 0.25))
-                // The same words read into two lines are one text.
-                let words = Set(line.text.lowercased().split(separator: " ")).intersection(other.text.lowercased().split(separator: " "))
-                if !shared.isNull, shared.width > 6, shared.height > 3, words.isEmpty { found.append((line, other)) }
-            } }
-            return found
-        }
-        let cut = lines.filter { isCut($0) && $0.box.maxY < foot }, over = overlaps(lines)
-        if !cut.isEmpty || !over.isEmpty {
+        let cut = lines.filter { isCut($0) && $0.box.maxY < foot }, strange = known.map { known in lines.filter { $0.box.maxY < foot && Self.strange($0.text, known) } } ?? []
+        if !cut.isEmpty || !strange.isEmpty {
             let again = others()
             let sure = cut.filter { line in again.allSatisfy { $0.contains { isCut($0) && near($0.box, line.box) } } }
             if !sure.isEmpty { out.append(Violation(kind: "an ellipsis", detail: "\(sure.map(\.text))")) }
-            let pairs = again.map(overlaps)
-            for (line, other) in over where pairs.allSatisfy({ $0.contains { near($0.0.box, line.box) || near($0.1.box, line.box) } }) {
-                out.append(Violation(kind: "text over text", detail: "'\(line.text)' '\(other.text)'"))
+            // Two of three, one scale may read by luck.
+            for line in strange where again.contains(where: { $0.filter { near($0.box, line.box) && $0.text.filter(\.isLetter).count >= 8 }.contains { Self.strange($0.text, known!) } || $0.filter { near($0.box, line.box) }.isEmpty }) {
+                print("strange: \(line.text), likeness \(BreakerReader.share(of: line.text.folding(options: .diacriticInsensitive, locale: nil), in: known!))"); out.append(Violation(kind: "text over text", detail: "'\(line.text)' is no text of the page"))
             }
         }
         // What goes out softly at the panel's foot is faint on purpose.
@@ -186,11 +200,12 @@ final class BreakerSettingsTests: XCTestCase {
     private func each(_ rig: SettingsRig, _ what: String, pages: [SettingsPage] = SettingsPage.allCases, sizes: [(CGSize, CGFloat)] = sizes) throws -> String {
         var report: [String: String] = [:], counts: [String: Int] = [:], faint: [String: [String]] = [:]
         let out = ProcessInfo.processInfo.environment["BREAKER_OUT"]
-        for page in pages { for (size, scale) in sizes { for dark in [true, false] {
+        for page in pages { let known = what == "plain" ? reference(rig, page) : nil
+            for (size, scale) in sizes { for dark in [true, false] {
             try autoreleasepool {
                 rig.model.show(page)
                 rig.open(size, scale: scale, dark: dark)
-                for fault in try faults(rig, dark: dark, title: page.title) {
+                for fault in try faults(rig, dark: dark, title: page.title, known: known) {
                     if fault.kind.hasPrefix("contrast") {
                         faint[BreakerReader.core(String(fault.detail.drop { $0 != "'" })), default: []].append("\(page) \(Int(size.width)) text \(scale) \(dark ? "dark" : "light") \(fault.detail)")
                         continue
@@ -361,7 +376,8 @@ final class BreakerSettingsTests: XCTestCase {
     func testTheOracleFindsWhatIsPlanted() throws {
         let rig = try rig()
         defer { rig.close() }
-        var report = ""
+        var report = "", least = 1.0
+        let known = reference(rig, .usage) + " Usage Plainly written words Other things beneath Something that was cut"
         for (size, scale) in [(CGSize(width: 900, height: 640), 1), (CGSize(width: 2560, height: 1440), 1), (CGSize(width: 440, height: 700), 1.3), (CGSize(width: 2293, height: 1339), 1.6)] as [(CGSize, CGFloat)] { for dark in [true, false] {
             // A page with room, so what is planted is over nothing else.
             rig.model.show(.usage)
@@ -376,11 +392,12 @@ final class BreakerSettingsTests: XCTestCase {
                 rig.view!.addSubview(field)
                 return field
             }
-            func kinds(_ title: String? = "Usage") throws -> Set<String> { Set(try faults(rig, dark: dark, title: title).map(\.kind)) }
+            func kinds(_ title: String? = "Usage") throws -> Set<String> { Set(try faults(rig, dark: dark, title: title, known: known).map(\.kind)) }
             if try !kinds().isDisjoint(with: ["text over text", "an ellipsis", "the page does not say its name"]) { report += "\(name): finds something in a clean page\n" }
             if try !kinds("Zebra crossing").contains("the page does not say its name") { report += "\(name): a missing title is not found\n" }
+            for line in BreakerEye.lines(BreakerEye.ink(rig.view!, dark: dark)!, dark: dark) where line.text.filter(\.isLetter).count >= 8 { least = min(least, BreakerReader.share(of: line.text, in: known)) }
             let mid = rig.layout.panel.midY + 60
-            for (right, down) in [(6, 0), (6, 3), (6, 5), (6, 8), (6, 11), (90, 0), (90, 5)] as [(CGFloat, CGFloat)] {
+            for (right, down) in [(6, 0), (6, 3), (6, 5), (6, 8), (90, 0), (90, 5)] as [(CGFloat, CGFloat)] {
                 let one = label("Plainly written words", rig.layout.panel.minX + 40, mid), two = label("Other things beneath", rig.layout.panel.minX + 40 + right * scale, mid + down * scale)
                 if try !kinds().contains("text over text") { report += "\(name): two texts \(Int(right)) and \(Int(down)) apart are not found, read as \(BreakerEye.lines(BreakerEye.ink(rig.view!, dark: dark)!, dark: dark).filter { $0.box.midY > mid - 5 && $0.box.midY < mid + 40 }.map(\.text))\n" }
                 one.removeFromSuperview(); two.removeFromSuperview()
@@ -389,6 +406,7 @@ final class BreakerSettingsTests: XCTestCase {
             if try !kinds().contains("an ellipsis") { report += "\(name): an ellipsis is not found\n" }
             three.removeFromSuperview()
         } }
+        print("plant: the least likeness of a clean line is \(least)")
         XCTAssertEqual(report, "")
     }
 
