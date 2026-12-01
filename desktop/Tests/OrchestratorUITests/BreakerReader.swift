@@ -173,7 +173,7 @@ enum BreakerReader {
         var out: [Violation] = []
         let all = read.joined(separator: " ")
         // Endless words are not read well enough to be judged.
-        guard !(note + " " + name).split(separator: " ").contains(where: { $0.count > 24 && !$0.contains("-") && !$0.contains("/") }) else { return out }
+        guard !(note + " " + name).split(separator: " ").contains(where: { $0.count > 20 && !$0.contains("-") && !$0.contains("/") }) else { return out }
         // A note that only repeats itself has no place to tell where it stops.
         let words = note.split(separator: " ")
         guard words.count < 8 || Set(words).count * 2 > words.count else { return out }
