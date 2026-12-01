@@ -64,6 +64,14 @@ final class BreakerReaderTests: XCTestCase {
         XCTAssertEqual(BreakerReader.drawnStarts(of: text, last: "is"), [])
     }
 
+    /// Japanese is read where a note has it, and what ends inside it is found.
+    func testWhereAJapaneseNoteEndsIsRead() {
+        let text = "WebFetch(https://example.com) is one word すべてのテストが成功しました。次はドキュメントを更新します。 Then more words"
+        XCTAssertEqual(BreakerReader.drawnStarts(of: text, last: "次はドキュメントを更新します。").first.map { $0.hasSuffix("更新します。") }, true)
+        XCTAssertEqual(BreakerReader.drawnStarts(of: text, last: "次はドキュメント").first.map { $0.hasSuffix("ドキュメント") }, true)
+        XCTAssertEqual(BreakerReader.drawnStarts(of: text, last: "Then more").first.map { $0.hasSuffix("Then more") }, true)
+    }
+
     /// Half a first clause is right on a full card and wrong where there is room.
     /// Half a second clause is wrong on both.
     func testAnEarlyEndIsOnlyForFullCards() {

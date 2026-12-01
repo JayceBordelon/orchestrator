@@ -302,6 +302,21 @@ final class BreakerMatrixTests: XCTestCase {
         var out = Oracles.places(rig).filter { $0.kind != "pane under 100 pt" } + Oracles.field(rig) + Oracles.words(rig) + Oracles.cardInk(rig)
         out += Oracles.askedElsewhere(rig)
         out += Oracles.form(rig)
+        out += Oracles.pane(rig, hasContent: true)
+        out += Oracles.drawn(rig)
+        out += judge(rig, bar)
+        // Reading pixels takes a twentieth of a second a card. Every tenth of the cells.
+        if reads, (Int(size.width) * 7 + Int(size.height) * 3 + agents + Int(scale * 10)) % 10 == 0 { out += BreakerReader.mixed(rig) }
+        return out
+    }
+
+    /// Off where a test only wants the rules without reading.
+    static var reads = true
+
+    /// The rules for the program and the one that asks.
+    static func judge(_ rig: BreakerRig, _ bar: BreakerMatrix.Bar) -> [Violation] {
+        var out: [Violation] = []
+        let size = rig.size
         let frames = rig.stage.frames
         if let host = rig.terminal {
             let terminal = host.screen.getTerminal()

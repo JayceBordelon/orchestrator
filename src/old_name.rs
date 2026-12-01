@@ -165,19 +165,46 @@ pub(crate) fn remove_old_integration(path: &Path) -> io::Result<bool> {
             text.contains("_RT_INTEGRATION_ID=") || text.contains("build-agent-state")
         })
     };
-    if old.is_dir() {
-        let mut entries = std::fs::read_dir(&old)?.flatten();
-        if !entries.any(|entry| is_ours(&entry.path())) {
-            return Ok(false);
+    if is_own_dir(&old) {
+        let mut removed = false;
+        for entry in std::fs::read_dir(&old)?.flatten() {
+            let file = entry.path();
+            if !entry.file_type()?.is_file() || !is_ours(&file) {
+                continue;
+            }
+            std::fs::remove_file(&file)?;
+            remove_compiled(&file);
+            removed = true;
         }
-        std::fs::remove_dir_all(&old)?;
-        return Ok(true);
+        if removed {
+            // What else a person put there stays, and the folder with it.
+            let _ = std::fs::remove_dir(old.join("__pycache__"));
+            let _ = std::fs::remove_dir(&old);
+        }
+        return Ok(removed);
     }
     if !is_ours(&old) {
         return Ok(false);
     }
     std::fs::remove_file(&old)?;
     Ok(true)
+}
+
+/// What Python made of a file that is gone.
+fn remove_compiled(file: &Path) {
+    let (Some(stem), Some(folder)) = (file.file_stem(), file.parent()) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(folder.join("__pycache__")) else {
+        return;
+    };
+    let of_it = format!("{}.", stem.to_string_lossy());
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(&of_it) && name.ends_with(".pyc") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// The manifest in a plugin's folder. One from before the rename is read under its
@@ -292,32 +319,56 @@ pub(crate) fn settle(starts_server: bool, handoff_socket: Option<&Path>) {
     }
     let state = crate::config::state_dir();
     let old_state = state.with_file_name(old_dir_name());
-    if !is_unmoved(&old, &new) {
-        return;
-    }
-    if !starts_server {
-        // Only looks. The first runtime of the new name moves it.
+    if !settle_places((&old, &new), (&old_state, &state), starts_server) {
         OLD_PLACE_IN_USE.store(true, Ordering::Relaxed);
-        return;
-    }
-    for (from, to) in [(&old, &new), (&old_state, &state)] {
-        if !is_unmoved(from, to) {
-            continue;
-        }
-        if let Err(err) = move_place(from, to) {
-            eprintln!(
-                "warning: could not move {} to {}, staying there: {err}",
-                from.display(),
-                to.display()
-            );
-            OLD_PLACE_IN_USE.store(true, Ordering::Relaxed);
-            return;
-        }
     }
 }
 
+/// Moves what is not moved yet, each folder for itself, and finishes a move that a
+/// process began and did not live to end. False when the old place is in use.
+fn settle_places(config: (&Path, &Path), state: (&Path, &Path), starts_server: bool) -> bool {
+    for (old, new) in [config, state] {
+        if let Err(err) = finish_move(old, new) {
+            eprintln!(
+                "warning: could not finish moving {} to {}: {err}",
+                old.display(),
+                new.display()
+            );
+        }
+    }
+    let unmoved = is_unmoved(config.0, config.1);
+    if !starts_server {
+        // Only looks. The first runtime of the new name moves it.
+        return !unmoved;
+    }
+    let config_moved = config.1.is_dir();
+    for (old, new) in [config, state] {
+        let moved = if is_unmoved(old, new) {
+            move_place(old, new)
+        } else if new == state.1 && config_moved && is_own_dir(old) {
+            // Something made a new one before the old one could be moved.
+            add_place(old, new)
+        } else {
+            Ok(())
+        };
+        if let Err(err) = moved {
+            eprintln!(
+                "warning: could not move {} to {}, staying there: {err}",
+                old.display(),
+                new.display()
+            );
+            // The next start tries again. Until then the state is where it was.
+            return false;
+        }
+    }
+    true
+}
+
+fn is_own_dir(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+}
+
 fn is_unmoved(old: &Path, new: &Path) -> bool {
-    let is_own_dir = |path: &Path| path.symlink_metadata().is_ok_and(|meta| meta.is_dir());
     is_own_dir(old) && !new.exists()
 }
 
@@ -340,35 +391,133 @@ fn old_runtime_is_up(old: &Path) -> bool {
         .any(|socket| socket.exists() && crate::ipc::connect_local_stream(socket).is_ok())
 }
 
+/// Where a test can have a move stop, as if the process had ended there.
+#[cfg(test)]
+fn point() {
+    tests::STOP_AT.with(|stop| {
+        let left = stop.get();
+        stop.set(left - 1);
+        if left == 1 {
+            std::panic::resume_unwind(Box::new("stopped"));
+        }
+    });
+}
+
+#[cfg(not(test))]
+fn point() {}
+
 /// Copies, compares, and only then puts the copy in place. The original stays
-/// under another name, and the old path leads to the new one.
+/// under another name, and the old path leads to the new one. A process that ends
+/// within is finished by the next, see `finish_move`.
 fn move_place(old: &Path, new: &Path) -> io::Result<()> {
-    let copy = new.with_file_name(format!(
-        "{}.moving",
-        new.file_name().unwrap_or_default().to_string_lossy()
-    ));
-    let _ = std::fs::remove_dir_all(&copy);
-    let copied = copy_tree(old, &copy).and_then(|()| compare_trees(old, &copy));
-    if let Err(err) = copied {
-        let _ = std::fs::remove_dir_all(&copy);
-        return Err(err);
-    }
+    let copy = copy_of(new);
     let kept = moved_original(old);
-    if kept.exists() {
-        let _ = std::fs::remove_dir_all(&copy);
+    if kept.symlink_metadata().is_ok() {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             format!("{} is already there", kept.display()),
         ));
     }
+    let _ = std::fs::remove_dir_all(&copy);
+    point();
+    let copied = copy_tree(old, &copy).and_then(|()| compare_trees(old, &copy));
+    if let Err(err) = copied {
+        let _ = std::fs::remove_dir_all(&copy);
+        return Err(err);
+    }
+    point();
+    // From here on the copy is whole and only has to be put in place.
     std::fs::rename(old, &kept)?;
+    point();
     if let Err(err) = std::fs::rename(&copy, new) {
         std::fs::rename(&kept, old)?;
         return Err(err);
     }
+    point();
+    link_place(old, new)
+}
+
+fn link_place(old: &Path, new: &Path) -> io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::symlink(new, old)?;
+    #[cfg(not(unix))]
+    let _ = (old, new);
+    point();
     Ok(())
+}
+
+/// What a move had begun. The old name is gone only once the copy was compared.
+fn finish_move(old: &Path, new: &Path) -> io::Result<()> {
+    let (copy, kept) = (copy_of(new), moved_original(old));
+    if old.symlink_metadata().is_ok() || !is_own_dir(&kept) {
+        return Ok(());
+    }
+    if is_own_dir(&copy) {
+        if new.symlink_metadata().is_ok() {
+            // A program made it anew in between, and what it wrote stands.
+            add_tree(&copy, new)?;
+            point();
+            std::fs::remove_dir_all(&copy)?;
+        } else {
+            std::fs::rename(&copy, new)?;
+        }
+        point();
+    }
+    if new.is_dir() {
+        link_place(old, new)?;
+    }
+    Ok(())
+}
+
+/// Adds what a place of today lacks of the one of before, and nothing over what it
+/// has. The original stays whole under another name.
+fn add_place(old: &Path, new: &Path) -> io::Result<()> {
+    let kept = moved_original(old);
+    if kept.symlink_metadata().is_ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} is already there", kept.display()),
+        ));
+    }
+    add_tree(old, new)?;
+    point();
+    std::fs::rename(old, &kept)?;
+    point();
+    link_place(old, new)
+}
+
+fn add_tree(from: &Path, to: &Path) -> io::Result<()> {
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let (source, target) = (entry.path(), to.join(entry.file_name()));
+        let kind = entry.file_type()?;
+        point();
+        if kind.is_dir() && is_own_dir(&target) {
+            add_tree(&source, &target)?;
+        } else if target.symlink_metadata().is_ok() {
+            continue;
+        } else if kind.is_dir() {
+            copy_tree(&source, &target)?;
+        } else if kind.is_symlink() {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(std::fs::read_link(&source)?, &target)?;
+        } else if kind.is_file() {
+            // Whole or not at all, because the next time it would be left as it is.
+            let part =
+                target.with_file_name(format!("{}.moving", entry.file_name().to_string_lossy()));
+            std::fs::copy(&source, &part)?;
+            point();
+            std::fs::rename(&part, &target)?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_of(new: &Path) -> PathBuf {
+    new.with_file_name(format!(
+        "{}.moving",
+        new.file_name().unwrap_or_default().to_string_lossy()
+    ))
 }
 
 fn moved_original(old: &Path) -> PathBuf {
@@ -385,6 +534,7 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
         let entry = entry?;
         let (source, target) = (entry.path(), to.join(entry.file_name()));
         let kind = entry.file_type()?;
+        point();
         if kind.is_dir() {
             copy_tree(&source, &target)?;
         } else if kind.is_symlink() {
@@ -578,6 +728,196 @@ mod tests {
         assert!(old.join("config.toml").exists());
         assert!(!new.exists() && !root.join("orchestrator.moving").exists());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    std::thread_local! {
+        /// Steps left until a move stops. 0 and below is never.
+        pub(super) static STOP_AT: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Runs until it ends or stops at a step. False when it stopped.
+    #[cfg(unix)]
+    fn stopped_at(step: i64, run: impl FnOnce()) -> bool {
+        STOP_AT.with(|stop| stop.set(step));
+        let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err();
+        STOP_AT.with(|stop| stop.set(0));
+        stopped
+    }
+
+    #[cfg(unix)]
+    struct Places {
+        root: PathBuf,
+        config: (PathBuf, PathBuf),
+        state: (PathBuf, PathBuf),
+    }
+
+    #[cfg(unix)]
+    impl Places {
+        fn new(name: &str) -> Self {
+            let root = place(name);
+            std::fs::create_dir_all(root.join("state/build/handoffs/deep")).unwrap();
+            std::fs::write(root.join("state/build/handoffs/a.md"), "next").unwrap();
+            std::fs::write(root.join("state/build/handoffs/deep/b.md"), "more").unwrap();
+            Self {
+                config: (root.join("build"), root.join("orchestrator")),
+                state: (root.join("state/build"), root.join("state/orchestrator")),
+                root,
+            }
+        }
+
+        fn settle(&self, starts_server: bool) -> bool {
+            settle_places(
+                (&self.config.0, &self.config.1),
+                (&self.state.0, &self.state.1),
+                starts_server,
+            )
+        }
+
+        fn assert_whole(&self, what: &str) {
+            let read = |path: PathBuf| std::fs::read_to_string(path).unwrap_or_default();
+            for (pair, files) in [
+                (
+                    &self.config,
+                    &[
+                        ("config.toml", "theme = 1"),
+                        ("sessions/work/session.json", "{}"),
+                    ],
+                ),
+                (
+                    &self.state,
+                    &[("handoffs/a.md", "next"), ("handoffs/deep/b.md", "more")],
+                ),
+            ] {
+                assert_eq!(
+                    std::fs::read_link(&pair.0).ok().as_ref(),
+                    Some(&pair.1),
+                    "{what}: the old path leads there"
+                );
+                for (file, text) in files {
+                    for place in [&pair.0, &pair.1, &moved_original(&pair.0)] {
+                        assert_eq!(read(place.join(file)), *text, "{what}: {file} in {place:?}");
+                    }
+                }
+                assert!(!copy_of(&pair.1).exists(), "{what}: a copy is left");
+            }
+        }
+    }
+
+    /// Each step of both moves, then a process that only looks, then a start.
+    #[cfg(unix)]
+    #[test]
+    fn a_move_that_stopped_at_any_step_is_finished_and_loses_nothing() {
+        let mut step = 0;
+        loop {
+            step += 1;
+            for looks_first in [false, true] {
+                let places = Places::new(&format!("stop-{looks_first}"));
+                let whole = !stopped_at(step, || {
+                    places.settle(true);
+                });
+                if looks_first {
+                    places.settle(false);
+                }
+                // And a start that stops again, each time one step further.
+                for again in 1..4 {
+                    stopped_at(again, || {
+                        places.settle(true);
+                    });
+                }
+                assert!(places.settle(true), "{step}");
+                places.assert_whole(&format!("step {step}"));
+                std::fs::remove_dir_all(&places.root).unwrap();
+                if whole {
+                    assert!(step > 12, "{step}");
+                    return;
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn each_folder_is_moved_for_itself() {
+        // The second can not be moved at first. It stays where it is, and is tried again.
+        let places = Places::new("second");
+        let blocks = moved_original(&places.state.0);
+        std::fs::create_dir(&blocks).unwrap();
+        assert!(!places.settle(true), "the old place is in use");
+        assert!(places.state.0.join("handoffs/a.md").exists());
+        std::fs::remove_dir(&blocks).unwrap();
+        assert!(places.settle(true));
+        places.assert_whole("tried again");
+        std::fs::remove_dir_all(&places.root).unwrap();
+
+        // Something made a new one meanwhile. What it wrote stands, the rest is added.
+        let mut step = 0;
+        loop {
+            step += 1;
+            let places = Places::new("meanwhile");
+            let blocks = moved_original(&places.state.0);
+            std::fs::create_dir(&blocks).unwrap();
+            places.settle(true);
+            std::fs::remove_dir(&blocks).unwrap();
+            std::fs::create_dir_all(places.state.1.join("handoffs")).unwrap();
+            std::fs::write(places.state.1.join("handoffs/a.md"), "newer").unwrap();
+            std::fs::write(places.state.1.join("handoffs/c.md"), "new").unwrap();
+            let whole = !stopped_at(step, || {
+                places.settle(true);
+            });
+            assert!(places.settle(true), "{step}");
+            let read = |file: &str| {
+                std::fs::read_to_string(places.state.1.join("handoffs").join(file)).unwrap()
+            };
+            assert_eq!(read("a.md"), "newer", "{step}");
+            assert_eq!(read("c.md"), "new", "{step}");
+            assert_eq!(read("deep/b.md"), "more", "{step}");
+            let kept = moved_original(&places.state.0).join("handoffs/a.md");
+            assert_eq!(std::fs::read_to_string(kept).unwrap(), "next", "{step}");
+            std::fs::remove_dir_all(&places.root).unwrap();
+            if whole {
+                break;
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_that_only_looks_moves_nothing() {
+        let places = Places::new("looks");
+        assert!(!places.settle(false), "the old place is in use");
+        assert!(is_own_dir(&places.config.0) && is_own_dir(&places.state.0));
+        assert!(!places.config.1.exists() && !places.state.1.exists());
+        std::fs::remove_dir_all(&places.root).unwrap();
+    }
+
+    #[test]
+    fn of_an_old_integration_only_our_files_go() {
+        let root = std::env::temp_dir().join(format!("old-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let old = root.join("build-agent-state");
+        let new = root.join("orchestrator-agent-state");
+        let fill = || {
+            std::fs::create_dir_all(old.join("__pycache__")).unwrap();
+            std::fs::write(old.join("__init__.py"), "# BUILD_RT_INTEGRATION_ID=hermes").unwrap();
+            std::fs::write(old.join("plugin.yaml"), "name: build-agent-state").unwrap();
+            std::fs::write(old.join("__pycache__/__init__.cpython-315.pyc"), "x").unwrap();
+        };
+        fill();
+        assert!(remove_old_integration(&new).unwrap());
+        assert!(!old.exists(), "nothing else was in it");
+        assert!(!remove_old_integration(&new).unwrap());
+
+        fill();
+        std::fs::write(old.join("mine.py"), "print(1)").unwrap();
+        std::fs::write(old.join("__pycache__/mine.cpython-315.pyc"), "x").unwrap();
+        std::fs::create_dir(old.join("notes")).unwrap();
+        std::fs::write(old.join("notes/a.md"), "build-agent-state").unwrap();
+        assert!(remove_old_integration(&new).unwrap());
+        for mine in ["mine.py", "__pycache__/mine.cpython-315.pyc", "notes/a.md"] {
+            assert!(old.join(mine).exists(), "{mine}");
+        }
+        assert!(!old.join("__init__.py").exists() && !old.join("plugin.yaml").exists());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[cfg(unix)]

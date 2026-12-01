@@ -8,9 +8,9 @@ import Vision
 /// knows nothing of the app, so it can not agree with a card that is wrong.
 @MainActor
 enum BreakerReader {
-    static func lines(_ card: BreakerRig.Card, _ rig: BreakerRig, _ scale: CGFloat = 3) -> [String] { lines(card.host, rig, scale) }
+    static func lines(_ card: BreakerRig.Card, _ rig: BreakerRig, _ scale: CGFloat = 3, _ languages: [String] = ["en-US"]) -> [String] { lines(card.host, rig, scale, languages) }
 
-    static func lines(_ view: NSView, _ rig: BreakerRig, _ scale: CGFloat = 3) -> [String] {
+    static func lines(_ view: NSView, _ rig: BreakerRig, _ scale: CGFloat = 3, _ languages: [String] = ["en-US"]) -> [String] {
         let box = view.bounds
         guard let ink = rig.ink(view, scale), let image = ink.bitmap.cgImage, box.width > 20,
             let context = CGContext(
@@ -26,7 +26,7 @@ enum BreakerReader {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
-        request.recognitionLanguages = ["en-US"]
+        request.recognitionLanguages = languages
         request.minimumTextHeight = 0.01
         try? VNImageRequestHandler(cgImage: flat).perform([request])
         return (request.results ?? []).sorted { $0.boundingBox.midY > $1.boundingBox.midY }.compactMap { $0.topCandidates(1).first?.string }
@@ -128,15 +128,22 @@ enum BreakerReader {
         return stands.isEmpty ? told.now : "\(told.now). \(stands)"
     }
 
+    /// Japanese counts as read, its full stops and the rest do not.
+    static func isWide(_ text: String) -> Bool { text.unicodeScalars.contains { (0x3040...0x30FF).contains($0.value) || (0x4E00...0x9FFF).contains($0.value) } }
+
+    static func key(_ text: String) -> String {
+        text.reduce(into: "") { $0 += isWide(String($1)) ? String($1) : core(String($1)) }
+    }
+
     /// The starts of `text` that a card may be showing when its last read line is
     /// `last`, longest first. Empty when the line is not found in it: then nothing
     /// is known.
     static func drawnStarts(of text: String, last: String) -> [String] {
-        let wanted = core(last)
+        let wanted = key(last)
         guard wanted.count >= 3 else { return [] }
         var kept = "", ends: [String.Index] = []
         for index in text.indices {
-            let part = core(String(text[index]))
+            let part = key(String(text[index]))
             if !part.isEmpty { kept += part; ends.append(contentsOf: Array(repeating: text.index(after: index), count: part.count)) }
         }
         var found: [String] = [], from = kept.startIndex
@@ -185,6 +192,38 @@ enum BreakerReader {
         return height - 13 - lowest < 2.2 * 21 * card.card.scale
     }
 
+    /// Two texts on one place are read as a line that is neither. So each line that is
+    /// read on a card is a stretch of what it says, by two of three scales.
+    static func mixed(_ rig: BreakerRig) -> [Violation] {
+        var out: [Violation] = []
+        for card in rig.cards where card.frame.minX >= rig.stage.frames.row.minX - 1 && card.frame.maxX <= rig.stage.frames.row.maxX + 1 {
+            guard (card.host.superview?.alphaValue ?? 0) > 0.9, card.host.superview?.isHidden == false else { continue }
+            let said = Oracles.texts(card.card).map(\.0).joined(separator: " ")
+            // Other letters are not read. Other punctuation is no letter.
+            guard said.unicodeScalars.allSatisfy({ $0.isASCII || !$0.properties.isAlphabetic }) else { continue }
+            guard !said.split(separator: " ").contains(where: { $0.count > 20 && !$0.contains("-") && !$0.contains("/") }) else { continue }
+            func strange(_ scale: CGFloat) -> [String] {
+                lines(card, rig, scale).filter { line in
+                    // A name cut in its middle is two stretches of it.
+                    line.replacingOccurrences(of: "...", with: "…").split(separator: "…").contains { part in
+                        let plain = part.folding(options: .diacriticInsensitive, locale: nil)
+                        return plain.filter(\.isLetter).count >= 6 && share(of: plain, in: said.folding(options: .diacriticInsensitive, locale: nil)) < 0.82
+                    }
+                }
+            }
+            // A line that starts with the hyphen of a word, as it is read.
+            let dash = lines(card, rig, 3).first { ($0.hasPrefix("-") || $0.hasPrefix("\u{2011}")) && $0.dropFirst().first?.isLetter == true }
+            if let dash, !said.split(separator: " ").contains(where: { $0.hasPrefix("-") }), lines(card, rig, 4).contains(where: { $0.hasPrefix("-") || $0.hasPrefix("\u{2011}") }) {
+                out.append(Violation(kind: "read: a line starts with a hyphen", detail: "'\(dash)' on '\(said.prefix(60))'"))
+            }
+            let first = strange(3)
+            if ProcessInfo.processInfo.environment["BREAKER_READ"] == "1" { print("mixed: \(card.id) reads \(lines(card, rig, 3)) of '\(said)'") }
+            guard !first.isEmpty else { continue }
+            if !strange(4).isEmpty || !strange(2).isEmpty { out.append(Violation(kind: "read: text over text", detail: "'\(first[0])' of '\(said.prefix(120))'")) }
+        }
+        return out
+    }
+
     static func check(_ rig: BreakerRig) -> [Violation] {
         var out: [Violation] = []
         for card in rig.cards where card.frame.minX >= rig.stage.frames.row.minX - 1 && card.frame.maxX <= rig.stage.frames.row.maxX + 1 {
@@ -206,7 +245,7 @@ enum BreakerReader {
             }
             out += faults ?? []
         }
-        return out
+        return out + mixed(rig)
     }
 
     /// The rules for what a card says, against what was read on it.
