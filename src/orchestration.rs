@@ -126,6 +126,29 @@ impl Journal {
         text: Option<&str>,
         from_pane_id: Option<String>,
     ) {
+        self.record_by(
+            kind,
+            pane_id,
+            parent_pane_id,
+            name,
+            text,
+            from_pane_id,
+            None,
+        );
+    }
+
+    /// Like `record_from`, with the processes of one that is not one pane's alone.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_by(
+        &mut self,
+        kind: OrchestrationKind,
+        pane_id: &str,
+        parent_pane_id: Option<String>,
+        name: Option<String>,
+        text: Option<&str>,
+        from_pane_id: Option<String>,
+        by: Option<String>,
+    ) {
         self.next_seq += 1;
         let entry = OrchestrationEntry {
             seq: self.next_seq,
@@ -134,7 +157,7 @@ impl Journal {
             pane_id: pane_id.to_owned(),
             parent_pane_id,
             source: None,
-            by: None,
+            by,
             name,
             from_pane_id,
             text: text.map(cut),

@@ -2142,6 +2142,8 @@ fn a_connection_that_was_handed_over_has_the_rights_of_neither_alone() {
                     .find(|entry| entry["kind"] == "spawned" && entry["pane_id"] == *made)
                     .unwrap();
                 assert!(spawned["from_pane_id"].is_null(), "{spawned}");
+                let by = spawned["by"].as_str().unwrap();
+                assert!(by.starts_with("opened by "), "{by}");
             }
         }
     };
@@ -2178,6 +2180,11 @@ fn a_connection_that_was_handed_over_has_the_rights_of_neither_alone() {
         .find(|entry| entry["kind"] == "prompted" && entry["text"] == "handed over")
         .unwrap();
     assert!(prompted["from_pane_id"].is_null(), "{prompted}");
+    let by = prompted["by"].as_str().unwrap();
+    assert!(
+        by.starts_with("opened by ") && by.contains(", sent by "),
+        "{by}"
+    );
     assert!(
         !entries.iter().any(|entry| entry["kind"] == "read"),
         "nobody read"

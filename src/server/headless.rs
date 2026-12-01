@@ -1526,7 +1526,7 @@ impl HeadlessServer {
         else {
             return;
         };
-        if peer.person && peer.pid().is_some_and(crate::platform::is_our_app) {
+        if peer.person && peer.seen.as_ref().is_some_and(|seen| seen.our_app) {
             return;
         }
         let now = Instant::now();

@@ -4,9 +4,10 @@
 //!
 //! The kernel names the process that used the other end last. One rule for every
 //! request: who opened the connection and who sent the request must each be allowed
-//! what it asks. A sender that is gone when it is looked at counts for nothing, and
-//! the opener counts alone. An opener that is gone before the connection was accepted
-//! is nobody, because the kernel names no process then.
+//! what it asks. A sender that is another process and can not be seen any more is
+//! nobody. The opener counts alone only when the kernel names none (every end is
+//! shut) or names the opener. An opener that is gone before the connection was
+//! accepted is nobody, because the kernel names no process then either.
 
 use std::sync::Arc;
 
@@ -22,6 +23,8 @@ pub struct Seen {
     pub(crate) sessions: Vec<u32>,
     /// The kernel says that a person started it.
     pub(crate) by_person: bool,
+    /// It is our own app, which shows what it does itself.
+    pub(crate) our_app: bool,
     /// For a person to read.
     pub(crate) line: String,
 }
@@ -45,6 +48,7 @@ impl Seen {
             start,
             sessions,
             by_person: crate::platform::started_by_a_person(pid),
+            our_app: crate::platform::is_our_app(pid),
             line: crate::platform::process_line(pid),
             parents,
         };
@@ -56,6 +60,19 @@ impl Seen {
         None
     }
 
+    /// Another process that ended before it could be seen. It is nobody.
+    fn gone(pid: u32) -> Self {
+        Self {
+            pid,
+            start: 0,
+            parents: Vec::new(),
+            sessions: Vec::new(),
+            by_person: false,
+            our_app: false,
+            line: format!("pid {pid}, which has ended"),
+        }
+    }
+
     /// Who has the other end, taken before anything is read.
     #[cfg(unix)]
     pub(crate) fn opener(stream: &crate::ipc::LocalStream) -> Option<Self> {
@@ -64,6 +81,17 @@ impl Seen {
 
     #[cfg(not(unix))]
     pub(crate) fn opener(_stream: &crate::ipc::LocalStream) -> Option<Self> {
+        None
+    }
+}
+
+/// The process that used the other end last, as long as one has it.
+pub(crate) fn speaks(stream: &crate::ipc::LocalStream) -> Option<u32> {
+    #[cfg(unix)]
+    return kernel::peer(stream);
+    #[cfg(not(unix))]
+    {
+        let _ = stream;
         None
     }
 }
@@ -87,14 +115,27 @@ impl Peer {
         let opener = opener?;
         #[cfg(unix)]
         let sender = kernel::peer(stream)
-            .filter(|pid| *pid != opener.pid || kernel::start(*pid) != Some(opener.start))
-            .and_then(Seen::now);
+            .filter(|pid| {
+                // The opener itself, also when it has ended since.
+                *pid != opener.pid || kernel::start(*pid).is_some_and(|start| start != opener.start)
+            })
+            .map(|pid| Seen::now(pid).unwrap_or_else(|| Seen::gone(pid)));
         #[cfg(not(unix))]
         let sender = {
             let _ = stream;
             None
         };
         Some(Self::new(opener, sender))
+    }
+
+    /// Both, for a person to read, when they are not one.
+    pub(crate) fn both(&self) -> Option<String> {
+        let (opener, sender) = &*self.0;
+        let sender = sender.as_ref()?;
+        Some(format!(
+            "opened by {}, sent by {}",
+            opener.line, sender.line
+        ))
     }
 
     /// Each of them must be allowed.
@@ -127,6 +168,7 @@ impl Seen {
             parents: vec![pid],
             sessions: Vec::new(),
             by_person: false,
+            our_app: false,
             line: format!("test {pid}"),
         }
     }

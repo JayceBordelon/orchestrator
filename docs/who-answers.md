@@ -17,7 +17,18 @@ runtime asks the kernel who a caller is and never believes a request.
 - An answer that is dropped is said at the client that typed it, with why.
 - An agent reports only its own state. A report counts from a process in its pane.
 
+- Who it is, is taken when a connection opens, and no pid is looked up later. Who opened
+  it and who sends on it must each be allowed what is asked. A sender that is another
+  process and has ended is nobody. A client's connection that another process speaks on
+  is closed.
+
 ## What this does not stop
+
+A process can give its own connection away. The kernel names only the process that used
+the other end last, so when every end is shut before the runtime looks, or the opener
+uses the socket right after the other, the opener counts alone. That needs the opener
+to help, and a process that helps could as well send the request itself.
+
 
 A process of the same user can get itself started by an app, for example with
 `open -a` and a terminal and a command, or with AppleScript. Such a program looks like

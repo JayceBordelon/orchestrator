@@ -288,13 +288,15 @@ impl App {
             )
             .map_err(|err| encode_error(id.clone(), "agent_prompt_failed", err.to_string()))?;
         let from = self.pane_of_process(&params.caller_pid);
-        self.orchestration.record_from(
+        let by = self.mixed(params.caller_pid.as_ref());
+        self.orchestration.record_by(
             crate::api::schema::OrchestrationKind::Prompted,
             &agent.pane_id,
             None,
             agent.name.clone(),
             Some(&params.text),
             from,
+            by,
         );
         Ok((id, agent, completion))
     }
@@ -702,6 +704,12 @@ impl App {
         panes
             .all(|pane| pane.as_ref() == Some(&first))
             .then_some(first)
+    }
+
+    /// Both ends of a connection that are not in one pane, for the journal.
+    pub(crate) fn mixed(&self, peer: Option<&crate::peer::Peer>) -> Option<String> {
+        let peer = peer.filter(|peer| self.pane_of_peer(peer).is_none())?;
+        peer.both()
     }
 
     pub(crate) fn pane_of_process(&self, peer: &Option<crate::peer::Peer>) -> Option<String> {

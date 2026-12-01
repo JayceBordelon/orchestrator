@@ -1857,12 +1857,13 @@ mod tests {
         // Two looks when the connection opens, the rest after the request.
         for (looks, seen) in [
             (&[Some(1), Some(1), Some(1)][..], Some(&[1][..])),
-            (&[Some(1), Some(1), None, None], Some(&[1])),
+            (&[Some(1), Some(1), None], Some(&[1])),
             (
                 &[Some(1), Some(1), Some(2), Some(2), Some(2)],
                 Some(&[1, 2]),
             ),
-            (&[Some(1), Some(1), Some(2), Some(2), None], Some(&[1])),
+            (&[Some(1), Some(1), Some(2), Some(2), None], Some(&[1, 0])),
+            (&[Some(1), Some(1), Some(2), None], Some(&[1, 0])),
             (&[Some(1), None], None),
             (&[None], None),
         ] {

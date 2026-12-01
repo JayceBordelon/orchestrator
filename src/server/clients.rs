@@ -139,12 +139,6 @@ pub(crate) struct ClientPeer {
     pub(crate) person: bool,
 }
 
-impl ClientPeer {
-    pub(crate) fn pid(&self) -> Option<u32> {
-        self.seen.as_ref().map(|seen| seen.pid)
-    }
-}
-
 /// A connected client tracked by the server.
 pub(crate) struct ClientConnection {
     /// Whether this connection owns the Orchestrator shell or one direct terminal stream.
