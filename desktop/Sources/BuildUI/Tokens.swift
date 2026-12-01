@@ -90,7 +90,7 @@ enum Theme {
     static let terminalNS = dynamic(0xF4FAF8, 0x0A2226)
     static let terminalTextNS = dynamic(0x0B2A2C, 0xEAFAF6)
     static let textNS = dynamic(0x0B2A2C, 0xEAFAF6)
-    static let mutedNS = dynamic(0x35585A, 0xA9C9C3)
+    static let mutedNS = dynamic(0x35585A, 0xB1D1CB)
 
     static let terminal = Color(nsColor: terminalNS)
     static let panel = Color(nsColor: windowNS)
