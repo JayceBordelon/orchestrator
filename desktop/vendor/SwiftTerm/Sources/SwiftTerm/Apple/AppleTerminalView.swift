@@ -852,6 +852,10 @@ extension TerminalView {
     //
     func buildAttributedString (row: Int, line: BufferLine, cols: Int) -> ViewLineInfo
     {
+        #if os(macOS)
+        // The host draws these rows itself.
+        let cols = hiddenRows.contains(row - terminal.displayBuffer.yDisp) ? 0 : cols
+        #endif
         var segments: [ViewLineSegment] = []
         let selectionColumns = selectedColumnsRange(row: row, cols: cols)
         var col = 0
@@ -962,6 +966,13 @@ extension TerminalView {
                     // renderer-specific ordering pass.
                     batchAttributes[ltrWritingDirectionKey] = ltrWritingDirectionValue
                 }
+                #if os(macOS)
+                if col == 0, !isSelected, let headInk, headCharacters.contains(terminal.getCharacter(for: ch)) {
+                    batchAttributes[.foregroundColor] = headInk
+                    // The cell after it gets its own color again.
+                    lastAttr = nil
+                }
+                #endif
                 pendingAttrs = batchAttributes
             }
             let currentAttributes = pendingAttrs!

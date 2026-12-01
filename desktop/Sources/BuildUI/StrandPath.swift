@@ -6,6 +6,8 @@ struct StrandSpace: Equatable {
     var orchestrator: CGRect = .zero
     /// The part of the row one can see.
     var row: CGRect = .zero
+    /// Where the person writes.
+    var field: CGRect = .zero
 
     /// Where a card is joined, kept to the part of the row one can see.
     private func across(_ card: CGRect) -> CGFloat { min(max(card.midX, row.minX), row.maxX) }
@@ -25,7 +27,7 @@ struct StrandSpace: Equatable {
     func path(from: CGRect, to: CGRect) -> [CGPoint] {
         let a = CGPoint(x: across(from), y: from.minY), b = CGPoint(x: across(to), y: to.minY)
         // A curve reaches three quarters of its handles.
-        let lift = min(26 + abs(a.x - b.x) * 0.06, (Stage.arcs - 4) / 0.75)
+        let lift = min(26 + abs(a.x - b.x) * 0.06, 58)
         return Self.curve(a, CGPoint(x: a.x, y: a.y - lift), CGPoint(x: b.x, y: b.y - lift), b)
     }
 
@@ -54,6 +56,16 @@ struct Measured {
                 points[index].x - points[index - 1].x, points[index].y - points[index - 1].y))
         }
         self.marks = marks
+    }
+
+    /// By the share of its points, as a curve is drawn.
+    func step(_ share: CGFloat) -> CGPoint {
+        guard points.count > 1 else { return points.first ?? .zero }
+        let at = min(max(share, 0), 1) * CGFloat(points.count - 1)
+        let low = min(Int(at), points.count - 2), t = at - CGFloat(low)
+        return CGPoint(
+            x: points[low].x + (points[low + 1].x - points[low].x) * t,
+            y: points[low].y + (points[low + 1].y - points[low].y) * t)
     }
 
     func at(_ share: CGFloat) -> CGPoint {

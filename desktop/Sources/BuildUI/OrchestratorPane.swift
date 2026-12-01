@@ -1,12 +1,6 @@
 import BuildCore
 import SwiftUI
 
-/// The glass the orchestrator stands on. It changes its size on every step
-/// while the row opens, so it holds nothing that has to be laid out.
-struct PaneGlass: View {
-    var body: some View { Panel { TerminalGlass().padding(.top, 6) } }
-}
-
 /// The orchestrator's own program, and over it whatever the person opened.
 struct OrchestratorPane: View {
     @ObservedObject var model: AppModel
@@ -25,7 +19,8 @@ struct OrchestratorPane: View {
                     PhaseView(store: store)
                 }
             }
-            .padding(.top, 10)
+            // A sheet has the pane's glass to itself.
+            .opacity(hasSheet ? 0 : 1)
             .accessibilityHidden(hasSheet)
             if hasSheet { sheet.transition(.opacity) }
         }
@@ -35,7 +30,7 @@ struct OrchestratorPane: View {
 
     /// Over the orchestrator's pane only. The row and the bar stay.
     @ViewBuilder private var sheet: some View {
-        Panel(solid: true) {
+        Group {
             if model.searching != nil {
                 SearchView(model: model)
             } else if model.showsHistory {

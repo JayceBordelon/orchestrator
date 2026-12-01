@@ -49,7 +49,7 @@ public final class AppModel: ObservableObject {
     /// The text view of the message bar, while there is one.
     weak var messageText: MessageText?
     /// What is being written. Kept on disk, so a crash loses nothing.
-    var draft = "" { didSet { saveMessages() } }
+    var draft = "" { didSet { saveMessages(); draftChanged() } }
     /// Written while the orchestrator worked, sent in order when it is done.
     @Published public internal(set) var outbox: [String] = [] { didSet { saveMessages() } }
     private let messageFile: MessageFile
@@ -75,7 +75,18 @@ public final class AppModel: ObservableObject {
     var isSending = false
     /// The person wants the keys in the terminal, for a menu or a picker.
     @Published public var wantsTerminal = false
-    var onBarHeight: (CGFloat) -> Void = { _ in }
+    /// The height of the bar with what stands over it, and of its field.
+    var onBarHeight: (CGFloat, CGFloat) -> Void = { _, _ in }
+    var onSendChange: () -> Void = {}
+    /// Whether there is anything to send.
+    @Published private(set) var canSend = false
+
+    func draftChanged() {
+        let can = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard can != canSend else { return }
+        canSend = can
+        onSendChange()
+    }
 
     private var bag: Set<AnyCancellable> = []
     let defaults: UserDefaults
@@ -88,6 +99,7 @@ public final class AppModel: ObservableObject {
         let kept = messages.load()
         pool.configure = { [weak self] host in self?.configure(host) }
         draft = kept.draft
+        draftChanged()
         outbox = kept.queue
         store.$master.sink { [weak pool] in pool?.masterID = $0?.paneID }.store(in: &bag)
         store.$rows.sink { [weak self] rows in

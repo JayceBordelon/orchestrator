@@ -18,11 +18,13 @@ enum Theme {
     static func gutter(_ width: CGFloat) -> CGFloat { min(max(width * 0.055, 24), 84) }
 
     enum Radius {
+        static let window: CGFloat = 22
         static let panel: CGFloat = 18
-        static let card: CGFloat = 15
+        static let card: CGFloat = 18
         static let pane: CGFloat = 13
         static let field: CGFloat = 12
         static let row: CGFloat = 10
+        static let said: CGFloat = 10
         static let button: CGFloat = 9
     }
 
@@ -31,8 +33,12 @@ enum Theme {
         static let accent: CGFloat = 1.25
         static let light: CGFloat = 1.5
         static let strand: CGFloat = 1.5
-        static let pulse: CGFloat = 3
-        static let port: CGFloat = 5
+        static let lit: CGFloat = 0.9
+        static let way: CGFloat = 1.3
+        /// The middle of a soft dot, which reaches four times as far.
+        static let port: CGFloat = 2
+        static let source: CGFloat = 3
+        static let talk: CGFloat = 2.4
     }
 
     /// Durations in seconds. With motion reduced nothing travels.
@@ -51,6 +57,10 @@ enum Theme {
         static let linger = 1.0
         static let settle = 0.6
         static let turn = 9.0
+        /// How fast the lights of the world drift.
+        static let drift = 0.25
+        /// How fast one look of a card becomes another, per second.
+        static let state = 2.2
     }
 
     // MARK: Color
@@ -68,38 +78,127 @@ enum Theme {
     static let black = Color.black
     static let clear = Color.clear
 
-    /// Solid tones under every text, as seen with transparency reduced.
-    static let windowNS = dynamic(0xF0F5F5, 0x161F21)
-    static let terminalNS = dynamic(0xFAFDFC, 0x11191B)
-    static let terminalTextNS = dynamic(0x10191B, 0xF6FAF9)
-    static let textNS = dynamic(0x10191B, 0xF6FAF9)
-    static let mutedNS = dynamic(0x27332F, 0xE0EAE7)
+    /// Solid tones, as seen with transparency reduced.
+    static let windowNS = dynamic(0xE9F4F2, 0x0A2A2E)
+    static let terminalNS = dynamic(0xF4FAF8, 0x0A2226)
+    static let terminalTextNS = dynamic(0x0B2A2C, 0xEAFAF6)
+    static let textNS = dynamic(0x0B2A2C, 0xEAFAF6)
+    static let mutedNS = dynamic(0x35585A, 0xA9C9C3)
 
     static let terminal = Color(nsColor: terminalNS)
     static let panel = Color(nsColor: windowNS)
-    static let line = Color(nsColor: dynamic(0xC4D0CE, 0x35444A))
+    static let line = Color(nsColor: dynamic(0x0B2A2C, 0xFFFFFF)).opacity(0.13)
     static let hover = Color(nsColor: textNS).opacity(0.05)
-    static let selected = accent.opacity(0.16)
-    static let button = Color(nsColor: textNS).opacity(0.07)
+    static let selected = accent.opacity(0.18)
+    static let button = Color(nsColor: textNS).opacity(0.09)
     static let text = Color(nsColor: textNS)
     static let muted = Color(nsColor: mutedNS)
 
-    /// The glass and the light of the mark. The accent is the only accent.
-    static let iceNS = NSColor(hex: 0xA6F2E0)
-    static let tealNS = NSColor(hex: 0x35CDB4)
-    static let deepNS = NSColor(hex: 0x0B5F5E)
-    /// What travels.
-    static let goldNS = NSColor(hex: 0xFFC65A)
-    /// What waits for the person.
-    static let warmNS = NSColor(hex: 0xFF7366)
-    static let accent = Color(nsColor: dynamic(0x0B7F73, 0x8FE9DC))
-    static let teal = Color(nsColor: tealNS)
-    static let ice = Color(nsColor: iceNS)
-    static let deep = Color(nsColor: deepNS)
-    static let gold = Color(nsColor: goldNS)
-    static let warm = Color(nsColor: warmNS)
+    static let tealNS = dynamic(0x05695D, 0x5FE0C8)
+    static let goldNS = dynamic(0x9A6200, 0xFFCF70)
+    /// As words a little lighter than as light, to be read on their glass.
+    static let warmNS = dynamic(0x9C370F, 0xFFA780)
+    static let warmLightNS = dynamic(0xC2551F, 0xFF9A6B)
+    static let okNS = dynamic(0x15602E, 0x8FF0A4)
+    static let badNS = dynamic(0xA51B29, 0xFF98A1)
+    static let badLightNS = dynamic(0xC23340, 0xFF7A85)
+    static let accent = Color(nsColor: tealNS)
 
-    /// Round the mark, from its tail to its head.
+    /// The field of light behind everything, night and day.
+    static func world(dark: Bool) -> (
+        base: SIMD4<Float>, first: SIMD4<Float>, second: SIMD4<Float>, third: SIMD4<Float>, tint: SIMD4<Float>,
+        saturation: Float
+    ) {
+        func tone(_ hex: UInt32, _ a: Float = 1) -> SIMD4<Float> {
+            SIMD4(Float(hex >> 16 & 255) / 255, Float(hex >> 8 & 255) / 255, Float(hex & 255) / 255, a)
+        }
+        return dark
+            ? (tone(0x06161B), tone(0x146B63), tone(0x1B3F7A), tone(0x0F7F6C), tone(0x081C20, 0.28), 1.5)
+            : (tone(0xE4F1EF), tone(0x9FE0D2), tone(0xA9C6F2), tone(0xB4EBD8), tone(0xFFFFFF, 0.22), 1.35)
+    }
+
+    enum Glass {
+        private static func tone(_ color: NSColor, _ a: Float) -> SIMD4<Float> {
+            let c = color.usingColorSpace(.sRGB) ?? color
+            return SIMD4(Float(c.redComponent), Float(c.greenComponent), Float(c.blueComponent), a)
+        }
+
+        private static func fixed(_ color: NSColor, dark: Bool) -> NSColor {
+            var found = color
+            NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+                found = color.usingColorSpace(.sRGB) ?? color
+            }
+            return found
+        }
+
+        /// Behind everything, with transparency reduced.
+        static func ground(dark: Bool) -> SIMD4<Float> { tone(fixed(Theme.windowNS, dark: dark), 1) }
+
+        /// A card or the orchestrator's pane.
+        static func pane(dark: Bool, solid: Bool) -> PaneLook {
+            var look = PaneLook()
+            if !dark {
+                look.sheen = [0.42, 0.22]
+                look.body = [1, 1, 1, 0.34]
+                look.border = [1, 1, 1, 0.75]
+                look.highlight = 0.9
+                look.shadow = 0.16
+            }
+            if solid { look.body = tone(fixed(Theme.windowNS, dark: dark), 1) }
+            return look
+        }
+
+        /// How far each layer of a state shows, so they can fade on their own.
+        static func card(dark: Bool, solid: Bool, ask: Double, failed: Double, done: Double, selected: Double) -> PaneLook {
+            var look = pane(dark: dark, solid: solid)
+            let warm = fixed(Theme.warmLightNS, dark: dark), bad = fixed(Theme.badLightNS, dark: dark)
+            let teal = fixed(Theme.tealNS, dark: dark)
+            func toward(_ from: SIMD4<Float>, _ to: SIMD4<Float>, _ t: Double) -> SIMD4<Float> { from + (to - from) * Float(t) }
+            look.border = toward(look.border, tone(warm, 0.78), ask)
+            look.border = toward(look.border, tone(bad, 0.65), failed)
+            look.border = toward(look.border, tone(teal, 0.55), selected * (1 - ask) * (1 - failed))
+            look.inner = ask >= failed ? tone(warm, 0.22 * Float(ask)) : tone(bad, 0.12 * Float(failed))
+            look.halo = tone(warm, 0.16 * Float(ask))
+            look.haloSize = 17
+            look.veil = dark ? SIMD4<Float>(0.012, 0.055, 0.071, 0.30 * Float(done)) : SIMD4<Float>(0.95, 0.98, 0.98, 0.45 * Float(done))
+            return look
+        }
+
+        /// The message bar, with the cursor in it or while something waits.
+        static func bar(dark: Bool, solid: Bool, focus: Double, waits: Double) -> PaneLook {
+            var look = PaneLook()
+            look.sheen = dark ? [0.095, 0.095] : [0.55, 0.45]
+            look.body = [0, 0, 0, dark ? 0.1 : 0]
+            look.border = dark ? [1, 1, 1, 0.2] : [1, 1, 1, 0.8]
+            look.highlight = dark ? 0.20 : 0.9
+            look.shadow = 0.18
+            let warm = fixed(Theme.warmLightNS, dark: dark), teal = fixed(Theme.tealNS, dark: dark)
+            let lit = Float(max(focus, waits))
+            let to = tone(waits > 0.5 ? warm : teal, 0.6)
+            look.border += (to - look.border) * lit
+            look.halo = tone(waits > 0.5 ? warm : teal, 0.14 * lit)
+            look.haloSize = 13.5
+            if solid { look.body = tone(fixed(Theme.windowNS, dark: dark), 1) }
+            return look
+        }
+
+        static func send(dark: Bool, enabled: Bool) -> PanePart {
+            var look = PaneLook()
+            let teal = fixed(Theme.tealNS, dark: dark)
+            look.sheen = [0, 0]
+            look.body = tone(teal, 0.2)
+            look.border = tone(teal, 0.45)
+            look.highlight = 0
+            look.shadow = 0
+            return PanePart(frame: .zero, radius: 10, look: look, opacity: enabled ? 1 : 0.35)
+        }
+    }
+
+    /// How much of its text a card keeps that is done.
+    static func doneInk(_ dark: Bool) -> Double { dark ? 0.72 : 0.88 }
+
+    static let headLight = Color(nsColor: NSColor(hex: 0xFFE066))
+
     static func mark(dark: Bool) -> [Gradient.Stop] {
         let tones: [(UInt32, CGFloat)] = dark
             ? [(0x96FFF0, 0), (0x46D6C4, 0.35), (0x78E8D2, 0.62), (0xFFE2AA, 0.84), (0xFFB84E, 1)]
@@ -110,10 +209,10 @@ enum Theme {
     /// The same state has the same color, light and word everywhere.
     static func nsColor(_ state: RowState) -> NSColor {
         switch state {
-        case .needsYou: dynamic(0x760D05, 0xFFDAD4)
-        case .failed: dynamic(0x522600, 0xFBDFC0)
-        case .working: dynamic(0x064A45, 0xB6F5E7)
-        case .done: dynamic(0x2B4434, 0xD3EAD7)
+        case .needsYou: warmNS
+        case .failed: badNS
+        case .working: tealNS
+        case .done: okNS
         case .idle: mutedNS
         }
     }
@@ -146,75 +245,57 @@ enum Theme {
         static let card = 150.0
         static let master = 170.0
         static let tail = 460.0
+        static let masterShare = 0.75
         /// Seconds to come and to go.
         static let ease = 1.5
-        static let reach: Float = 18
+        static let reach: Float = 9
     }
 
     /// How much of a strand shows.
     enum Strand {
         static let rest = 0.13
-        static let done = 0.05
-        static let waiting = 0.45
+        static let done = 0.06
+        static let waiting = 0.36
+        static let breath = 0.07
         static let held = 0.50
-        static let glow = 0.40
+        static let glow = 0.22
         static let faint = 0.35
         /// The way of a message between two agents.
-        static let way = 0.42
-        /// Where light passes, outside its line.
-        static let halo: CGFloat = 5
+        static let way = 0.16
+        /// A light is lines in lines, each with its width and strength.
+        static let stream: [(width: CGFloat, strength: Double)] = [(9, 0.07), (4.5, 0.16), (1.8, 0.75)]
+        static let person: [(width: CGFloat, strength: Double)] = [(12, 0.05), (5, 0.15), (1.9, 0.85)]
     }
 
-    /// The light a state gives off, in rims, ports and strands.
-    static func light(_ state: RowState) -> NSColor? {
-        switch state {
-        case .needsYou: warmNS
-        case .failed: NSColor(hex: 0xFF7A85)
-        case .working: tealNS
-        case .done, .idle: nil
-        }
-    }
+    // MARK: Cards on sheets
 
-    // MARK: Glass
-
-    /// Contrast is even across a surface. In the dark look black lowers the
-    /// brightness of the blurred desktop and leaves its hue and saturation as
-    /// they are. In the light look white raises it. Nothing has a shape of
-    /// its own behind a text.
-    static let dimDark = 0.54
-    static let liftLight = 0.23
-    /// What a terminal adds, for the colors of its programs.
-    static let terminalDim = 0.32
-    /// The light tint of panels and cards.
-    static let tint = 0.04
-
-    /// A color of its own, so the glass is never grey: two deep hues over the
-    /// whole window, which tint a white, a grey and a black desktop alike.
-    static let livingDark: [(UInt32, Double)] = [(0x0A5F58, 0.38), (0x083C56, 0.38)]
-    static let livingLight: [(UInt32, Double)] = [(0x8FE6D4, 0.40), (0xA8DCEA, 0.40)]
-
-    /// Where the brightest backdrop ends up after the material, measured on
-    /// the compositor over white (dark look) and black (light look).
-    static let materialOverWhite = 0.72
-    static let materialOverBlack = 0.52
-
-    /// The tint of something that sits on a card.
     static let inset = white.opacity(0.08)
-
     static func shadow(_ lifted: Bool) -> Color { black.opacity(lifted ? 0.28 : 0.16) }
 
     // MARK: Terminal
+
+    enum Terminal {
+        static let size: CGFloat = 14
+        static let line: CGFloat = 23
+    }
+
+    /// What the person said, in the terminal.
+    static let saidNS = NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return NSColor(hex: isDark ? 0xFFCF70 : 0xE0A020).withAlphaComponent(isDark ? 0.09 : 0.18)
+    }
+    static func saidFont(_ size: CGFloat) -> NSFont { .systemFont(ofSize: size) }
 
     /// The 16 colors of a terminal, light and dark.
     static func ansi(dark: Bool) -> [UInt32] {
         dark
             ? [
-                0x1D1F23, 0xF2777A, 0x99CC99, 0xE6C07B, 0x74B4F5, 0xC99BE0, 0x66CCCC, 0xC9CCD1,
-                0x6B7079, 0xFF8F8F, 0xB0DFA8, 0xF5D79A, 0x97C8FA, 0xDBB5EE, 0x8BDDDD, 0xFFFFFF,
+                0x0A2226, 0xFF7A85, 0x8FF0A4, 0xFFCF70, 0x8FC7FF, 0xD9B8FF, 0x5FE0C8, 0xD6EBE6,
+                0xA9C9C3, 0xFF9AA2, 0xB4F7C2, 0xFFDE96, 0xB4DAFF, 0xE8D2FF, 0xA6F2E0, 0xEAFAF6,
             ]
             : [
-                0x1D1F23, 0xB3261E, 0x1E6B38, 0x8A5A00, 0x0B5CAD, 0x7A3E9D, 0x0B6E75, 0x7A7F87,
-                0x5C6068, 0xC93A30, 0x2A7F46, 0x9E6A00, 0x1A6FC4, 0x8D4FB1, 0x15818A, 0x3A3D42,
+                0x0B2A2C, 0xB0202E, 0x1F7A3D, 0x8A5600, 0x0B5CAD, 0x7A3E9D, 0x0B7068, 0x5E7A7C,
+                0x35585A, 0xB8303A, 0x1F7A3D, 0x8F5C00, 0x1A62B4, 0x8D4FB1, 0x0B7068, 0x24464A,
             ]
     }
 }
@@ -230,18 +311,27 @@ extension NSColor {
 enum TextStyle {
     case title, body, small, big, mono, field, label, word, glyph, hint
 
+    /// The same for text that is measured.
+    func nsFont(_ scale: CGFloat) -> NSFont {
+        switch self {
+        case .title: .systemFont(ofSize: 15 * scale, weight: .bold)
+        case .small, .label: .systemFont(ofSize: 14 * scale)
+        default: .systemFont(ofSize: 15 * scale)
+        }
+    }
+
     func font(_ scale: CGFloat) -> Font {
         switch self {
-        case .title: .system(size: 13.5 * scale, weight: .semibold)
-        case .body: .system(size: 12.5 * scale)
-        case .small: .system(size: 11.5 * scale)
+        case .title: .system(size: 15 * scale, weight: .bold)
+        case .body: .system(size: 15 * scale)
+        case .small: .system(size: 14 * scale)
         case .big: .system(size: 17 * scale, weight: .semibold)
-        case .field: .system(size: 16 * scale)
-        case .label: .system(size: 11.5 * scale, weight: .medium)
-        case .word: .system(size: 11.5 * scale, weight: .semibold)
+        case .field: .system(size: 15 * scale)
+        case .label: .system(size: 14 * scale)
+        case .word: .system(size: 15 * scale)
         case .glyph: .system(size: 10.5 * scale)
         case .hint: .system(size: 9 * scale, weight: .bold)
-        case .mono: .system(size: 12 * scale, design: .monospaced)
+        case .mono: .system(size: 14 * scale, design: .monospaced)
         }
     }
 }

@@ -10,7 +10,7 @@ public enum Preferences {
     static var fontSize: CGFloat {
         get {
             let size = defaults.double(forKey: "terminalFontSize")
-            return size == 0 ? 13 : min(max(size, 8), 32)
+            return size == 0 ? 14 : min(max(size, 8), 32)
         }
         set { defaults.set(Double(min(max(newValue, 8), 32)), forKey: "terminalFontSize") }
     }
@@ -73,8 +73,7 @@ public enum Preferences {
         if let name = defaults.string(forKey: "terminalFontName"), let font = NSFont(name: name, size: size) {
             return font
         }
-        return NSFont.userFixedPitchFont(ofSize: size)
-            ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        return NSFont.userFixedPitchFont(ofSize: size) ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
     }
 }
 
@@ -102,6 +101,10 @@ final class ScreenView: TerminalView {
             onPasteImage?(png)
         }
     }
+
+    var cellHeight: CGFloat { bounds.height > 0 ? cellSize.height : 0 }
+    /// The height of text in its row, without the room over it.
+    var textHeight: CGFloat { (font.ascender - font.descender + font.leading).rounded(.up) }
 
     // Selection and links only, and only from the host below.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -141,6 +144,8 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     /// Whether scrolling would reach a question, where a wheel is a key.
     var scrolls: () -> Bool = { true }
     private let isMaster: Bool
+    /// What the person said, drawn by the app over rows the screen leaves empty.
+    private var said: [SaidView] = []
 
     public init(paneID: String, location: RuntimeLocation, isMaster: Bool = false, metal: Bool = true) {
         self.isMaster = isMaster
@@ -231,6 +236,36 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
             screen.feed(byteArray: ArraySlice(raw.bindMemory(to: UInt8.self)))
         }
         screen.feeding = false
+        showSaid()
+    }
+
+    /// Finds the person's own lines on the screen and draws them as what they
+    /// are. A selection shows the rows as they came.
+    func showSaid() {
+        let terminal = screen.getTerminal()
+        let found = isMaster && screen.getSelection()?.isEmpty != false
+            ? SaidLines.find(rows: terminal.rows) { row, column in
+                guard let line = terminal.getLine(row: row), column < terminal.cols else { return nil }
+                let cell = line[column]
+                return (cell.getCharacter(), cell.attribute.bg != .defaultColor)
+            } : []
+        screen.hiddenRows = Set(found.flatMap { Array($0.rows) })
+        let height = screen.frame.height > 0 ? screen.cellHeight : 0
+        while said.count > found.count { said.removeLast().removeFromSuperview() }
+        while said.count < found.count {
+            let view = SaidView()
+            addSubview(view)
+            said.append(view)
+        }
+        for (view, item) in zip(said, found) {
+            view.text = item.text
+            let size = view.fitting(screen.frame.width)
+            // Text stands at the foot of its row.
+            let middle = screen.frame.maxY - CGFloat(item.rows.lowerBound + item.rows.upperBound + 1) / 2 * height
+                - (height - screen.textHeight) / 2
+            view.frame = NSRect(
+                x: screen.frame.minX, y: (middle - size.height / 2).rounded(), width: size.width, height: size.height)
+        }
     }
 
     /// The one gate of all input of this terminal.
@@ -295,6 +330,12 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         screen.needsDisplay = true
         let font = Preferences.terminalFont()
         if screen.font != font { screen.font = font }
+        let natural = font.ascender - font.descender + font.leading
+        let spacing = (Theme.Terminal.line * font.pointSize / Theme.Terminal.size - 0.5) / natural
+        if abs(screen.lineSpacing - spacing) > 0.001 { screen.lineSpacing = spacing }
+        screen.headInk = Theme.goldNS
+        screen.headCharacters = ["⏺", "●"]
+        said.forEach { $0.needsDisplay = true }
         needsLayout = true
     }
 
@@ -303,7 +344,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         applyTheme()
     }
 
-    static let inset: CGFloat = 16
+    static let inset: CGFloat = 23
 
     public override func layout() {
         super.layout()
@@ -312,7 +353,8 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         let room = bounds.width - 2 * Self.inset
         let most = isMaster ? CGFloat(Preferences.maxColumns) * cellWidth + 2 : room
         let frame = NSRect(
-            x: Self.inset, y: Self.inset, width: min(room, most), height: bounds.height - Self.inset - 10)
+            x: Self.inset, y: 17, width: min(room, most), height: bounds.height - 17 - (isMaster ? 33 : 8))
+        defer { showSaid() }
         guard frame.width > 20, frame.height > 20, screen.frame != frame else { return }
         screen.frame = frame
     }
@@ -403,11 +445,13 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
             report(.down(.left), event)
         } else {
             screen.mouseDown(with: event)
+            showSaid()
         }
     }
 
     public override func mouseDragged(with event: NSEvent) {
         mouseButtonDown ? report(.drag(.left), event) : screen.mouseDragged(with: event)
+        showSaid()
     }
 
     public override func mouseUp(with event: NSEvent) {

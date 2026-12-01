@@ -134,17 +134,10 @@ final class PictureTests: XCTestCase {
         return model
     }
 
-    private static func terminals(in view: NSView) -> [TerminalHost] {
-        if let host = view as? TerminalHost { return host.isHiddenOrHasHiddenAncestor ? [] : [host] }
-        return view.subviews.flatMap(terminals)
-    }
-
-    private static func draw(_ host: TerminalHost, in view: NSView, _ size: NSSize) {
+    static func draw(_ host: TerminalHost, in view: NSView, _ size: NSSize) {
         let screen = host.screen
         let box = screen.convert(screen.bounds, to: view)
         let place = NSRect(x: box.minX, y: view.isFlipped ? size.height - box.maxY : box.minY, width: box.width, height: box.height)
-        Theme.terminalNS.setFill()
-        place.fill()
         let scale = 2
         guard let bitmap = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: Int(box.width) * scale, pixelsHigh: Int(box.height) * scale,
@@ -153,6 +146,7 @@ final class PictureTests: XCTestCase {
         else { return }
         bitmap.size = box.size
         guard let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return }
+        context.cgContext.setAllowsFontSmoothing(false)
         // It clears its own ground, so its text is all that is in there.
         screen.displayIgnoringOpacity(screen.bounds, in: context)
         bitmap.draw(in: place, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
@@ -180,66 +174,20 @@ final class PictureTests: XCTestCase {
         _ name: String, size: NSSize = NSSize(width: 1440, height: 880), _ make: () -> AppModel
     ) throws {
         for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            // Glass and Metal are not in a cached picture, so the surfaces are
-            // solid here. Real glass is only judged on real windows.
-            let before = Preferences.defaults
-            let solid = UserDefaults(suiteName: "pictures-solid")!
-            solid.set(true, forKey: "opaque")
-            Preferences.defaults = solid
-            defer { Preferences.defaults = before }
             let model = make()
-            let view = NSHostingView(rootView: MainView(model: model, now: Self.now))
-            view.frame = NSRect(origin: .zero, size: size)
-            let window = NSWindow(
-                contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.appearance = NSAppearance(named: appearance)
-            window.contentView = view
-            // Two turns, so representables are made and laid out.
-            for _ in 0..<4 {
-                view.layoutSubtreeIfNeeded()
-                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-            }
-            guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
-                return XCTFail("no bitmap")
-            }
-            window.appearance?.performAsCurrentDrawingAppearance {
-                view.cacheDisplay(in: view.bounds, to: bitmap)
-            }
-            XCTAssertGreaterThan(Set(stride(from: 0, to: bitmap.pixelsWide, by: 37).map {
-                bitmap.colorAt(x: $0, y: bitmap.pixelsHigh / 2)?.description ?? ""
+            let parts = try MockupGateTests.Composite(model, size: size, dark: appearance == .darkAqua)
+            XCTAssertFalse(parts.stage.shownPanes.isEmpty, name)
+            // The lights in the middle of a prompt, a message between two agents
+            // and something the person said.
+            let lights = Self.strands(model, size, dark: appearance == .darkAqua)
+            let image = try parts.draw(on: size, lights: lights)
+            XCTAssertGreaterThan(Set(stride(from: 0, to: image.pixelsWide, by: 37).map {
+                image.colorAt(x: $0, y: image.pixelsHigh / 2)?.description ?? ""
             }).count, 1, "\(name) \(suffix) is blank")
             if let directory = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] {
-                try FileManager.default.createDirectory(
-                    atPath: directory, withIntermediateDirectories: true)
-                // Layer backgrounds are not part of the cache, so they are put
-                // under it here.
-                let image = NSImage(size: size)
-                image.lockFocus()
-                window.appearance?.performAsCurrentDrawingAppearance {
-                    Theme.windowNS.setFill()
-                    NSRect(origin: .zero, size: size).fill()
-                }
-                bitmap.draw(in: NSRect(origin: .zero, size: size))
-                // A cached picture leaves the terminals out, so each is drawn
-                // once more by its own drawing code, on its own ground.
-                window.appearance?.performAsCurrentDrawingAppearance {
-                    let shown = Self.terminals(in: view)
-                    let top = model.showsHistory || model.searching != nil
-                        ? nil : model.open.last.map { id in shown.filter { $0.paneID == id } } ?? shown
-                    for host in top ?? [] { Self.draw(host, in: view, size) }
-                }
-                // The strands as the GPU draws them, in the middle of a prompt,
-                // a message between two agents and something the person said.
-                if let strands = Self.strands(model, size, dark: suffix == "dark") {
-                    NSGraphicsContext.current?.cgContext.draw(strands, in: CGRect(origin: .zero, size: size))
-                }
-                image.unlockFocus()
-                let flat = image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))
-                try flat?.representation(using: .png, properties: [:])?.write(
-                    to: URL(fileURLWithPath: "\(directory)/\(name)-\(suffix).png"))
+                try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+                try MockupGateTests.write(image, "\(directory)/\(name)-\(suffix).png")
             }
-            window.contentView = nil
         }
     }
 

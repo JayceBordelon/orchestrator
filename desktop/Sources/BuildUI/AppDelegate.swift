@@ -152,6 +152,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         window.identifier = NSUserInterfaceItemIdentifier("main")
         window.contentView = NSHostingView(rootView: MainView(model: model))
         window.delegate = self
+        window.placeButtons()
         window.center()
         if !TestRun.isOn { window.setFrameAutosaveName("main") }
         self.window = window
@@ -173,7 +174,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     public static let hidden = TestRun.isHidden
     public static let quiet = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_DESKTOP_QUIET"] == "1"
 
-    public func windowDidBecomeKey(_ notification: Notification) { model.focusMessage() }
+    public func windowDidBecomeKey(_ notification: Notification) {
+        (window as? MainWindow)?.placeButtons()
+        model.focusMessage()
+    }
+
+    public func windowDidResize(_ notification: Notification) { (window as? MainWindow)?.placeButtons() }
+    public func windowDidExitFullScreen(_ notification: Notification) { (window as? MainWindow)?.placeButtons() }
 
     public func windowDidChangeOcclusionState(_ notification: Notification) {
         let seen = window?.occlusionState.contains(.visible) ?? false

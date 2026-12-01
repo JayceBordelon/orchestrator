@@ -26,11 +26,11 @@ final class StageTests: XCTestCase {
     }
 
     func testTenAgentsFitInOneRow() {
-        XCTAssertEqual(Stage.cardWidth(count: 10, inner: 1440 - 2 * Stage.edge), 129)
-        XCTAssertEqual(Stage.cardWidth(count: 10, inner: 1180 - 2 * Stage.edge), 103)
+        XCTAssertEqual(Stage.cardWidth(count: 10, inner: 1440 - 2 * Stage.edge), 133, accuracy: 0.01)
+        XCTAssertEqual(Stage.cardWidth(count: 10, inner: 1180 - 2 * Stage.edge), 107, accuracy: 0.01)
         for inner in stride(from: CGFloat(990), through: 5000, by: 37) {
             let width = Stage.cardWidth(count: 10, inner: inner)
-            XCTAssertLessThanOrEqual(width * 10 + Stage.cardGap * 9, inner)
+            XCTAssertLessThanOrEqual(width * 10 + Stage.cardGap(10) * 9, inner + 0.001)
         }
         // Below that the row scrolls, and says so by its room.
         XCTAssertEqual(Stage.cardWidth(count: 40, inner: 1400), Stage.narrowest)
@@ -100,27 +100,6 @@ final class StageTests: XCTestCase {
         XCTAssertTrue(motion.isAtRest)
     }
 
-    /// A question gets two shares, the others give room, nothing overlaps.
-    func testACardThatAsksGetsWiderSoftly() {
-        let ids = (0..<7).map { "a\($0)" }
-        var motion = RowMotion()
-        motion.follow(ids, inner: 1404, height: 120, animated: true)
-        let before = motion.places(inner: 1404, full: 120)
-        motion.follow(ids, wide: ["a2"], inner: 1404, height: 120, animated: true)
-        var largest: CGFloat = 0
-        var last = before
-        while motion.advance(1.0 / 120) {
-            let now = motion.places(inner: 1404, full: 120)
-            XCTAssertLessThanOrEqual(overlaps(now), 0.001)
-            XCTAssertLessThanOrEqual(now.last!.frame.maxX, 1404.01)
-            for (a, b) in zip(last, now) { largest = max(largest, abs(a.frame.minX - b.frame.minX)) }
-            last = now
-        }
-        XCTAssertLessThan(largest, 7)
-        XCTAssertEqual(last[2].frame.width, last[0].frame.width * 2, accuracy: 1)
-        XCTAssertLessThan(last[0].frame.width, before[0].frame.width)
-    }
-
     func testManyScroll() {
         var motion = RowMotion()
         motion.follow((0..<40).map { "a\($0)" }, inner: 900, height: 120, animated: true)
@@ -139,7 +118,7 @@ final class StageTests: XCTestCase {
                 spring.step(1 / rate, close: 0.01)
                 XCTAssertLessThanOrEqual(spring.value, 100)
             }
-            XCTAssertEqual(spring.value, 85.3, accuracy: 0.2)
+            XCTAssertEqual(spring.value, 76.9, accuracy: 0.2)
         }
     }
 }

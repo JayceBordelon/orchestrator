@@ -4,20 +4,29 @@ import SwiftUI
 
 /// The one place to type. Glass directly on the window.
 struct MessageBar: View {
-    static let least: CGFloat = 51
+    static let least: CGFloat = 53
+
+    static func sendWidth(_ scale: CGFloat) -> CGFloat {
+        ("Send" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 15 * scale)]).width.rounded(.up) + 30
+    }
 
     @ObservedObject var model: AppModel
     @ObservedObject var store: SessionStore
     @Environment(\.textScale) private var scale
-    @State private var textHeight: CGFloat = 22
+    @State private var textHeight: CGFloat = 18
+
+    private var line: CGFloat { 22.5 * scale }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.unit) {
+        VStack(alignment: .leading, spacing: 0) {
             if !lines.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { Fit($0.element, color: Theme.color(.needsYou)) }
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) {
+                        Fit($0.element, color: Theme.color(.needsYou)).modifier(Leading(size: 15, line: 22.5))
+                    }
                 }
                 .modifier(Tall(limit: 90))
+                .padding(.horizontal, 6).padding(.bottom, 8)
             }
             ForEach(Array(model.outbox.enumerated()), id: \.offset) { index, text in
                 HStack(alignment: .firstTextBaseline, spacing: Theme.unit) {
@@ -25,35 +34,39 @@ struct MessageBar: View {
                     Spacer(minLength: 0)
                     Button("Edit") { model.editQueued(index) }.buttonStyle(GlassButton())
                 }
+                .padding(.horizontal, 6).padding(.bottom, 9)
             }
-            HStack(alignment: .bottom, spacing: Theme.unit) {
-                MessageField(model: model, height: $textHeight, scale: scale, placeholder: placeholder)
-                    .frame(height: min(max(textHeight, 22), 150))
-                Button { model.toggleTerminalKeys() } label: {
-                    Image(systemName: model.wantsTerminal ? "keyboard.fill" : "keyboard")
-                        .font(TextStyle.field.font(scale))
-                        .foregroundStyle(model.wantsTerminal ? Theme.accent : Theme.muted)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Keys to the terminal, for menus and pickers (⌥⌘T)")
-                .accessibilityLabel("Keys to the terminal")
-                .accessibilityAddTraits(model.wantsTerminal ? .isSelected : [])
-            }
+            field
         }
-        .padding(.horizontal, 18).padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Panel { Theme.clear })
         .fixedSize(horizontal: false, vertical: true)
         .background(GeometryReader { proxy in
             Theme.clear
-                .onAppear { model.onBarHeight(proxy.size.height) }
-                .onChange(of: proxy.size.height) { model.onBarHeight(proxy.size.height) }
+                .onAppear { model.onBarHeight(proxy.size.height, fieldHeight) }
+                .onChange(of: [proxy.size.height, fieldHeight]) { model.onBarHeight(proxy.size.height, fieldHeight) }
         })
         .frame(maxHeight: .infinity, alignment: .bottom)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Message to the orchestrator")
+    }
+
+    private var fieldHeight: CGFloat { max(Self.least, min(max(textHeight, line), 150) + 30) }
+
+    private var field: some View {
+        HStack(alignment: .bottom, spacing: 0) {
+            MessageField(model: model, height: $textHeight, scale: scale, placeholder: placeholder)
+                .padding(.leading, 19).padding(.vertical, 15)
+                .frame(height: fieldHeight)
+            Button { model.sendMessage() } label: {
+                Fit("Send", whole: true)
+                    .frame(width: Self.sendWidth(scale), height: 32.5)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .opacity(model.canSend ? 1 : 0.35)
+            .allowsHitTesting(model.canSend)
+            .padding(.leading, 18).padding([.trailing, .bottom], 11)
+        }
     }
 
     /// What waits for an answer, two at most and then a count, and what went
@@ -61,10 +74,16 @@ struct MessageBar: View {
     private var lines: [String] {
         let waiting = store.waiting.map { row in
             let asked = row.question?.gist ?? ""
-            return asked.isEmpty ? "\(row.name) is waiting for you" : "\(row.name): \(asked)"
+            return asked.isEmpty ? "\(row.name) is waiting for you" : "\(row.name): \(Self.inside(asked))"
         }
         let more = waiting.count > 2 ? ["and \(waiting.count - 2) more"] : []
         return Array(waiting.prefix(2)) + more + [store.answerProblem ?? model.notice].compactMap { $0 }
+    }
+
+    /// A sentence after a colon does not start large, but for a name.
+    static func inside(_ text: String) -> String {
+        guard text.dropFirst().first?.isLowercase == true else { return text }
+        return text.prefix(1).lowercased() + text.dropFirst()
     }
 
     private var placeholder: String {
@@ -111,6 +130,7 @@ private struct MessageField: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? MessageText else { return }
         view.font = .systemFont(ofSize: 15 * scale)
+        view.setLine(22.5 * scale)
         view.textColor = Theme.textNS
         view.insertionPointColor = Theme.textNS
         view.placeholder = placeholder
@@ -131,6 +151,26 @@ final class MessageText: NSTextView {
         model?.draft = string
         back = 0
         report()
+    }
+
+    /// How far a line's text is under its top.
+    private var lift: CGFloat {
+        guard let font else { return 0 }
+        return max(0, (line - (font.ascender - font.descender + font.leading)) / 2)
+    }
+
+    private var line: CGFloat = 0
+
+    func setLine(_ height: CGFloat) {
+        guard height != line, let font else { return }
+        line = height
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = height
+        style.maximumLineHeight = height
+        defaultParagraphStyle = style
+        let baseline = (height - (font.ascender - font.descender)) / 2
+        typingAttributes = [.font: font, .foregroundColor: Theme.textNS, .paragraphStyle: style, .baselineOffset: baseline]
+        textStorage?.setAttributes(typingAttributes, range: NSRange(location: 0, length: (string as NSString).length))
     }
 
     func report() {
@@ -178,6 +218,6 @@ final class MessageText: NSTextView {
         super.draw(rect)
         guard string.isEmpty, let font else { return }
         (placeholder as NSString).draw(
-            at: .zero, withAttributes: [.font: font, .foregroundColor: Theme.mutedNS.withAlphaComponent(0.7)])
+            at: NSPoint(x: 0, y: lift), withAttributes: [.font: font, .foregroundColor: Theme.mutedNS])
     }
 }

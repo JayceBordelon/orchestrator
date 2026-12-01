@@ -39,37 +39,46 @@ private final class FlippedView: NSView {
 }
 
 /// One agent's card: a host that is laid out for the card's width, in a frame
-/// that opens and closes around it.
+/// that opens and closes around it. Its glass is drawn by the world.
 private final class CardHost: NSView {
     let host: NSHostingView<Staged<AgentCard>>
-    /// Beside the host and not in it: each time SwiftUI adds a glass view,
-    /// AppKit keeps some of what it cost.
-    let glass = GlassView.make(radius: Theme.Radius.card)
     override var isFlipped: Bool { true }
 
     init(_ card: Staged<AgentCard>) {
         host = NSHostingView(rootView: card)
         super.init(frame: .zero)
         wantsLayer = true
+        layer?.masksToBounds = true
+        layer?.cornerRadius = Theme.Radius.card
         host.sizingOptions = []
-        addSubview(glass)
         addSubview(host)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func show(_ place: RowMotion.Place, isSolid: Bool) {
-        if glass.isHidden != isSolid { glass.isHidden = isSolid }
+    func show(_ place: RowMotion.Place) {
         frame = place.frame
-        // Its shadow may leave a card that stands, but not one that opens.
-        layer?.masksToBounds = place.opacity < 1
         alphaValue = place.opacity
         let size = NSSize(width: place.contentWidth, height: place.frame.height)
-        if host.frame.size != size {
-            host.setFrameSize(size)
-            glass.setFrameSize(size)
+        if host.frame.size != size { host.setFrameSize(size) }
+    }
+}
+
+/// How far each layer of a card's state shows. They fade on their own.
+private struct CardLook: Equatable {
+    var ask = 0.0, failed = 0.0, done = 0.0, selected = 0.0
+
+    /// One step toward `want`. True while it is on its way.
+    mutating func step(to want: CardLook, _ seconds: Double) -> Bool {
+        let share = 1 - exp(-Theme.Motion.state * seconds)
+        var moves = false
+        for key in [\CardLook.ask, \.failed, \.done, \.selected] {
+            let far = want[keyPath: key] - self[keyPath: key]
+            self[keyPath: key] = abs(far) < 0.004 ? want[keyPath: key] : self[keyPath: key] + far * share
+            moves = moves || self[keyPath: key] != want[keyPath: key]
         }
+        return moves
     }
 }
 
@@ -86,7 +95,8 @@ final class StageView: NSView {
     private var rows: [AgentRow] = []
     private let rowView = FlippedView()
     private let pane = FlippedView()
-    private let paneGlass: NSHostingView<Staged<PaneGlass>>
+    private let world = WorldView()
+    private var looks: [String: CardLook] = [:]
     private let paneHost: NSHostingView<Staged<OrchestratorPane>>
     private let barHost: NSHostingView<Staged<MessageBar>>
     private let strands: StrandView
@@ -101,7 +111,6 @@ final class StageView: NSView {
         self.model = model
         self.settings = settings
         store = model.store
-        paneGlass = NSHostingView(rootView: Staged(settings: settings, name: "glass", content: PaneGlass()))
         paneHost = NSHostingView(
             rootView: Staged(settings: settings, name: "pane", content: OrchestratorPane(model: model, store: model.store, now: settings.now)))
         barHost = NSHostingView(
@@ -115,20 +124,19 @@ final class StageView: NSView {
         pane.wantsLayer = true
         pane.layer?.masksToBounds = true
         pane.layer?.cornerRadius = Theme.Radius.panel
-        pane.layer?.cornerCurve = .continuous
-        for host in [paneGlass, paneHost, barHost] as [NSView] { host.autoresizingMask = [] }
-        paneGlass.sizingOptions = []
+        
+        for host in [paneHost, barHost] as [NSView] { host.autoresizingMask = [] }
         paneHost.sizingOptions = []
         barHost.sizingOptions = []
-        pane.addSubview(paneGlass)
         pane.addSubview(paneHost)
-        for view in [rowView, pane, barHost, strands, leftCount, rightCount] as [NSView] { addSubview(view) }
+        for view in [world, rowView, pane, barHost, strands, leftCount, rightCount] as [NSView] { addSubview(view) }
         rowView.setAccessibilityElement(true)
         rowView.setAccessibilityRole(.group)
         rowView.setAccessibilityLabel("Agents")
         setAccessibilityChildrenInNavigationOrder([rowView, pane, barHost])
         model.strands.moveStage = { [weak self] in self?.move($0) ?? false }
-        model.onBarHeight = { [weak self] in self?.setBarHeight($0) }
+        model.onBarHeight = { [weak self] in self?.setBarHeight($0, field: $1) }
+        model.onSendChange = { [weak self] in self?.place() }
         store.$rows.sink { [weak self] in self?.show($0) }.store(in: &bag)
         settings.$scale.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.measure() }
@@ -156,7 +164,7 @@ final class StageView: NSView {
     private var shownWidth: CGFloat = 0
 
     private func show(_ row: AgentRow) {
-        let card = AgentCard(model: model, row: row, now: settings.now, width: cardWidth(row), scale: settings.scale)
+        let card = AgentCard(model: model, row: row, now: settings.now, width: cardWidth, scale: settings.scale)
         let staged = Staged(settings: settings, name: row.id, content: card)
         if let host = cards[row.id] {
             host.host.rootView = staged
@@ -167,45 +175,45 @@ final class StageView: NSView {
         }
     }
 
+    private func wantedLook(_ row: AgentRow) -> CardLook {
+        CardLook(
+            ask: row.state == .needsYou ? 1 : 0, failed: row.state == .failed ? 1 : 0, done: row.state == .done ? 1 : 0,
+            selected: model.open.contains(row.id) ? 1 : 0)
+    }
+
     /// The width at which no name and no state breaks inside a word.
     private var least: CGFloat { AgentCard.leastWidth(rows, scale: settings.scale) }
-    private var wide: Set<String> { Set(rows.filter { $0.state == .needsYou && $0.question != nil }.map(\.id)) }
 
-    private var shareWidth: CGFloat {
-        let shares = CGFloat(rows.count) + CGFloat(wide.count) * (Stage.questionShares - 1)
-        return Stage.cardWidth(count: rows.count, shares: shares, inner: stage.inner, least: least)
-    }
-
-    private func cardWidth(_ row: AgentRow) -> CGFloat {
-        wide.contains(row.id) ? shareWidth * Stage.questionShares : shareWidth
-    }
+    private var cardWidth: CGFloat { Stage.cardWidth(count: rows.count, inner: stage.inner, least: least) }
 
     /// How tall the row has to be for its tallest card, and where it goes.
     private func measure() {
         guard bounds.width > 1 else { return }
-        if shareWidth != shownWidth {
-            shownWidth = shareWidth
+        if cardWidth != shownWidth {
+            shownWidth = cardWidth
             rows.forEach(show)
         }
         let tallest = rows.map { row -> CGFloat in
-            let width = cardWidth(row)
-            // Without its glass, which is costly to make.
-            let text = AgentCardText(row: row, now: settings.now, width: width, scale: settings.scale)
-                .padding(AgentCard.inset).frame(width: width)
+            let width = cardWidth
+            let text = AgentCardText(row: row, width: width, scale: settings.scale)
+                .padding(AgentCard.inset(width, settings.scale)).frame(width: width)
                 .environment(\.textScale, settings.scale)
             return NSHostingController(rootView: text).sizeThatFits(in: CGSize(width: width, height: 10_000)).height
         }.max() ?? 0
         let limit = min(Stage.tallestRow(bounds.size, bar: barHeight), Stage.tallest * max(settings.scale, 1))
-        full = rows.isEmpty ? full : min(tallest.rounded(.up), limit)
+        full = rows.isEmpty ? full : min(max(tallest.rounded(), Stage.lowest), max(limit, 60))
         motion.follow(
-            rows.map(\.id), wide: wide, inner: stage.inner, height: full, least: least, animated: canMove)
+            rows.map(\.id), inner: stage.inner, height: full, least: least, animated: canMove)
+        for row in rows where looks[row.id] == nil || !canMove { looks[row.id] = wantedLook(row) }
+        if !canMove { barLook = wantedBar }
         if canMove { model.strands.wake() } else { motion.settle() }
         place()
     }
 
-    private func setBarHeight(_ height: CGFloat) {
-        guard abs(height - barHeight) > 0.5 else { return }
+    private func setBarHeight(_ height: CGFloat, field: CGFloat) {
+        guard abs(height - barHeight) > 0.2 || abs(field - fieldHeight) > 0.2 else { return }
         barHeight = height
+        fieldHeight = field
         needsLayout = true
     }
 
@@ -217,11 +225,22 @@ final class StageView: NSView {
     // MARK: Motion
 
     private func move(_ step: Double) -> Bool {
-        guard !motion.isAtRest else { return false }
-        let moves = motion.advance(step)
+        var fades = false
+        for row in rows { fades = looks[row.id, default: CardLook()].step(to: wantedLook(row), step) || fades }
+        fades = barLook.step(to: wantedBar, step) || fades
+        // The world lives only while something else is drawn anyway.
+        drifted += step
+        if drifted > 0.1 {
+            world.drift += drifted * Theme.Motion.drift
+            drifted = 0
+            world.draw()
+        }
+        guard !motion.isAtRest || fades || shownPanes.isEmpty else { return false }
+        let moves = motion.advance(step) || fades
         for (id, host) in cards where !motion.items.contains(where: { $0.id == id }) {
             host.removeFromSuperview()
             cards[id] = nil
+            looks[id] = nil
         }
         place()
         return moves
@@ -235,16 +254,64 @@ final class StageView: NSView {
         rowView.frame = row
         var ends: [String: CGRect] = [:]
         for place in motion.places(inner: stage.inner, full: full) {
-            cards[place.id]?.show(place, isSolid: settings.surfaces.isSolid)
+            cards[place.id]?.show(place)
             ends[place.id] = place.frame.offsetBy(dx: row.minX, dy: row.minY)
         }
         placeCounts(row, ends)
         placePane(room)
         barHost.frame = stage.bar
         strands.frame = bounds
+        world.frame = bounds
+        showWorld(room, row, ends)
         CATransaction.commit()
-        model.strands.place(StrandSpace(orchestrator: room, row: row), cards: ends)
+        model.strands.place(StrandSpace(orchestrator: room, row: row, field: shownField), cards: ends)
     }
+
+    /// The bar's own light: the cursor in it, and something that waits.
+    private var drifted = 0.0
+    private var barLook = CardLook(selected: 1)
+    private var wantedBar: CardLook { CardLook(ask: store.waiting.isEmpty ? 0 : 1, selected: 1) }
+
+    /// Every pane of glass, where its content stands.
+    private func showWorld(_ room: CGRect, _ row: CGRect, _ ends: [String: CGRect]) {
+        let dark = world.isDark, solid = settings.surfaces.isSolid
+        var panes: [PanePart] = []
+        for place in motion.places(inner: stage.inner, full: full) {
+            guard let frame = ends[place.id] else { continue }
+            let look = looks[place.id] ?? CardLook()
+            panes.append(PanePart(
+                frame: frame, radius: Theme.Radius.card,
+                look: Theme.Glass.card(
+                    dark: dark, solid: solid, ask: look.ask, failed: look.failed, done: look.done,
+                    selected: look.selected),
+                opacity: place.opacity * shown(frame, in: row)))
+        }
+        panes.append(PanePart(frame: room, look: Theme.Glass.pane(dark: dark, solid: solid)))
+        let field = shownField
+        panes.append(PanePart(
+            frame: field, look: Theme.Glass.bar(dark: dark, solid: solid, focus: barLook.selected, waits: barLook.ask)))
+        var send = Theme.Glass.send(dark: dark, enabled: model.canSend)
+        send.frame = CGRect(x: field.maxX - 11 - sendWidth, y: field.maxY - 11 - 32.5, width: sendWidth, height: 32.5)
+        panes.append(send)
+        shownPanes = panes
+        world.show(panes, flat: solid)
+    }
+
+    /// A card at an edge where others are out of sight goes out with its text.
+    private func shown(_ card: CGRect, in row: CGRect) -> Double {
+        guard motion.scrollRoom(inner: stage.inner) > 0 else { return 1 }
+        let left = leftCount.isHidden ? 0 : (card.midX - row.minX - 70) / 50
+        let right = rightCount.isHidden ? 0 : (row.maxX - card.midX - 70) / 50
+        return Double(min(leftCount.isHidden ? 1 : max(0, min(1, left)), rightCount.isHidden ? 1 : max(0, min(1, right))))
+    }
+
+    private var sendWidth: CGFloat { MessageBar.sendWidth(settings.scale) }
+    private var shownField: CGRect {
+        let bar = stage.bar
+        return CGRect(x: bar.minX, y: bar.maxY - fieldHeight, width: bar.width, height: fieldHeight)
+    }
+    private var fieldHeight = MessageBar.least
+    private(set) var shownPanes: [PanePart] = []
 
     /// How many are out of sight on each side, and whether one of them waits. A
     /// click shows the nearest that waits, or the next ones.
@@ -288,8 +355,8 @@ final class StageView: NSView {
     private func reveal(_ hidden: [AgentRow], isLeft: Bool) {
         let wanted = hidden.first { $0.state == .needsYou } ?? (isLeft ? hidden.last : hidden.first)
         guard let wanted, let index = rows.firstIndex(where: { $0.id == wanted.id }) else { return }
-        let before = rows[..<index].reduce(CGFloat(0)) { $0 + cardWidth($1) + Stage.cardGap }
-        let middle = before + cardWidth(wanted) / 2 - stage.inner / 2
+        let before = rows[..<index].reduce(CGFloat(0)) { sum, _ in sum + cardWidth + Stage.cardGap(rows.count) }
+        let middle = before + cardWidth / 2 - stage.inner / 2
         motion.scroll = min(max(middle, 0), motion.scrollRoom(inner: stage.inner))
         place()
         model.strands.wake()
@@ -301,7 +368,6 @@ final class StageView: NSView {
         let isFirst = pane.frame.isEmpty
         let isNewWidth = abs(pane.frame.width - room.width) > 0.5
         pane.frame = room
-        paneGlass.frame = pane.bounds
         if motion.isAtRest || isFirst || isNewWidth {
             let rest = Stage(size: bounds.size, rowHeight: CGFloat(motion.height.target), barHeight: barHeight)
                 .orchestrator(full: full)
@@ -347,20 +413,12 @@ struct EdgeCount: View, Equatable {
 
     var body: some View {
         Button(action: act) {
-            HStack(spacing: 4) {
-                if isLeft { arrow("chevron.left") }
-                Fit("\(count)", .title, color: waits ? Theme.color(.needsYou) : Theme.text, whole: true)
-                if !isLeft { arrow("chevron.right") }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .modifier(Card(kind: waits ? .needsYou : .plain))
+            Fit("\(count)", .title, color: waits ? Theme.color(.needsYou) : Theme.muted, whole: true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isLeft ? .leading : .trailing)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(count) more agents \(isLeft ? "before" : "after")" + (waits ? ", one needs you" : ""))
-    }
-
-    private func arrow(_ name: String) -> some View {
-        Image(systemName: name).font(TextStyle.hint.font(1)).foregroundStyle(Theme.muted)
     }
 }
 

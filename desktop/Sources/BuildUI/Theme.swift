@@ -170,11 +170,13 @@ struct Flow<Leading: View, Trailing: View>: View {
     }
 }
 
-/// State as a word in its color. The shape beside it repeats it for people
-/// who do not see the color.
+/// State as a word in its color. People who do not see colors get a shape too.
 struct StateLabel: View {
     let state: RowState
-    var hasSymbol = true
+    /// Instead of the state's own word.
+    var word: String?
+    /// On a card, the width there is.
+    var room: CGFloat?
 
     var symbol: String {
         switch state {
@@ -188,18 +190,21 @@ struct StateLabel: View {
 
     @Environment(\.textScale) private var scale
     @Environment(\.mayEase) private var mayEase
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var needsShape
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            if hasSymbol { Image(systemName: symbol).font(TextStyle.glyph.font(scale)).accessibilityHidden(true) }
-            // Its words may stand under each other, each is whole.
-            Text(state.word).font(TextStyle.word.font(scale))
+            if needsShape { Image(systemName: symbol).font(TextStyle.glyph.font(scale)).accessibilityHidden(true) }
+            if let room {
+                Lines(text: word ?? state.word, color: Theme.color(state), room: room)
+            } else {
+                Text(state.word).font(TextStyle.word.font(scale)).probe("state")
+            }
         }
         .foregroundStyle(Theme.color(state))
         .contentTransition(.opacity)
         .animation(mayEase ? .easeInOut(duration: Theme.Motion.settle) : nil, value: state)
         .fixedSize(horizontal: false, vertical: true)
-        .probe("state")
     }
 }
 
@@ -225,86 +230,93 @@ struct GlassButton: ButtonStyle {
     }
 }
 
-/// A card: a piece of clear glass of its own. Light makes it, not fill.
+/// A block on a sheet or in a page, a little lighter than what it lies on.
 struct Card: ViewModifier {
-    enum Kind: Equatable { case plain, working, needsYou, done }
-
-    var kind = Kind.plain
-    var selected = false
-    /// A card on the stage has its glass in the host around it.
-    var hasGlass = true
-    @State private var hovered = false
+    var needsYou = false
     @Environment(\.surfaces) private var surfaces
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var still
-
-    static let radius = Theme.Radius.card
-
-    private var tint: Double {
-        let base = kind == .done ? 0.015 : 0.035
-        return base + (selected ? 0.025 : 0) + (hovered ? 0.015 : 0)
-    }
-
-    private var accent: Color? {
-        if selected { return Theme.accent }
-        return switch kind {
-        case .needsYou: Theme.warm
-        case .working: Theme.teal
-        case .plain, .done: nil
-        }
-    }
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card)
         content
             .clipShape(shape)
-            .background {
-                ZStack {
-                    if surfaces.isSolid {
-                        shape.fill(Theme.panel)
-                    } else {
-                        if hasGlass { ClearGlass(radius: Self.radius) }
-                        shape.fill(Theme.white.opacity(tint))
-                    }
-                    if kind == .needsYou {
-                        // Warm from inside, strongest at the foot.
-                        shape.fill(
-                            RadialGradient(
-                                colors: [Theme.warm.opacity(0.14), Theme.warm.opacity(0)],
-                                center: .bottom, startRadius: 0, endRadius: 260))
-                    }
-                    // The inner glow from above.
-                    shape.fill(
-                        LinearGradient(
-                            colors: [Theme.white.opacity(scheme == .dark ? 0.05 : 0.20), Theme.clear],
-                            startPoint: .top, endPoint: .init(x: 0.5, y: 0.3)))
-                }
-                .shadow(color: Theme.shadow(hovered), radius: hovered ? 12 : 7, y: hovered ? 6 : 3)
+            .background(shape.fill(surfaces.isSolid ? Theme.panel : Theme.inset))
+            .overlay(shape.strokeBorder(
+                surfaces.moreContrast ? Theme.text : needsYou ? Theme.color(.needsYou) : Theme.line,
+                lineWidth: Theme.Stroke.rim))
+    }
+}
+
+/// Text in lines of the design's height, broken where the words allow it and as
+/// far on each line as they go. Only a word that is wider than the room breaks.
+struct Lines: View {
+    let text: String
+    var style: TextStyle = .body
+    var color: Color = Theme.text
+    /// The width there is for it.
+    let room: CGFloat
+    @Environment(\.textScale) private var scale
+
+    private var size: CGFloat { style == .small ? 14 : 15 }
+
+    static func broken(_ text: String, font: NSFont, room: CGFloat) -> [String] {
+        func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
+        var lines: [String] = []
+        var line = ""
+        for word in text.split(whereSeparator: \.isWhitespace).map(String.init) {
+            let longer = line.isEmpty ? word : line + " " + word
+            if width(longer) <= room {
+                line = longer
+                continue
             }
-            .overlay { rim(shape) }
-            .offset(y: hovered && !still ? -1 : 0)
-            .contentShape(shape)
-            .onHover { hovered = $0 }
-            .animation(still ? nil : .easeOut(duration: Theme.Motion.quick), value: hovered)
+            if !line.isEmpty { lines.append(line) }
+            var parts = width(word) <= room ? [word] : pieces(word, font: font, room: room)
+            line = parts.removeLast()
+            lines += parts
+        }
+        return line.isEmpty ? lines : lines + [line]
     }
 
-    /// Bright at the top left, faint at the bottom right, like an edge that
-    /// catches the light.
-    @ViewBuilder private func rim(_ shape: RoundedRectangle) -> some View {
-        if surfaces.moreContrast {
-            shape.strokeBorder(Theme.text, lineWidth: Theme.Stroke.rim)
-        } else {
-            let top = scheme == .dark ? 0.55 : 1.0
-            let light = accent ?? Theme.white
-            shape.strokeBorder(
-                LinearGradient(
-                    stops: [
-                        .init(color: light.opacity(kind == .done ? top * 0.6 : top), location: 0),
-                        .init(color: light.opacity(0.10), location: 0.45),
-                        .init(color: light.opacity(0.28), location: 1),
-                    ], startPoint: .topLeading, endPoint: .bottomTrailing),
-                lineWidth: accent == nil ? Theme.Stroke.rim : Theme.Stroke.accent)
+    /// A word that is wider than a line, broken at its separators if it has any.
+    private static func pieces(_ word: String, font: NSFont, room: CGFloat) -> [String] {
+        let whole = Fit.breakable(word)
+        let setter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: whole, attributes: [.font: font]))
+        let length = (whole as NSString).length
+        var found: [String] = [], at = 0
+        while at < length {
+            let count = max(1, CTTypesetterSuggestLineBreak(setter, at, Double(max(room, 1))))
+            found.append((whole as NSString).substring(with: NSRange(location: at, length: count)))
+            at += count
         }
+        return found.isEmpty ? [word] : found
+    }
+
+    var body: some View {
+        let lines = Self.broken(text, font: style.nsFont(scale), room: room)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { line in
+                Text(line.element).font(style.font(scale)).foregroundStyle(color)
+                    .fixedSize()
+                    .frame(height: size * 1.5 * scale)
+                    .transition(.opacity)
+            }
+        }
+        .probe("text")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+    }
+}
+
+/// The line height of the design, with the same room over and under each line.
+struct Leading: ViewModifier {
+    let size: CGFloat
+    let line: CGFloat
+    @Environment(\.textScale) private var scale
+
+    func body(content: Content) -> some View {
+        let font = NSFont.systemFont(ofSize: size * scale)
+        let own = (font.ascender - font.descender + font.leading).rounded(.up)
+        let more = max(0, line * scale - own)
+        content.lineSpacing(more).padding(.vertical, more / 2)
     }
 }
 

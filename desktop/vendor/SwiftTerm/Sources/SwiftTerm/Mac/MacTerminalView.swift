@@ -698,6 +698,23 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         didSet { if oldValue != cellBackgroundOpacity { needsDisplay = true } }
     }
 
+    public var cellSize: CGSize {
+        cellDimension.map { CGSize(width: $0.width, height: $0.height) } ?? .zero
+    }
+
+    /// Rows of the screen that are left empty, because the host draws them.
+    public var hiddenRows: Set<Int> = [] {
+        didSet {
+            guard oldValue != hiddenRows else { return }
+            terminal.updateFullScreen()
+            queuePendingDisplay()
+        }
+    }
+
+    /// The color of what starts a row, if it is one of these.
+    public var headInk: NSColor?
+    public var headCharacters: Set<Character> = []
+
     /// This controls whether the backspace should send ^? or ^H, the default is ^?
     public var backspaceSendsControlH: Bool = false
     

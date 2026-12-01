@@ -25,8 +25,13 @@ final class StrandRenderer {
             return out;
         }
         fragment float4 strand_fragment(Out in [[stage_in]]) {
-            float d = length(in.offset) / in.soft;
-            return in.color * exp(-d * d);
+            float d = length(in.offset);
+            if (in.soft < 0) {
+                float k = d / -in.soft;
+                return in.color * (k < 0.3 ? mix(1.0, 0.35, k / 0.3) : mix(0.35, 0.0, min((k - 0.3) / 0.7, 1.0)));
+            }
+            float pixel = max(fwidth(in.offset.x), 0.0001);
+            return in.color * clamp((in.soft - d) / pixel + 0.5, 0.0, 1.0);
         }
         struct OrbitIn { float2 position; float across; float along; };
         struct OrbitOut { float4 position [[position]]; float across; float along; };
@@ -48,10 +53,11 @@ final class StrandRenderer {
                 e = sin(M_PI_F * pow(k, 1.7));
             }
             // A thin bright line in a wide soft glow.
-            float shape = 0.80 * exp(-d * d / 1.1) + 0.16 * exp(-d * d / 9.0) + 0.10 * exp(-d * d / 60.0);
-            shape *= smoothstep(18.0, 12.0, d);
-            float3 color = mix(l.tail.rgb, l.body.rgb, smoothstep(0.55, 0.8, k));
-            color = mix(color, l.head.rgb, smoothstep(0.82, 0.96, k));
+            float pixel = max(fwidth(in.across), 0.0001);
+            float4 in_ = clamp((float4(8, 4, 2, 0.85) - d) / pixel + 0.5, 0.0, 1.0);
+            float shape = dot(in_, float4(0.035, 0.075, 0.13, 0.80));
+            float3 color = mix(l.tail.rgb, l.body.rgb, smoothstep(0.69, 0.71, k));
+            color = mix(color, l.head.rgb, smoothstep(0.89, 0.91, k));
             if (l.numbers.y <= 0) color = l.tail.rgb;
             float a = shape * e * l.numbers.w;
             return float4(color * a, a);
@@ -71,8 +77,9 @@ final class StrandRenderer {
             target.isBlendingEnabled = true
             target.sourceRGBBlendFactor = .one
             target.sourceAlphaBlendFactor = .one
-            target.destinationRGBBlendFactor = .oneMinusSourceAlpha
-            target.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            // Light adds up where it crosses.
+            target.destinationRGBBlendFactor = .one
+            target.destinationAlphaBlendFactor = .one
             return try? device.makeRenderPipelineState(descriptor: descriptor)
         }
         guard let strand = pipeline("strand"), let ring = pipeline("orbit") else { return nil }
@@ -142,7 +149,7 @@ final class StrandRenderer {
             // `setVertexBytes` takes at most 4 KB.
             guard !vertices.isEmpty, vertices.count * MemoryLayout<OrbitVertex>.stride <= 4096 else { continue }
             let way = OrbitRing.length(orbit.card, orbit.radius)
-            let rise = orbit.strength * orbit.strength * (3 - 2 * orbit.strength)
+            let rise = orbit.strength * orbit.strength * (3 - 2 * orbit.strength) * (id == StrandField.orchestrator ? Theme.Orbit.masterShare : 1)
             var light = OrbitLight(
                 area: SIMD4(Float(bounds.width), Float(bounds.height), 0, 0), tail: tone(tones.0), body: tone(tones.1),
                 head: tone(tones.2),
@@ -175,23 +182,10 @@ final class StrandRenderer {
     /// A picture of the field, drawn off screen.
     func image(_ field: StrandField, _ frame: Frame) -> CGImage? {
         let width = Int(frame.size.width * frame.scale), height = Int(frame.size.height * frame.scale)
-        let options = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
-        options.usage = .renderTarget
-        options.storageMode = .shared
-        guard width > 0, height > 0, let texture = device.makeTexture(descriptor: options),
-            let buffer = draw(field, frame, into: texture)
-        else { return nil }
+        guard let texture = device.makePicture(width, height), let buffer = draw(field, frame, into: texture) else {
+            return nil
+        }
         buffer.waitUntilCompleted()
-        guard buffer.status == .completed else { return nil }
-        var bytes = [UInt8](repeating: 0, count: width * height * 4)
-        texture.getBytes(
-            &bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
-        let layout = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
-        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
-        return CGImage(
-            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: layout), provider: provider,
-            decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        return buffer.status == .completed ? texture.picture() : nil
     }
 }

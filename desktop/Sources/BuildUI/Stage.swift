@@ -5,24 +5,24 @@ import Foundation
 /// them, the message bar at the bottom. Pure, y down.
 struct Stage: Equatable {
     /// The height of the window's own controls.
-    static let chrome: CGFloat = 40
+    static let chrome: CGFloat = 49
+    /// The middle of the window's first button.
+    static let buttons = CGPoint(x: 43, y: 25)
     /// Room over the row for what agents send each other.
     static let arcs: CGFloat = 34
     /// The calm gap the strands rise through.
     static let strands: CGFloat = 82
-    static let edge: CGFloat = 18
+    static let edge: CGFloat = 19
     static let barGap: CGFloat = 14
-    static let cardGap: CGFloat = 12
-    static let widest: CGFloat = 300
+    /// Between cards, less when there are many.
+    static func cardGap(_ count: Int) -> CGFloat { count > 6 ? 8 : 12 }
+    static let widest: CGFloat = 330
     /// The least there is, when no word needs more.
     static let narrowest: CGFloat = 88
-    /// Under this a state is its word alone.
-    static let withSymbol: CGFloat = 110
-    /// How many shares a card takes that shows a question.
-    static let questionShares: CGFloat = 2
     /// The row gets no taller than this, at the usual text size. What does not
     /// fit in a card scrolls there, and the bar says what matters.
-    static let tallest: CGFloat = 150
+    static let tallest: CGFloat = 240
+    static let lowest: CGFloat = 122
     /// Under this a card leaves its task text away.
     static let withTask: CGFloat = 200
     /// The orchestrator never gets less than this.
@@ -59,11 +59,9 @@ struct Stage: Equatable {
 
     /// The width of a card when `count` share the row. Ten fit at every window
     /// the app allows. Past the narrowest the row scrolls.
-    static func cardWidth(
-        count: Int, shares: CGFloat? = nil, inner: CGFloat, least: CGFloat = narrowest
-    ) -> CGFloat {
+    static func cardWidth(count: Int, inner: CGFloat, least: CGFloat = narrowest) -> CGFloat {
         guard count > 0 else { return widest }
-        let shared = (inner - cardGap * CGFloat(count - 1)) / (shares ?? CGFloat(count))
-        return min(widest, max(least, shared.rounded(.down)))
+        let shared = (inner - cardGap(count) * CGFloat(count - 1)) / CGFloat(count)
+        return min(widest, max(least, shared))
     }
 }

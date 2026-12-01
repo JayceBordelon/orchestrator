@@ -132,6 +132,17 @@ public enum Mark {
         return path
     }
 
+    /// The mark with every strand, for a place where it may be fine.
+    public static func fine(in rect: CGRect) -> CGPath {
+        let path = CGMutablePath()
+        for strand in three { path.addPath(outline(samples(strand, boldness: 1), in: rect, share: fineShare)) }
+        return path
+    }
+
+    static let fineShare: CGFloat = 0.92
+    /// Where the head is.
+    static func head(in rect: CGRect) -> CGPoint { place(point(1, out: 0), in: rect, share: fineShare) }
+
     /// The mark as flat forms, for glyphs.
     public static func glyph(in rect: CGRect, size: CGFloat) -> CGPath {
         // A bolder form reaches further out.

@@ -38,8 +38,6 @@ struct RowMotion {
     struct Item: Equatable {
         let id: String
         var presence: Spring
-        /// How many shares of the row it takes.
-        var weight: Spring
         var isLeaving = false
     }
 
@@ -52,23 +50,24 @@ struct RowMotion {
         var opacity: Double
     }
 
-    static let pull = 3.4
+    static let pull = 2.8
 
     private(set) var items: [Item] = []
     private(set) var width = Spring(Double(Stage.widest), pull: pull)
     private(set) var height = Spring(0, pull: pull)
+    private(set) var gap = Spring(Double(Stage.cardGap(1)), pull: pull)
     private var didShow = false
     /// How far the row is scrolled, when its cards do not fit.
     var scroll: CGFloat = 0
 
     var isAtRest: Bool {
-        width.isAtRest && height.isAtRest && items.allSatisfy { $0.presence.isAtRest && $0.weight.isAtRest && !$0.isLeaving }
+        width.isAtRest && height.isAtRest && gap.isAtRest
+            && items.allSatisfy { $0.presence.isAtRest && !$0.isLeaving }
     }
 
     /// The agents in their own order, which does not change with their states.
     mutating func follow(
-        _ ids: [String], wide: Set<String> = [], inner: CGFloat, height full: CGFloat,
-        least: CGFloat = Stage.narrowest, animated: Bool
+        _ ids: [String], inner: CGFloat, height full: CGFloat, least: CGFloat = Stage.narrowest, animated: Bool
     ) {
         for index in items.indices where !ids.contains(items[index].id) {
             items[index].isLeaving = true
@@ -82,18 +81,13 @@ struct RowMotion {
                 // After the one it follows, so the order is kept.
                 let before = ids[..<order].last { other in items.contains { $0.id == other } }
                 let place = before.flatMap { other in items.firstIndex { $0.id == other } }.map { $0 + 1 } ?? 0
-                var item = Item(
-                    id: id, presence: Spring(0, pull: Self.pull),
-                    weight: Spring(wide.contains(id) ? Double(Stage.questionShares) : 1, pull: Self.pull))
+                var item = Item(id: id, presence: Spring(0, pull: Self.pull))
                 item.presence.target = 1
                 items.insert(item, at: place)
             }
         }
-        for index in items.indices where !items[index].isLeaving {
-            items[index].weight.target = wide.contains(items[index].id) ? Double(Stage.questionShares) : 1
-        }
-        let shares = ids.reduce(CGFloat(0)) { $0 + (wide.contains($1) ? Stage.questionShares : 1) }
-        width.target = Double(Stage.cardWidth(count: ids.count, shares: shares, inner: inner, least: least))
+        width.target = Double(Stage.cardWidth(count: ids.count, inner: inner, least: least))
+        gap.target = Double(Stage.cardGap(ids.count))
         height.target = ids.isEmpty ? 0 : Double(full)
         if !animated || !didShow { settle() }
         // The first card does not grow from the width of none.
@@ -107,35 +101,35 @@ struct RowMotion {
         for index in items.indices {
             items[index].presence.value = items[index].presence.target
             items[index].presence.speed = 0
-            items[index].weight.value = items[index].weight.target
-            items[index].weight.speed = 0
         }
         width.value = width.target
         width.speed = 0
         height.value = height.target
         height.speed = 0
+        gap.value = gap.target
+        gap.speed = 0
     }
 
     /// Moves on. False when everything rests.
     mutating func advance(_ seconds: Double) -> Bool {
         width.step(seconds, close: 0.1)
         height.step(seconds, close: 0.1)
+        gap.step(seconds, close: 0.05)
         for index in items.indices {
             items[index].presence.step(seconds, close: 0.002)
-            items[index].weight.step(seconds, close: 0.002)
         }
         items.removeAll { $0.isLeaving && $0.presence.value <= 0.002 }
         return !isAtRest
     }
 
     func places(inner: CGFloat, full: CGFloat) -> [Place] {
-        let gaps = items.map { Stage.cardGap * CGFloat($0.presence.value) }
+        let gaps = items.map { CGFloat(gap.value * $0.presence.value) }
         // Those that join push before the shared width has followed, so a row
         // that does not scroll yields to the room there is.
-        let presence = items.reduce(0) { $0 + CGFloat($1.presence.value * $1.weight.value) }
+        let presence = items.reduce(0) { $0 + CGFloat($1.presence.value) }
         let free = (inner - gaps.dropFirst().reduce(0, +)) / max(presence, 0.001)
         let unit = scrollRoom(inner: inner) > 0 ? CGFloat(width.value) : min(CGFloat(width.value), free)
-        let parts = items.map { (item: $0, width: unit * CGFloat($0.presence.value * $0.weight.value)) }
+        let parts = items.map { (item: $0, width: unit * CGFloat($0.presence.value)) }
         let total = parts.reduce(0) { $0 + $1.width } + gaps.dropFirst().reduce(0, +)
         let room = max(total - inner, 0)
         var x = room > 0 ? -min(max(scroll, 0), room) : (inner - total) / 2
@@ -146,13 +140,15 @@ struct RowMotion {
             let shown = min(1, max(0, (presence - 0.35) / 0.65))
             return Place(
                 id: part.item.id, frame: CGRect(x: x, y: 0, width: part.width, height: CGFloat(height.value)),
-                contentWidth: unit * CGFloat(part.item.weight.value), opacity: shown * shown * (3 - 2 * shown))
+                contentWidth: unit, opacity: shown * shown * (3 - 2 * shown))
         }
     }
 
     /// How far the row can be scrolled.
     func scrollRoom(inner: CGFloat) -> CGFloat {
-        let shares = items.reduce(CGFloat(0)) { $0 + CGFloat($1.weight.target) }
-        return max(CGFloat(width.target) * shares + Stage.cardGap * max(CGFloat(items.count) - 1, 0) - inner, 0)
+        let count = CGFloat(items.count)
+        // A width that was shared out fits but for rounding.
+        let over = CGFloat(width.target) * count + CGFloat(gap.target) * max(count - 1, 0) - inner
+        return over > 0.5 ? over : 0
     }
 }

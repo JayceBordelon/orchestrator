@@ -1,4 +1,5 @@
 import AppKit
+import Metal
 import SwiftUI
 import XCTest
 
@@ -106,7 +107,7 @@ final class LayoutTests: XCTestCase {
             XCTAssertLessThanOrEqual(one.maxX, next.minX + 0.01, "cards overlap in \(context)", line: line)
         }
         // What fits is in the row, and only what does not fit scrolls.
-        let needed = cards.reduce(0) { $0 + $1.width } + Stage.cardGap * CGFloat(max(cards.count - 1, 0))
+        let needed = cards.reduce(0) { $0 + $1.width } + Stage.cardGap(cards.count) * CGFloat(max(cards.count - 1, 0))
         if needed <= found.row.width + 0.5 {
             for card in cards {
                 XCTAssertTrue(
@@ -321,37 +322,52 @@ final class LayoutTests: XCTestCase {
         return found
     }
 
-    /// The worst a wallpaper can do: white under the dark look, black under
-    /// the light one, through the material as measured, the dim and the tint.
-    func testTextKeepsItsContrastOverAnyWallpaper() {
+    /// The app owns what is behind its text, so every ground there can be is
+    /// drawn and the worst of it counts.
+    func testTextKeepsItsContrastOnEveryPane() throws {
+        guard let renderer = WorldRenderer(device: MTLCreateSystemDefaultDevice()) else { throw XCTSkip("no GPU") }
+        let size = CGSize(width: 1368, height: 810)
+        // Where each can stand: cards in the row, at its tallest, the bar at the foot.
+        let row = CGRect(x: 19, y: 83, width: 1330, height: 240), field = CGRect(x: 19, y: 738, width: 1330, height: 53)
+        let over = CGRect(x: 19, y: 690, width: 1330, height: 45)
         for (name, dark) in [(NSAppearance.Name.aqua, false), (.darkAqua, true)] {
             let appearance = NSAppearance(named: name)!
-            // Each end of the living color over the dimmed backdrop, then the
-            // lightest surface: a selected card under the pointer.
-            let base = dark
-                ? Theme.materialOverWhite * (1 - Theme.dimDark)
-                : Theme.materialOverBlack * (1 - Theme.liftLight) + Theme.liftLight
-            let tint = 0.035 + 0.025 + 0.015
-            var grounds: [(Double, Double, Double)] = []
-            for (hex, alpha) in dark ? Theme.livingDark : Theme.livingLight {
-                func over(_ shift: UInt32) -> Double {
-                    let mixed = base * (1 - alpha) + Double(hex >> shift & 255) / 255 * alpha
-                    return dark ? mixed * (1 - tint) + tint : mixed
+            func card(_ ask: Double, _ failed: Double, _ done: Double, _ selected: Double) -> PaneLook {
+                Theme.Glass.card(dark: dark, solid: false, ask: ask, failed: failed, done: done, selected: selected)
+            }
+            let states = RowState.allCases.map { ($0.word, Theme.nsColor($0)) }
+            let words = [("text", Theme.textNS), ("muted", Theme.mutedNS)]
+            let looks: [(String, PaneLook, [(String, NSColor)], Double)] = [
+                ("card", card(0, 0, 0, 0), words + states, 1), ("selected", card(0, 0, 0, 1), words + states, 1),
+                ("ask", card(1, 0, 0, 0), words + [("needs", Theme.warmNS)], 1),
+                ("failed", card(0, 1, 0, 0), words + [("failed", Theme.badNS)], 1),
+                ("done", card(0, 0, 1, 0), words + [("done", Theme.okNS)], Theme.doneInk(dark)),
+                ("bar", Theme.Glass.bar(dark: dark, solid: false, focus: 1, waits: 0), words, 1),
+                ("window", PaneLook(sheen: .zero, body: .zero, border: .zero, highlight: 0, shadow: 0), [("question", Theme.warmNS)], 1),
+            ]
+            for (what, look, texts, ink) in looks {
+                let frame = what == "bar" ? field : what == "window" ? over : row
+                let picture = try XCTUnwrap(renderer.image(
+                    [PanePart(frame: frame, look: look)], .init(size: size, scale: 1, dark: dark)))
+                let bitmap = NSBitmapImageRep(cgImage: picture)
+                var grounds: [(Double, Double, Double)] = []
+                for x in stride(from: 40, to: 1330, by: 43) {
+                    for y in stride(from: Int(frame.minY) + 6, to: Int(frame.maxY) - 6, by: 11) {
+                        guard let c = bitmap.colorAt(x: x, y: y) else { continue }
+                        grounds.append((Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent)))
+                    }
                 }
-                grounds.append((over(16), over(8), over(0)))
+                for (label, color) in texts {
+                    let c = rgb(color, appearance)
+                    let worst = grounds.map { ground -> Double in
+                        let mixed = (
+                            c.0 * ink + ground.0 * (1 - ink), c.1 * ink + ground.1 * (1 - ink), c.2 * ink + ground.2 * (1 - ink))
+                        let (a, b) = (luminance(mixed), luminance(ground))
+                        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+                    }.min()!
+                    XCTAssertGreaterThanOrEqual(worst, 4.5, "\(label) on \(what) in \(name.rawValue): \(worst)")
+                }
             }
-            // The side that is closer to the text is the one to hold.
-            let back = dark ? grounds.map(luminance).max()! : grounds.map(luminance).min()!
-            let texts = [("text", Theme.textNS), ("muted", Theme.mutedNS)]
-                + RowState.allCases.map { ($0.word, Theme.nsColor($0)) }
-            for (label, color) in texts {
-                let front = luminance(rgb(color, appearance))
-                let ratio = (max(front, back) + 0.05) / (min(front, back) + 0.05)
-                XCTAssertGreaterThanOrEqual(ratio, 4.5, "\(label) in \(name.rawValue): \(ratio)")
-            }
-            let pane = dark ? back * (1 - Theme.terminalDim) : back
-            let front = luminance(rgb(Theme.terminalTextNS, appearance))
-            XCTAssertGreaterThanOrEqual((max(front, pane) + 0.05) / (min(front, pane) + 0.05), 4.5)
         }
     }
 }

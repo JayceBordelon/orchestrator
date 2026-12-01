@@ -90,6 +90,11 @@ public struct PulseQueue {
     public struct Moving: Equatable {
         public var pulse: Pulse
         public var start: Double
+
+        public init(pulse: Pulse, start: Double) {
+            self.pulse = pulse
+            self.start = start
+        }
     }
 
     public private(set) var alive: [Moving] = []
@@ -114,6 +119,9 @@ public struct PulseQueue {
             waiting.append(pulse)
         }
     }
+
+    /// Only for pictures of one moment.
+    public mutating func set(_ moving: [Moving]) { alive = moving }
 
     /// Takes what arrived off and lets the next ones go.
     public mutating func drop(at now: Double) {

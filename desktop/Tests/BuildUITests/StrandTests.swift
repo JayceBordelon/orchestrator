@@ -9,21 +9,22 @@ import XCTest
 @MainActor
 final class StrandTests: XCTestCase {
     let pane = CGRect(x: 18, y: 280, width: 1404, height: 500)
-    let row = CGRect(x: 18, y: 74, width: 1404, height: 122)
+    let row = CGRect(x: 18, y: 83, width: 1404, height: 122)
 
     var space: StrandSpace { StrandSpace(orchestrator: pane, row: row) }
 
-    func card(_ index: Int) -> CGRect { CGRect(x: 30 + CGFloat(index) * 140, y: 74, width: 128, height: 122) }
+    func card(_ index: Int) -> CGRect { CGRect(x: 30 + CGFloat(index) * 140, y: 83, width: 128, height: 122) }
 
     func testStrandsStayInTheGaps() {
         for x in stride(from: CGFloat(-800), through: 2200, by: 60) {
-            let one = CGRect(x: x, y: 74, width: 128, height: 122)
+            let one = CGRect(x: x, y: 83, width: 128, height: 122)
             for p in space.path(to: one) {
                 XCTAssert((row.maxY - 0.01...pane.minY + 0.01).contains(p.y), "\(p)")
                 XCTAssert((row.minX - 0.01...row.maxX + 0.01).contains(p.x), "\(p)")
             }
             for p in space.path(from: one, to: card(4)) {
-                XCTAssert((Stage.chrome...row.minY + 0.01).contains(p.y), "over the row: \(p)")
+                // Under the logo and the window's own buttons.
+                XCTAssert((39...row.minY + 0.01).contains(p.y), "over the row: \(p)")
             }
         }
     }
@@ -100,7 +101,7 @@ final class StrandTests: XCTestCase {
         let start = field.queue.alive[0].start
         let rest = StrandScene.vertices(field, now: start - 1, dark: true, still: false)
         let lit = StrandScene.vertices(field, now: start + 1.5, dark: true, still: false)
-        let core = lit.dropFirst(rest.count).filter { $0.soft == Float(Theme.Stroke.pulse) / 2 }.map { $0.color.w }
+        let core = lit.dropFirst(rest.count).filter { $0.soft == Float(Theme.Strand.stream[2].width / 2) }.map { $0.color.w }
         let peak = core.max() ?? 0
         XCTAssertGreaterThan(Double(core.filter { $0 > peak * 0.6 }.count) / Double(core.count), 0.4)
     }
@@ -175,27 +176,5 @@ final class StrandTests: XCTestCase {
         XCTAssertTrue(OrbitRing.band(.zero, 15, reach: 18).isEmpty)
         XCTAssertEqual(MemoryLayout<OrbitVertex>.stride, 16)
         XCTAssertEqual(MemoryLayout<OrbitLight>.stride, 80)
-    }
-
-    /// AppKit never gives back what a glass view cost, so none is made twice.
-    func testGlassIsUsedAgain() {
-        struct Shown: View {
-            let on: Bool
-            var body: some View { VStack { if on { ClearGlass(radius: 9).frame(width: 40, height: 20) } } }
-        }
-        let host = NSHostingView(rootView: Shown(on: true))
-        host.frame = NSRect(x: 0, y: 0, width: 100, height: 100)
-        for turn in 0..<40 {
-            host.rootView = Shown(on: turn % 2 == 0)
-            host.layoutSubtreeIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-        }
-        let made = ClearGlass.Spare.made
-        for turn in 0..<40 {
-            host.rootView = Shown(on: turn % 2 == 0)
-            host.layoutSubtreeIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-        }
-        XCTAssertEqual(ClearGlass.Spare.made, made)
     }
 }

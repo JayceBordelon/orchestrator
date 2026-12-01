@@ -5,30 +5,36 @@ import SwiftUI
 /// What a card says. The card around it stays, this changes.
 struct AgentCardText: View {
     let row: AgentRow
-    var now: Date?
     /// Of the card around it, which decides what there is room for.
     let width: CGFloat
     let scale: CGFloat
 
+    @Environment(\.mayEase) private var mayEase
+
+    private var room: CGFloat {
+        let inset = AgentCard.inset(width, scale)
+        return width - inset.leading - inset.trailing
+    }
+
     private var showsTask: Bool { width >= Stage.withTask * scale }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Fit(row.name, .title)
-            HStack(alignment: .firstTextBaseline, spacing: Theme.unit / 2) {
-                StateLabel(state: row.state, hasSymbol: width >= Stage.withSymbol * scale)
-                Spacer(minLength: 0)
-                if showsTask { Elapsed(since: row.since, now: now) }
-            }
-            if showsTask, !row.task.isEmpty { Crossing(text: row.task, color: Theme.muted) }
-            if !note.isEmpty { Crossing(text: note, style: .small) }
+        VStack(alignment: .leading, spacing: 0) {
+            Lines(text: row.name, style: .title, room: room)
+            StateLabel(state: row.state, word: isNew ? "starting" : nil, room: room)
+            if showsTask, !row.task.isEmpty { Lines(text: row.task, room: room).padding(.top, 2) }
+            if !note.isEmpty { Lines(text: note, style: .small, color: Theme.muted, room: room) }
         }
+        .animation(mayEase ? .easeInOut(duration: Theme.Motion.settle) : nil, value: row)
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
+    /// Nothing was asked of it yet.
+    private var isNew: Bool { row.state == .working && row.prompt == nil && row.task.isEmpty && row.activity.isEmpty }
+
     private var note: String {
         switch row.state {
-        case .needsYou: row.question?.matter.joined(separator: "\n") ?? ""
+        case .needsYou: row.question?.gist ?? ""
         case .done: row.activity.isEmpty ? (showsTask ? "" : row.task) : row.activity
         case .failed, .working, .idle: row.activity
         }
@@ -37,8 +43,14 @@ struct AgentCardText: View {
 
 /// An agent: one card in every state.
 struct AgentCard: View {
-    static let inset: CGFloat = 12
+    static func inset(_ width: CGFloat, _ scale: CGFloat) -> EdgeInsets {
+        let side: CGFloat = width >= Stage.withTask * scale ? 17 : 12
+        let top: CGFloat = side == 17 ? 14 : 13
+        return EdgeInsets(top: top, leading: side, bottom: top, trailing: side)
+    }
 
+
+    @Environment(\.colorScheme) private var scheme
     @ObservedObject var model: AppModel
     let row: AgentRow
     var now: Date?
@@ -49,13 +61,13 @@ struct AgentCard: View {
     /// are one endless word break after all.
     static func leastWidth(_ rows: [AgentRow], scale: CGFloat) -> CGFloat {
         func wide(_ text: String, _ size: CGFloat) -> CGFloat {
-            (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size * scale, weight: .semibold)])
+            (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size * scale, weight: .bold)])
                 .width
         }
-        let states = RowState.allCases.flatMap { $0.word.split(separator: " ") }.map { wide(String($0), 11.5) }
-        let names = rows.flatMap { Fit.parts($0.name) }.map { wide($0, 13.5) }
+        let states = RowState.allCases.flatMap { $0.word.split(separator: " ") }.map { wide(String($0), 15) }
+        let names = rows.flatMap { Fit.parts($0.name) }.map { wide($0, 15) }
         let longest = max(states.max() ?? 0, names.max() ?? 0)
-        return min(max(Stage.narrowest, (longest + 2 * inset + 2).rounded(.up)), 180 * max(scale, 1))
+        return min(max(Stage.narrowest, (longest + 24).rounded(.up)), 180 * max(scale, 1))
     }
 
     var body: some View {
@@ -66,7 +78,8 @@ struct AgentCard: View {
                 ScrollView(.vertical, showsIndicators: false) { text }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .modifier(Card(kind: kind, selected: model.open.contains(row.id), hasGlass: false))
+            .opacity(row.state == .done ? Theme.doneInk(scheme == .dark) : 1)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(row.task)
@@ -79,21 +92,12 @@ struct AgentCard: View {
     }
 
     private var text: some View {
-        AgentCardText(row: row, now: now, width: width, scale: scale).padding(Self.inset)
+        AgentCardText(row: row, width: width, scale: scale).padding(Self.inset(width, scale))
     }
 
     /// An agent is shown. One that asks is answered at the orchestrator.
     private func act() {
         if row.state == .needsYou { model.askAbout(row.id) } else { model.toggle(row.id) }
-    }
-
-    private var kind: Card.Kind {
-        switch row.state {
-        case .needsYou: .needsYou
-        case .working: .working
-        case .done: .done
-        case .failed, .idle: .plain
-        }
     }
 
     private var spoken: String {

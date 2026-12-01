@@ -23,7 +23,6 @@ public struct MainView: View {
                         .padding(.top, 10 * Theme.unit)
                 }
             }
-            .background { WindowGlass(store: store).ignoresSafeArea() }
             .ignoresSafeArea()
             .environment(\.surfaces, settings.surfaces)
             .environment(\.textScale, settings.scale)
@@ -43,44 +42,11 @@ public struct MainView: View {
 
     private var title: some View {
         HStack(spacing: Theme.unit) {
-            MarkView(height: 24)
+            MarkView(height: 30)
             if TestRun.isOn { Fit("TEST, not the app", .title, color: Theme.color(.needsYou)).fixedSize() }
         }
         .frame(height: Stage.chrome)
         .accessibilityHidden(true)
-    }
-}
-
-/// What is behind everything.
-private struct WindowGlass: View {
-    @ObservedObject var store: SessionStore
-    @Environment(\.surfaces) private var surfaces
-
-    var body: some View {
-        ZStack {
-            if surfaces.isSolid {
-                Theme.panel
-            } else {
-                Backdrop()
-                EvenDim()
-                Glow(mood: Glow.mood(store.rows))
-            }
-        }
-    }
-}
-
-/// The denser pane a terminal stands on, inside its panel.
-struct TerminalGlass: View {
-    @Environment(\.surfaces) private var surfaces
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: Theme.Radius.pane, style: .continuous)
-            .fill((scheme == .dark ? Theme.black : Theme.white).opacity(surfaces.isSolid ? 0 : surfaces.terminal))
-            .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.pane, style: .continuous)
-                    .fill(Theme.terminal.opacity(surfaces.isSolid || surfaces.terminal >= 1 ? 1 : 0)))
-            .padding(.horizontal, 6).padding(.bottom, 6)
     }
 }
 
@@ -277,7 +243,7 @@ struct PaletteView: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.bottom, Theme.unit)
-        .background(Panel(solid: true) { Theme.clear })
+        .background(Panel { Theme.clear })
         .shadow(color: Theme.black.opacity(0.25), radius: 30, y: 14)
         .onAppear { focused = true }
     }

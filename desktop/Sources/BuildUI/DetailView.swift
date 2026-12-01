@@ -24,7 +24,7 @@ struct DetailView: View {
                     .padding(.top, 4)
                 icon("xmark", "Hide. The agent keeps running.") { model.dismiss(row.id) }
             }
-            .padding(.leading, 1.25 * Theme.unit).padding(.trailing, Theme.unit)
+            .padding(.leading, TerminalHost.inset).padding(.trailing, Theme.unit)
             .padding(.vertical, Theme.unit)
             .frame(minHeight: 6 * Theme.unit)
             .fixedSize(horizontal: false, vertical: true)
@@ -43,14 +43,13 @@ struct DetailView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Theme.unit)
+            .padding(.leading, TerminalHost.inset - 10).padding(.trailing, Theme.unit)
             .padding(.bottom, Theme.unit)
             }
             .modifier(Tall(limit: 200))
             // The terminal stays in place under the other tabs, so leaving it
             // and coming back costs nothing.
             ZStack {
-                TerminalGlass()
                 TerminalSurface(pool: model.pool, paneID: row.id)
                     .opacity(tab == .terminal ? 1 : 0)
                     .accessibilityHidden(tab != .terminal)

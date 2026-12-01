@@ -9,7 +9,8 @@ public final class StrandField {
     private(set) var states: [String: RowState] = [:]
     private(set) var queue = PulseQueue()
     private(set) var held: Set<String> = []
-    private(set) var lit: [String: Double] = [:]
+    /// Time that only passes while something is drawn, for slow breathing.
+    private(set) var clock = 0.0
     private(set) var born: [String: Double] = [:]
     /// Where the cards are drawn now. Strands end there and nowhere else.
     private(set) var ends: [String: CGRect] = [:]
@@ -64,9 +65,12 @@ public final class StrandField {
 
     /// The color of a state at rest, with its strength.
     func rest(_ state: RowState) -> SIMD4<Double> {
-        let waits = state == .needsYou
-        let color = waits ? Theme.signal(.question, dark: dark) : Theme.strand(dark: dark)
-        let alpha = waits ? Theme.Strand.waiting : state == .done ? Theme.Strand.done : Theme.Strand.rest
+        let (color, alpha) = switch state {
+        case .needsYou: (Theme.signal(.question, dark: dark), Theme.Strand.waiting)
+        case .failed: (Theme.signal(.failure, dark: dark), Theme.Strand.rest)
+        case .done: (Theme.signal(.report, dark: dark), Theme.Strand.done)
+        case .working, .idle: (Theme.strand(dark: dark), Theme.Strand.rest)
+        }
         return SIMD4<Double>(
             Double(color.redComponent), Double(color.greenComponent), Double(color.blueComponent), alpha)
     }
@@ -106,14 +110,9 @@ public final class StrandField {
         let circles = circle(step)
         leaving = leaving.filter { now - $0.value.at < Theme.Motion.leave }
         queue.drop(at: now)
-        for moving in queue.alive where now - moving.start >= moving.pulse.duration * 0.8 {
-            for case let .agent(id) in [moving.pulse.from, moving.pulse.to] where !moving.pulse.isFaint {
-                lit[id] = now
-            }
-        }
-        lit = lit.filter { now - $0.value < Theme.Motion.linger + Theme.Motion.settle }
+        clock += step
         born = born.filter { now - $0.value < Theme.Motion.travel }
-        isCalm = !stageMoves && !colorsMove && leaving.isEmpty && queue.isEmpty && lit.isEmpty && born.isEmpty
+        isCalm = !stageMoves && !colorsMove && leaving.isEmpty && queue.isEmpty && born.isEmpty
         return !isCalm || circles
     }
 
@@ -160,10 +159,31 @@ public final class StrandField {
         return !orbits.isEmpty
     }
 
-    /// 1 just after light passed, then 0.
-    func glow(_ id: String, _ now: Double) -> Double {
-        guard let at = lit[id] else { return 0 }
-        return 1 - min(1, max(0, (now - at - Theme.Motion.linger) / Theme.Motion.settle))
+    /// How much is on an agent's strand now, from 0 to 1.
+    func glow(_ id: String, _ now: Double) -> Double { busy(id, now) { $0 == .master || $1 == .master } }
+
+    /// The same for what agents send each other.
+    func talk(_ id: String, _ now: Double) -> Double { busy(id, now) { $0 != .master && $1 != .master } }
+
+    private func busy(_ id: String, _ now: Double, _ counts: (Pulse.End, Pulse.End) -> Bool) -> Double {
+        queue.alive.reduce(0) { most, moving in
+            let pulse = moving.pulse, t = (now - moving.start) / pulse.duration
+            guard t > 0, t < 1, pulse.from == .agent(id) || pulse.to == .agent(id), counts(pulse.from, pulse.to) else {
+                return most
+            }
+            return max(most, sin(.pi * t) * (pulse.isFaint ? Theme.Strand.faint : 1))
+        }
+    }
+
+    // MARK: For tests
+
+    func placePulsesForTests(_ moving: [PulseQueue.Moving]) { queue.set(moving) }
+
+    func placeOrbitsForTests(_ heads: [String: Double]) {
+        for (id, head) in heads {
+            orbits[id]?.head = head
+            orbits[id]?.strength = 1
+        }
     }
 
     func line(_ pulse: Pulse) -> [CGPoint]? {
