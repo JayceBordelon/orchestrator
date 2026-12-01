@@ -177,6 +177,14 @@ enum Theme {
             return look
         }
 
+        /// A page of small text, with cards that are lighter than it. So there is less
+        /// of the world behind it, or its inks are lost where the world is brightest.
+        static func page(dark: Bool, solid: Bool) -> PaneLook {
+            var look = pane(dark: dark, solid: solid)
+            if dark, !solid { look.body.w += 0.26 }
+            return look
+        }
+
         /// How far each layer of a state shows, so they can fade on their own.
         static func card(dark: Bool, solid: Bool, ask: Double, failed: Double, done: Double, selected: Double) -> PaneLook {
             var look = pane(dark: dark, solid: solid)
