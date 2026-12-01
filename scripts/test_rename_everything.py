@@ -47,7 +47,7 @@ class RenameTest(unittest.TestCase):
             ".zshrc.d/build-master.md": "# You are the build master session\nRun `build agent list`, then `build-task watch`.\n",
             ".zshrc.d/build-agent.md": "Report `build-progress 1 2`. Remove build leftovers.\n",
             ".claude/hooks/build-agent-state.sh": "old hook\n",
-            ".claude/hooks/orchestrator-context.sh": "cat ~/.zshrc.d/build-agent.md\n",
+            ".claude/hooks/orchestrator-context.sh": "cat ~/.zshrc.d/build-agent.md; \"$HOME/.local/bin/build-task\" 2>&1\n",
             ".claude/settings.json": '{"hooks": {"SessionStart": [{"hooks": [{"command": "bash build-agent-state.sh"}]}], "Stop": [{"hooks": [{"command": "~/.local/bin/build-task stop-hook"}]}]}}\n',
             ".claude/skills/teardown/SKILL.md": "old skill\n",
             ".claude/projects/-x/memory/a.md": "Read `build --skill`. See [[build-agent-delegation]]. Always `npm run build`.\n",
@@ -59,6 +59,8 @@ class RenameTest(unittest.TestCase):
             full = self.home / path
             full.parent.mkdir(parents=True, exist_ok=True)
             full.write_text(text)
+        for name in ("progress", "task"):
+            (self.home / f".local/bin/build-{name}").chmod(0o755)
         project = self.home / "Personal/vcer"
         project.mkdir(parents=True)
         for argv in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "x"], ["worktree", "add", "-q", "-b", "server", "../vcer-server"]):
@@ -124,7 +126,6 @@ class RenameTest(unittest.TestCase):
         for old, new in {
             ".zshrc.d/build-master.md": ".zshrc.d/orchestrator.md",
             ".zshrc.d/build-agent.md": ".zshrc.d/orchestrator-agent.md",
-            ".local/bin/build-task": ".local/bin/orchestrator-task",
             ".local/state/build-work/tasks/a.json": ".local/state/orchestrator-work/tasks/a.json",
             "Personal/vcer/.git/HEAD": "Personal/orchestrator/.git/HEAD",
         }.items():
@@ -132,12 +133,17 @@ class RenameTest(unittest.TestCase):
         self.assertIn("orchestrator() {", self.text(".zshrc.d/tooling.zsh"))
         self.assertIn('build() { orchestrator "$@" }', self.text(".zshrc.d/tooling.zsh"))
         self.assertEqual(self.text(".zshrc.d/orchestrator.md"),
-                         "# You are the orchestrator session\nRun `orchestrator agent list`, then `orchestrator-task watch`.\n")
+                         "# You are the orchestrator session\nRun `orchestrator agent list`, then `orchestrator task watch`.\n")
         self.assertEqual(self.text(".zshrc.d/orchestrator-agent.md"),
-                         "Report `orchestrator-progress 1 2`. Remove build leftovers.\n")
-        self.assertIn("ORCHESTRATOR_RT_PANE_ID", self.text(".local/bin/build-progress"))
+                         "Report `orchestrator progress 1 2`. Remove build leftovers.\n")
+        for name in ("progress", "task"):
+            script = self.home / f".local/bin/build-{name}"
+            self.assertTrue(os.access(script, os.X_OK))
+            self.assertIn(f'orchestrator" {name} "$@"', script.read_text())
+        self.assertEqual(self.text(".claude/hooks/orchestrator-context.sh"),
+                         'cat ~/.zshrc.d/orchestrator-agent.md; "$HOME/.local/bin/orchestrator" task 2>&1\n')
         settings = self.text(".claude/settings.json")
-        self.assertIn("orchestrator-task stop-hook", settings)
+        self.assertIn("orchestrator task stop-hook", settings)
         self.assertNotIn("build-", settings)
         self.assertEqual(self.text(".claude/projects/-x/memory/a.md"),
                          "Read `orchestrator --skill`. See [[build-agent-delegation]]. Always `npm run build`.\n")

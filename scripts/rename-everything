@@ -65,15 +65,17 @@ PATHS = [
     (".local/state/build-work", ".local/state/orchestrator-work"),
     (".zshrc.d/build-master.md", ".zshrc.d/orchestrator.md"),
     (".zshrc.d/build-agent.md", ".zshrc.d/orchestrator-agent.md"),
-    (".local/bin/build-progress", ".local/bin/orchestrator-progress"),
-    (".local/bin/build-task", ".local/bin/orchestrator-task"),
+    ('.local/bin/build-progress"', '.local/bin/orchestrator" progress'),
+    ('.local/bin/build-task"', '.local/bin/orchestrator" task'),
+    (".local/bin/build-progress", ".local/bin/orchestrator progress"),
+    (".local/bin/build-task", ".local/bin/orchestrator task"),
     ("BUILD_RT_", "ORCHESTRATOR_RT_"),
 ]
 WORDS = [
     (r"\bbuild-master\.md\b", "orchestrator.md"),
     (r"\bbuild-agent\.md\b", "orchestrator-agent.md"),
-    (r"\bbuild-progress\b", "orchestrator-progress"),
-    (r"\bbuild-task\b", "orchestrator-task"),
+    (r"\bbuild-progress\b", "orchestrator progress"),
+    (r"\bbuild-task\b", "orchestrator task"),
     (r"(?<=\.local/bin/)build\b(?!-)", "orchestrator"),
     (r"(?<=`)build(?= (?:pane|agent|tab|workspace|session|server|handoff|runtime|config|status|skill|--))", "orchestrator"),
 ]
@@ -346,9 +348,11 @@ def rules(run):
 
 
 def scripts(run):
+    """The runtime keeps progress and tasks itself now. The scripts of before ask it."""
     for name in ("progress", "task"):
-        edit(run, f".local/bin/build-{name}", strict=False)
-        run.move(f".local/bin/build-{name}", f".local/bin/orchestrator-{name}")
+        path = f".local/bin/build-{name}"
+        if os.path.exists(run.home.at(path)):
+            run.write(path, f'#!/bin/sh\n# The command of before, the runtime does it now.\nexec "$HOME/.local/bin/orchestrator" {name} "$@"\n')
     run.move(".local/state/build-work", ".local/state/orchestrator-work")
     edit(run, ".claude/hooks/orchestrator-context.sh", strict=False)
 
@@ -365,7 +369,7 @@ def hooks(run):
     if len(named) > 1:
         raise Refused(f"~/{path} has {len(named)} Stop hooks of build-task")
     if named:
-        run.write(path, text.replace(".local/bin/build-task stop-hook", ".local/bin/orchestrator-task stop-hook"))
+        run.write(path, text.replace(".local/bin/build-task stop-hook", ".local/bin/orchestrator task stop-hook"))
     binary = run.home.at(".local/bin/orchestrator")
     if "build-agent-state" in text:
         run.keep(path)

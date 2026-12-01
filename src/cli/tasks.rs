@@ -260,7 +260,9 @@ pub(super) fn run_task_command(args: &[String]) -> std::io::Result<i32> {
         // What the script of before needed. The runtime wakes and reminds by itself.
         Some("stop-hook") => return Ok(0),
         Some("watch") => {
-            println!("The runtime watches by itself and prompts you when an agent needs you.");
+            println!(
+                "Do not start this again. The runtime watches by itself and prompts you when an agent needs you."
+            );
             return Ok(0);
         }
         Some(_) => {}
