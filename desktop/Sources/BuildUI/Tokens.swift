@@ -99,10 +99,12 @@ enum Theme {
     static let gold = Color(nsColor: goldNS)
     static let warm = Color(nsColor: warmNS)
 
-    static func mark(dark: Bool) -> [Color] {
-        dark
-            ? [white, Color(nsColor: NSColor(hex: 0x8FE9DC))]
-            : [Color(nsColor: NSColor(hex: 0x0B5F5E)), Color(nsColor: NSColor(hex: 0x0E9384))]
+    /// Round the mark, from its tail to its head.
+    static func mark(dark: Bool) -> [Gradient.Stop] {
+        let tones: [(UInt32, CGFloat)] = dark
+            ? [(0x96FFF0, 0), (0x46D6C4, 0.35), (0x78E8D2, 0.62), (0xFFE2AA, 0.84), (0xFFB84E, 1)]
+            : [(0x1FB8A6, 0), (0x0B7F73, 0.35), (0x0E9384, 0.62), (0xC98A1E, 0.84), (0xC26A00, 1)]
+        return tones.map { Gradient.Stop(color: Color(nsColor: NSColor(hex: $0.0)), location: $0.1) }
     }
 
     /// The same state has the same color, light and word everywhere.

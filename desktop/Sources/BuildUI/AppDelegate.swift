@@ -234,7 +234,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     static func glyph() -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            context.addPath(Mark.glyph(in: rect.insetBy(dx: 1.5, dy: 1.5), weight: 124))
+            context.addPath(Mark.glyph(in: rect.insetBy(dx: 1, dy: 1), size: 18))
             context.setFillColor(Theme.maskNS.cgColor)
             context.fillPath()
             return true

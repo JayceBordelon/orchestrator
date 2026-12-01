@@ -371,15 +371,16 @@ struct Panel<Content: View>: View {
     }
 }
 
-/// The logo as a shape.
+/// The logo as a shape, drawn for the size it has.
 struct MarkShape: Shape {
     func path(in rect: CGRect) -> Path {
         var flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: rect.minY + rect.maxY)
-        let glyph = Mark.glyph(in: rect, weight: Mark.stroke)
+        let glyph = Mark.glyph(in: rect, size: min(rect.width, rect.height))
         return Path(glyph.copy(using: &flip) ?? glyph)
     }
 }
 
+/// The logo without its tile: gold at the head, teal round to the tail.
 struct MarkView: View {
     var height: CGFloat = 18
     @Environment(\.colorScheme) private var scheme
@@ -387,12 +388,10 @@ struct MarkView: View {
     var body: some View {
         MarkShape()
             .fill(
-                LinearGradient(
-                    colors: scheme == .dark
-                        ? Theme.mark(dark: true)
-                        : Theme.mark(dark: false),
-                    startPoint: .topTrailing, endPoint: .bottomLeading))
-            .frame(width: height * 0.8, height: height)
+                AngularGradient(
+                    stops: Theme.mark(dark: scheme == .dark), center: .center,
+                    startAngle: .degrees(-72), endAngle: .degrees(288)))
+            .frame(width: height, height: height)
             .accessibilityHidden(true)
     }
 }
