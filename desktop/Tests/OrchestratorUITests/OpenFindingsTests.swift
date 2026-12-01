@@ -412,6 +412,31 @@ final class OpenFindingsTests: XCTestCase {
             XCTAssertLessThan(BreakerReader.share(of: "was started", in: all), 0.85)
         }
     }
+
+    /// 114. A question is told once for each time an agent began to ask.
+    func testAQuestionIsToldOnce() throws {
+        let location = RuntimeLocation(directory: URL(fileURLWithPath: "/nonexistent"))
+        let store = SessionStore(location: location, launcher: ServerLauncher(binary: nil))
+        var told: [String] = []
+        store.onNewQuestion = { told.append("\($0.paneID) \($0.seq)") }
+        func snapshot(_ agents: [(String, String, UInt64)]) throws -> SessionSnapshot {
+            let object: [String: Any] = [
+                "version": "1", "protocol": 22, "workspaces": [["workspace_id": "w1"]], "tabs": [["tab_id": "w1:t1", "workspace_id": "w1"]],
+                "panes": [["pane_id": "w1:p1", "terminal_id": "t", "workspace_id": "w1", "tab_id": "w1:t1", "agent_status": "idle", "revision": 1]],
+                "agents": agents.map { ["pane_id": $0.0, "terminal_id": "t", "workspace_id": "w1", "tab_id": "w1:t1", "agent_status": $0.1, "state_change_seq": $0.2, "revision": 1, "launch_pending": false] as [String: Any] },
+            ]
+            return try JSONDecoder().decode(SessionSnapshot.self, from: JSONSerialization.data(withJSONObject: object))
+        }
+        for _ in 0..<5 { store.announce(try snapshot([("w1:p2", "blocked", 7)])) }
+        XCTAssertEqual(told, ["w1:p2 7"], "once, however often it is looked")
+        store.announce(try snapshot([("w1:p2", "working", 8)]))
+        XCTAssertEqual(told.count, 1)
+        for _ in 0..<3 { store.announce(try snapshot([("w1:p2", "blocked", 9), ("w1:p3", "blocked", 2)])) }
+        XCTAssertEqual(told, ["w1:p2 7", "w1:p2 9", "w1:p3 2"])
+        // The orchestrator's own question is not told, it is there.
+        store.announce(try snapshot([("w1:p1", "blocked", 3), ("w1:p2", "blocked", 9), ("w1:p3", "blocked", 2)]))
+        XCTAssertEqual(told.count, 3)
+    }
 }
 
 /// A model with no runtime.
