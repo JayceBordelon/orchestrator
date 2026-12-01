@@ -165,10 +165,10 @@ struct HistoryView: View {
                             .disabled(only != nil || !store.rows.contains { $0.id == entry.paneID })
                         }
                     }
-                    .padding(2 * Theme.unit).padding(.bottom, FootFade.height / 2)
+                    .padding(2 * Theme.unit).padding(.bottom, FootFade.height / 2).padding(.top, Theme.unit)
                 }
                 .defaultScrollAnchor(.bottom)
-                .modifier(FootFade())
+                .modifier(FootFade(top: Theme.fade))
             }
         }
         .accessibilityElement(children: .contain)

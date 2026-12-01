@@ -458,10 +458,13 @@ struct Prompt: ViewModifier {
 struct FootFade: ViewModifier {
     static let height: CGFloat = 9
     var over = Self.height
+    /// At its top too, where it can be scrolled the other way.
+    var top: CGFloat = 0
 
     func body(content: Content) -> some View {
         content.mask {
             VStack(spacing: 0) {
+                if top > 0 { Theme.footFade.scaleEffect(y: -1).frame(height: top) }
                 Rectangle()
                 Theme.footFade.frame(height: over)
             }

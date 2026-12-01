@@ -60,7 +60,23 @@ final class BreakerSheetTests: XCTestCase {
             ("foot", CGRect(x: 0, y: size.height - 3, width: size.width, height: 3)),
         ] where pixels.hasInk(rect) { out.append(Violation(kind: "drawn at the \(edge) edge of the window", detail: "\(size)")) }
         func strange(_ lines: [BreakerEye.Line]) -> [BreakerEye.Line] { lines.filter { BreakerSettingsTests.strange($0.text, known) && !BreakerSettingsTests.isGhost($0, lines, known) } }
-        let odd = strange(all)
+        // What goes out softly at the top of a view that is scrolled is faint on purpose,
+        // and only where it is so by its pixels: each row as weak as its place in the fade.
+        let soft: [CGRect] = (MockupGateTests.findAll(NSScrollView.self, in: rig.root) as [NSScrollView]).filter { $0.contentView.bounds.minY > 1 && !$0.isHiddenOrHasHiddenAncestor }.map {
+            let box = $0.convert($0.bounds, to: rig.stage)
+            return CGRect(x: box.minX, y: box.minY, width: box.width, height: Theme.fade)
+        }
+        func fades(_ line: BreakerEye.Line) -> Bool {
+            guard let place = soft.first(where: { $0.intersects(line.box) }) else { return false }
+            let rows = line.box.intersection(place)
+            for y in Int(rows.minY * 2)..<max(Int(rows.maxY * 2), Int(rows.minY * 2) + 1) {
+                var strongest = 0.0
+                for x in max(0, Int(line.box.minX * 2))..<min(pixels.width, Int(line.box.maxX * 2)) where y >= 0 && y < pixels.height { strongest = max(strongest, pixels.at(x, y).a) }
+                if strongest > Double((CGFloat(y) / 2 + 0.5 - place.minY) / Theme.fade) + 0.12 { return false }
+            }
+            return true
+        }
+        let odd = strange(all).filter { !fades($0) }
         if !odd.isEmpty {
             let again = try [3, 4].map { strange(try lines(rig, $0)) }
             for line in odd where again.allSatisfy({ $0.contains { abs($0.box.midY - line.box.midY) < 8 && $0.box.insetBy(dx: -6, dy: 0).intersects(line.box) } }) {

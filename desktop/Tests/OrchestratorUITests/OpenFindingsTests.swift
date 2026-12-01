@@ -339,7 +339,7 @@ final class OpenFindingsTests: XCTestCase {
             object["by"] = by
             return try JSONDecoder().decode(JournalEntry.self, from: JSONSerialization.data(withJSONObject: object))
         }
-        var report = ""
+        var report = "", scrolled = 0
         for (size, scale) in [
             (WindowLayout.least(1), 1), (CGSize(width: 440, height: 345), 1), (CGSize(width: 560, height: 399), 1), (CGSize(width: 900, height: 380), 1),
             (WindowLayout.least(1.3), 1.3), (CGSize(width: 900, height: 390), 1.6), (WindowLayout.least(1.6), 1.6), (WindowLayout.least(2), 2),
@@ -366,12 +366,28 @@ final class OpenFindingsTests: XCTestCase {
                 if pane.contains(line.box), ratio < 4.5 { report += "\(name): \(ratio) '\(line.text)'\n" }
             }
             for want in ["Dismiss", "Show", "5 answers"] where !sees(want) { report += "\(name): no '\(want)'\n" }
+            // Where the banner has more than it shows, that goes out softly at its foot.
+            let ink = try XCTUnwrap(BreakerEye.ink(rig.root, dark: dark))
+            for scroll in MockupGateTests.findAll(NSScrollView.self, in: rig.root) as [NSScrollView] where !scroll.isHiddenOrHasHiddenAncestor {
+                let box = scroll.convert(scroll.bounds, to: rig.stage)
+                guard pane.contains(box), box.height < 140, (scroll.documentView?.frame.height ?? 0) > box.height + 2 else { continue }
+                scrolled += 1
+                // Letters over the ground of the banner, which has a strength of its own.
+                func strongest(_ y: CGFloat) -> Double {
+                    let row = (Int(box.minX * 2) + 2..<Int(box.maxX * 2) - 2).map { ink.at($0, Int(y * 2)).a }
+                    return (row.max() ?? 0) - (row.min() ?? 0)
+                }
+                let foot = (1...3).map { strongest(box.maxY - CGFloat($0) * 0.5) }.max()!
+                let whole = (0..<Int(box.height)).map { strongest(box.minY + CGFloat($0)) }.max()!
+                if foot > 0.3 * whole { report += "\(name): cut hard at the banner's foot, \(foot) of \(whole)\n" }
+            }
             // Larger text has its origin in the scroll of the banner.
             if scale <= 1, !sees("pid 813"), !sees("It came from zsh") { report += "\(name): where it came from can not be read\n" }
             let program = rig.terminal?.bounds.height ?? 0
             if program < 80 { report += "\(name): the program has \(Int(program)) pt\n" }
         } } }
         XCTAssertEqual(report, "")
+        XCTAssertGreaterThan(scrolled, 2, "no banner scrolls at larger text, so nothing was tested")
     }
 
     /// 113. What the runtime says of staying awake is in History with its words, and a
@@ -511,6 +527,36 @@ final class OpenFindingsTests: XCTestCase {
         XCTAssertNotEqual(Theme.nsColor(.ended), Theme.nsColor(.done))
         XCTAssertNotEqual(Theme.nsColor(.ended), Theme.nsColor(.failed))
         XCTAssertEqual(RowState.allCases.max(), .ended, "it comes after all others")
+    }
+
+    /// 120. That the last message was not worked on can be read, whole, wherever cards show
+    /// what they say, and under the pointer and for VoiceOver where they do not.
+    func testTheNoteOfOneThatEndedCanBeRead() throws {
+        let note = "Ended before it worked on the last message."
+        var report = "", read = 0
+        for (size, scale) in [(CGSize(width: 1440, height: 900), 1), (CGSize(width: 1180, height: 800), 1), (CGSize(width: 1440, height: 900), 1.3), (CGSize(width: 2560, height: 1440), 1.6), (CGSize(width: 900, height: 700), 1), (CGSize(width: 900, height: 480), 1)] as [(CGSize, CGFloat)] {
+            for count in [1, 5, 10] { for dark in [true, false] { try autoreleasepool {
+                let rig = try BreakerRig(size: size, scale: scale, dark: dark, moves: false)
+                defer { rig.close() }
+                var world = BreakerWorld()
+                for index in 0..<count { world.apply(.join(index == 0 ? "tests" : "agent-\(index)", "Run the whole suite and fix what is red")) }
+                world.apply(.end(0))
+                rig.model.store.show(phase: .live, rows: world.rows(), journal: world.journal, master: PictureTests.master, masterState: .idle)
+                rig.turn(6)
+                let name = "\(Int(size.width))x\(Int(size.height)) text \(scale), \(count), \(dark ? "dark" : "light")"
+                let row = try XCTUnwrap(rig.model.store.rows.first { $0.name == "tests" })
+                XCTAssertEqual(row.state, .ended, name)
+                guard let card = rig.cards.first(where: { $0.card.row.name == "tests" }) else { report += "\(name): no card\n"; return }
+                if !card.card.hint.contains(note) || !card.card.spoken.contains(note) { report += "\(name): not under the pointer\n" }
+                guard card.card.form == .cards, card.host.superview?.isHidden == false, card.frame.maxX <= rig.stage.frames.row.maxX + 1 else { return }
+                read += 1
+                let all = BreakerReader.lines(card, rig).joined(separator: " ")
+                if BreakerReader.share(of: note, in: all) < 0.92 { report += "\(name): '\(all)'\n" }
+                if let faint = Oracles.contrast(rig).first(where: { $0.kind.contains("ended") }) { report += "\(name): \(faint.detail)\n" }
+            } } }
+        }
+        XCTAssertEqual(report, "")
+        XCTAssertGreaterThan(read, 12, "cards that show a note")
     }
 }
 
