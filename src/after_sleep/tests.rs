@@ -160,3 +160,24 @@ fn many_sleeps_in_a_row_do_not_add_up() {
     let prompts = run(&mut after, &[agent("one", Idle)], &mut now, HOUR);
     assert_eq!(prompts.len(), 3, "{prompts:?}");
 }
+
+/// Nobody looks while nothing works, so who ended before must not be remembered.
+#[test]
+fn a_rest_between_two_works_is_no_sleep() {
+    let mut after = AfterSleep::default();
+    let mut now = HOUR;
+    after.look(&[agent("one", Working)], now);
+    assert!(after.is_pending(), "looked at once more");
+    now += 5_000;
+    after.look(&[agent("one", Idle)], now);
+    assert!(!after.is_pending());
+    now += 3 * HOUR;
+    after.look(&[agent("two", Working), agent("one", Idle)], now);
+    assert!(run(
+        &mut after,
+        &[agent("one", Idle), agent("two", Idle)],
+        &mut now,
+        HOUR
+    )
+    .is_empty());
+}

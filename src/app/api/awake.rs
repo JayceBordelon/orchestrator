@@ -106,14 +106,27 @@ impl App {
             .collect()
     }
 
-    pub(crate) fn next_awake_look(&self, now: Instant) -> Instant {
+    /// None while there is nothing to hold, let go of or go on with, so a runtime at
+    /// rest is not woken.
+    pub(crate) fn next_awake_look(&self, now: Instant) -> Option<Instant> {
         let held = self.awake.held() != crate::awake::Hold::default();
         let every = if held { LOOK_EVERY } else { REST_EVERY };
-        self.last_awake_look.map_or(now, |last| last + every)
+        let watches =
+            held || match self.awake.settings().mode {
+                Mode::Always => true,
+                Mode::Until(end) => now_ms() < end,
+                Mode::Off | Mode::WhileWorking => false,
+            } || self
+                .state
+                .terminals
+                .values()
+                .any(|terminal| terminal.state == crate::detect::AgentState::Working)
+                || self.after_sleep.is_pending();
+        watches.then(|| self.last_awake_look.map_or(now, |last| last + every))
     }
 
     pub(crate) fn look_at_awake(&mut self, now: Instant) -> Vec<Event> {
-        if now < self.next_awake_look(now) {
+        if self.next_awake_look(now).is_none_or(|due| now < due) {
             return Vec::new();
         }
         self.last_awake_look = Some(now);
@@ -217,5 +230,30 @@ mod tests {
         let after = changed(before, &params, NOW).unwrap();
         assert_eq!(after.mode, Mode::WhileWorking);
         assert!(after.display);
+    }
+
+    #[test]
+    fn a_runtime_with_nothing_to_hold_is_not_woken() {
+        let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            &crate::config::Config::default(),
+            crate::app::AppPolicy::TEST,
+            None,
+            api_rx,
+            crate::api::EventHub::default(),
+        );
+        let now = Instant::now();
+        app.state.terminals.clear();
+        assert_eq!(app.next_awake_look(now), None);
+        app.awake
+            .set(
+                Settings {
+                    mode: Mode::Always,
+                    ..Settings::default()
+                },
+                0,
+            )
+            .unwrap();
+        assert_eq!(app.next_awake_look(now), Some(now));
     }
 }

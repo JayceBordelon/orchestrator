@@ -64,6 +64,12 @@ pub(crate) struct AfterSleep {
 }
 
 impl AfterSleep {
+    /// Someone was cut off and is not through with it, or was last seen at work, which
+    /// would look like a sleep later.
+    pub(crate) fn is_pending(&self) -> bool {
+        !self.cut.is_empty() || !self.continued.is_empty() || !self.working.is_empty()
+    }
+
     /// `now` is the clock on the wall, which goes on during a sleep.
     pub(crate) fn look(&mut self, seen: &[Seen], now: u64) -> Vec<Prompt> {
         let slept = self.last_look.map_or(0, |last| now.saturating_sub(last));
