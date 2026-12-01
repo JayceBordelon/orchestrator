@@ -346,6 +346,13 @@ final class SettingsCoreTests: XCTestCase {
         XCTAssertNil(Transcript.file("../../x", in: home, cwd: "/x"))
     }
 
+    /// B45. A title of spaces is none, and without words there is no row.
+    func testASessionTitledWithSpacesIsNamedByItsFirstWords() throws {
+        try put("t/1.jsonl", line("user", "Fix the parser") + "\n{\"type\":\"ai-title\",\"aiTitle\":\"   \"}\n")
+        try put("t/2.jsonl", "{\"type\":\"ai-title\",\"aiTitle\":\" \\u200b \"}\n")
+        XCTAssertEqual(Transcript.sessions(root.appendingPathComponent("t")).map(\.title), ["Fix the parser"])
+    }
+
     /// A search over as much as a long day leaves.
     func testALongSessionIsSearchedFast() throws {
         let row = line("assistant", String(repeating: "word ", count: 300)) + "\n"

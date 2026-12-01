@@ -307,6 +307,11 @@ struct Lines: View {
                 if small <= TextStyle.least { break }
                 small = max(TextStyle.least, small - 0.5)
             }
+            // A word wider than the card is in it, which does not cost the clause.
+            let smallest = lines(small).1
+            if let found = opening(text, font: smallest, room: room, most: most, splits: true) {
+                return (broken(found, font: smallest, room: room), small)
+            }
             shown = Array(shown.prefix(max(most, 1)))
         }
         return (shown, size)
@@ -350,9 +355,9 @@ struct Lines: View {
     }
 
     /// The whole sentences that fit, else the whole clauses of the first.
-    private static func opening(_ text: String, font: NSFont, room: CGFloat, most: Int) -> String? {
+    private static func opening(_ text: String, font: NSFont, room: CGFloat, most: Int, splits: Bool = false) -> String? {
         func fits(_ text: String) -> Bool {
-            let lines = rough(text, font: font, room: room)
+            let lines = splits ? broken(text, font: font, room: room) : rough(text, font: font, room: room)
             return lines.count <= max(most, 1)
                 && lines.allSatisfy { ($0 as NSString).size(withAttributes: [.font: font]).width <= room + 0.5 }
         }

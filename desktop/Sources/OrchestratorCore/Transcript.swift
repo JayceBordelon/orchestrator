@@ -149,8 +149,10 @@ public enum Transcript {
                 return true
             }
         }
-        let shown = title.isEmpty ? Text.opening(first) : title
-        return shown.isEmpty ? nil : (shown, cwd)
+        // A title of nothing that can be seen is none.
+        func seen(_ text: String) -> Bool { Text.clean(text).unicodeScalars.contains { !$0.properties.isWhitespace && $0.properties.generalCategory != .format } }
+        let shown = seen(title) ? title : Text.opening(first)
+        return seen(shown) ? (shown, cwd) : nil
     }
 
     /// What a person or the model said in a line, not what tools did.

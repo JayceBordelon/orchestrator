@@ -345,4 +345,15 @@ final class ReviewTests: XCTestCase {
         spin(2)
         XCTAssertEqual(gone, 0)
     }
+
+    /// B44. Whole clauses first, words only where not one clause fits.
+    func testANoteEndsAtAClauseAlsoWithALongWordInIt() {
+        let long = String(repeating: "Internationalization", count: 3)
+        for (text, ends) in [("Reading \(long), then the parser, then the tests and the rest of it all.", ["Reading \(long),", "parser,"]), ("Word one, word two, word three, word four, word five.", [","])] {
+            for most in (text.hasPrefix("Reading") ? 6 : 3)...8 {
+                let shown = Lines.layout(text, style: .small, scale: 1, room: 110, most: most).lines.joined(separator: " ").replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "\u{200B}", with: "").replacingOccurrences(of: "\u{2011}", with: "-")
+                XCTAssertTrue(shown.hasSuffix(",") || shown.hasSuffix(".") || !text.replacingOccurrences(of: " ", with: "").hasPrefix(shown), "\(most): \(shown) of \(ends)")
+            }
+        }
+    }
 }
