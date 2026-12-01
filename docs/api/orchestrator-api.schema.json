@@ -8351,6 +8351,11 @@
               "type": "string"
             },
             {
+              "const": "stopped",
+              "description": "The person stopped an agent that asked something. Since 0.9.6.",
+              "type": "string"
+            },
+            {
               "const": "progress",
               "description": "The agent said how far it is. Since 0.9.6.",
               "type": "string"
