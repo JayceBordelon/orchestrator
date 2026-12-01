@@ -43,9 +43,8 @@ final class GrowthTests: XCTestCase {
 
     /// A line of text that comes is a view that SwiftUI adds to the card's hosting
     /// view, and AppKit keeps something of each that came, three blocks more with it.
-    /// That shows only in an app whose window is displayed, so `scripts/growth-test`
-    /// is the guard for it. This one passes with and without, and stands for what a
-    /// change may never leave even here.
+    /// It shows in an optimized build and not in this one unoptimized, so
+    /// `scripts/growth-test`, on the app itself, is the guard beside it.
     func testAChangeOfACardLeavesNothingInAppKit() {
         // In a window as the app's, which is never put on the screen.
         let model = PictureTests().model()
@@ -68,17 +67,22 @@ final class GrowthTests: XCTestCase {
             around.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
         }
-        for number in 0..<60 { change(number) }
-        RunLoop.main.run(until: Date().addingTimeInterval(2))
+        // Through a whole life of each card's views, and then two more.
         let names = ["NSKeyValueDependency", "NSKeyValueDependencyContext", "__NSMallocBlock__"]
-        let before = names.map(count)
-        for number in 0..<300 { autoreleasepool { change(number) } }
-        RunLoop.main.run(until: Date().addingTimeInterval(2))
-        for (name, was) in zip(names, before) {
-            let now = count(name)
-            print("growth \(name) \(now - was) in 300 changes, from \(was)")
-            XCTAssertGreaterThan(was, 0, "\(name) is there to be counted")
-            XCTAssertLessThan(now - was, 100, name)
+        for number in 0..<520 { autoreleasepool { change(number) } }
+        var lows: [[Int]] = []
+        for _ in 0..<2 {
+            var low = names.map { _ in Int.max }
+            for number in 0..<520 {
+                autoreleasepool { change(number) }
+                if number % 65 == 64 { low = zip(low, names.map(count)).map(min) }
+            }
+            lows.append(low)
+        }
+        for (index, name) in names.enumerated() {
+            print("growth \(name): at least \(lows[0][index]), then \(lows[1][index]) after 520 more changes")
+            XCTAssertGreaterThan(lows[0][index], 0, "\(name) is there to be counted")
+            XCTAssertLessThan(lows[1][index] - lows[0][index], 100, name)
         }
     }
 }

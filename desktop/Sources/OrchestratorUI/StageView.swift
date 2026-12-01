@@ -24,11 +24,15 @@ struct Staged<Content: View>: View {
     @ObservedObject var settings: StageSettings
     /// Whose probes these are, in test runs.
     var name = ""
+    /// Nobody's: it is not shown.
+    static var behind: String { "behind" }
     let content: Content
 
     var body: some View {
         content
-            .onPreferenceChange(ProbeKey.self) { frames in Probes.hosts[name] = frames }
+            .onPreferenceChange(ProbeKey.self) { frames in
+                if name != Self.behind { Probes.hosts[name] = frames }
+            }
             .environment(\.surfaces, settings.surfaces)
             .environment(\.textScale, settings.scale)
             .environment(\.isSeen, settings.isSeen)
@@ -70,6 +74,7 @@ private final class CardHost: NSView {
         layer?.masksToBounds = true
         layer?.cornerRadius = Theme.Radius.card
         hosts.forEach(put)
+        goes()
         fade()
     }
 
@@ -78,6 +83,9 @@ private final class CardHost: NSView {
         host.wantsLayer = true
         addSubview(host)
     }
+
+    /// The one that goes says no more where its text stands.
+    private func goes() { hosts[1 - shown].rootView.name = Staged<AgentCard>.behind }
 
     /// The one that is not shown, as new.
     private func renew(_ card: Staged<AgentCard>) {
@@ -110,6 +118,7 @@ private final class CardHost: NSView {
             renew(card)
             shown = 1 - shown
             way = 1
+            goes()
             fade()
             return
         }
@@ -117,6 +126,7 @@ private final class CardHost: NSView {
         if changes[1 - shown] > Self.most { renew(card) }
         shown = 1 - shown
         host.rootView = card
+        goes()
         way = 0
         fade()
     }
