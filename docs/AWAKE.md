@@ -1,5 +1,15 @@
 # What keeps this Mac and the agents running
 
+## Decided by Jayce (2026-12-01), over anything below that differs
+- The lid part is native, with a guard process, and its bit is always cleared at release.
+- The set call is made nowhere until Jayce's own lid session. The test call was asked for and not
+  answered, so it stays forbidden. The code for it is built only with a cargo feature that is off.
+- Our app replaces Amphetamine: no integration, no detection, no AppleScript, no words about it in
+  the app. Jayce removes it themselves. The comparison below is kept as the record of the choice.
+- Another app that uses the same kernel bit loses its closed lid mode when ours ends.
+- What it does: while agents work, always, for a time or until a time, display on or asleep,
+  closed lid, battery floor, state in the menu bar.
+
 Mac14,10 (M2 Pro), macOS 26.5.2 (25F84), kernel xnu-12377.121.10. Read on 2026-12-01.
 Marks: [seen] measured here. [source] Apple's published code, tag xnu-12377.121.6 (the tag of
 the running kernel is not published) or main. [not tested] nobody closed the lid.
