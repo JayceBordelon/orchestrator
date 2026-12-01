@@ -8,18 +8,21 @@ enum SaidLines {
         var text: String
     }
 
-    /// `cell` is the character and whether it has a ground of its own.
-    static func find(rows: Int, cell: (_ row: Int, _ column: Int) -> (character: Character, hasGround: Bool)?) -> [Item] {
+    /// What is in a cell, nothing in the second half of a wide one, and whether
+    /// it has a ground of its own.
+    typealias Cell = (text: String, hasGround: Bool)
+
+    static func find(rows: Int, cell: (_ row: Int, _ column: Int) -> Cell?) -> [Item] {
         var found: [Item] = []
         var row = 0
         while row < rows {
-            guard let first = cell(row, 0), first.hasGround, first.character == ">" || first.character == "❯" else {
+            guard let first = cell(row, 0), first.hasGround, first.text == ">" || first.text == "❯" else {
                 row += 1
                 continue
             }
             let start = row
             var lines: [String] = []
-            while row < rows, let head = cell(row, 0), head.hasGround, row == start || head.character == " " || head.character == "\0" {
+            while row < rows, let head = cell(row, 0), head.hasGround, row == start || head.text == " " || head.text.isEmpty {
                 lines.append(line(row, cell))
                 row += 1
             }
@@ -30,11 +33,11 @@ enum SaidLines {
         return found
     }
 
-    private static func line(_ row: Int, _ cell: (Int, Int) -> (character: Character, hasGround: Bool)?) -> String {
+    private static func line(_ row: Int, _ cell: (Int, Int) -> Cell?) -> String {
         var text = ""
         var column = 2
         while let next = cell(row, column) {
-            text.append(next.character == "\0" ? " " : next.character)
+            text += next.text
             column += 1
         }
         return text.trimmingCharacters(in: .whitespaces)
@@ -75,6 +78,12 @@ final class SaidView: NSView {
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    static func size(of text: String, width: CGFloat) -> NSSize {
+        let view = SaidView()
+        view.text = text
+        return view.fitting(width)
+    }
 
     private var styled: NSAttributedString {
         let font = Theme.saidFont(Preferences.fontSize)

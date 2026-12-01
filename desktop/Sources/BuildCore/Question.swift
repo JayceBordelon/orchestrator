@@ -30,10 +30,28 @@ public struct Question: Equatable, Sendable {
         return lines.isEmpty ? text.filter { !$0.isEmpty } : lines
     }
 
-    /// The one line that says most, as a question.
+    /// The one line that says most: the sentence that asks, or else what it is
+    /// about, as a question.
     public var gist: String {
-        guard let line = matter.first else { return "" }
-        return line.hasSuffix("?") ? line : line + "?"
+        if let asked = asking { return asked }
+        guard let line = matter.first, let end = line.last else { return "" }
+        return ".!?:;,…".contains(end) ? line : line + "?"
+    }
+
+    /// The last sentence that ends as a question, over as many rows as it takes.
+    private var asking: String? {
+        let usual = "Do you want to proceed?"
+        let blocks = text.split(whereSeparator: { $0.trimmingCharacters(in: .whitespaces).isEmpty })
+        for block in blocks.reversed() {
+            let whole = block.map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
+            guard let end = whole.lastIndex(of: "?"), whole != usual else { continue }
+            // It ends a sentence, and is not in the middle of an address.
+            let after = whole.index(after: end)
+            guard after == whole.endIndex || whole[after] == " " else { continue }
+            let sentence = Text.sentences(String(whole[...end])).last ?? ""
+            if sentence != usual, sentence.contains(" ") { return sentence }
+        }
+        return nil
     }
 
     static let maxOptions = 30
@@ -99,23 +117,43 @@ public enum Activity {
     private static let actions: Set<Character> = ["⏺", "●", "•"]
     private static let spinners: Set<Character> = ["✻", "✳", "✶", "✢", "✽", "✺", "·", "*"]
 
-    /// One line saying what an agent does, or the last thing it said.
+    /// What an agent does in words, or the last thing it said, as whole sentences.
     public static func line(screen: String, state: AgentState) -> String? {
-        let lines = screen.split(separator: "\n").map {
-            Text.clean(String($0)).trimmingCharacters(in: .whitespaces)
-        }
+        let lines = screen.split(separator: "\n", omittingEmptySubsequences: false).map { Text.clean(String($0)) }
+        let trimmed = lines.map { $0.trimmingCharacters(in: .whitespaces) }
         if state == .working,
-            let live = lines.last(where: {
-                $0.first.map(spinners.contains) == true && $0.contains("…")
-            })
+            let live = trimmed.last(where: { $0.first.map(spinners.contains) == true && $0.contains("…") })
         {
-            return words(strip(live, spinners))
+            let text = words(strip(live, spinners))
+            // One word turns there to show that it lives, and says nothing.
+            if text.contains(" ") || !trimmed.contains(where: { $0.first.map(actions.contains) == true }) { return text }
         }
-        if let action = lines.last(where: { $0.first.map(actions.contains) == true }) {
-            let text = strip(action, actions)
-            if !text.isEmpty { return words(text) }
+        guard let row = trimmed.lastIndex(where: {
+            $0.first.map(actions.contains) == true && !strip($0, actions).isEmpty
+        }) else { return nil }
+        let first = strip(trimmed[row], actions)
+        let spoken = words(first)
+        return spoken == first ? Text.opening(paragraph(first, lines, trimmed, after: row)) : spoken
+    }
+
+    /// The program wraps what it says and sets the next rows in.
+    private static func paragraph(_ first: String, _ lines: [String], _ trimmed: [String], after row: Int) -> String {
+        var parts = [first]
+        for next in lines.indices.dropFirst(row + 1) {
+            let text = trimmed[next]
+            guard lines[next].hasPrefix("  "), let head = text.first, head != "⎿", !actions.contains(head),
+                !spinners.contains(head), !isStructure(text)
+            else { break }
+            parts.append(text)
         }
-        return nil
+        return parts.joined(separator: " ")
+    }
+
+    /// A list, a table or code is no part of a sentence.
+    private static func isStructure(_ text: String) -> Bool {
+        if let head = text.first, "│┌└├─╭╰|`#-+>".contains(head) { return true }
+        let word = text.prefix { $0 != " " }
+        return word.hasSuffix(".") && word.dropLast().allSatisfy(\.isNumber) && word.count > 1
     }
 
     private static func strip(_ line: String, _ glyphs: Set<Character>) -> String {
@@ -147,6 +185,32 @@ public enum Activity {
 }
 
 public enum Text {
+    /// What ends with a full stop, a question or a shout, and the rest.
+    static func sentences(_ text: String) -> [String] {
+        var found: [String] = [], now = ""
+        var rest = text[...]
+        while let character = rest.popFirst() {
+            now.append(character)
+            if ".?!".contains(character), rest.first == " " {
+                found.append(now.trimmingCharacters(in: .whitespaces))
+                now = ""
+            }
+        }
+        let last = now.trimmingCharacters(in: .whitespaces)
+        return last.isEmpty ? found : found + [last]
+    }
+
+    /// As many whole sentences as are short, and the first in any case.
+    static func opening(_ text: String, most: Int = 160) -> String {
+        var found = ""
+        for sentence in sentences(text) {
+            let longer = found.isEmpty ? sentence : found + " " + sentence
+            if !found.isEmpty, longer.count > most { break }
+            found = longer
+        }
+        return found
+    }
+
     /// Untrusted text for the interface: no control, format or bidi override
     /// characters, which could reorder or hide what a person is agreeing to.
     public static func clean(_ text: String) -> String {

@@ -238,7 +238,14 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
             ? SaidLines.find(rows: terminal.rows) { row, column in
                 guard let line = terminal.getLine(row: row), column < terminal.cols else { return nil }
                 let cell = line[column]
-                return (cell.getCharacter(), cell.attribute.bg != .defaultColor)
+                // The second half of a wide character has no text of its own.
+                let isHalf = cell.width == 0
+                let character = terminal.getCharacter(for: cell)
+                return (isHalf ? "" : character == "\0" ? " " : String(character), cell.attribute.bg != .defaultColor)
+            }.filter { item in
+                // One that is taller than its rows would lie over others.
+                SaidView.size(of: item.text, width: screen.frame.width).height
+                    <= CGFloat(item.rows.count) * screen.cellHeight + 2 * SaidView.top + 1
             } : []
         let idle = isMaster && !keepsInput() && screen.getSelection()?.isEmpty != false
             ? IdleInput.find(rows: terminal.rows) { terminal.getLine(row: $0)?.translateToString(trimRight: true)

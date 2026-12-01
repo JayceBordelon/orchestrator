@@ -9,6 +9,8 @@ enum Theme {
     // MARK: Space and form
 
     static let unit: CGFloat = 8
+    /// How far something goes out that goes on.
+    static let fade: CGFloat = 24
     /// Space around and between panels.
     static let gap: CGFloat = 10
     /// The gap the strands run in.

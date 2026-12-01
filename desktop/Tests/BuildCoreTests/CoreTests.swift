@@ -177,8 +177,19 @@ final class QuestionTests: XCTestCase {
 
     func testActivity() {
         XCTAssertEqual(
-            Activity.line(screen: "⏺ Read file\n✻ Refactoring… (48s · esc)", state: .working),
-            "Refactoring…")
+            Activity.line(screen: "⏺ Read file\n✻ Running the tests… (48s · esc)", state: .working),
+            "Running the tests…")
+        // A single word only turns to show that it lives.
+        XCTAssertEqual(Activity.line(screen: "⏺ Read file\n✻ Brewing… (48s · esc)", state: .working), "Read file")
+        XCTAssertEqual(Activity.line(screen: "✻ Brewing… (48s · esc)", state: .working), "Brewing…")
+        // Wrapped rows are one sentence, what follows is not part of it.
+        XCTAssertEqual(
+            Activity.line(screen: "⏺ Both tests are red,\n  so I look.\n  ⎿  12 lines\n\n  other", state: .done),
+            "Both tests are red, so I look.")
+        XCTAssertEqual(
+            Activity.line(screen: "⏺ Three things:\n  1. one\n  2. two", state: .done), "Three things:")
+        let long = String(repeating: "word ", count: 30) + "end."
+        XCTAssertEqual(Activity.line(screen: "⏺ \(long) And more.", state: .done), long)
         XCTAssertEqual(
             Activity.line(screen: "⏺ All 12 tests pass\n❯ ", state: .done), "All 12 tests pass")
         XCTAssertNil(Activity.line(screen: "", state: .idle))

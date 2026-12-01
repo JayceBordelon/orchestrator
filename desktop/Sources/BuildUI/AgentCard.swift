@@ -75,7 +75,15 @@ struct AgentCard: View {
             // More than the row gives it scrolls, it is never cut.
             ViewThatFits(in: .vertical) {
                 text
-                ScrollView(.vertical, showsIndicators: false) { text }
+                // It goes out softly at the foot, so one sees that there is more.
+                ScrollView(.vertical, showsIndicators: false) { text.padding(.bottom, Theme.fade) }
+                    .mask {
+                        VStack(spacing: 0) {
+                            Theme.black
+                            LinearGradient(colors: [Theme.black, Theme.clear], startPoint: .top, endPoint: .bottom)
+                                .frame(height: Theme.fade)
+                        }
+                    }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .opacity(row.state == .done ? Theme.doneInk(scheme == .dark) : 1)
