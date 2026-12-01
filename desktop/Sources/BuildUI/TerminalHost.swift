@@ -137,6 +137,8 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         wantsLayer = true
         screen.terminalDelegate = self
         screen.autoresizingMask = []
+        // It draws when its text changed, not because its pane moved.
+        screen.layerContentsRedrawPolicy = .onSetNeedsDisplay
         screen.optionAsMetaKey = true
         screen.allowMouseReporting = false
         screen.changeScrollback(0)
@@ -227,6 +229,13 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         return bounds.height - screen.frame.maxY + CGFloat(rows) * screen.cellHeight + screen.frame.minY
     }
 
+    private var isCaretHidden = false
+
+    private func showCaret() {
+        let ink = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? Theme.terminalTextNS
+        screen.caretColor = isCaretHidden ? ink.withAlphaComponent(0) : ink
+    }
+
     /// For tests.
     var saidTexts: [String] { said.map(\.text) }
 
@@ -251,9 +260,11 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
             ? IdleInput.find(rows: terminal.rows) { terminal.getLine(row: $0)?.translateToString(trimRight: true)
                 .trimmingCharacters(in: .whitespaces) ?? "" } : []
         screen.hiddenRows = idle.union(found.flatMap { Array($0.rows) })
-        let ink = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? Theme.terminalTextNS
-        let caret = idle.contains(terminal.getCursorLocation().y) ? ink.withAlphaComponent(0) : ink
-        if screen.caretColor != caret { screen.caretColor = caret }
+        let hidesCaret = idle.contains(terminal.getCursorLocation().y)
+        if hidesCaret != isCaretHidden {
+            isCaretHidden = hidesCaret
+            showCaret()
+        }
         let height = screen.frame.height > 0 ? screen.cellHeight : 0
         while said.count > found.count { said.removeLast().removeFromSuperview() }
         while said.count < found.count {
@@ -333,7 +344,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
                 .withAlphaComponent(SolidSurfaces().isSolid ? 1 : 0)
             screen.nativeForegroundColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? Theme.terminalTextNS
             screen.cellBackgroundOpacity = SolidSurfaces().isSolid ? 1 : 0.82
-            screen.caretColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? Theme.terminalTextNS
+            showCaret()
             screen.installColors(
                 Theme.ansi(dark: dark).map {
                     SwiftTerm.Color(
@@ -370,9 +381,9 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         let most = isMaster ? CGFloat(Preferences.maxColumns) * cellWidth + 2 : room
         let frame = NSRect(
             x: Self.inset, y: 17, width: min(room, most), height: bounds.height - 17 - (isMaster ? 27 : 8))
-        defer { showSaid() }
         guard frame.width > 20, frame.height > 20, screen.frame != frame else { return }
         screen.frame = frame
+        showSaid()
     }
 
     private var cellWidth: CGFloat {

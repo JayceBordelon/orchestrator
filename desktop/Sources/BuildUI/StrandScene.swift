@@ -22,6 +22,9 @@ enum StrandScene {
             let rest = field.tones[id] ?? field.rest(state)
             let color = NSColor(srgbRed: rest.x, green: rest.y, blue: rest.z, alpha: 1)
             let glow = field.glow(id, now)
+            // Those out of sight would lie on each other.
+            let seen = field.seen[id] ?? 1
+            guard seen > 0.01 else { continue }
             var alpha = rest.w + glow * Theme.Strand.glow
             if state == .needsYou, !still { alpha += Theme.Strand.breath * sin(field.clock / 1.1) }
             if field.held.contains(id) { alpha = max(alpha, Theme.Strand.held) }
@@ -34,9 +37,9 @@ enum StrandScene {
                     dot(line.step(grown), Theme.Stroke.source, tone(Theme.signal(.prompt, dark: dark), 0.5 * sin(.pi * Double(grown)) + 0.12), &out)
                 }
             }
-            ribbon(line, 0, grown, width, &out) { tone(color, alpha * (grown < 1 ? min(1, Double(grown - $0) * 7) : 1)) }
+            ribbon(line, 0, grown, width, &out) { tone(color, seen * alpha * (grown < 1 ? min(1, Double(grown - $0) * 7) : 1)) }
             let here = min(1, max(0, (Double(grown) - 0.85) * 7))
-            dot(line.step(1), Theme.Stroke.port, tone(color, (0.35 + 0.4 * glow) * here), &out)
+            dot(line.step(1), Theme.Stroke.port, tone(color, (0.35 + 0.4 * glow) * here * seen), &out)
             let talk = field.talk(id, now)
             if talk > 0 {
                 dot(CGPoint(x: line.step(1).x, y: card.minY), Theme.Stroke.talk, tone(Theme.signal(.message, dark: dark), 0.8 * talk), &out)

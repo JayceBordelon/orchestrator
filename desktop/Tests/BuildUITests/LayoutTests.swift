@@ -203,7 +203,11 @@ final class LayoutTests: XCTestCase {
         let stage = StageView(model: model, settings: StageSettings(scale: 1, now: PictureTests.now))
         stage.isShown = { true }
         stage.frame = window.contentLayoutRect
-        window.contentView = stage
+        // In another view, as in the app, where its layer is flipped as it is.
+        let around = NSView(frame: stage.frame)
+        around.wantsLayer = true
+        around.addSubview(stage)
+        window.contentView = around
         stage.layoutSubtreeIfNeeded()
         let before = stage.frames.program.size
         model.store.show(
@@ -215,6 +219,10 @@ final class LayoutTests: XCTestCase {
             sizes.insert("\(Int(stage.frames.program.width.rounded())) by \(Int(stage.frames.program.height.rounded()))")
             let found = stage.frames
             XCTAssertEqual(found.program.minY, found.pane.minY, accuracy: 0.01, "what is at its top stays in sight")
+            // Its layer is where it is said to be, also on the way.
+            XCTAssertEqual(stage.layers.program.minY, found.program.minY, accuracy: 0.6)
+            XCTAssertEqual(stage.layers.shown.minY, found.pane.minY, accuracy: 0.6)
+            XCTAssertEqual(stage.layers.shown.height, found.pane.height, accuracy: 0.6)
             // What the strands end at is where the cards are.
             for (id, card) in found.cards {
                 XCTAssertEqual(model.strands.ends[id]!.midX, card.midX, accuracy: 0.001)

@@ -51,6 +51,14 @@ struct Stage: Equatable {
         return CGRect(x: Self.edge, y: top, width: inner, height: max(bar.minY - Self.barGap - top, 0))
     }
 
+    /// What is left for the questions and the queue over the message field. The
+    /// orchestrator and the least of a row come first.
+    static func roomAbove(_ size: CGSize, field: CGFloat, hasAgents: Bool) -> CGFloat {
+        let row: CGFloat = hasAgents ? arcs + lowest + strands : 0
+        let rest = size.height - chrome - row - leastOrchestrator - barGap - field - edge
+        return max(32, min(rest, size.height * 0.4 - field))
+    }
+
     /// The tallest row that leaves the orchestrator enough.
     static func tallestRow(_ size: CGSize, bar: CGFloat) -> CGFloat {
         let rest = size.height - chrome - arcs - strands - leastOrchestrator - barGap - bar - edge

@@ -18,15 +18,57 @@ struct AgentCardText: View {
 
     private var showsTask: Bool { width >= Stage.withTask * scale }
 
+    /// The height of the card, with nothing when its own is asked for.
+    var height: CGFloat?
+
+    /// How many lines each text gets. The name and the state come first, then
+    /// what it says, then its task. Only whole lines are shown.
+    private var shares: (name: Int, task: Int, note: Int) {
+        guard let height else { return (.max, showsTask ? .max : 0, .max) }
+        let inset = AgentCard.inset(width, scale)
+        let line = Lines.lineHeight(.body) * scale, small = Lines.lineHeight(.small) * scale
+        func count(_ text: String, _ style: TextStyle) -> Int {
+            text.isEmpty ? 0 : Lines.layout(text, style: style, scale: scale, room: room).lines.count
+        }
+        var left = height - inset.top - inset.bottom + 1
+        left -= CGFloat(count(word, .body)) * line
+        let name = max(1, min(count(row.name, .title), Int(left / line)))
+        left -= CGFloat(name) * line
+        let note = max(0, min(count(self.note, .small), Int(left / small)))
+        left -= CGFloat(note) * small + 2
+        let task = showsTask ? max(0, min(count(row.task, .body), Int(left / line))) : 0
+        return (name, task, note)
+    }
+
+    private var word: String { isNew ? "starting" : row.state.word }
+
     var body: some View {
+        let shares = shares
         VStack(alignment: .leading, spacing: 0) {
-            Lines(text: row.name, style: .title, room: room)
+            Lines(text: row.name, style: .title, room: room, most: shares.name)
             StateLabel(state: row.state, word: isNew ? "starting" : nil, room: room)
-            if showsTask, !row.task.isEmpty { Lines(text: row.task, room: room).padding(.top, 2) }
-            if !note.isEmpty { Lines(text: note, style: .small, color: Theme.muted, room: room) }
+            if shares.task > 0, !row.task.isEmpty { Lines(text: row.task, room: room, most: shares.task).padding(.top, 2) }
+            if shares.note > 0, !note.isEmpty {
+                Lines(text: note, style: .small, color: Theme.muted, room: room, most: shares.note)
+            }
         }
         .animation(mayEase ? .easeInOut(duration: Theme.Motion.settle) : nil, value: row)
         .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    /// As tall as its texts are in whole, with the insets of a card.
+    static func natural(_ row: AgentRow, width: CGFloat, scale: CGFloat) -> CGFloat {
+        let inset = AgentCard.inset(width, scale)
+        let room = width - inset.leading - inset.trailing
+        func tall(_ text: String, _ style: TextStyle) -> CGFloat {
+            guard !text.isEmpty else { return 0 }
+            let lines = Lines.layout(text, style: style, scale: scale, room: room).lines.count
+            return CGFloat(lines) * Lines.lineHeight(style) * scale
+        }
+        let showsTask = width >= Stage.withTask * scale
+        let task = showsTask && !row.task.isEmpty ? tall(row.task, .body) + 2 : 0
+        return inset.top + inset.bottom + tall(row.name, .title) + tall(row.state.word, .body) + task
+            + tall(note(row, showsTask: showsTask), .small)
     }
 
     /// Nothing was asked of it yet.
@@ -58,6 +100,8 @@ struct AgentCard: View {
     var now: Date?
     let width: CGFloat
     let scale: CGFloat
+    /// Of the row, so only whole lines are shown.
+    var height: CGFloat?
 
     /// The width at which no state, no name and no word of a note breaks inside
     /// a word. Names that are one endless word break after all. Where every card
@@ -68,7 +112,7 @@ struct AgentCard: View {
         }
         func card(_ text: CGFloat) -> CGFloat { min((text + 24).rounded(.up) + 1, 180 * max(scale, 1)) }
         let states = RowState.allCases.flatMap { $0.word.split(separator: " ") }.map { wide(String($0), .body) }
-        let names = rows.flatMap { Fit.parts($0.name) }.map { wide($0, .title) }
+        let names = rows.flatMap { Fit.parts($0.name) }.map { wide($0 + "-", .title) }
         let base = max(Stage.narrowest, card(max(states.max() ?? 0, names.max() ?? 0)))
         let words = rows.flatMap { row in
             AgentCardText.note(row, showsTask: false).split(whereSeparator: \.isWhitespace).map { wide(String($0), .small) }
@@ -80,35 +124,21 @@ struct AgentCard: View {
 
     var body: some View {
         Button(action: act) {
-            // More than the row gives it scrolls, it is never cut.
-            ViewThatFits(in: .vertical) {
-                text
-                // It goes out softly at the foot, so one sees that there is more.
-                ScrollView(.vertical, showsIndicators: false) { text.padding(.bottom, Theme.fade) }
-                    .mask {
-                        VStack(spacing: 0) {
-                            Theme.black
-                            LinearGradient(colors: [Theme.black, Theme.clear], startPoint: .top, endPoint: .bottom)
-                                .frame(height: Theme.fade)
-                        }
-                    }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            // What has no room is told by the last line and opens in full.
+            AgentCardText(row: row, width: width, scale: scale, height: height)
+                .padding(Self.inset(width, scale))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .opacity(row.state == .done ? Theme.doneInk(scheme == .dark) : 1)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(row.task)
+        .help([row.name, row.task].filter { !$0.isEmpty }.joined(separator: "\n"))
         .onHover { model.hovered = $0 ? row.id : (model.hovered == row.id ? nil : model.hovered) }
         .contextMenu { Button("Show terminal") { model.select(row.id) } }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(spoken)
         .accessibilityAction(.default, act)
-    }
-
-    private var text: some View {
-        AgentCardText(row: row, width: width, scale: scale).padding(Self.inset(width, scale))
     }
 
     /// An agent is shown. One that asks is answered at the orchestrator.

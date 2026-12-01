@@ -14,6 +14,8 @@ public final class StrandField {
     private(set) var born: [String: Double] = [:]
     /// Where the cards are drawn now. Strands end there and nowhere else.
     private(set) var ends: [String: CGRect] = [:]
+    /// How much of each card shows, all of it where nothing is said.
+    private(set) var seen: [String: Double] = [:]
     /// Agents that are gone, whose strands draw back.
     private(set) var leaving: [String: (card: CGRect, at: Double, tone: SIMD4<Double>)] = [:]
     /// The color of each strand now, on its way to that of its state.
@@ -43,9 +45,10 @@ public final class StrandField {
     static var clock: (() -> Double)?
     static var now: Double { clock?() ?? CACurrentMediaTime() }
 
-    func place(_ space: StrandSpace, cards: [String: CGRect]) {
+    func place(_ space: StrandSpace, cards: [String: CGRect], shown: [String: Double] = [:]) {
         self.space = space
         ends = cards
+        seen = shown
     }
 
     func follow(_ rows: [AgentRow]) {

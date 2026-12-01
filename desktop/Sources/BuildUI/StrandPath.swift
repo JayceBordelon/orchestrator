@@ -6,6 +6,8 @@ struct StrandSpace: Equatable {
     var orchestrator: CGRect = .zero
     /// The part of the row one can see.
     var row: CGRect = .zero
+    /// The part of the row where no count stands.
+    var clear: CGRect?
     /// Where the person writes.
     var field: CGRect = .zero
 

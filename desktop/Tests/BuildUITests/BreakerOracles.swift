@@ -76,6 +76,23 @@ enum Oracles {
             let room = card.card.width - inset.leading - inset.trailing
             for (kind, entry) in zip(["name", "state", "task", "note"], texts(card.card)) {
                 let font = entry.1.nsFont(card.card.scale)
+                // The lines as they are drawn: no break between two letters or
+                // digits of a word that fits by itself, and none before a hyphen.
+                for word in entry.0.split(whereSeparator: \.isWhitespace).map(String.init) {
+                    let lines = Lines.broken(word, font: font, room: room).map { $0.replacingOccurrences(of: "\u{200B}", with: "") }
+                    for (a, b) in zip(lines, lines.dropFirst()) {
+                        guard let end = a.last, let start = b.first else { continue }
+                        if start == "-" || start == "\u{2011}", b.count > 1, word.first != "-" {
+                            out.append(Violation(kind: "line starts with the hyphen of a word, in a \(kind)", detail: "'\(a)' | '\(b)'"))
+                        }
+                        let isLatin = end.isASCII && start.isASCII && (end.isLetter || end.isNumber) && (start.isLetter || start.isNumber)
+                        let part = Fit.parts(word).first { $0.hasPrefix(String(start)) || $0.contains(String(end) + String(start)) } ?? word
+                        let width = (part as NSString).size(withAttributes: [.font: font]).width
+                        if isLatin, part.contains(String(end) + String(start)), width <= room {
+                            out.append(Violation(kind: "word broken inside though it fits, in a \(kind)", detail: "'\(a)' | '\(b)', room \(Int(room))"))
+                        }
+                    }
+                }
                 for part in Fit.parts(entry.0) {
                     let width = (part as NSString).size(withAttributes: [.font: font]).width
                     let isEndless = width > 180 * max(card.card.scale, 1) - 24
@@ -235,7 +252,9 @@ enum Oracles {
             guard case let .said(text)? = agent.blocks.last, let row = rig.model.store.rows.first(where: { $0.id == "w1:p\(agent.pane)" })
             else { continue }
             func plain(_ text: String) -> String { String(Text.clean(text).filter { !$0.isWhitespace }) }
-            if plain(row.activity) != plain(text) {
+            // Whole sentences from the start, as many as a card takes.
+            let isOpening = plain(text).hasPrefix(plain(row.activity)) && row.activity.last.map { ".!?".contains($0) } == true
+            if plain(row.activity) != plain(text), !isOpening {
                 out.append(Violation(kind: "note is not what was said last", detail: "said '\(text.prefix(120))' shown '\(row.activity.prefix(120))'"))
             }
         }

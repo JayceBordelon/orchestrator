@@ -139,7 +139,7 @@ final class StrandRenderer {
         }
         for (id, orbit) in field.orbits.sorted(by: { $0.key < $1.key }) {
             // A card that is scrolled away takes its light along.
-            let row = field.space.row.insetBy(dx: -20, dy: -20)
+            let row = (field.space.clear ?? field.space.row).insetBy(dx: field.space.clear == nil ? -20 : 0, dy: -20)
             let clip = (id == StrandField.orchestrator ? bounds : row).intersection(bounds)
             let x = Int(clip.minX * scale), y = Int(clip.minY * scale)
             let width = min(Int(clip.width * scale), texture.width - x)
@@ -149,7 +149,7 @@ final class StrandRenderer {
             // `setVertexBytes` takes at most 4 KB.
             guard !vertices.isEmpty, vertices.count * MemoryLayout<OrbitVertex>.stride <= 4096 else { continue }
             let way = OrbitRing.length(orbit.card, orbit.radius)
-            let rise = orbit.strength * orbit.strength * (3 - 2 * orbit.strength) * (id == StrandField.orchestrator ? Theme.Orbit.masterShare : 1)
+            let rise = (field.seen[id] ?? 1) * orbit.strength * orbit.strength * (3 - 2 * orbit.strength) * (id == StrandField.orchestrator ? Theme.Orbit.masterShare : 1)
             var light = OrbitLight(
                 area: SIMD4(Float(bounds.width), Float(bounds.height), 0, 0), tail: tone(tones.0), body: tone(tones.1),
                 head: tone(tones.2),

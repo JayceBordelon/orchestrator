@@ -9,6 +9,8 @@ final class StageSettings: ObservableObject {
     @Published var surfaces = SolidSurfaces()
     @Published var scale: CGFloat
     @Published var isSeen = true
+    /// The room over the message field, for what waits and what is queued.
+    @Published var above: CGFloat = 200
     let now: Date?
 
     init(scale: CGFloat, now: Date?) {
@@ -30,12 +32,16 @@ struct Staged<Content: View>: View {
             .environment(\.surfaces, settings.surfaces)
             .environment(\.textScale, settings.scale)
             .environment(\.isSeen, settings.isSeen)
+            .environment(\.roomAbove, settings.above)
             .ignoresSafeArea()
     }
 }
 
 private final class FlippedView: NSView {
     override var isFlipped: Bool { true }
+    /// It only holds others and draws nothing itself.
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {}
 }
 
 /// One agent's card: a host that is laid out for the card's width, in a frame
@@ -43,11 +49,14 @@ private final class FlippedView: NSView {
 private final class CardHost: NSView {
     let host: NSHostingView<Staged<AgentCard>>
     override var isFlipped: Bool { true }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {}
 
     init(_ card: Staged<AgentCard>) {
         host = NSHostingView(rootView: card)
         super.init(frame: .zero)
         wantsLayer = true
+        autoresizesSubviews = false
         layer?.masksToBounds = true
         layer?.cornerRadius = Theme.Radius.card
         host.sizingOptions = []
@@ -57,11 +66,15 @@ private final class CardHost: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func show(_ place: RowMotion.Place) {
-        frame = place.frame
-        alphaValue = place.opacity
-        let size = NSSize(width: place.contentWidth, height: place.frame.height)
-        if host.frame.size != size { host.setFrameSize(size) }
+    /// The content keeps the size it was laid out for while the card moves, so a
+    /// frame of motion lays nothing out.
+    func show(_ place: RowMotion.Place, content: NSSize, in row: CGFloat) {
+        // One that is scrolled away is not moved for nothing.
+        let isAway = place.frame.maxX < -40 || place.frame.minX > row + 40
+        guard !isAway || host.frame.size != content else { return }
+        if frame != place.frame { frame = place.frame }
+        if abs(alphaValue - place.opacity) > 0.002 { alphaValue = place.opacity }
+        if host.frame.size != content { host.setFrameSize(content) }
     }
 }
 
@@ -125,10 +138,12 @@ final class StageView: NSView {
         isShown = { [weak self] in self?.window?.occlusionState.contains(.visible) ?? false }
         wantsLayer = true
         pane.wantsLayer = true
-        pane.layer?.masksToBounds = true
-        pane.layer?.cornerRadius = Theme.Radius.panel
+        paneMask.backgroundColor = Theme.maskNS.cgColor
+        paneMask.cornerRadius = Theme.Radius.panel
+        pane.layer?.mask = paneMask
         
         for host in [paneHost, barHost] as [NSView] { host.autoresizingMask = [] }
+        paneHost.wantsLayer = true
         paneHost.sizingOptions = []
         barHost.sizingOptions = []
         pane.addSubview(paneHost)
@@ -182,7 +197,8 @@ final class StageView: NSView {
     }
 
     private func show(_ row: AgentRow) {
-        let card = AgentCard(model: model, row: row, now: settings.now, width: textWidth > 0 ? textWidth : cardWidth, scale: settings.scale)
+        let card = AgentCard(model: model, row: row, now: settings.now, width: textWidth > 0 ? textWidth : cardWidth, scale: settings.scale,
+            height: full > 0 ? full : nil)
         let staged = Staged(settings: settings, name: row.id, content: card)
         if let host = cards[row.id] {
             host.host.rootView = staged
@@ -207,16 +223,14 @@ final class StageView: NSView {
     /// How tall the row has to be for its tallest card, and where it goes.
     private func measure() {
         guard bounds.width > 1 else { return }
+        let room = Stage.roomAbove(bounds.size, field: fieldHeight, hasAgents: !rows.isEmpty)
+        if abs(room - settings.above) > 0.5 { settings.above = room }
         layText()
-        let tallest = rows.map { row -> CGFloat in
-            let width = textWidth
-            let text = AgentCardText(row: row, width: width, scale: settings.scale)
-                .padding(AgentCard.inset(width, settings.scale)).frame(width: width)
-                .environment(\.textScale, settings.scale)
-            return NSHostingController(rootView: text).sizeThatFits(in: CGSize(width: width, height: 10_000)).height
-        }.max() ?? 0
+        let tallest = rows.map { AgentCardText.natural($0, width: textWidth, scale: settings.scale) }.max() ?? 0
         let limit = min(Stage.tallestRow(bounds.size, bar: fieldHeight + CGFloat(above.target)), Stage.tallest * max(settings.scale, 1))
+        let before = full
         full = rows.isEmpty ? full : min(max(tallest.rounded(), Stage.lowest), max(limit, 60))
+        if full != before { rows.forEach(show) }
         motion.follow(
             rows.map(\.id), inner: stage.inner, height: full, least: least, animated: canMove)
         for row in rows where looks[row.id] == nil || !canMove { looks[row.id] = wantedLook(row) }
@@ -259,11 +273,6 @@ final class StageView: NSView {
         guard !motion.isAtRest || fades || barMoves || shownPanes.isEmpty else { return false }
         let wasMoving = !motion.isAtRest
         let moves = motion.advance(step) || fades || barMoves
-        for (id, host) in cards where !motion.items.contains(where: { $0.id == id }) {
-            host.removeFromSuperview()
-            cards[id] = nil
-            looks[id] = nil
-        }
         // Now there is room for what the cards grew for.
         if wasMoving, motion.isAtRest, textWidth != cardWidth {
             measure()
@@ -274,6 +283,12 @@ final class StageView: NSView {
     }
 
     private func place() {
+        let there = Set(motion.items.map(\.id))
+        for (id, host) in cards where !there.contains(id) {
+            host.removeFromSuperview()
+            cards[id] = nil
+            looks[id] = nil
+        }
         let stage = stage
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -281,19 +296,21 @@ final class StageView: NSView {
         rowView.frame = row
         var ends: [String: CGRect] = [:]
         for place in motion.places(inner: stage.inner, full: full) {
-            cards[place.id]?.show(place)
+            cards[place.id]?.show(place, content: NSSize(width: textWidth, height: max(full, 1)), in: row.width)
             ends[place.id] = place.frame.offsetBy(dx: row.minX, dy: row.minY)
         }
         placeCounts(row, ends)
         placePane(room)
-        barHost.frame = stage.bar
+        if barHost.frame != stage.bar { barHost.frame = stage.bar }
         // A line that comes is seen as far as there is room for it.
         barHost.layer?.masksToBounds = !above.isAtRest
-        strands.frame = bounds
-        world.frame = bounds
+        if strands.frame != bounds { strands.frame = bounds }
+        if world.frame != bounds { world.frame = bounds }
         showWorld(room, row, ends)
         CATransaction.commit()
-        model.strands.place(StrandSpace(orchestrator: room, row: row, field: shownField), cards: ends)
+        model.strands.place(
+            StrandSpace(orchestrator: room, row: row, clear: clear(row), field: shownField), cards: ends,
+            shown: ends.mapValues { shown($0, in: row) })
     }
 
     /// The bar's own light: the cursor in it, and something that waits.
@@ -324,6 +341,12 @@ final class StageView: NSView {
         panes.append(send)
         shownPanes = panes
         world.show(panes, flat: solid)
+    }
+
+    private func clear(_ row: CGRect) -> CGRect? {
+        guard motion.scrollRoom(inner: stage.inner) > 0 else { return nil }
+        let left: CGFloat = leftCount.isHidden ? 0 : 70, right: CGFloat = rightCount.isHidden ? 0 : 70
+        return CGRect(x: row.minX + left, y: row.minY, width: max(row.width - left - right, 1), height: row.height)
     }
 
     /// A card at an edge where others are out of sight goes out with its text.
@@ -394,21 +417,37 @@ final class StageView: NSView {
     /// The program in the pane gets its size once, when the row stands.
     private func placePane(_ room: CGRect) {
         let isFirst = pane.frame.isEmpty
-        let isNewWidth = abs(pane.frame.width - room.width) > 0.5
-        pane.frame = room
-        if (motion.isAtRest && above.isAtRest) || isFirst || isNewWidth {
-            let rest = Stage(
-                size: bounds.size, rowHeight: CGFloat(motion.height.target), barHeight: fieldHeight + CGFloat(above.target))
-                .orchestrator(full: full)
-            paneHost.setFrameSize(rest.size)
+        let isNewWidth = abs(paneRoom.width - room.width) > 0.5
+        let isStill = motion.isAtRest && above.isAtRest
+        paneRoom = room
+        // While it moves no view gets another frame, AppKit would draw all that is
+        // in it again. What shows of it and where it is are its layer's.
+        let isSet = isStill || isFirst || isNewWidth
+        let rest = Stage(
+            size: bounds.size, rowHeight: CGFloat(motion.height.target), barHeight: fieldHeight + CGFloat(above.target))
+            .orchestrator(full: full)
+        if isSet {
+            let tall = isStill ? room : room.union(rest)
+            if pane.frame != tall { pane.frame = tall }
+            if paneHost.frame.size != rest.size { paneHost.setFrameSize(rest.size) }
         }
+        paneMask.frame = room.offsetBy(dx: -pane.frame.minX, dy: -pane.frame.minY)
         // It only goes up as far as its last line needs, so a screen with little
         // on it stays in sight.
-        let over = paneHost.frame.height - pane.bounds.height
+        let over = paneHost.frame.height - room.height
         let used = model.hasSheet ? 0 : store.master.flatMap { model.pool.existing($0.paneID)?.usedHeight } ?? paneHost.frame.height
-        let up = over > 0 ? min(over, max(0, used - pane.bounds.height)) : over
-        paneHost.setFrameOrigin(NSPoint(x: 0, y: -up))
+        let up = over > 0 ? min(over, max(0, used - room.height)) : over
+        let wanted = NSPoint(x: room.minX - pane.frame.minX, y: room.minY - pane.frame.minY - up)
+        if isSet, paneHost.frame.origin != wanted { paneHost.setFrameOrigin(wanted) }
+        paneShift = wanted.y - paneHost.frame.minY
+        paneHost.layer?.setAffineTransform(CGAffineTransform(translationX: 0, y: paneShift))
     }
+
+    private var paneShift: CGFloat = 0
+
+    /// What shows of the pane, and where that is.
+    private let paneMask = CALayer()
+    private var paneRoom = CGRect.zero
 
     // MARK: Scrolling a row that is too wide
 
@@ -427,7 +466,14 @@ final class StageView: NSView {
     /// Where everything stands, in this view.
     var frames: (row: CGRect, pane: CGRect, program: CGRect, bar: CGRect, cards: [String: CGRect]) {
         let placed = cards.mapValues { rowView.convert($0.frame, to: self) }
-        return (rowView.frame, pane.frame, pane.convert(paneHost.frame, to: self), barHost.frame, placed)
+        return (rowView.frame, paneRoom, pane.convert(paneHost.frame, to: self).offsetBy(dx: 0, dy: paneShift), barHost.frame, placed)
+    }
+
+    /// Where the program and what shows of its pane are by their layers, which is
+    /// what one sees.
+    var layers: (program: CGRect, shown: CGRect) {
+        guard let host = paneHost.layer, let around = layer else { return (.zero, .zero) }
+        return (host.convert(host.bounds, to: around), paneMask.convert(paneMask.bounds, to: around))
     }
 
     func step(_ seconds: Double) -> Bool { move(seconds) }

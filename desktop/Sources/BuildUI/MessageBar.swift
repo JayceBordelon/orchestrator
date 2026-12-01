@@ -19,23 +19,7 @@ struct MessageBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !lines.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) {
-                        Fit($0.element, color: Theme.color(.needsYou)).modifier(Leading(size: 15, line: 22.5))
-                    }
-                }
-                .modifier(Tall(limit: 90))
-                .padding(.horizontal, 6).padding(.bottom, 8)
-            }
-            ForEach(Array(model.outbox.enumerated()), id: \.offset) { index, text in
-                HStack(alignment: .firstTextBaseline, spacing: Theme.unit) {
-                    Fit(text, .small, color: Theme.muted)
-                    Spacer(minLength: 0)
-                    Button("Edit") { model.editQueued(index) }.buttonStyle(GlassButton())
-                }
-                .padding(.horizontal, 6).padding(.bottom, 9)
-            }
+            if !lines.isEmpty || !model.outbox.isEmpty { above.modifier(Tall(limit: room)) }
             field
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -48,6 +32,31 @@ struct MessageBar: View {
         .frame(maxHeight: .infinity, alignment: .bottom)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Message to the orchestrator")
+    }
+
+    @Environment(\.roomAbove) private var room
+
+    /// What waits for an answer, then what is queued. What has no room is a count.
+    private var above: some View {
+        let queued = model.outbox.prefix(3)
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(lines.enumerated()), id: \.offset) {
+                Fit($0.element, color: Theme.color(.needsYou)).modifier(Leading(size: 15, line: 22.5))
+                    .padding(.bottom, $0.offset == lines.count - 1 ? 8 : 0)
+            }
+            ForEach(Array(queued.enumerated()), id: \.offset) { index, text in
+                HStack(alignment: .firstTextBaseline, spacing: Theme.unit) {
+                    Fit(text, .small, color: Theme.muted)
+                    Spacer(minLength: 0)
+                    Button("Edit") { model.editQueued(index) }.buttonStyle(GlassButton())
+                }
+                .padding(.bottom, 9)
+            }
+            if model.outbox.count > queued.count {
+                Fit("and \(model.outbox.count - queued.count) more queued", .small, color: Theme.muted).padding(.bottom, 9)
+            }
+        }
+        .padding(.horizontal, 6)
     }
 
     private var fieldHeight: CGFloat { max(Self.least, min(max(textHeight, line), 150) + 30) }

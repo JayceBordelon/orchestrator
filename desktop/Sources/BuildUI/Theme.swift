@@ -77,6 +77,16 @@ struct Fit: View {
     }
 }
 
+/// How tall what stands over the message field may be.
+private struct RoomAboveKey: EnvironmentKey { static let defaultValue: CGFloat = 200 }
+
+extension EnvironmentValues {
+    var roomAbove: CGFloat {
+        get { self[RoomAboveKey.self] }
+        set { self[RoomAboveKey.self] = newValue }
+    }
+}
+
 /// Whether anyone can see the window. A fade in one that no one sees never
 /// ends, and what fades out would be kept for as long.
 private struct SeenKey: EnvironmentKey { static let defaultValue = true }
@@ -247,16 +257,19 @@ struct Card: ViewModifier {
 }
 
 /// Text in lines of the design's height, broken where the words allow it and as
-/// far on each line as they go. Only a word that is wider than the room breaks.
+/// far on each line as they go. A word breaks behind its separators, then the
+/// text gets smaller, and only what is too wide even then loses its middle.
 struct Lines: View {
     let text: String
     var style: TextStyle = .body
     var color: Color = Theme.text
     /// The width there is for it.
     let room: CGFloat
+    /// The lines there are for it. The last one says if there is more.
+    var most = Int.max
     @Environment(\.textScale) private var scale
 
-    private var size: CGFloat { style == .small ? 14 : 15 }
+    static func lineHeight(_ style: TextStyle) -> CGFloat { (style == .small ? 14 : 15) * 1.5 }
 
     static func broken(_ text: String, font: NSFont, room: CGFloat) -> [String] {
         func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
@@ -269,34 +282,91 @@ struct Lines: View {
                 continue
             }
             if !line.isEmpty { lines.append(line) }
-            var parts = width(word) <= room ? [word] : pieces(word, font: font, room: room)
-            line = parts.removeLast()
-            lines += parts
+            line = ""
+            for part in width(word) <= room ? [word] : parts(word) {
+                let longer = line + part
+                if line.isEmpty || width(longer) <= room {
+                    line = longer
+                } else {
+                    lines.append(line)
+                    line = part
+                }
+            }
         }
         return line.isEmpty ? lines : lines + [line]
     }
 
-    /// A word that is wider than a line, broken at its separators if it has any.
-    private static func pieces(_ word: String, font: NSFont, room: CGFloat) -> [String] {
-        let whole = Fit.breakable(word)
-        let setter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: whole, attributes: [.font: font]))
-        let length = (whole as NSString).length
-        var found: [String] = [], at = 0
-        while at < length {
-            let count = max(1, CTTypesetterSuggestLineBreak(setter, at, Double(max(room, 1))))
-            found.append((whole as NSString).substring(with: NSRange(location: at, length: count)))
-            at += count
+    /// A word in parts that end with its separators.
+    private static func parts(_ word: String) -> [String] {
+        // An option of a command is one.
+        if word.first == "-" { return [word] }
+        var found: [String] = [], now = ""
+        for character in word {
+            now.append(character)
+            if "/\\._-:?&=,;@+".contains(character), now.count > 1 || found.isEmpty == false {
+                found.append(now)
+                now = ""
+            }
         }
-        return found.isEmpty ? [word] : found
+        return now.isEmpty ? found : found + [now]
+    }
+
+    /// The lines as they are drawn, and the size of the text in them.
+    static func layout(
+        _ text: String, style: TextStyle, scale: CGFloat, room: CGFloat, most: Int = .max
+    ) -> (lines: [String], size: CGFloat) {
+        let whole = style.nsFont(scale)
+        func lines(_ size: CGFloat) -> ([String], NSFont, Bool) {
+            let font = NSFont(descriptor: whole.fontDescriptor, size: size) ?? whole
+            let lines = broken(text, font: font, room: room)
+            return (lines, font, lines.allSatisfy { ($0 as NSString).size(withAttributes: [.font: font]).width <= room + 0.5 })
+        }
+        var size = whole.pointSize
+        var found = lines(size)
+        while !found.2, size > TextStyle.least {
+            size = max(TextStyle.least, size - 0.5)
+            found = lines(size)
+        }
+        var shown = found.2 ? found.0 : found.0.map { cut($0, found.1, room) }
+        if shown.count > max(most, 1) {
+            shown = Array(shown.prefix(max(most, 1)))
+            shown[shown.count - 1] = more(shown[shown.count - 1], found.1, room)
+        }
+        return (shown, size)
+    }
+
+    /// Too wide even when small: its start and its end.
+    private static func cut(_ line: String, _ font: NSFont, _ room: CGFloat) -> String {
+        func fits(_ text: String) -> Bool { (text as NSString).size(withAttributes: [.font: font]).width <= room }
+        guard !fits(line) else { return line }
+        var keep = line.count - 1
+        while keep > 2 {
+            let shown = line.prefix((keep + 1) / 2) + "…" + line.suffix(keep / 2)
+            if fits(String(shown)) { return String(shown) }
+            keep -= 1
+        }
+        return "…"
+    }
+
+    /// A line that says there is more after it.
+    private static func more(_ line: String, _ font: NSFont, _ room: CGFloat) -> String {
+        var words = line.split(separator: " ").map(String.init)
+        while true {
+            let shown = words.joined(separator: " ") + "…"
+            if (shown as NSString).size(withAttributes: [.font: font]).width <= room || words.count < 2 {
+                return cut(shown, font, room)
+            }
+            words.removeLast()
+        }
     }
 
     var body: some View {
-        let lines = Self.broken(text, font: style.nsFont(scale), room: room)
+        let found = Self.layout(text, style: style, scale: scale, room: room, most: most)
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { line in
-                Text(line.element).font(style.font(scale)).foregroundStyle(color)
+            ForEach(Array(found.lines.enumerated()), id: \.offset) { line in
+                Text(line.element).font(style.font(scale, size: found.size)).foregroundStyle(color)
                     .fixedSize()
-                    .frame(height: size * 1.5 * scale)
+                    .frame(height: Self.lineHeight(style) * scale)
                     .transition(.opacity)
             }
         }

@@ -127,6 +127,26 @@ enum Theme {
             return SIMD4(Float(c.redComponent), Float(c.greenComponent), Float(c.blueComponent), a)
         }
 
+        /// The tones of one look, found once. A frame of motion asks for them for
+        /// every card.
+        private struct Tones {
+            let warm, bad, teal, ground: SIMD4<Float>
+
+            init(dark: Bool) {
+                warm = tone(fixed(Theme.warmLightNS, dark: dark), 1)
+                bad = tone(fixed(Theme.badLightNS, dark: dark), 1)
+                teal = tone(fixed(Theme.tealNS, dark: dark), 1)
+                ground = tone(fixed(Theme.windowNS, dark: dark), 1)
+            }
+        }
+
+        private static let darkTones = Tones(dark: true), lightTones = Tones(dark: false)
+        private static func tones(_ dark: Bool) -> Tones { dark ? darkTones : lightTones }
+
+        private static func with(_ tone: SIMD4<Float>, _ a: Float) -> SIMD4<Float> {
+            SIMD4(tone.x, tone.y, tone.z, a)
+        }
+
         private static func fixed(_ color: NSColor, dark: Bool) -> NSColor {
             var found = color
             NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
@@ -136,7 +156,7 @@ enum Theme {
         }
 
         /// Behind everything, with transparency reduced.
-        static func ground(dark: Bool) -> SIMD4<Float> { tone(fixed(Theme.windowNS, dark: dark), 1) }
+        static func ground(dark: Bool) -> SIMD4<Float> { tones(dark).ground }
 
         /// A card or the orchestrator's pane.
         static func pane(dark: Bool, solid: Bool) -> PaneLook {
@@ -148,24 +168,24 @@ enum Theme {
                 look.highlight = 0.9
                 look.shadow = 0.16
             }
-            if solid { look.body = tone(fixed(Theme.windowNS, dark: dark), 1) }
+            if solid { look.body = tones(dark).ground }
             return look
         }
 
         /// How far each layer of a state shows, so they can fade on their own.
         static func card(dark: Bool, solid: Bool, ask: Double, failed: Double, done: Double, selected: Double) -> PaneLook {
             var look = pane(dark: dark, solid: solid)
-            let warm = fixed(Theme.warmLightNS, dark: dark), bad = fixed(Theme.badLightNS, dark: dark)
-            let teal = fixed(Theme.tealNS, dark: dark)
+            let found = tones(dark)
+            let warm = found.warm, bad = found.bad, teal = found.teal
             func toward(_ from: SIMD4<Float>, _ to: SIMD4<Float>, _ t: Double) -> SIMD4<Float> { from + (to - from) * Float(t) }
             // Its own light is behind its words, so there is a little less of the
             // world behind that.
             if dark, !solid { look.body.w += 0.16 * Float(ask) + 0.20 * Float(failed) }
-            look.border = toward(look.border, tone(warm, 0.78), ask)
-            look.border = toward(look.border, tone(bad, 0.65), failed)
-            look.border = toward(look.border, tone(teal, 0.55), selected * (1 - ask) * (1 - failed))
-            look.inner = ask >= failed ? tone(warm, 0.22 * Float(ask)) : tone(bad, 0.12 * Float(failed))
-            look.halo = tone(warm, 0.16 * Float(ask))
+            look.border = toward(look.border, with(warm, 0.78), ask)
+            look.border = toward(look.border, with(bad, 0.65), failed)
+            look.border = toward(look.border, with(teal, 0.55), selected * (1 - ask) * (1 - failed))
+            look.inner = ask >= failed ? with(warm, 0.22 * Float(ask)) : with(bad, 0.12 * Float(failed))
+            look.halo = with(warm, 0.16 * Float(ask))
             look.haloSize = 17
             look.veil = dark ? SIMD4<Float>(0.012, 0.055, 0.071, 0.30 * Float(done)) : SIMD4<Float>(0.95, 0.98, 0.98, 0.45 * Float(done))
             return look
@@ -179,22 +199,22 @@ enum Theme {
             look.border = dark ? [1, 1, 1, 0.2] : [1, 1, 1, 0.8]
             look.highlight = dark ? 0.20 : 0.9
             look.shadow = 0.18
-            let warm = fixed(Theme.warmLightNS, dark: dark), teal = fixed(Theme.tealNS, dark: dark)
+            let warm = tones(dark).warm, teal = tones(dark).teal
             let lit = Float(max(focus, waits))
-            let to = tone(waits > 0.5 ? warm : teal, 0.6)
+            let to = with(waits > 0.5 ? warm : teal, 0.6)
             look.border += (to - look.border) * lit
-            look.halo = tone(waits > 0.5 ? warm : teal, 0.14 * lit)
+            look.halo = with(waits > 0.5 ? warm : teal, 0.14 * lit)
             look.haloSize = 13.5
-            if solid { look.body = tone(fixed(Theme.windowNS, dark: dark), 1) }
+            if solid { look.body = tones(dark).ground }
             return look
         }
 
         static func send(dark: Bool, enabled: Bool) -> PanePart {
             var look = PaneLook()
-            let teal = fixed(Theme.tealNS, dark: dark)
+            let teal = tones(dark).teal
             look.sheen = [0, 0]
-            look.body = tone(teal, 0.2)
-            look.border = tone(teal, 0.45)
+            look.body = with(teal, 0.2)
+            look.border = with(teal, 0.45)
             look.highlight = 0
             look.shadow = 0
             return PanePart(frame: .zero, radius: 10, look: look, opacity: enabled ? 1 : 0.35)
@@ -318,6 +338,14 @@ extension NSColor {
 
 enum TextStyle {
     case title, body, small, big, mono, field, label, word, glyph, hint
+
+    /// Text on a card is never smaller than this.
+    static let least: CGFloat = 11
+
+    /// In a size that was found for its place.
+    func font(_ scale: CGFloat, size: CGFloat) -> Font {
+        size == nsFont(scale).pointSize ? font(scale) : .system(size: size, weight: self == .title ? .bold : .regular)
+    }
 
     /// The same for text that is measured.
     func nsFont(_ scale: CGFloat) -> NSFont {

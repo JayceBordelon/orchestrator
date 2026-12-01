@@ -103,4 +103,130 @@ final class BreakerBugTests: XCTestCase {
         XCTAssertEqual(store.rows.first?.state, .failed)
         XCTAssertEqual(store.rows.first?.activity, "error: could not parse session.json")
     }
+
+    /// B11. A name breaks at its separators, not inside a number or before a hyphen.
+    func testB11NamesBreakAtTheirSeparators() throws {
+        let (many, _) = try rig((0..<40).map { .join("agent-\($0)", "Work") })
+        defer { many.close() }
+        XCTAssertEqual(Oracles.words(many).filter { $0.kind.contains("name") }.first, nil)
+        let (long, _) = try rig([.join(BreakerSceneTests.longName, "Work")] + BreakerSceneTests.day.dropFirst().map { .join($0.0, $0.1) })
+        defer { long.close() }
+        XCTAssertEqual(Oracles.words(long).filter { $0.kind.contains("name") }.first, nil)
+    }
+
+    private func light(_ rig: BreakerRig, _ rect: CGRect) throws -> Double {
+        let size = rig.size
+        let image = try XCTUnwrap(BreakerRig.lights?.image(rig.model.strands, .init(size: size, scale: 1, now: rig.time, dark: true, still: false)))
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        var most = 0.0
+        for x in Int(max(rect.minX, 0))..<Int(min(rect.maxX, size.width)) { for y in Int(rect.minY)..<Int(rect.maxY) {
+            if let c = bitmap.colorAt(x: x, y: y) { most = max(most, Double(c.redComponent + c.greenComponent + c.blueComponent) * Double(c.alphaComponent)) }
+        } }
+        return most
+    }
+
+    /// B12. The strands of those out of sight do not add up to a glare.
+    func testB12StrandsOfHiddenAgentsDoNotGlare() throws {
+        let (rig, _) = try rig((0..<40).map { .join("agent-\($0)", "Work") } + (0..<40).map { .idle($0) })
+        defer { rig.close() }
+        let row = rig.stage.frames.row
+        let card = try XCTUnwrap(rig.cards.first).frame
+        let one = try light(rig, CGRect(x: card.midX - 6, y: card.maxY - 6, width: 12, height: 12))
+        let edge = try light(rig, CGRect(x: row.maxX - 12, y: row.maxY - 6, width: 24, height: 12))
+        XCTAssertLessThan(edge, one * 2, "a strand at rest is \(one), those at the edge are \(edge)")
+    }
+
+    /// B13. No light circles a card that is faded out, over the count.
+    func testB13NoLightCirclesAFadedCard() throws {
+        let (rig, _) = try rig((0..<40).map { .join("agent-\($0)", "Work") })
+        defer { rig.close() }
+        let row = rig.stage.frames.row
+        XCTAssertLessThan(try light(rig, CGRect(x: row.maxX - 64, y: row.minY + 6, width: 64, height: row.height - 30)), 0.15)
+    }
+
+    /// B14. What waits to be sent leaves the orchestrator its room.
+    func testB14ALongQueueLeavesThePaneItsRoom() throws {
+        let (rig, _) = try rig([.join("tests", "Run")], size: CGSize(width: 900, height: 600))
+        defer { rig.close() }
+        rig.model.outbox = [String(repeating: "And then look at every file that was changed today. ", count: 60)]
+        rig.turn(6)
+        XCTAssertEqual(Oracles.places(rig), [])
+    }
+
+    /// B15. A frame of motion fits in a frame of the display, 8.3 ms at 120 Hz.
+    /// By the time of this thread, so other work on the Mac does not count.
+    func testB15AFrameOfMotionFitsInAFrame() throws {
+        for (count, size) in [(10, CGSize(width: 1440, height: 900)), (24, CGSize(width: 1440, height: 900)), (40, CGSize(width: 2560, height: 1440))] {
+            let rig = try BreakerRig(size: size, scale: 1, dark: true, moves: true)
+            defer { rig.close() }
+            var world = BreakerWorld()
+            world.apply(.join("first", "Work"))
+            rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .idle)
+            rig.turn(2)
+            for _ in 0..<40 { _ = rig.frame(0.05) }
+            for index in 1..<count { world.apply(.join("agent-\(index)", "Fix it")) }
+            rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .idle)
+            rig.turn(1)
+            var times: [Double] = []
+            for _ in 0..<90 {
+                let began = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+                _ = rig.frame()
+                times.append(Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - began) / 1e6)
+            }
+            times.sort()
+            print(String(format: "frame: %d agents, middle %.1f ms, worst of 90 %.1f ms", count, times[45], times[89]))
+            XCTAssertLessThan(times[45], 8.3, "\(count) agents")
+        }
+    }
+
+    /// B16. An agent that left is gone, also when nothing may move.
+    func testB16AnAgentThatLeftLeavesNoGhost() throws {
+        for moves in [false, true] {
+            let rig = try BreakerRig(size: CGSize(width: 1440, height: 900), scale: 1, dark: true, moves: moves)
+            defer { rig.close() }
+            var world = BreakerWorld()
+            for name in ["one", "two", "three"] { world.apply(.join(name, "Work")) }
+            func show() {
+                rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .idle)
+                rig.turn(3)
+                for _ in 0..<80 { _ = rig.frame(0.05) }
+            }
+            show()
+            world.apply(.leave(1))
+            show()
+            XCTAssertEqual(rig.cards.map(\.card.row.name).sorted(), ["one", "three"], moves ? "with motion" : "with motion reduced, or no one looking")
+        }
+    }
+
+    /// B3 again. A line that is there can be read: the last one is neither sliced
+    /// nor faded, and the card that asks shows its whole question.
+    func testB3EveryLineThatShowsCanBeRead() throws {
+        let (rig, _) = try rig(BreakerSceneTests.day.map { .join($0.0, $0.1) } + BreakerSceneTests.said + [BreakerSceneTests.asks(7)], size: CGSize(width: 900, height: 600))
+        defer { rig.close() }
+        for card in rig.cards where rig.stage.counts.right == 0 || card.frame.maxX < rig.stage.frames.row.maxX - 100 {
+            let pixels = try XCTUnwrap(rig.ink(card.host)), box = card.host.bounds
+            func most(_ rect: CGRect) -> Double {
+                var most = 0.0
+                for y in Int(rect.minY * 2)..<min(Int(rect.maxY * 2), pixels.height) { for x in 0..<pixels.width { most = max(most, pixels.at(x, y).a) } }
+                return most
+            }
+            let full = most(box), foot = most(CGRect(x: 0, y: box.height - 16, width: box.width, height: 16))
+            XCTAssertTrue(foot < 0.02 || foot > full * 0.9, "\(card.card.row.name): the last line has \(foot) of \(full) of its ink")
+            if card.card.row.state == .needsYou {
+                let inset = AgentCard.inset(card.card.width, 1)
+                let room = card.card.width - inset.leading - inset.trailing
+                let lines = Oracles.texts(card.card).filter { !$0.0.isEmpty }.map { text, style in
+                    CGFloat(Lines.broken(text, font: style.nsFont(1), room: room).count) * (style == .small ? 21 : 22.5)
+                }.reduce(0, +)
+                XCTAssertLessThanOrEqual(inset.top + lines + 2, box.height, "the question does not fit its card")
+            }
+        }
+    }
+
+    /// B17. A word of a note is not broken inside on the narrowest card.
+    func testB17NotesKeepTheirWordsWhole() throws {
+        let (rig, _) = try rig(BreakerSceneTests.day.map { .join($0.0, $0.1) } + [.say(6, "I could reproduce two of three."), .idle(6)], size: CGSize(width: 900, height: 600))
+        defer { rig.close() }
+        XCTAssertEqual(Oracles.words(rig).filter { $0.kind.contains("note") }, [])
+    }
 }
