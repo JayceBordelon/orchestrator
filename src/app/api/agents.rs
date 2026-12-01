@@ -10,8 +10,6 @@ use crate::app::App;
 
 use super::responses::{encode_error, encode_error_body, encode_success};
 
-/// How long nobody may have typed before master is told something.
-pub(super) const QUIET: Duration = Duration::from_secs(2);
 const AGENT_PROMPT_SUBMIT_DELAY: Duration = Duration::from_millis(300);
 
 // Codex's Windows input reader does not surface bracketed paste. It detects the prompt as a
@@ -264,7 +262,7 @@ impl App {
                     return Err(encode_error(id, "agent_prompt_failed", err.to_string()));
                 }
             };
-            if let Err(err) = runtime.try_send_bytes(Bytes::from(focus)) {
+            if let Err(err) = runtime.try_send_own_bytes(Bytes::from(focus)) {
                 return Err(encode_error(id, "agent_prompt_failed", err.to_string()));
             }
         }
@@ -365,7 +363,7 @@ impl App {
                 "the agent does not show this question any more, nothing was sent",
             );
         }
-        match runtime.try_send_bytes(Bytes::from(option.to_string())) {
+        match runtime.try_send_own_bytes(Bytes::from(option.to_string())) {
             Ok(()) => {
                 if let Some(pane) = pane {
                     // The record holds what was asked beside what was sent.
@@ -411,7 +409,7 @@ impl App {
         };
         if self
             .lookup_runtime_sender(ws_idx, pane)
-            .is_none_or(|runtime| runtime.may_hold_draft() || runtime.typed_within(QUIET))
+            .is_none_or(crate::terminal::TerminalRuntime::is_being_typed_into)
         {
             return;
         }

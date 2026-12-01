@@ -29,6 +29,9 @@ pub(crate) struct HandoffRuntimeState {
     pub initial_history_ansi: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_state: Option<crate::terminal::state::HandoffAgentState>,
+    /// Whether text that a person typed stands unsent in the program's input.
+    #[serde(default)]
+    pub draft: bool,
 }
 
 #[cfg(unix)]

@@ -23,6 +23,7 @@ mod client;
 mod config;
 mod copy_mode;
 mod detect;
+mod draft;
 mod events;
 mod fork_identity;
 use ghostty_vt as ghostty;

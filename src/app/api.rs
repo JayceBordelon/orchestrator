@@ -816,6 +816,11 @@ impl App {
                 let name = self.agent_name_for_public_pane(pane_id);
                 self.orchestration
                     .record_status(pane_id, *agent_status, name);
+                if let Some((ws_idx, pane)) = self.parse_pane_id(pane_id) {
+                    if let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane) {
+                        runtime.note_status(*agent_status);
+                    }
+                }
                 let waits = *agent_status == crate::api::schema::AgentStatus::Blocked;
                 self.note_need(pane_id, waits);
                 self.tell_master_of_needs();

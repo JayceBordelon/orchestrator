@@ -264,9 +264,7 @@ impl App {
         };
         if self
             .lookup_runtime_sender(ws_idx, pane_id)
-            .is_none_or(|runtime| {
-                runtime.may_hold_draft() || runtime.typed_within(super::agents::QUIET)
-            })
+            .is_none_or(crate::terminal::TerminalRuntime::is_being_typed_into)
         {
             return false;
         }

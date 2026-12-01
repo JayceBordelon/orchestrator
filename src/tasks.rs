@@ -69,6 +69,8 @@ struct Stored {
     tasks: Vec<TaskInfo>,
     /// What the orchestrator was told, so a restart does not tell it again.
     told: HashMap<String, String>,
+    /// The most an agent ever had done. Only more than that is progress.
+    best: HashMap<String, u32>,
 }
 
 #[derive(Default)]
@@ -165,12 +167,16 @@ impl Book {
         let moved = self.progress(agent).is_none_or(|last| {
             (last.done, last.total, &last.now) != (progress.done, progress.total, &progress.now)
         });
+        let last = self.progress(agent).map_or(0, |last| last.done);
+        let best = self.stored.best.entry(agent.to_owned()).or_insert(last);
+        let further = progress.done > *best;
+        *best = progress.done.max(*best);
         if let Some(task) = self.get_mut(agent) {
             task.pane_id = Some(pane_id.to_owned());
             task.progress = Some(progress.clone());
-            if moved {
+            // No words and no other numbers win more wakes, and nothing wins them sooner.
+            if further {
                 task.wakes = 0;
-                task.last_wake_ms = None;
                 task.notified = false;
             }
         }
@@ -348,6 +354,7 @@ impl Book {
         self.standing.remove(agent);
         self.gone.remove(agent);
         self.stored.told.remove(agent);
+        self.stored.best.remove(agent);
         self.save();
         Ok(task)
     }
@@ -369,6 +376,9 @@ impl Book {
             }
         }
         if changed {
+            if let Some(best) = self.stored.best.remove(old) {
+                self.stored.best.insert(new.to_owned(), best);
+            }
             self.save();
         }
     }
@@ -456,6 +466,7 @@ impl Book {
         for name in dropped {
             self.stored.tasks.retain(|task| task.agent != name);
             self.gone.remove(&name);
+            self.stored.best.remove(&name);
             self.save();
         }
         acts

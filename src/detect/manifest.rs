@@ -1485,6 +1485,13 @@ fn last_non_empty_line(content: &str) -> &str {
         .unwrap_or("")
 }
 
+/// The rows of the two rules around the last prompt box.
+pub(crate) fn prompt_box(lines: &[&str]) -> Option<(usize, usize)> {
+    let top = prompt_box_top_border_index(lines)?;
+    let bottom = (top + 1..lines.len()).find(|row| is_horizontal_rule(lines[*row]))?;
+    Some((top, bottom))
+}
+
 fn prompt_box_top_border_index(lines: &[&str]) -> Option<usize> {
     let mut border_count = 0;
     for index in (0..lines.len()).rev() {
