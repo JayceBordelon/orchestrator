@@ -20,7 +20,7 @@ public final class ApiClient: @unchecked Sendable {
 
     private let isWatched: Bool
     /// What a runtime that is only watched may be asked. Nothing here changes it.
-    static let reads: Set<String> = ["session.snapshot", "orchestration.history", "pane.read"]
+    static let reads: Set<String> = ["session.snapshot", "orchestration.history", "pane.read", "awake.get"]
 
     public init(location: RuntimeLocation) {
         path = location.apiSocket

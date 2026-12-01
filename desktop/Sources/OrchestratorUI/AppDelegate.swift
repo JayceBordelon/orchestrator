@@ -66,7 +66,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         store.$phase.combineLatest(store.$location)
             .receive(on: RunLoop.main)
             .sink { [weak self] phase, location in
-                if phase == .live { self?.model.listen(to: location) }
+                guard phase == .live else { return }
+                self?.model.listen(to: location)
+                Task { await self?.model.readAwake() }
             }
             .store(in: &bag)
         store.start()
@@ -265,6 +267,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     private func refreshCounts() {
+        // What agents do changes it.
+        if store.phase == .live { Task { await model.readAwake() } }
         let waiting = store.count(.needsYou)
         let working = store.count(.working)
         NSApp.dockTile.badgeLabel = Preferences.badge && waiting > 0 ? "\(waiting)" : nil
@@ -372,6 +376,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 }
 
 extension AppDelegate: NSMenuDelegate {
+    /// One choice, with a check at what is set. It is read again for the next time.
+    private func addAwake(to menu: NSMenu) {
+        Task { await model.readAwake() }
+        guard let awake = model.awake else { return }
+        menu.addItem(AwakeChoice.menuItem(awake, target: self, action: #selector(setAwake(_:))))
+    }
+
+    @objc private func setAwake(_ item: NSMenuItem) {
+        guard let choice = item.representedObject as? AwakeChoice.Change else { return }
+        model.setAwake(choice.params(now: Date()))
+    }
+
     public func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         func line(_ title: String) {
@@ -395,6 +411,7 @@ extension AppDelegate: NSMenuDelegate {
             item.representedObject = row.id
             menu.addItem(item)
         }
+        addAwake(to: menu)
         menu.addItem(.separator())
         let open = NSMenuItem(title: "Open \(Identity.productName)", action: #selector(showMain(_:)), keyEquivalent: "")
         open.target = self

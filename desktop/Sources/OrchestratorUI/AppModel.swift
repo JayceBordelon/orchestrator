@@ -80,6 +80,23 @@ public final class AppModel: ObservableObject {
     /// Whether agents run without permission questions. Nil until it is known.
     @Published var bypass: ServerLauncher.Bypass?
 
+    /// Whether the Mac stays awake. Nil while no runtime says it.
+    @Published var awake: Awake?
+
+    func readAwake() async {
+        guard let now = try? await store.api.awake() else { return awake = nil }
+        awake = now
+    }
+
+    func setAwake(_ change: [String: any Sendable]) {
+        Task {
+            do { awake = try await store.api.setAwake(change) } catch {
+                await readAwake()
+                notice = "The Mac stays awake as before, the change was not taken."
+            }
+        }
+    }
+
     func readBypass() async { bypass = await store.launcher.bypass() }
 
     func setBypass(_ on: Bool) {
