@@ -219,7 +219,7 @@ mod tests {
     }
 }
 
-fn matches(command: Command, args: &[String]) -> Result<clap::ArgMatches, clap::Error> {
+pub(super) fn matches(command: Command, args: &[String]) -> Result<clap::ArgMatches, clap::Error> {
     let name = command.get_name().to_owned();
     command
         .bin_name(format!("{COMMAND_NAME} {name}"))

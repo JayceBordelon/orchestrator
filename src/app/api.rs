@@ -10,6 +10,7 @@ pub(crate) mod plugins;
 pub(super) mod responses;
 mod session;
 mod tabs;
+mod awake;
 mod tasks;
 mod workspaces;
 mod worktrees;
@@ -1123,6 +1124,8 @@ impl App {
             Method::TaskOpen(params) => return self.handle_task_open(request.id, params),
             Method::TaskUpdate(params) => return self.handle_task_update(request.id, params),
             Method::TaskClose(params) => return self.handle_task_close(request.id, params),
+            Method::AwakeGet(_) => return self.handle_awake_get(request.id),
+            Method::AwakeSet(params) => return self.handle_awake_set(request.id, params),
             Method::OrchestrationHistory(params) => {
                 return self.handle_orchestration_history(request.id, params);
             }

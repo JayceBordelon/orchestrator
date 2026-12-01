@@ -113,6 +113,8 @@ pub struct App {
     pub(crate) orchestration: crate::orchestration::Journal,
     pub(crate) tasks: crate::tasks::Book,
     pub(crate) last_task_look: Option<Instant>,
+    pub(crate) awake: crate::awake::Keeper<Box<dyn crate::awake::PowerService>>,
+    pub(crate) last_awake_look: Option<Instant>,
     /// Panes whose agent was given the rules.
     pub(crate) ruled_panes: std::collections::HashSet<String>,
     /// Processes of clients that show a terminal of this runtime to a person.
@@ -716,6 +718,15 @@ impl App {
                 Default::default()
             },
             last_task_look: None,
+            awake: if policy.persist_session {
+                crate::awake::Keeper::open(
+                    crate::platform::power_service(),
+                    Some(&crate::session::data_dir()),
+                )
+            } else {
+                crate::awake::Keeper::open(Box::new(crate::awake::NoPower), None)
+            },
+            last_awake_look: None,
             ruled_panes: Default::default(),
             attached_pids: Default::default(),
             last_focus,

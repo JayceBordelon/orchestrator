@@ -1799,6 +1799,66 @@
             }
           ]
         },
+        "AwakeMode": {
+          "oneOf": [
+            {
+              "enum": [
+                "off",
+                "while_working",
+                "always"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "until",
+              "description": "Until `until_ms`, then while agents work.",
+              "type": "string"
+            }
+          ]
+        },
+        "AwakeSetParams": {
+          "description": "What is left out stays as it is.",
+          "properties": {
+            "display": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "lid": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "lid_on_battery": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "mode": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/AwakeMode"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "until_ms": {
+              "description": "In milliseconds since 1970, at most seven days from now. Only with `until`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "ClientShellSurfaceSetParams": {
           "description": "Updates whether the requesting client shell receives and controls pane presentation.",
           "properties": {
@@ -6720,6 +6780,38 @@
             "params"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "awake.get",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/EmptyParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "awake.set",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AwakeSetParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -7291,6 +7383,67 @@
             {
               "const": "unknown",
               "description": "A state from a newer version.",
+              "type": "string"
+            }
+          ]
+        },
+        "AwakeInfo": {
+          "description": "What is set, and what is really held now.",
+          "properties": {
+            "awake_now": {
+              "type": "boolean"
+            },
+            "display": {
+              "type": "boolean"
+            },
+            "display_now": {
+              "type": "boolean"
+            },
+            "lid": {
+              "type": "boolean"
+            },
+            "lid_now": {
+              "type": "boolean"
+            },
+            "lid_on_battery": {
+              "type": "boolean"
+            },
+            "mode": {
+              "$ref": "#/schemas/success_response/$defs/AwakeMode"
+            },
+            "until_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "mode",
+            "display",
+            "lid",
+            "lid_on_battery",
+            "awake_now",
+            "display_now",
+            "lid_now"
+          ],
+          "type": "object"
+        },
+        "AwakeMode": {
+          "oneOf": [
+            {
+              "enum": [
+                "off",
+                "while_working",
+                "always"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "until",
+              "description": "Until `until_ms`, then while agents work.",
               "type": "string"
             }
           ]
@@ -11140,6 +11293,22 @@
               "required": [
                 "type",
                 "task"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "awake": {
+                  "$ref": "#/schemas/success_response/$defs/AwakeInfo"
+                },
+                "type": {
+                  "const": "awake",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "awake"
               ],
               "type": "object"
             }

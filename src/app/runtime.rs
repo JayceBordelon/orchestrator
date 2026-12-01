@@ -173,6 +173,7 @@ impl App {
             self.session_save_deadline,
             self.next_tab_bar_status_deadline(),
             self.next_task_look(now),
+            Some(self.next_awake_look(now)),
             render_deadline,
         ]
         .into_iter()

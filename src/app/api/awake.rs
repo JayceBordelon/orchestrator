@@ -1,0 +1,180 @@
+//! The calls about staying awake, and the look at it. See `crate::awake`.
+
+use std::time::{Duration, Instant};
+
+use crate::api::schema::{AgentStatus, AwakeInfo, AwakeMode, AwakeSetParams, ResponseResult};
+use crate::app::App;
+use crate::awake::{Event, Mode, Settings};
+
+use super::responses::{encode_error, encode_success};
+
+/// Released within a second of the last agent that finishes.
+const LOOK_EVERY: Duration = Duration::from_millis(900);
+/// While nothing is held there is nothing to let go of in time.
+const REST_EVERY: Duration = Duration::from_secs(5);
+
+impl App {
+    pub(super) fn handle_awake_get(&self, id: String) -> String {
+        encode_success(
+            id,
+            ResponseResult::Awake {
+                awake: self.awake_info(),
+            },
+        )
+    }
+
+    /// The person alone. An agent, and what it leaves behind, only reads.
+    pub(super) fn handle_awake_set(&mut self, id: String, params: AwakeSetParams) -> String {
+        if !self.is_person(params.caller_pid) {
+            return encode_error(
+                id,
+                "not_the_person",
+                "only the person changes whether the Mac stays awake",
+            );
+        }
+        let settings = match changed(self.awake.settings(), &params, now_ms()) {
+            Ok(settings) => settings,
+            Err(text) => return encode_error(id, "invalid_request", text),
+        };
+        if let Err(err) = self.awake.set(settings, now_ms()) {
+            let code = match err.kind() {
+                std::io::ErrorKind::InvalidInput => "invalid_request",
+                _ => "not_saved",
+            };
+            return encode_error(id, code, err.to_string());
+        }
+        self.last_awake_look = None;
+        self.handle_awake_get(id)
+    }
+
+    fn awake_info(&self) -> AwakeInfo {
+        let settings = self.awake.settings();
+        let held = self.awake.held();
+        let (mode, until_ms) = match settings.mode {
+            Mode::Off => (AwakeMode::Off, None),
+            Mode::WhileWorking => (AwakeMode::WhileWorking, None),
+            Mode::Always => (AwakeMode::Always, None),
+            // A time that is over reads as what it became.
+            Mode::Until(end) if end <= now_ms() => (AwakeMode::WhileWorking, None),
+            Mode::Until(end) => (AwakeMode::Until, Some(end)),
+        };
+        AwakeInfo {
+            mode,
+            until_ms,
+            display: settings.display,
+            lid: settings.lid,
+            lid_on_battery: settings.lid_on_battery,
+            awake_now: held.system,
+            display_now: held.display,
+            lid_now: held.lid,
+        }
+    }
+
+    pub(crate) fn next_awake_look(&self, now: Instant) -> Instant {
+        let held = self.awake.held() != crate::awake::Hold::default();
+        let every = if held { LOOK_EVERY } else { REST_EVERY };
+        self.last_awake_look.map_or(now, |last| last + every)
+    }
+
+    pub(crate) fn look_at_awake(&mut self, now: Instant) -> Vec<Event> {
+        if now < self.next_awake_look(now) {
+            return Vec::new();
+        }
+        self.last_awake_look = Some(now);
+        let works = self
+            .collect_agent_infos()
+            .iter()
+            .any(|info| info.agent_status == AgentStatus::Working);
+        let events = self.awake.look(works, now_ms());
+        if events.contains(&Event::LetGo) {
+            // The Mac may sleep from here on.
+            self.save_session_now();
+        }
+        events
+    }
+}
+
+fn changed(
+    mut settings: Settings,
+    params: &AwakeSetParams,
+    now_ms: u64,
+) -> Result<Settings, &'static str> {
+    // A time that is over has become this, and must not refuse another switch.
+    if matches!(settings.mode, Mode::Until(end) if end <= now_ms) {
+        settings.mode = Mode::WhileWorking;
+    }
+    settings.mode = match (params.mode, params.until_ms) {
+        (None, None) => settings.mode,
+        (Some(AwakeMode::Off), None) => Mode::Off,
+        (Some(AwakeMode::WhileWorking), None) => Mode::WhileWorking,
+        (Some(AwakeMode::Always), None) => Mode::Always,
+        (Some(AwakeMode::Until), Some(end)) => Mode::Until(end),
+        (Some(AwakeMode::Until), None) => return Err("until needs a time"),
+        (_, Some(_)) => return Err("a time goes only with until"),
+    };
+    settings.display = params.display.unwrap_or(settings.display);
+    settings.lid = params.lid.unwrap_or(settings.lid);
+    settings.lid_on_battery = params.lid_on_battery.unwrap_or(settings.lid_on_battery);
+    Ok(settings)
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: u64 = 1_800_000_000_000;
+
+    #[test]
+    fn what_is_left_out_stays() {
+        let before = Settings {
+            mode: Mode::Always,
+            display: true,
+            lid: true,
+            lid_on_battery: false,
+        };
+        assert_eq!(changed(before, &AwakeSetParams::default(), NOW), Ok(before));
+        let params = AwakeSetParams {
+            lid: Some(false),
+            ..AwakeSetParams::default()
+        };
+        let after = changed(before, &params, NOW).unwrap();
+        assert!(!after.lid && after.display && after.mode == Mode::Always);
+    }
+
+    #[test]
+    fn a_time_goes_only_with_until() {
+        for (mode, until_ms) in [
+            (None, Some(NOW + 1)),
+            (Some(AwakeMode::Always), Some(NOW + 1)),
+            (Some(AwakeMode::Until), None),
+        ] {
+            let params = AwakeSetParams {
+                mode,
+                until_ms,
+                ..AwakeSetParams::default()
+            };
+            assert!(changed(Settings::default(), &params, NOW).is_err());
+        }
+    }
+
+    #[test]
+    fn a_time_that_is_over_does_not_refuse_another_switch() {
+        let before = Settings {
+            mode: Mode::Until(NOW - 1),
+            ..Settings::default()
+        };
+        let params = AwakeSetParams {
+            display: Some(true),
+            ..AwakeSetParams::default()
+        };
+        let after = changed(before, &params, NOW).unwrap();
+        assert_eq!(after.mode, Mode::WhileWorking);
+        assert!(after.display);
+    }
+}

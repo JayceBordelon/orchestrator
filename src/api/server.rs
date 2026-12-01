@@ -504,6 +504,7 @@ fn handle_connection_with_stop(
                 Method::TaskOpen(params) => params.caller_pid = peer_pid(&stream),
                 Method::TaskUpdate(params) => params.caller_pid = peer_pid(&stream),
                 Method::TaskClose(params) => params.caller_pid = peer_pid(&stream),
+                Method::AwakeSet(params) => params.caller_pid = peer_pid(&stream),
                 _ => {}
             }
             let (response_write_tx, response_write_rx) = std::sync::mpsc::channel();

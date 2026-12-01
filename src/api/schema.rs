@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod agents;
+mod awake;
 pub mod commands;
 pub mod common;
 pub mod events;
@@ -18,6 +19,7 @@ pub mod workspaces;
 pub mod worktrees;
 
 pub use agents::*;
+pub use awake::*;
 pub use commands::*;
 pub use common::*;
 pub use events::*;
@@ -157,6 +159,8 @@ operations::define_operations! {
     TaskOpen(TaskOpenParams) => "task.open", false, false;
     TaskUpdate(TaskUpdateParams) => "task.update", false, false;
     TaskClose(TaskCloseParams) => "task.close", true, false;
+    AwakeGet(EmptyParams) => "awake.get", false, false;
+    AwakeSet(AwakeSetParams) => "awake.set", false, false;
 }
 
 #[cfg(test)]

@@ -58,6 +58,37 @@ pub(crate) trait PowerService {
     fn is_hot(&mut self) -> bool;
 }
 
+/// Where nothing can be held, and in tests.
+pub(crate) struct NoPower;
+
+impl PowerService for NoPower {
+    fn hold(&mut self, _hold: Hold) -> Hold {
+        Hold::default()
+    }
+
+    fn source(&mut self) -> Source {
+        Source::Mains
+    }
+
+    fn is_hot(&mut self) -> bool {
+        false
+    }
+}
+
+impl PowerService for Box<dyn PowerService> {
+    fn hold(&mut self, hold: Hold) -> Hold {
+        (**self).hold(hold)
+    }
+
+    fn source(&mut self) -> Source {
+        (**self).source()
+    }
+
+    fn is_hot(&mut self) -> bool {
+        (**self).is_hot()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Event {
     Changed,
