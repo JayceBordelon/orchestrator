@@ -49,7 +49,7 @@ final class LayoutTests: XCTestCase {
         pool.fixtures = [:]
         let store = SessionStore(location: location, launcher: ServerLauncher(binary: nil))
         let model = AppModel(
-            store: store, pool: pool, defaults: UserDefaults(suiteName: "layout-\(UUID().uuidString)")!)
+            store: store, pool: pool, defaults: UserDefaults(suiteName: "layout-\(UUID().uuidString)")!, messages: PictureTests.messages())
         store.show(
             phase: .live, rows: Self.rows(sample), journal: Self.journal(sample),
             master: PictureTests.master, masterState: .working)
@@ -88,7 +88,7 @@ final class LayoutTests: XCTestCase {
     }
 
     func check(
-        _ stage: StageView, _ size: CGSize, agents: Int, scale: CGFloat = 1, _ context: String, line: UInt = #line
+        _ stage: StageView, _ size: CGSize, agents: Int, _ context: String, line: UInt = #line
     ) {
         let found = stage.frames
         let window = CGRect(origin: .zero, size: size)
@@ -105,8 +105,9 @@ final class LayoutTests: XCTestCase {
         for (one, next) in zip(cards, cards.dropFirst()) {
             XCTAssertLessThanOrEqual(one.maxX, next.minX + 0.01, "cards overlap in \(context)", line: line)
         }
-        // Ten fit at 1180 and more. Below, and with larger text, the row scrolls.
-        if agents <= 10, size.width >= 1180, scale <= 1 {
+        // What fits is in the row, and only what does not fit scrolls.
+        let needed = cards.reduce(0) { $0 + $1.width } + Stage.cardGap * CGFloat(max(cards.count - 1, 0))
+        if needed <= found.row.width + 0.5 {
             for card in cards {
                 XCTAssertTrue(
                     card.minX >= found.row.minX - 0.5 && card.maxX <= found.row.maxX + 0.5,
@@ -151,15 +152,15 @@ final class LayoutTests: XCTestCase {
                         let size = CGSize(width: width, height: height)
                         let context = "sample \(index), \(Int(width)) by \(Int(height)), text \(scale)"
                         laidOut(model, width: width, height: height, scale: scale) {
-                            check($0, size, agents: 10, scale: scale, "overview, " + context)
+                            check($0, size, agents: 10, "overview, " + context)
                         }
                         model.show(open: ["w1:p6"])
                         laidOut(model, width: width, height: height, scale: scale) {
-                            check($0, size, agents: 10, scale: scale, "detail, " + context)
+                            check($0, size, agents: 10, "detail, " + context)
                         }
                         model.showsHistory = true
                         laidOut(model, width: width, height: height, scale: scale) {
-                            check($0, size, agents: 10, scale: scale, "history, " + context)
+                            check($0, size, agents: 10, "history, " + context)
                         }
                     }
                 }
@@ -181,6 +182,9 @@ final class LayoutTests: XCTestCase {
                     phase: .live, rows: rows, journal: [], master: PictureTests.master, masterState: .working)
                 laidOut(model, width: width, height: 900, scale: 1) { stage in
                     check(stage, CGSize(width: width, height: 900), agents: count, "\(count) agents, \(width)")
+                    let hidden = stage.counts.left + stage.counts.right
+                    if count >= 24, width <= 1440 { XCTAssertGreaterThan(hidden, 0, "\(count) at \(width)") }
+                    if count <= 8 { XCTAssertEqual(hidden, 0, "\(count) at \(width)") }
                     if count == 0 { XCTAssertEqual(stage.frames.pane.minY, Stage.chrome, "the room is the orchestrator's") }
                 }
             }
@@ -234,7 +238,7 @@ final class LayoutTests: XCTestCase {
                         phase: phase, rows: [], journal: [], master: PictureTests.master, masterState: .unknown,
                         problem: String(repeating: "problem ", count: 40))
                     laidOut(model, width: width, height: 600, scale: scale) {
-                        check($0, CGSize(width: width, height: 600), agents: 0, scale: scale, "\(phase) \(width) \(scale)")
+                        check($0, CGSize(width: width, height: 600), agents: 0, "\(phase) \(width) \(scale)")
                     }
                 }
             }

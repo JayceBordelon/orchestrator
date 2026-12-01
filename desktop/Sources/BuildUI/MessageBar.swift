@@ -15,7 +15,7 @@ struct MessageBar: View {
         VStack(alignment: .leading, spacing: Theme.unit) {
             if !lines.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    ForEach(lines, id: \.self) { Fit($0, color: Theme.color(.needsYou)) }
+                    ForEach(Array(lines.enumerated()), id: \.offset) { Fit($0.element, color: Theme.color(.needsYou)) }
                 }
                 .modifier(Tall(limit: 90))
             }
@@ -26,8 +26,21 @@ struct MessageBar: View {
                     Button("Edit") { model.editQueued(index) }.buttonStyle(GlassButton())
                 }
             }
-            MessageField(model: model, height: $textHeight, scale: scale, placeholder: placeholder)
-                .frame(height: min(max(textHeight, 22), 150))
+            HStack(alignment: .bottom, spacing: Theme.unit) {
+                MessageField(model: model, height: $textHeight, scale: scale, placeholder: placeholder)
+                    .frame(height: min(max(textHeight, 22), 150))
+                Button { model.toggleTerminalKeys() } label: {
+                    Image(systemName: model.wantsTerminal ? "keyboard.fill" : "keyboard")
+                        .font(TextStyle.field.font(scale))
+                        .foregroundStyle(model.wantsTerminal ? Theme.accent : Theme.muted)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Keys to the terminal, for menus and pickers (⌥⌘T)")
+                .accessibilityLabel("Keys to the terminal")
+                .accessibilityAddTraits(model.wantsTerminal ? .isSelected : [])
+            }
         }
         .padding(.horizontal, 18).padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -43,12 +56,15 @@ struct MessageBar: View {
         .accessibilityLabel("Message to the orchestrator")
     }
 
-    /// What waits for an answer, and what went wrong.
+    /// What waits for an answer, two at most and then a count, and what went
+    /// wrong.
     private var lines: [String] {
-        store.waiting.map { row in
+        let waiting = store.waiting.map { row in
             let asked = row.question?.text.last { !$0.isEmpty } ?? "is waiting for you"
             return "\(row.name): \(asked)"
-        } + [store.answerProblem ?? model.notice].compactMap { $0 }
+        }
+        let more = waiting.count > 2 ? ["and \(waiting.count - 2) more"] : []
+        return Array(waiting.prefix(2)) + more + [store.answerProblem ?? model.notice].compactMap { $0 }
     }
 
     private var placeholder: String {
@@ -121,6 +137,12 @@ final class MessageText: NSTextView {
         guard let container = textContainer, let manager = layoutManager else { return }
         manager.ensureLayout(for: container)
         onHeight(manager.usedRect(for: container).height.rounded(.up))
+    }
+
+    /// With nothing selected here, what is selected in a pane.
+    override func copy(_ sender: Any?) {
+        if selectedRange().length > 0 { return super.copy(sender) }
+        model?.copyFromPanes()
     }
 
     /// Replaces or adds text as if it was typed, so undo takes it back.

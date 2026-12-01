@@ -105,73 +105,20 @@ final class StrandTests: XCTestCase {
         XCTAssertGreaterThan(Double(core.filter { $0 > peak * 0.6 }.count) / Double(core.count), 0.4)
     }
 
-    /// The scene as the GPU draws it, into a texture. `ORCHESTRATOR_RT_UI_SHOTS=dir`
-    /// keeps the steps of one prompt, a message and a question.
-    func testTheSceneDrawsInATexture() throws {
-        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
-            throw XCTSkip("no GPU")
-        }
-        let library = try device.makeLibrary(source: StrandView.shader, options: nil)
-        let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.vertexFunction = library.makeFunction(name: "strand_vertex")
-        descriptor.fragmentFunction = library.makeFunction(name: "strand_fragment")
-        let target = descriptor.colorAttachments[0]!
-        target.pixelFormat = .bgra8Unorm
-        target.isBlendingEnabled = true
-        target.sourceRGBBlendFactor = .one
-        target.sourceAlphaBlendFactor = .one
-        target.destinationRGBBlendFactor = .oneMinusSourceAlpha
-        target.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-        let pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+    func testTheRendererDrawsWhatTheWindowShows() throws {
+        guard let renderer = StrandRenderer(device: MTLCreateSystemDefaultDevice()) else { throw XCTSkip("no GPU") }
         for dark in [true, false] {
             let field = field()
             let begin = StrandField.now
+            _ = field.advance(begin)
             field.send(Pulse(id: 1, from: .master, to: .agent("p2"), kind: .prompt, length: 0.42))
-            field.send(Pulse(id: 2, from: .agent("p0"), to: .agent("p1"), kind: .message, length: 0.3))
-            for step in 1...6 {
-                let vertices = StrandScene.vertices(
-                    field, now: begin + Double(step) * 0.5, dark: dark, still: false)
-                let options = MTLTextureDescriptor.texture2DDescriptor(
-                    pixelFormat: .bgra8Unorm, width: 1500, height: 900, mipmapped: false)
-                options.usage = .renderTarget
-                options.storageMode = .shared
-                let texture = try XCTUnwrap(device.makeTexture(descriptor: options))
-                let pass = MTLRenderPassDescriptor()
-                pass.colorAttachments[0].texture = texture
-                pass.colorAttachments[0].loadAction = .clear
-                pass.colorAttachments[0].storeAction = .store
-                pass.colorAttachments[0].clearColor = dark
-                    ? MTLClearColorMake(0.03, 0.10, 0.11, 1) : MTLClearColorMake(0.85, 0.92, 0.91, 1)
-                let buffer = try XCTUnwrap(queue.makeCommandBuffer())
-                let encoder = try XCTUnwrap(buffer.makeRenderCommandEncoder(descriptor: pass))
-                encoder.setRenderPipelineState(pipeline)
-                let data = device.makeBuffer(
-                    bytes: vertices, length: vertices.count * MemoryLayout<StrandVertex>.stride)
-                encoder.setVertexBuffer(data, offset: 0, index: 0)
-                var place = SIMD4<Float>(1500, 900, 0, 0)
-                encoder.setVertexBytes(&place, length: 16, index: 1)
-                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertices.count)
-                encoder.endEncoding()
-                buffer.commit()
-                buffer.waitUntilCompleted()
-                XCTAssertEqual(buffer.status, .completed)
-                var bytes = [UInt8](repeating: 0, count: 1500 * 900 * 4)
-                texture.getBytes(
-                    &bytes, bytesPerRow: 6000, from: MTLRegionMake2D(0, 0, 1500, 900), mipmapLevel: 0)
-                let background = Array(bytes[0..<4])
-                XCTAssert(stride(from: 0, to: bytes.count, by: 4).contains { Array(bytes[$0..<$0 + 4]) != background })
-                guard let directory = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] else { continue }
-                try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
-                let provider = CGDataProvider(data: Data(bytes) as CFData)!
-                let image = CGImage(
-                    width: 1500, height: 900, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 6000,
-                    space: CGColorSpaceCreateDeviceRGB(),
-                    bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue),
-                    provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
-                let crop = image.cropping(to: CGRect(x: 0, y: 30, width: 1500, height: 300))!
-                try NSBitmapImageRep(cgImage: crop).representation(using: .png, properties: [:])?.write(
-                    to: URL(fileURLWithPath: "\(directory)/strands-\(dark ? "dark" : "light")-\(step).png"))
-            }
+            field.sayFromPerson(length: 0.3)
+            let frame = StrandRenderer.Frame(
+                size: CGSize(width: 1440, height: 820), scale: 1, now: begin + 1.3, dark: dark, still: false)
+            let image = try XCTUnwrap(renderer.image(field, frame))
+            XCTAssertEqual(image.width, 1440)
+            let data = try XCTUnwrap(image.dataProvider?.data as Data?)
+            XCTAssertGreaterThan(stride(from: 3, to: data.count, by: 4).filter { data[$0] > 8 }.count, 1500)
         }
     }
 

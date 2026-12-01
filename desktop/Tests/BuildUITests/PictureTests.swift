@@ -1,4 +1,5 @@
 import AppKit
+import Metal
 import SwiftUI
 import XCTest
 
@@ -112,6 +113,12 @@ final class PictureTests: XCTestCase {
         foregroundCwd: nil, agent: "claude", title: nil, terminalTitle: nil, agentStatus: .working,
         revision: 1)
 
+    /// A folder of its own for each model, removed by the system.
+    static func messages() -> MessageFile {
+        MessageFile(
+            directory: FileManager.default.temporaryDirectory.appendingPathComponent("test-message-\(UUID().uuidString)"))
+    }
+
     func model(
         phase: Phase = .live, rows: [AgentRow]? = nil, history: Bool = true
     ) -> AppModel {
@@ -120,11 +127,53 @@ final class PictureTests: XCTestCase {
         let pool = TerminalPool(location: location, metal: false)
         pool.fixtures = ["w1:p1": Self.masterScreen, "w1:p4": Self.agentScreen, "w1:p2": Self.agentScreen]
         let defaults = UserDefaults(suiteName: "pictures-\(UUID().uuidString)")!
-        let model = AppModel(store: store, pool: pool, defaults: defaults)
+        let model = AppModel(store: store, pool: pool, defaults: defaults, messages: Self.messages())
         store.show(
             phase: phase, rows: rows ?? Self.rows(), journal: Self.journal(),
             master: phase == .starting ? nil : Self.master, masterState: .working, hasHistory: history)
         return model
+    }
+
+    private static func terminals(in view: NSView) -> [TerminalHost] {
+        if let host = view as? TerminalHost { return host.isHiddenOrHasHiddenAncestor ? [] : [host] }
+        return view.subviews.flatMap(terminals)
+    }
+
+    private static func draw(_ host: TerminalHost, in view: NSView, _ size: NSSize) {
+        let screen = host.screen
+        let box = screen.convert(screen.bounds, to: view)
+        let place = NSRect(x: box.minX, y: view.isFlipped ? size.height - box.maxY : box.minY, width: box.width, height: box.height)
+        Theme.terminalNS.setFill()
+        place.fill()
+        let scale = 2
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(box.width) * scale, pixelsHigh: Int(box.height) * scale,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0)
+        else { return }
+        bitmap.size = box.size
+        guard let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return }
+        // It clears its own ground, so its text is all that is in there.
+        screen.displayIgnoringOpacity(screen.bounds, in: context)
+        bitmap.draw(in: place, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+
+    private static func strands(_ model: AppModel, _ size: NSSize, dark: Bool) -> CGImage? {
+        let field = model.strands
+        guard let renderer = StrandRenderer(device: MTLCreateSystemDefaultDevice()) else { return nil }
+        field.dark = dark
+        var now = StrandField.now
+        let ids = field.states.keys.sorted()
+        if let first = ids.first, let last = ids.last, ids.count > 2 {
+            field.send(Pulse(id: 1, from: .master, to: .agent(ids[ids.count / 2]), kind: .prompt, length: 0.4))
+            field.send(Pulse(id: 2, from: .agent(first), to: .agent(last), kind: .message, length: 0.3))
+            field.sayFromPerson(length: 0.35)
+        }
+        for _ in 0..<100 {
+            now += 1.0 / 60
+            _ = field.advance(now)
+        }
+        return renderer.image(field, .init(size: size, scale: 2, now: now, dark: dark, still: false))
     }
 
     func picture(
@@ -172,6 +221,19 @@ final class PictureTests: XCTestCase {
                     NSRect(origin: .zero, size: size).fill()
                 }
                 bitmap.draw(in: NSRect(origin: .zero, size: size))
+                // A cached picture leaves the terminals out, so each is drawn
+                // once more by its own drawing code, on its own ground.
+                window.appearance?.performAsCurrentDrawingAppearance {
+                    let shown = Self.terminals(in: view)
+                    let top = model.showsHistory || model.searching != nil
+                        ? nil : model.open.last.map { id in shown.filter { $0.paneID == id } } ?? shown
+                    for host in top ?? [] { Self.draw(host, in: view, size) }
+                }
+                // The strands as the GPU draws them, in the middle of a prompt,
+                // a message between two agents and something the person said.
+                if let strands = Self.strands(model, size, dark: suffix == "dark") {
+                    NSGraphicsContext.current?.cgContext.draw(strands, in: CGRect(origin: .zero, size: size))
+                }
                 image.unlockFocus()
                 let flat = image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))
                 try flat?.representation(using: .png, properties: [:])?.write(

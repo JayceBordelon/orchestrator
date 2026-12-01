@@ -49,9 +49,27 @@ public final class AppModel: ObservableObject {
     /// The text view of the message bar, while there is one.
     weak var messageText: MessageText?
     /// What is being written. Kept on disk, so a crash loses nothing.
-    var draft = "" { didSet { defaults.set(draft, forKey: "draft") } }
+    var draft = "" { didSet { saveMessages() } }
     /// Written while the orchestrator worked, sent in order when it is done.
-    @Published public internal(set) var outbox: [String] = []
+    @Published public internal(set) var outbox: [String] = [] { didSet { saveMessages() } }
+    private let messageFile: MessageFile
+    private var messageSave: Task<Void, Never>?
+
+    /// A moment after the last key, so a fast typist is not slowed by the disk.
+    private func saveMessages() {
+        messageSave?.cancel()
+        messageSave = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            if !Task.isCancelled { self?.saveMessagesNow() }
+        }
+    }
+
+    func saveMessagesNow() {
+        messageSave?.cancel()
+        do { try messageFile.save(.init(draft: draft, queue: outbox)) } catch {
+            Log.shared.error("the message could not be kept on disk: \(error)")
+        }
+    }
     /// Newest last.
     var sent: [String] = []
     var isSending = false
@@ -62,13 +80,15 @@ public final class AppModel: ObservableObject {
     private var bag: Set<AnyCancellable> = []
     let defaults: UserDefaults
 
-    public init(store: SessionStore, pool: TerminalPool, defaults: UserDefaults = .standard) {
+    public init(store: SessionStore, pool: TerminalPool, defaults: UserDefaults = .standard, messages: MessageFile) {
         self.store = store
         self.pool = pool
         self.defaults = defaults
+        messageFile = messages
+        let kept = messages.load()
         pool.configure = { [weak self] host in self?.configure(host) }
-        draft = defaults.string(forKey: "draft") ?? ""
-        outbox = defaults.stringArray(forKey: "outbox") ?? []
+        draft = kept.draft
+        outbox = kept.queue
         store.$master.sink { [weak pool] in pool?.masterID = $0?.paneID }.store(in: &bag)
         store.$rows.sink { [weak self] rows in
             self?.strands.follow(rows)
@@ -110,6 +130,7 @@ public final class AppModel: ObservableObject {
                 self?.store.rows.first { $0.id == pane }?.state != .needsYou
             }
         }
+        host.onReleased = { [weak self] in self?.focusMessage() }
         host.onState = { [weak self] connected in
             if pane == self?.store.master?.paneID { self?.masterConnected = connected }
         }

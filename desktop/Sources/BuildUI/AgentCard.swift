@@ -1,3 +1,4 @@
+import AppKit
 import BuildCore
 import SwiftUI
 
@@ -5,13 +6,17 @@ import SwiftUI
 struct AgentCardText: View {
     let row: AgentRow
     var now: Date?
-    let showsTask: Bool
+    /// Of the card around it, which decides what there is room for.
+    let width: CGFloat
+    let scale: CGFloat
+
+    private var showsTask: Bool { width >= Stage.withTask * scale }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Fit(row.name, .title)
             HStack(alignment: .firstTextBaseline, spacing: Theme.unit / 2) {
-                StateLabel(state: row.state)
+                StateLabel(state: row.state, hasSymbol: width >= Stage.withSymbol * scale)
                 Spacer(minLength: 0)
                 if showsTask { Elapsed(since: row.since, now: now) }
             }
@@ -23,7 +28,8 @@ struct AgentCardText: View {
 
     private var note: String {
         switch row.state {
-        case .needsYou: ""
+        // The whole question, with its own line breaks.
+        case .needsYou: row.question?.text.filter { !$0.isEmpty }.joined(separator: "\n") ?? ""
         case .done: row.activity.isEmpty ? (showsTask ? "" : row.task) : row.activity
         case .failed, .working, .idle: row.activity
         }
@@ -37,7 +43,21 @@ struct AgentCard: View {
     @ObservedObject var model: AppModel
     let row: AgentRow
     var now: Date?
-    let showsTask: Bool
+    let width: CGFloat
+    let scale: CGFloat
+
+    /// The width at which no state and no name breaks inside a word. Names that
+    /// are one endless word break after all.
+    static func leastWidth(_ rows: [AgentRow], scale: CGFloat) -> CGFloat {
+        func wide(_ text: String, _ size: CGFloat) -> CGFloat {
+            (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size * scale, weight: .semibold)])
+                .width
+        }
+        let states = RowState.allCases.flatMap { $0.word.split(separator: " ") }.map { wide(String($0), 11.5) }
+        let names = rows.flatMap { Fit.parts($0.name) }.map { wide($0, 13.5) }
+        let longest = max(states.max() ?? 0, names.max() ?? 0)
+        return min(max(Stage.narrowest, (longest + 2 * inset + 2).rounded(.up)), 180 * max(scale, 1))
+    }
 
     var body: some View {
         Button(action: act) {
@@ -60,7 +80,7 @@ struct AgentCard: View {
     }
 
     private var text: some View {
-        AgentCardText(row: row, now: now, showsTask: showsTask).padding(Self.inset)
+        AgentCardText(row: row, now: now, width: width, scale: scale).padding(Self.inset)
     }
 
     /// An agent is shown. One that asks is answered at the orchestrator.

@@ -27,7 +27,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         pool = TerminalPool(
             location: location,
             metal: !(TestRun.isOn && ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_CPU"] == "1"))
-        model = AppModel(store: store, pool: pool)
+        let testRun = bundledTestDirectory ?? ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_DESKTOP_DIR"]
+        model = AppModel(
+            store: store, pool: pool, messages: MessageFile(directory: MessageFile.directory(testRun: testRun)))
         super.init()
     }
 
@@ -110,6 +112,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
+        model.saveMessagesNow()
         if case .upgrading = store.phase { store.skipUpgrade() }
         store.stop()
         pool.closeAll()
@@ -170,8 +173,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     public static let hidden = TestRun.isHidden
     public static let quiet = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_DESKTOP_QUIET"] == "1"
 
-    public func windowDidBecomeKey(_ notification: Notification) {
-    }
+    public func windowDidBecomeKey(_ notification: Notification) { model.focusMessage() }
 
     public func windowDidChangeOcclusionState(_ notification: Notification) {
         let seen = window?.occlusionState.contains(.visible) ?? false
@@ -322,8 +324,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         model.setEmergency(model.emergency == last ? nil : last)
     }
     @objc func keysToTerminal(_ sender: Any?) {
-        model.wantsTerminal.toggle()
-        model.focusMessage()
+        model.toggleTerminalKeys()
     }
     @objc func larger(_ sender: Any?) { model.changeFont(by: 1) }
     @objc func smaller(_ sender: Any?) { model.changeFont(by: -1) }

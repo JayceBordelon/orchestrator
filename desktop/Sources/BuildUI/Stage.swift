@@ -14,7 +14,10 @@ struct Stage: Equatable {
     static let barGap: CGFloat = 14
     static let cardGap: CGFloat = 12
     static let widest: CGFloat = 300
+    /// The least there is, when no word needs more.
     static let narrowest: CGFloat = 88
+    /// Under this a state is its word alone.
+    static let withSymbol: CGFloat = 110
     /// Under this a card leaves its task text away.
     static let withTask: CGFloat = 200
     /// The orchestrator never gets less than this.
@@ -51,10 +54,9 @@ struct Stage: Equatable {
 
     /// The width of a card when `count` share the row. Ten fit at every window
     /// the app allows. Past the narrowest the row scrolls.
-    static func cardWidth(count: Int, inner: CGFloat, scale: CGFloat = 1) -> CGFloat {
+    static func cardWidth(count: Int, inner: CGFloat, least: CGFloat = narrowest) -> CGFloat {
         guard count > 0 else { return widest }
         let shared = (inner - cardGap * CGFloat(count - 1)) / CGFloat(count)
-        // Larger text needs a wider card, so its words stay whole.
-        return min(widest, max(narrowest * max(scale, 1), shared.rounded(.down)))
+        return min(widest, max(least, shared.rounded(.down)))
     }
 }

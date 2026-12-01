@@ -223,6 +223,60 @@ final class InputTests: XCTestCase {
         }
     }
 
+    /// In a window that is never shown: who has the cursor, at the start, after
+    /// a click in a pane, after a sheet, and when the orchestrator asks.
+    func testTheCursorIsInTheMessage() {
+        let model = PictureTests().model()
+        let window = MainWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        let stage = StageView(model: model, settings: StageSettings(scale: 1, now: PictureTests.now))
+        window.contentView = stage
+        stage.layoutSubtreeIfNeeded()
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        func holder() -> String {
+            window.firstResponder is MessageText ? "message" : window.firstResponder is ScreenView ? "terminal" : "nothing"
+        }
+        settle()
+        model.focusMessage()
+        settle()
+        XCTAssertEqual(holder(), "message")
+        let pane = model.pool.existing("w1:p1")!
+        let event = NSEvent.mouseEvent(
+            with: .leftMouseDown, location: NSPoint(x: 200, y: 200), modifierFlags: [], timestamp: 5,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        pane.mouseDown(with: event)
+        XCTAssertEqual(holder(), "terminal", "to select")
+        pane.mouseUp(with: event)
+        settle()
+        XCTAssertEqual(holder(), "message", "after the click")
+        model.showsHistory = true
+        model.escape()
+        settle()
+        XCTAssertFalse(model.showsHistory)
+        XCTAssertEqual(holder(), "message", "after a sheet")
+        model.toggleTerminalKeys()
+        settle()
+        XCTAssertEqual(holder(), "terminal")
+        pane.mouseDown(with: event)
+        pane.mouseUp(with: event)
+        settle()
+        XCTAssertEqual(holder(), "terminal", "as long as the person wants it")
+        model.toggleTerminalKeys()
+        settle()
+        XCTAssertEqual(holder(), "message")
+        model.store.show(
+            phase: .live, rows: PictureTests.rows(), journal: [], master: PictureTests.master, masterState: .blocked)
+        settle()
+        XCTAssertEqual(holder(), "terminal", "the orchestrator asks")
+        model.store.show(
+            phase: .live, rows: PictureTests.rows(), journal: [], master: PictureTests.master, masterState: .idle)
+        settle()
+        XCTAssertEqual(holder(), "message")
+        window.contentView = nil
+    }
+
     func testKeysGoToTheTerminalOnlyWhenTheyHaveAUseThere() {
         let model = PictureTests().model()
         for (state, wants, expected) in [
@@ -305,7 +359,7 @@ final class FuzzTests: XCTestCase {
             if Bool.random(using: &random) { model.show(open: ["w1:p6"]) }
             model.showsHistory = Int.random(in: 0..<4, using: &random) == 0
             layout.laidOut(model, width: width, height: 600, scale: scale) {
-                layout.check($0, CGSize(width: width, height: 600), agents: model.store.rows.count, scale: scale, "fuzz \(index), \(width), \(scale)")
+                layout.check($0, CGSize(width: width, height: 600), agents: model.store.rows.count, "fuzz \(index), \(width), \(scale)")
             }
         }
     }

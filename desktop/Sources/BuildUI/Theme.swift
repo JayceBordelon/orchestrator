@@ -43,21 +43,35 @@ struct Fit: View {
             .accessibilityLabel(text)
     }
 
+    private static let separators = "/\\._-:?&=,;@+"
+
+    /// The parts of a text that stay whole: words, cut at separators.
+    static func parts(_ text: String) -> [String] {
+        text.split { $0.isWhitespace || separators.contains($0) }.map(String.init)
+    }
+
     /// A zero width space after each separator of a long run, so a path or an
-    /// address breaks there. Text without long runs is left as it is.
+    /// address breaks there first. Text without long runs is left as it is.
     static func breakable(_ text: String) -> String {
         var run = 0
         var long = false
         for character in text {
             run = character.isWhitespace ? 0 : run + 1
-            if run > 18 { long = true; break }
+            if run > 8 { long = true; break }
         }
         guard long else { return text }
         var out = ""
         out.reserveCapacity(text.count + 16)
+        var before: Character = " "
         for character in text {
+            // Not between the two dashes of an option.
+            if separators.contains(before), !separators.contains(character), !character.isWhitespace,
+                out.dropLast().last.map({ $0.isLetter || $0.isNumber }) == true
+            {
+                out.append("\u{200B}")
+            }
             out.append(character)
-            if "/\\._-:?&=,;@+".contains(character) { out.append("\u{200B}") }
+            before = character
         }
         return out
     }
@@ -160,6 +174,7 @@ struct Flow<Leading: View, Trailing: View>: View {
 /// who do not see the color.
 struct StateLabel: View {
     let state: RowState
+    var hasSymbol = true
 
     var symbol: String {
         switch state {
@@ -175,13 +190,10 @@ struct StateLabel: View {
     @Environment(\.mayEase) private var mayEase
 
     var body: some View {
-        // The shape goes before a letter of the word does.
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 4) {
-                Image(systemName: symbol).font(TextStyle.glyph.font(scale)).accessibilityHidden(true)
-                word
-            }
-            word
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if hasSymbol { Image(systemName: symbol).font(TextStyle.glyph.font(scale)).accessibilityHidden(true) }
+            // Its words may stand under each other, each is whole.
+            Text(state.word).font(TextStyle.word.font(scale))
         }
         .foregroundStyle(Theme.color(state))
         .contentTransition(.opacity)
@@ -189,8 +201,6 @@ struct StateLabel: View {
         .fixedSize(horizontal: false, vertical: true)
         .probe("state")
     }
-
-    private var word: some View { Text(state.word).font(TextStyle.word.font(scale)).fixedSize() }
 }
 
 /// A button of glass, in place of the system's grey one.

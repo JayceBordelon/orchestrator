@@ -45,7 +45,7 @@ extension AppModel {
         guard !text.isEmpty else { return }
         switch store.masterState {
         case .working:
-            queue(text)
+            outbox.append(text)
             clearMessage()
         case .blocked:
             notice = "The orchestrator asks something itself. Answer that first, your text stays here."
@@ -60,16 +60,10 @@ extension AppModel {
         draft = ""
     }
 
-    private func queue(_ text: String) {
-        outbox.append(text)
-        defaults.set(outbox, forKey: "outbox")
-    }
-
     /// Takes a queued message back to the bar.
     public func editQueued(_ index: Int) {
         guard outbox.indices.contains(index) else { return }
         let text = outbox.remove(at: index)
-        defaults.set(outbox, forKey: "outbox")
         putInMessage(text)
     }
 
@@ -80,7 +74,6 @@ extension AppModel {
         Task {
             await deliver(next) {
                 if self.outbox.first == next { self.outbox.removeFirst() }
-                self.defaults.set(self.outbox, forKey: "outbox")
             }
         }
     }
@@ -103,6 +96,17 @@ extension AppModel {
     }
 
     // MARK: Keys that are no text
+
+    public func toggleTerminalKeys() {
+        wantsTerminal.toggle()
+        focusMessage()
+    }
+
+    func copyFromPanes() {
+        for id in (open + [store.master?.paneID].compactMap { $0 }) {
+            if let host = pool.existing(id), host.copySelection() { return }
+        }
+    }
 
     /// Closes what lies over the orchestrator, or stops its turn.
     public func escape() {

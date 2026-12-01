@@ -127,6 +127,8 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     var onEnded: ((String?) -> Void)?
     var onMismatch: ((UInt32) -> Void)?
     var onFocus: (() -> Void)?
+    /// A click in a pane that takes no keys is over.
+    var onReleased: (() -> Void)?
     var onNotice: ((String) -> Void)?
     /// Time from a key to the first frame after it, for the latency test.
     var onEcho: ((TimeInterval) -> Void)?
@@ -277,7 +279,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
             let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             // The panel under it is the background, so the glass is one piece.
             screen.nativeBackgroundColor = (Theme.terminalNS.usingColorSpace(.sRGB) ?? Theme.terminalNS)
-                .withAlphaComponent(0)
+                .withAlphaComponent(SolidSurfaces().isSolid ? 1 : 0)
             screen.nativeForegroundColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? Theme.terminalTextNS
             screen.cellBackgroundOpacity = Preferences.terminalDensity >= 1 || SolidSurfaces().isSolid ? 1 : 0.82
             screen.caretColor = Theme.terminalTextNS.usingColorSpace(.sRGB) ?? Theme.terminalTextNS
@@ -415,6 +417,7 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         } else {
             screen.mouseUp(with: event)
         }
+        if !mayInput() { onReleased?() }
     }
 
     public override func rightMouseDown(with event: NSEvent) {
@@ -449,6 +452,14 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     }
 
     @objc func copyText() { screen.copy(self) }
+
+    /// Whether there was something selected to copy.
+    func copySelection() -> Bool {
+        guard let text = screen.getSelection(), !text.isEmpty else { return false }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        return true
+    }
     @objc func pasteText() { screen.paste(self) }
 
     // MARK: Files dropped on it
