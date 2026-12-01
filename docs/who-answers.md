@@ -29,5 +29,7 @@ one the person started, and nothing on a Mac closes this fully. So nothing is si
   step of its own (kind `attached`).
 
 What the person types is not kept, only that they answered and a key or option they
-chose. Of everyone else 200 characters are kept, with secrets masked as in Settings.
+chose. Of everyone else 200 characters are kept, with secrets masked as in Settings. Hiding secrets is a help
+and no guarantee: what looks like ordinary text is shown, and a terminal shows all that its
+program prints.
 The journal is readable by the user alone.

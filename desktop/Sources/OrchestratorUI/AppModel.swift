@@ -258,6 +258,11 @@ public final class AppModel: ObservableObject {
     }
 
     static func told(_ entry: JournalEntry, name: String) -> PassedAnswer {
+        // Masked whole, before anything of it is cut or put into a sentence.
+        var entry = entry
+        entry.text = entry.text.map(Masked.seen)
+        entry.by = entry.by.map(Masked.seen)
+        let name = Masked.seen(name)
         switch entry.kind {
         case .attached: return attached(entry, name: name)
         case .stands:

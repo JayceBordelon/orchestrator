@@ -290,7 +290,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private func notify(_ question: NewQuestion) {
         guard canNotify, !(NSApp.isActive && window?.isKeyWindow == true) else { return }
         let content = UNMutableNotificationContent()
-        content.title = "\(question.name) needs you"
+        content.title = "\(Masked.seen(question.name)) needs you"
         content.sound = .default
         content.userInfo = ["pane": question.paneID]
         // One per agent. A newer question replaces the older banner.
@@ -390,7 +390,7 @@ extension AppDelegate: NSMenuDelegate {
         }
         for row in store.waiting.prefix(8) {
             let item = NSMenuItem(
-                title: "\(row.name) needs you", action: #selector(openAgent(_:)), keyEquivalent: "")
+                title: "\(row.shownName) needs you", action: #selector(openAgent(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = row.id
             menu.addItem(item)

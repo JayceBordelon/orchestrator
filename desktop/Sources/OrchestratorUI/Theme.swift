@@ -186,13 +186,14 @@ struct GlassButton: ButtonStyle {
 /// A block on a sheet or in a page, a little lighter than what it lies on.
 struct Card: ViewModifier {
     var needsYou = false
+    var isHeld = false
     @Environment(\.surfaces) private var surfaces
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.card)
         content
             .clipShape(shape)
-            .background(shape.fill(surfaces.isSolid ? Theme.panel : Theme.inset))
+            .background(shape.fill(surfaces.isSolid ? Theme.panel : isHeld ? Theme.heldGround : Theme.inset))
             .overlay(shape.strokeBorder(
                 surfaces.moreContrast ? Theme.text : needsYou ? Theme.color(.needsYou) : Theme.line,
                 lineWidth: Theme.Stroke.rim))
@@ -323,15 +324,18 @@ struct Lines: View {
     /// A name of more lines than there are, without its middle.
     private static func shortName(_ name: String, _ font: NSFont, _ room: CGFloat, _ most: Int) -> [String] {
         let mark = "…"  // names only
-        var keep = name.count - 1
-        while keep > 2 {
+        func lines(_ keep: Int) -> [String]? {
             let short = String(name.prefix((keep + 1) / 2)) + mark + String(name.suffix(keep / 2))
-            let lines = broken(short, font: font, room: room)
-            let fitted = lines.flatMap { split($0, font, room) }
-            if fitted.count <= max(most, 1) { return fitted }
-            keep -= 1
+            let fitted = broken(short, font: font, room: room).flatMap { split($0, font, room) }
+            return fitted.count <= max(most, 1) ? fitted : nil
         }
-        return [mark]
+        // By halves, a long name is laid out a few times and not once for each letter.
+        var (fits, not) = (2, name.count)
+        while not - fits > 1 {
+            let middle = (fits + not) / 2
+            if lines(middle) != nil { fits = middle } else { not = middle }
+        }
+        return lines(fits) ?? [mark]
     }
 
     /// The height of one line. One of a name that got smaller for its height is

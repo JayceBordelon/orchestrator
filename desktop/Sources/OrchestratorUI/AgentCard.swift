@@ -37,7 +37,7 @@ struct AgentCardText: View {
         left -= CGFloat(count(word, .body)) * line
         // A name has up to three lines before what it says has any.
         let name = max(min(left, 3 * line), line)
-        let drawn = Lines.layout(row.name, style: .title, scale: scale, room: room, tall: name)
+        let drawn = Lines.layout(row.shownName, style: .title, scale: scale, room: room, tall: name)
         left -= CGFloat(drawn.lines.count) * Lines.drawnHeight(drawn, .title, scale, name)
         let note = max(0, min(count(self.note, .small), Int(left / small)))
         left -= CGFloat(note) * small + 2
@@ -50,7 +50,7 @@ struct AgentCardText: View {
     var body: some View {
         let shares = shares
         VStack(alignment: .leading, spacing: 0) {
-            Lines(text: row.name, style: .title, room: room, tall: shares.name)
+            Lines(text: row.shownName, style: .title, room: room, tall: shares.name)
             StateLabel(state: row.state, word: word, room: room)
             if shares.task > 0, !row.task.isEmpty { Lines(text: row.task, room: room, most: shares.task).padding(.top, 2) }
             if shares.note > 0, !note.isEmpty {
@@ -71,7 +71,7 @@ struct AgentCardText: View {
         }
         let showsTask = width >= Stage.withTask * scale
         let task = notes && showsTask && !row.task.isEmpty ? tall(row.task, .body) + 2 : 0
-        return inset.top + inset.bottom + min(tall(row.name, .title), 3 * Lines.lineHeight(.title) * scale) + tall(row.word, .body) + task
+        return inset.top + inset.bottom + min(tall(row.shownName, .title), 3 * Lines.lineHeight(.title) * scale) + tall(row.word, .body) + task
             + (notes ? tall(note(row, showsTask: showsTask), .small) : 0)
     }
 
@@ -106,7 +106,7 @@ struct AgentChip: View {
     var body: some View {
         HStack(spacing: 7) {
             Circle().fill(Theme.color(row.state)).frame(width: 8, height: 8)
-            Lines(text: row.name, style: .title, room: max(width - 34, 20), most: 1)
+            Lines(text: row.shownName, style: .title, room: max(width - 34, 20), most: 1)
         }
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -216,7 +216,7 @@ struct AgentCard: View {
     /// In full, also what had no room.
     var hint: String {
         let time = Clock.short((now ?? Date()).timeIntervalSince(row.since))
-        let parts: [String] = [row.name, "\(row.word) for \(time)", row.task, AgentCardText.note(row, showsTask: true)]
+        let parts: [String] = [row.shownName, "\(row.word) for \(time)", row.task, AgentCardText.note(row, showsTask: true)]
         return parts.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
@@ -226,8 +226,8 @@ struct AgentCard: View {
     }
 
     var spoken: String {
-        if row.state == .needsYou { return "\(row.name) needs you. Goes to your message." }
+        if row.state == .needsYou { return "\(row.shownName) needs you. Goes to your message." }
         let time = Clock.short((now ?? Date()).timeIntervalSince(row.since))
-        return "\(row.name), \(row.word) for \(time). \(row.task) \(row.activity) \(row.place)"
+        return "\(row.shownName), \(row.word) for \(time). \(row.task) \(row.activity) \(row.place)"
     }
 }

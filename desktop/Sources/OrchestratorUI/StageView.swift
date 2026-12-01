@@ -363,7 +363,7 @@ final class StageView: NSView {
                 width: least, height: form == .cards ? max(min(tall.rounded(), most), Stage.lowest * max(scale, 1)) : min(tall.rounded(), most))
         case .chips:
             let font = TextStyle.title.nsFont(scale)
-            let wide = rows.map { ($0.name as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+            let wide = rows.map { ($0.shownName as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
             return CGSize(width: min(wide + 34, 260 * max(scale, 1)).rounded(.up), height: max(WindowLayout.targets, (18 * scale + 12).rounded()))
         case .strip, .none: return .zero
         }
@@ -439,13 +439,13 @@ final class StageView: NSView {
     private func showStrip(_ layout: WindowLayout) {
         let asks = waiting.first
         let strip = StripView(
-            name: asks?.name, others: rows.count - (asks == nil ? 0 : 1), working: rows.count { $0.state == .working }
+            name: asks?.shownName, others: rows.count - (asks == nil ? 0 : 1), working: rows.count { $0.state == .working }
         ) { [weak self] in
             guard let self else { return }
             if let asks { self.model.askAbout(asks.id) } else { self.model.paletteShown = true }
         }
         if stripHost.rootView.content != strip { stripHost.rootView = Staged(settings: settings, content: strip) }
-        let names = rows.map { "\($0.name), \($0.state.word)" }.joined(separator: "\n")
+        let names = rows.map { "\($0.shownName), \($0.state.word)" }.joined(separator: "\n")
         if stripHost.toolTip != names {
             stripHost.toolTip = names
             stripHost.setAccessibilityLabel(names)

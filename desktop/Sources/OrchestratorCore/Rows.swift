@@ -36,6 +36,9 @@ public struct AgentRow: Equatable, Identifiable, Sendable {
     /// Nil where the agent never said.
     public var progress: AgentProgress?
 
+    /// Its name as it is drawn. The name itself is a key and is never changed.
+    public var shownName: String { Masked.seen(name) }
+
     /// The state, and how far it is where it said so.
     public var word: String {
         guard let progress, state == .working || state == .needsYou || state == .idle, progress.total > 0 else { return state.word }
@@ -87,17 +90,18 @@ public enum RowBuilder {
             let wasAgent = agent != nil || steps.contains { $0.kind != .spawned && $0.kind != .closed && $0.kind != .attached }
             // A bare shell that master opened for a command is not an agent.
             guard wasAgent else { continue }
-            let screen = screens[pane.paneID] ?? ""
+            // Whole, so nothing is cut before it is looked at.
+            let screen = Masked.seen(screens[pane.paneID] ?? "")
             let status = agent?.agentStatus ?? .unknown
             let state = self.state(agent: agent, steps: steps)
-            let prompt = steps.first { $0.kind == .prompted }?.text
+            let prompt = steps.first { $0.kind == .prompted }?.text.map(Masked.seen)
             // The first of these that has something to read in it.
             let name = [
                 agent?.name, steps.last { $0.name != nil }?.name, agent?.agent, pane.agent, pane.paneID,
             ].compactMap { $0.map(Text.clean) }.first { $0.contains { !$0.isWhitespace } } ?? pane.paneID
             let cwd = agent?.foregroundCwd ?? agent?.cwd ?? pane.foregroundCwd ?? pane.cwd
             let place = cwd.flatMap { places[$0] }
-            let title = agent?.title ?? agent?.terminalTitle ?? pane.title ?? ""
+            let title = Masked.seen(agent?.title ?? agent?.terminalTitle ?? pane.title ?? "")
             let activity = Activity.line(screen: screen, state: status) ?? ""
             rows.append(AgentRow(
                 id: pane.paneID, number: rows.count + 1, name: name,
@@ -117,6 +121,8 @@ public enum RowBuilder {
     /// With what it says about itself, when it has not moved for long.
     static func progress(for told: AgentProgress, state: RowState, now: Date) -> AgentProgress {
         var told = told
+        told.now = Masked.seen(told.now)
+        for index in told.assignments.indices { told.assignments[index].text = Masked.seen(told.assignments[index].text) }
         let minutes = Int(now.timeIntervalSince1970 - Double(told.atMs) / 1000) / 60
         if state == .working, told.atMs > 0, told.done < told.total, minutes >= 15 { told.still = min(minutes / 5 * 5, 600) }
         return told
