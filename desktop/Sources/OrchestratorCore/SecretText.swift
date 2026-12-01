@@ -69,6 +69,9 @@ struct SecretText {
         for mark in "‘’‚".unicodeScalars { found[mark.value] = 0x27 }
         for mark in "–—−".unicodeScalars { found[mark.value] = 0x2D }
         for mark in "│┃┆┊║".unicodeScalars { found[mark.value] = 0x7C }
+        for mark in "→⇒⟶⟹←⇐≔≡➜➔".unicodeScalars { found[mark.value] = 0x3D }
+        for mark in "∶﹕꞉ː︰".unicodeScalars { found[mark.value] = 0x3A }
+        for mark in "•·‣".unicodeScalars { found[mark.value] = 0x2D }
         return found
     }()
 

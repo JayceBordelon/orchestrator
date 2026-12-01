@@ -44,7 +44,8 @@ private enum Before {
             if name.hasPrefix("tokens"), fits("^[0-9.,_%]+$") || fits("^[A-Za-z_.]+[.:)\\]}?!]?$") { return nil }
             if fits("^[:=]+[A-Za-z_.]+[.:)\\]}?!]?$") || fits("^[A-Za-z_][A-Za-z0-9_.]*![\\[{]") { return nil }
             if fits("^[0-9][0-9:.+TZ/-]{3,31}$") || fits("^[&*]*[A-Za-z_][A-Za-z0-9_.]*::") || fits("^&[&*]*[A-Za-z_]") || fits("^(/(?!/)|~/|[.][.]?/)[A-Za-z0-9_./~:-]*$")
-                || fits("^[A-Za-z0-9_./~:-]*/[A-Za-z0-9_.~:-]*[.][A-Za-z]{1,5}[.:]?$") || fits("^[A-Za-z0-9_.~:-]+[.](json|ya?ml|toml|env|txt|pem|md|rs|swift|py|js|ts|go|conf|cfg|ini|plist|csv|log)[.:]?$") || fits("(?i)^(your[_-]|example$)") || fits("^([xX*.#-])\\1*$") { return nil }
+                || fits("^[A-Za-z0-9_./~:-]*/[A-Za-z0-9_.~:-]*[.][A-Za-z0-9]{1,8}[.:]?$") || fits("(?i)^[A-Za-z0-9_.~:-]+[.](json|jsonl|ya?ml|toml|env|txt|pem|md|rs|swift|py|js|tsx?|go|conf|cfg|ini|plist|csv|log|crt|cer|p12|pfx|jks|gpg|asc|pub|sqlite|java|lock|xml|html|kdbx|sock|zip|tar|gz)([.:].*)?$")
+                || fits("^[A-Za-z]{2,}(/[a-z0-9_.~:-]+){2,}$") || fits("^[A-Za-z][A-Za-z0-9+]+://[A-Za-z0-9_./~:%-]*$") || fits("(?i)^(your[_-][a-z_.-]*|example)$") || fits("^([xX*.#-])\\1*$") { return nil }
             return range
         }
         return found.compactMap { Range($0, in: text).map { String(text[$0]) } }

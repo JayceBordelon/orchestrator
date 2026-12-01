@@ -30,6 +30,8 @@ struct SecretScan {
                 flag(at)
             case 0x3A: address(at)  // :
             case 0x3F, 0x26, 0x23: query(at)  // ? & #
+            case 0x24: hash(at)  // $
+            case 0x22: jwk(at)
             default: break
             }
             let lower = byte | 0x20
@@ -161,11 +163,13 @@ struct SecretScan {
 
     /// A whole private key, to its end or the text's, or what is left of one.
     private mutating func key(_ at: Int) -> Range<Int>? {
-        if has("-----BEGIN ", at), let head = titled(at + 11) {
+        if (has("-----BEGIN ", at) ? titled(at + 11) : has("---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----", at) ? at + 43 : nil).map({ _ in true }) == true {
+            let head = has("-----BEGIN ", at) ? titled(at + 11) ?? at : at + 43
             // From here each place is looked at once: what follows is behind it.
             var next = head
             while next < count {
                 if bytes[next] == 0x2D, has("-----END ", next), let end = titled(next + 9) { return at..<end }
+                if bytes[next] == 0x2D, has("---- END SSH2", next) { return at..<next }
                 next += 1
             }
             return at..<count
@@ -268,6 +272,10 @@ struct SecretScan {
         case 0x31: if starts, has("1//0", at) { return mixed(at + 4, 20, most: 400, dashed) }  // 1
         default: break
         }
+        if starts, has("xprv", at) || has("zprv", at) || has("APA91b", at) { return run(at + 4, least: 40, most: 400, dashed) }
+        // A seed of a bot's or a wallet's key.
+        if starts, any == 0x53, let end = run(at, least: 56, most: 58, Self.isUpperOrDigit), end >= count || !Self.isWord(bytes[end]), isWild(at, end) { return end }
+        if starts, any == 0x35 || any == 0x4B || any == 0x4C, let end = run(at, least: 51, most: 52, Self.isAlnum), end >= count || !Self.isWord(bytes[end]), isWild(at, end) { return end }
         return starts ? shaped(at) : nil
     }
 
@@ -277,6 +285,8 @@ struct SecretScan {
     /// then letters of both sizes and digits that go in and out of each other.
     private func shaped(_ at: Int) -> Int? {
         for id in Self.ids where has(id, at) { return nil }
+        // A part of an address, of a path or of the name of a package is a hash.
+        if at > 0, "-/.@+".utf8.contains(bytes[at - 1]) { return nil }
         var next = at, parts = 0
         while parts < 3 {
             let start = next
@@ -288,6 +298,7 @@ struct SecretScan {
                 // Parts of the same kind behind it.
                 var last = end
                 while last < count, bytes[last] == 0x5F || bytes[last] == 0x2D || bytes[last] == 0x2E, let more = run(last + 1, least: 6, most: 400, Self.isAlnum), isWild(last + 1, more) { last = more }
+                for text in [".tar", ".zip", ".tgz", ".gz", ".whl", ".nar"] as [StaticString] where has(text, last) || has(text, end) { return nil }
                 return last
             }
         }
@@ -376,9 +387,26 @@ struct SecretScan {
     }
 
     private mutating func query(_ at: Int) {
-        guard let end = word("key=", at + 1) ?? word("sig=", at + 1) ?? word("signature=", at + 1) else { return }
+        guard let end = word("key=", at + 1) ?? word("sig=", at + 1) ?? word("signature=", at + 1) ?? word("x-amz-signature=", at + 1) ?? word("x-goog-signature=", at + 1) ?? word("code=", at + 1) else { return }
         let stop = min(valueEnd(end), sign(15, 0x26, end), sign(16, 0x23, end))
         if stop - end >= 6, signAt(end) < stop { found.append(end..<stop) }
+    }
+
+    /// What a password is kept as: $2b$10$, $6$, $argon2id$.
+    private mutating func hash(_ at: Int) {
+        for text in ["$2a$", "$2b$", "$2y$", "$1$", "$5$", "$6$", "$y$", "$apr1$", "$argon2", "$pbkdf2", "$scrypt$"] as [StaticString] where has(text, at) {
+            let start = at + text.utf8CodeUnitCount
+            if let end = run(start, least: 16, most: 400, { Self.isBase64($0) || $0 == 0x24 || $0 == 0x2E || $0 == 0x2C || $0 == 0x2D }) { found.append(start..<end) }
+            return
+        }
+    }
+
+    /// The private parts of a key written as JSON.
+    private mutating func jwk(_ at: Int) {
+        guard has("\"d\"", at) || has("\"dp\"", at) || has("\"dq\"", at) || has("\"qi\"", at) || has("\"k\"", at) else { return }
+        var next = at + (has("\"d\"", at) || has("\"k\"", at) ? 3 : 4)
+        while next < count, next - at < 12, self.at(next) == 0x20 || self.at(next) == 0x3A || self.at(next) == 0x22 { next += 1 }
+        if let end = run(next, least: 24, most: 2000, { Self.isWord($0) || $0 == 0x2D }), isWild(next, end) { found.append(next..<end) }
     }
 
     private func hook(_ at: Int) -> Range<Int>? {
@@ -436,9 +464,9 @@ struct SecretScan {
     }
 
     private static let p: [(StaticString, Kind)] = [("password", .password), ("passwd", .password), ("passphrase", .password), ("passcode", .password), ("passkey", .secret)]
-    private static let pShort: [(StaticString, Kind)] = [("pass", .weak), ("pwd", .weak), ("pw", .weak), ("psk", .weak), ("pincode", .weak)]
+    private static let pShort: [(StaticString, Kind)] = [("pass", .weak), ("pwd", .weak), ("pw", .weak), ("psk", .weak), ("pincode", .weak), ("phpsessid", .weak)]
     private static let s: [(StaticString, Kind)] = [("secret", .secret)]
-    private static let sShort: [(StaticString, Kind)] = [("session", .weak)]
+    private static let sShort: [(StaticString, Kind)] = [("session", .weak), ("sid", .weak), ("sessid", .weak), ("sessionid", .weak)]
     private static let aShort: [(StaticString, Kind)] = [("auth", .weak)]
     private static let m: [(StaticString, Kind)] = [("mnemonic", .password)]
     private static let t: [(StaticString, Kind)] = [("token", .secret)]
@@ -478,7 +506,7 @@ struct SecretScan {
         case 0x6C: return first([], ["license"])
         case 0x74: return first(Self.t)
         case 0x63: return first(Self.c, [], Self.cShort)
-        case 0x6A: return first([], [], [("jwt", .secret)])
+        case 0x6A: return first([], [], [("jwt", .secret), ("jsessionid", .weak)])
         case 0x6F: return first([], [], [("otp", .weak)])
         case 0x6B, 0x77: return first([])
         case 0x68: return first([], ["hmac"])
@@ -594,19 +622,19 @@ struct SecretScan {
         }
         let signed = next
         // One of the signs, and what may follow it.
-        for text in [":=", "=>", "->", "==", "::", "?=", "+=", "~=", "?:", "%3D", "%3A", "=", ":", "|"] as [StaticString] where has(text, next) {
-            let isArrow = text.utf8CodeUnitCount == 2 && bytes[next] == 0x2D
+        for text in ["==>", "-->", ":=", "=>", "->", "<-", "<=", "==", "::", "?=", "+=", "~=", "?:", "%3D", "%3A", "=", ":", "|", ">>", ">", "~"] as [StaticString] where has(text, next) {
+            let isArrow = bytes[next] == 0x2D || bytes[next] == 0x3C
+            let isFaint = bytes[next] == 0x7C || bytes[next] == 0x3E || bytes[next] == 0x7E
             next += text.utf8CodeUnitCount
             // A path of code, or what a function gives back.
             if kind == .weak, isArrow || bytes[next - 1] == 0x3A && bytes[next - 2] == 0x3A { return }
-            let isBar = text.utf8CodeUnitCount == 1 && bytes[next - 1] == 0x7C
             let after = next
-            if isBar { blank(); return take(next, kind, .word, from) }
+            if isFaint { blank(); return take(next, kind, .word, from) }
             if let behind = word("is", spaced(next)), Self.isSpace(at(behind)) { next = behind }
             return take(next, kind, signed == gap && next == after && !Self.isSpace(at(next)) ? .tight : .sign, from)
         }
         guard next > gap else { return }
-        for text in ["is", "was"] as [StaticString] {
+        for text in ["is set to", "was set to", "set to", "changed to", "will be", "equals", "is", "was"] as [StaticString] {
             guard let end = word(text, next), !Self.isWord(at(end)) else { continue }
             next = end
             if at(next) == 0x3A { next += 1 }
@@ -615,6 +643,8 @@ struct SecretScan {
             return take(next, kind, .word, from)
         }
         if at(next) == 0x2D, at(next + 1) == 0x20 { return take(next + 2, kind, .word, from) }
+        // In a bracket right behind it.
+        if at(next) == 0x28 || at(next) == 0x5B, digitAt(next) < valueEnd(next) { return take(next, kind, .word, from) }
         if bytes[gap] == 0x09 || isCommand(start, next) { take(next, kind, .space, from) }
     }
 
@@ -842,22 +872,57 @@ struct SecretScan {
         return marks > 0 && run <= 6
     }
 
+    private static let endings: [StaticString] = [
+        "json", "jsonl", "yaml", "yml", "toml", "env", "txt", "pem", "md", "rs", "swift", "py", "js", "ts", "tsx", "go", "conf", "cfg", "ini", "plist", "csv", "log", "crt", "cer", "p12", "pfx", "jks", "gpg", "asc",
+        "pub", "sqlite", "java", "lock", "xml", "html", "kdbx", "sock", "zip", "tar", "gz",
+    ]
+    /// Words too, so only in a folder.
+    private static let inFolders: [StaticString] = ["key", "token", "db", "sh", "rb", "kt", "c", "h", "enc", "keychain"]
+
     private func isPath(_ from: Int, _ end: Int) -> Bool {
-        guard end - from <= 400, !has("//", from) else { return false }
-        let isRooted = bytes[from] == 0x2F && at(from + 1) != 0x2F || has("~/", from) || has("./", from) || has("../", from)
-        var dot: Int?, slashes = 0, next = from
-        while next < end {
-            let byte = bytes[next]
-            if byte == 0x2F { slashes += 1; dot = nil } else if byte == 0x2E { dot = next }
-            // Nothing else is in the names of files people make.
-            guard Self.isWord(byte) || "/.-~:".utf8.contains(byte) else { return false }
-            next += 1
-        }
         var last = end
         while last > from, bytes[last - 1] == 0x2E || bytes[last - 1] == 0x3A { last -= 1 }
-        let isFile = dot.map { $0 > from && last - $0 >= 2 && last - $0 <= 6 && bytes[($0 + 1)..<max(last, $0 + 1)].allSatisfy { Self.isLetter($0) && $0 < 0x80 } } ?? false
-        return isRooted && slashes > 0 && (isFile || slashes > 1 || last - from < 24) || isFile && slashes > 0
-            || isFile && (["json", "yaml", "yml", "toml", "env", "txt", "pem", "md", "rs", "swift", "py", "js", "ts", "go", "conf", "cfg", "ini", "plist", "csv", "log"] as [StaticString]).contains { word($0, dot! + 1) == last }
+        guard last - from <= 400, last > from, !has("//", from) else { return false }
+        var start = from
+        // $HOME/x, ${DIR}/x, C:\\x, a file at an address without a name or a question.
+        if bytes[from] == 0x24 || bytes[from] == 0x25 {
+            while start < last, bytes[start] != 0x2F, bytes[start] != 0x5C { start += 1 }
+            guard start < last, bytes[from..<start].allSatisfy({ Self.isWord($0) || "${}%".utf8.contains($0) }) else { return false }
+        }
+        let isWindows = last - from > 3 && at(from + 1) == 0x3A && at(from + 2) == 0x5C || has("\\\\", from)
+        if isWindows { start = from + 2 }
+        var isRooted = start > from || bytes[from] == 0x2F || has("~/", from) || has("./", from) || has("../", from)
+        var isAddress = false
+        if let mark = (from..<min(last, from + 16)).first(where: { has("://", $0) }), mark > from + 1, Self.isLetter(bytes[from]), bytes[from..<mark].allSatisfy({ Self.isAlnum($0) || $0 == 0x2B }) {
+            isAddress = true
+            isRooted = true
+            start = mark + 3
+        }
+        var dot: Int?, slashes = 0, part = start, hasUpper = false, hasWild = false, isEmpty = false
+        for next in start...last {
+            if next == last || bytes[next] == 0x2F || bytes[next] == 0x5C {
+                hasWild = hasWild || next - part >= 12 && isWild(part, next)
+                isEmpty = isEmpty || next == part
+                part = next + 1
+                if next == last { break }
+                slashes += 1
+                dot = nil
+                continue
+            }
+            let byte = bytes[next]
+            if byte == 0x2E { dot = next }
+            hasUpper = hasUpper || byte >= 0x41 && byte <= 0x5A
+            // Nothing else is in the names of files people make.
+            guard Self.isWord(byte) || ".-~:".utf8.contains(byte) || byte == 0x25 && isAddress else { return false }
+        }
+        let isFile = dot.map { dot in dot > from && (slashes > 0 ? Self.endings + Self.inFolders : Self.endings).contains { word($0, dot + 1) == last || word($0, dot + 1).map { at($0) == 0x3A } == true } } ?? false
+        if word("id_", from) != nil, word("id_rsa", from) == last || word("id_ed25519", from) == last || word("id_ecdsa", from) == last { return true }
+        if isAddress { return !hasWild }
+        if isRooted { return slashes > 0 && !hasWild && (isFile || slashes > 1 || last - from < 24) || isFile && slashes > 0 }
+        // Folders by plain words: kv/data/app1. One slash alone may be in a password.
+        let first = bytes[from..<last].prefix { $0 != 0x2F }
+        return isFile && (slashes > 0 || !hasWild)
+            || slashes > 1 && !hasUpper && !hasWild && !isEmpty && bytes[last - 1] != 0x2F && first.count > 1 && first.allSatisfy { Self.isLetter($0) && $0 < 0x80 }
     }
 
     /// `&name`, `a::b`, `Vec<u8>`, `a::b(`.
@@ -876,16 +941,23 @@ struct SecretScan {
         if bytes[next] == 0x21, [0x28, 0x5B, 0x7B].contains(at(next + 1)) { return true }
         switch bytes[next] {
         case 0x28: return (isTaken || paths > 0 || bytes[start..<next].contains(0x2E)) && closeAt(next) < lineEnd(next) || paths > 0
-        case 0x3C: return (paths > 0 || isTaken || bytes[start] >= 0x41 && bytes[start] <= 0x5A) && bytes[next..<min(end, next + 80)].contains(0x3E) || paths > 0
+        case 0x3C: return (paths > 0 || isTaken || bytes[start] >= 0x41 && bytes[start] <= 0x5A) && bytes[next..<min(end, next + 80)].contains(0x3E) && isTypes(next, min(end, next + 80)) || paths > 0 && isTypes(next, min(end, next + 80))
         case 0x5B: return isTaken || paths > 0
         case 0x29, 0x7D, 0x5D, 0x3F, 0x3A, 0x7C: return isTaken || paths > 0
         default: return paths > 0 && bytes[next] == 0x2E
         }
     }
 
+    /// Types in types and nothing else: no signs, no letters and digits as a secret has them.
+    private func isTypes(_ from: Int, _ end: Int) -> Bool {
+        bytes[from..<end].allSatisfy { Self.isWord($0) || "<>:,&'[]() ?*.;{}".utf8.contains($0) } && !isWild(from, end)
+    }
+
     /// What says that a secret is to be put there.
     private func isBlank(_ from: Int, _ end: Int) -> Bool {
-        if word("your_", from) != nil || word("your-", from) != nil || word("example", from) == end { return true }
+        if word("your_", from) != nil || word("your-", from) != nil || word("example", from) == end {
+            return bytes[from..<end].allSatisfy { Self.isLetter($0) && $0 < 0x80 || $0 == 0x5F || $0 == 0x2D || $0 == 0x2E || $0 == 0x29 || $0 == 0x5D || $0 == 0x7D }
+        }
         // One letter again and again.
         guard end - from <= 200 else { return false }
         return bytes[from..<end].allSatisfy { $0 == bytes[from] || $0 == 0x2D } && (bytes[from] | 0x20 == 0x78 || bytes[from] == 0x2A || bytes[from] == 0x2E || bytes[from] == 0x23)
@@ -918,7 +990,7 @@ struct SecretScan {
         if bytes[next] == 0x3C {
             var close = next
             while close < end, close - next < 64, bytes[close] != 0x3E { close += 1 }
-            return close < end && bytes[close] == 0x3E
+            return close < end && bytes[close] == 0x3E && isTypes(next, close)
         }
         return false
     }
