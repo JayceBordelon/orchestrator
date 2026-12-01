@@ -22,9 +22,9 @@ the running kernel is not published) or main. [not tested] nobody closed the lid
 | Idle or system assertion | no | no | released | released | lid still sleeps | not enough |
 | Assertion with AppliesOnLidClose | no | Apple's private entitlement, powerd refuses others [source] | released | released | unknown | impossible for us |
 | Root domain kPMSetClamshellSleepState (12) | no check, no entitlement [source], opening works as uid 501 [seen] | no | NOT undone [source] | cleared [source] | ignores the power source [source] | the native way |
-| pmset disablesleep | yes | no | stays | stays, saved setting (pmset) | yes | refused |
+| pmset disablesleep | yes | no | stays [inferred] | stays, said to be a saved setting [not checked] | yes [inferred] | refused |
 | Privileged helper (SMAppService) | it is the root | a real Developer ID, this Mac has none [seen, 0 identities] | stays unless it cleans up | ours to clean | yes | not now |
-| Power Nap | no | no | - | - | dark wakes for mail only, agents do not run | not a way |
+| Power Nap | no | no | - | - | not looked into, the log shows dark wakes of 5 to 6 s | not a way [inferred] |
 | Amphetamine closed display mode | no | no | Amphetamine's own | cleared | fails when the charger is put in or out, unless Power Protect is installed [its notes] | see below |
 
 Why disablesleep is refused: the kernel checks it before low battery and heat
@@ -48,18 +48,18 @@ So the native lid part needs a guard: a tiny second process (same binary) that h
 runtime, sets the bit, and clears it at end of file. Runtime killed: cleared within a second.
 Guard killed: the runtime clears. Both killed at once: a launchd job (dev.build.*) that clears at
 its start, and the next start of any runtime clears. Restart of the Mac: the kernel starts with it
-off. Panic or power loss: same. Left open: both killed by SIGKILL and launchd removed by hand.
+off. Panic or power loss: same [inferred]. Left open: both killed by SIGKILL and launchd removed by hand.
 
 ## Amphetamine against native
 | | Amphetamine | Native |
 |---|---|---|
-| Installed | yes, 5.3.2, a session is on now (no end) | always |
+| Installed | yes, 5.3.2, holds system and display assertions [seen] | always |
 | What Jayce must allow | Automation, "build wants to control Amphetamine", once per calling program, a dialog. Asked from the runtime it names the runtime's responsible program, perhaps the terminal. Not tested, it would put a dialog on the screen | nothing |
 | Lid API | enable closed display mode, shows a warning dialog the first time unless turned off before (sdef). Changes the global preference when no session is on | one call |
 | Starting a session | start new session ENDS any session that exists, Triggers included (sdef). So it would end Jayce's | touches no one |
 | Read | session is active, time remaining, closed display mode enabled | our own state |
 | Charger in or out with lid closed | fails on Apple silicon without Power Protect [its notes]. Power Protect is not installed here [seen: no script, no sudoers file] | same kernel bit, same risk, we can set it again on a power event, [not tested] |
-| Crash | Amphetamine's death leaves the session gone, the bit is its matter | guard above |
+| Crash | not known, the bit is not undone by the kernel either [source] | guard above |
 | Battery floor, heat | its own setting, not ours to rely on | ours |
 
 Which processes hold the idle assertion can be read without any permission (pmset -g assertions,
@@ -104,6 +104,7 @@ Battery below 20 percent on battery: let go, write every agent's state, tell Jay
 warning. Thermal serious or critical: let go of the lid part. Lid on battery: own switch, off.
 Turning anything on: person only. Agents: read. Person check: docs/who-answers.md.
 With the floor the hold ends at 20 percent and not at 1.
+Amphetamine's own assertion would still have kept the Mac awake, our floor does not end it.
 
 ## Sources
 - Apple xnu: https://github.com/apple-oss-distributions/xnu (RootDomainUserClient.cpp,
