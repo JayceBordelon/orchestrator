@@ -158,6 +158,9 @@ enum Theme {
             let warm = fixed(Theme.warmLightNS, dark: dark), bad = fixed(Theme.badLightNS, dark: dark)
             let teal = fixed(Theme.tealNS, dark: dark)
             func toward(_ from: SIMD4<Float>, _ to: SIMD4<Float>, _ t: Double) -> SIMD4<Float> { from + (to - from) * Float(t) }
+            // Its own light is behind its words, so there is a little less of the
+            // world behind that.
+            if dark, !solid { look.body.w += 0.16 * Float(ask) + 0.20 * Float(failed) }
             look.border = toward(look.border, tone(warm, 0.78), ask)
             look.border = toward(look.border, tone(bad, 0.65), failed)
             look.border = toward(look.border, tone(teal, 0.55), selected * (1 - ask) * (1 - failed))
@@ -199,7 +202,7 @@ enum Theme {
     }
 
     /// How much of its text a card keeps that is done.
-    static func doneInk(_ dark: Bool) -> Double { dark ? 0.72 : 0.88 }
+    static func doneInk(_ dark: Bool) -> Double { dark ? 0.80 : 0.88 }
 
     static let headLight = Color(nsColor: NSColor(hex: 0xFFE066))
 
