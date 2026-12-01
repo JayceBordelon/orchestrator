@@ -124,7 +124,7 @@ struct SolidSurfaces: Equatable {
     var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     var moreContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     var isSolid: Bool { reduceTransparency || moreContrast || TestRun.solid }
-    static let changed = Notification.Name("dev.build.desktop.surfaces")
+    static let changed = Notification.Name("dev.orchestrator.desktop.surfaces")
 }
 
 private struct SolidKey: EnvironmentKey { static let defaultValue = SolidSurfaces() }

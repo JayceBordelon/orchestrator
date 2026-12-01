@@ -87,7 +87,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             return .terminateNow
         }
         let alert = NSAlert()
-        alert.messageText = "Quit build?"
+        alert.messageText = "Quit \(Identity.productName)?"
         alert.informativeText = Self.quitText(
             working: store.count(.working), waiting: store.count(.needsYou), all: store.rows.count)
         alert.addButton(withTitle: "Quit")
@@ -102,14 +102,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     static func quitText(working: Int, waiting: Int, all: Int) -> String {
-        guard all > 0 else { return "The orchestrator keeps running. Open build again to come back to it." }
+        guard all > 0 else { return "The orchestrator keeps running. Open Orchestrator again to come back to it." }
         let agents = all == 1 ? "1 agent keeps" : "\(all) agents keep"
         var text = "The orchestrator and \(agents) running"
         if working > 0 || waiting > 0 {
             let parts = [working > 0 ? "\(working) working" : nil, waiting > 0 ? "\(waiting) waiting on you" : nil]
             text += " (" + parts.compactMap { $0 }.joined(separator: ", ") + ")"
         }
-        return text + ". Open build again to come back to them."
+        return text + ". Open Orchestrator again to come back to them."
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
@@ -250,7 +250,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = "build"
+        image.accessibilityDescription = Identity.productName
         return image
     }
 
@@ -261,7 +261,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let counts = waiting > 0 ? " \(waiting)" : working > 0 ? " \(working)" : ""
         statusItem?.button?.title = (TestRun.isOn ? " TEST" : "") + counts
         statusItem?.button?.setAccessibilityLabel(
-            "build, \(waiting) need you, \(working) working")
+            "\(Identity.productName), \(waiting) need you, \(working) working")
     }
 
     private var canNotify: Bool { Bundle.main.bundleIdentifier != nil && !Self.quiet }
@@ -386,7 +386,7 @@ extension AppDelegate: NSMenuDelegate {
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        let open = NSMenuItem(title: "Open build", action: #selector(showMain(_:)), keyEquivalent: "")
+        let open = NSMenuItem(title: "Open \(Identity.productName)", action: #selector(showMain(_:)), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
         let quit = NSMenuItem(
@@ -418,16 +418,16 @@ enum MenuBuilder {
             item.tag = tag
             return item
         }
-        menu("build", [
-            item("About build", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), own: false),
+        menu(Identity.productName, [
+            item("About \(Identity.productName)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), own: false),
             .separator(),
             item("Settings", #selector(AppDelegate.showSettings(_:)), ","),
             .separator(),
-            item("Hide build", #selector(NSApplication.hide(_:)), "h", own: false),
+            item("Hide \(Identity.productName)", #selector(NSApplication.hide(_:)), "h", own: false),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option], own: false),
             item("Show All", #selector(NSApplication.unhideAllApplications(_:)), own: false),
             .separator(),
-            item("Quit build", #selector(NSApplication.terminate(_:)), "q", own: false),
+            item("Quit \(Identity.productName)", #selector(NSApplication.terminate(_:)), "q", own: false),
         ])
         menu("File", [
             item("Open Window", #selector(AppDelegate.showMain(_:)), "n"),

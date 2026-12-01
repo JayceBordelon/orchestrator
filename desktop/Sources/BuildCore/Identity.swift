@@ -2,8 +2,8 @@ import Foundation
 
 /// Every user visible name in one place, like `src/fork_identity.rs`.
 public enum Identity {
-    public static let productName = "build"
-    public static let bundleID = "dev.build.desktop"
+    public static let productName = "Orchestrator"
+    public static let bundleID = Bundle.main.bundleIdentifier.flatMap { $0.hasPrefix("dev.orchestrator.") ? $0 : nil } ?? "dev.orchestrator.desktop"
     /// Protocol of the client socket this app was written for.
     public static let clientProtocol: UInt32 = 22
     public static let maxFrame = 32 * 1024 * 1024

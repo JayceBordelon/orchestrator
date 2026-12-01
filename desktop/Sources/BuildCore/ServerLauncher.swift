@@ -17,7 +17,7 @@ public final class ServerLauncher: @unchecked Sendable {
     public static func bundledBinary(_ bundle: Bundle = .main) -> URL? {
         // A test bundle never starts a server of its own.
         guard bundledTestDirectory == nil else { return nil }
-        let url = bundle.bundleURL.appendingPathComponent("Contents/Helpers/build")
+        let url = bundle.bundleURL.appendingPathComponent("Contents/Helpers/orchestrator")
         return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
     }
 

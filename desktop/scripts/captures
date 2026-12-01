@@ -12,9 +12,9 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 locked() { swift -e 'import CoreGraphics; let s = CGSessionCopyCurrentDictionary() as? [String: Any]; print(s == nil || s?["CGSSessionScreenIsLocked"] as? Bool == true ? 1 : 0)'; }
 export DEV_HOME=/tmp/build-captures DEV_BINARY=${DEV_BINARY:-$root/target/gate/release/orchestrator}
 run="$root/desktop/scripts/dev-runtime"
-app="$out/app/build.app"
+app="$out/app/Orchestrator.app"
 mkdir -p "$out"; rm -rf "$out/shots"
-[ "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist" 2>/dev/null | sed "s/.*[.]//")" = "$(git -C "$root" rev-parse --short HEAD)" ] || "$root/desktop/scripts/bundle" "$out/app" --server "$DEV_BINARY" --id dev.build.desktop.dev >/dev/null || exit 1
+[ "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist" 2>/dev/null | sed "s/.*[.]//")" = "$(git -C "$root" rev-parse --short HEAD)" ] || "$root/desktop/scripts/bundle" "$out/app" --server "$DEV_BINARY" --id dev.orchestrator.desktop.dev >/dev/null || exit 1
 server=0; pid=0
 clean() {
     [ "$pid" -gt 1 ] && kill "$pid" 2>/dev/null
@@ -35,10 +35,10 @@ split() { "$run" pane split w1:p1 --direction right --cwd /tmp --no-focus 2>/dev
 "$run" agent start tests --kind claude --pane "$(split)" >/dev/null 2>&1
 "$run" agent prompt docs "work 600" >/dev/null 2>&1
 "$run" agent prompt tests "ask" >/dev/null 2>&1
-[ -x "$app/Contents/MacOS/build-desktop" ] || { echo "no app was built" >&2; exit 1; }
+[ -x "$app/Contents/MacOS/orchestrator-desktop" ] || { echo "no app was built" >&2; exit 1; }
 "$run" api snapshot >/dev/null 2>&1 || { echo "no runtime of its own" >&2; exit 1; }
 if [ "$2" = --prove ]; then
-    "$run" env ORCHESTRATOR_RT_UI_PROVE=1 ORCHESTRATOR_RT_UI_SHOTS="$out/shots" "$app/Contents/MacOS/build-desktop" >"$out/prove.log" 2>&1 & pid=$!
+    "$run" env ORCHESTRATOR_RT_UI_PROVE=1 ORCHESTRATOR_RT_UI_SHOTS="$out/shots" "$app/Contents/MacOS/orchestrator-desktop" >"$out/prove.log" 2>&1 & pid=$!
     for _ in $(seq 120); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
     cat "$out/shots/report.txt"; exit
 fi
@@ -49,7 +49,7 @@ for _ in $(seq 600); do
     sleep 1
 done
 [ $free = 1 ] || { echo "not started: the Mac was in use or locked for ten minutes" >&2; exit 3; }
-"$run" env ORCHESTRATOR_RT_UI_SESSION=1 ORCHESTRATOR_RT_UI_SHOTS="$out/shots" "$app/Contents/MacOS/build-desktop" >/dev/null 2>&1 & pid=$!
+"$run" env ORCHESTRATOR_RT_UI_SESSION=1 ORCHESTRATOR_RT_UI_SHOTS="$out/shots" "$app/Contents/MacOS/orchestrator-desktop" >/dev/null 2>&1 & pid=$!
 begin=$(date +%s)
 while kill -0 "$pid" 2>/dev/null; do
     if [ -e "$out/shots/FILMING" ]; then

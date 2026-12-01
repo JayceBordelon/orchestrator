@@ -1,10 +1,11 @@
 #!/bin/bash
-# Builds build.app and installs it. Run it yourself: it writes to /Applications,
+# Builds Orchestrator.app and installs it. Run it yourself: it writes to /Applications,
 # the Dock and the Desktop, and to nothing else. It never starts, stops or
 # changes a runtime, so sessions go on while it works.
 #   install-desktop                  build and install
 #   install-desktop --app <path>     install a bundle that is already built
 #   install-desktop --to <dir>       another place than /Applications
+#   install-desktop --preview          a copy that only watches, no Dock, no Desktop
 #   install-desktop --no-dock        leave the Dock alone
 #   install-desktop --no-alias       leave the Desktop alone
 #   install-desktop --rollback       put the version before this one back
@@ -17,44 +18,49 @@ dock=1
 alias_dir=$HOME/Desktop
 alias=1
 action=install
-keep="$HOME/Library/Application Support/dev.build.desktop"
+id=dev.orchestrator.desktop
+preview=()
+keep=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --to) to=${2:?--to needs a directory}; shift 2 ;;
         --app) app=${2:?--app needs a bundle}; shift 2 ;;
         --alias-dir) alias_dir=${2:?--alias-dir needs a directory}; shift 2 ;;
         --backup-dir) keep=${2:?--backup-dir needs a directory}; shift 2 ;;
+        --preview) preview=(--preview); id=dev.orchestrator.preview; dock=0; alias=0; shift ;;
         --no-dock) dock=0; shift ;;
         --no-alias) alias=0; shift ;;
         --rollback) action=rollback; shift ;;
         --uninstall) action=uninstall; shift ;;
-        -h|--help) sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
-target="$to/build.app"
-previous="$keep/previous/build.app"
+target="$to/Orchestrator.app"
+support="$HOME/Library/Application Support/$id"
+keep=${keep:-$support}
+previous="$keep/previous/Orchestrator.app"
 
 fail() { echo "install-desktop: $*" >&2; exit 1; }
-ours() { [ "$(plutil -extract CFBundleIdentifier raw "$1/Contents/Info.plist" 2>/dev/null)" = dev.build.desktop ]; }
+ours() { [ "$(plutil -extract CFBundleIdentifier raw "$1/Contents/Info.plist" 2>/dev/null)" = "$id" ]; }
 stopped() {
-    if pgrep -f "^$target/Contents/MacOS/build-desktop" >/dev/null; then
-        fail "build is open. Quit it first (your sessions keep running), then run this again."
+    if pgrep -f "^$target/Contents/MacOS/orchestrator-desktop" >/dev/null; then
+        fail "Orchestrator is open. Quit it first (your sessions keep running), then run this again."
     fi
 }
 # Another program with this name is not ours to replace or remove.
 mine_or_absent() { [ ! -e "$target" ] || ours "$target" || fail "$target is another app, nothing was changed"; }
 checked() {
-    ours "$1" || fail "$1 is not build"
+    ours "$1" || fail "$1 is not Orchestrator"
     codesign --verify --strict --deep "$1" || fail "the signature of $1 is broken"
-    [ -x "$1/Contents/Helpers/build" ] || fail "$1 has no server inside"
+    [ -x "$1/Contents/Helpers/orchestrator" ] || fail "$1 has no server inside"
 }
 # In place in one step: a full copy beside it, then two renames.
 swap_in() {
     local fresh
     fresh=$(mktemp -d "$to/.build-install.XXXXXX")
-    ditto "$1" "$fresh/build.app"
-    checked "$fresh/build.app"
+    ditto "$1" "$fresh/Orchestrator.app"
+    checked "$fresh/Orchestrator.app"
     if [ -e "$target" ]; then
         mkdir -p "$keep/previous"
         rm -rf "$previous.old"
@@ -64,7 +70,7 @@ swap_in() {
         rm -rf "$previous.old"
         mv "$target" "$fresh/old.app"
     fi
-    mv "$fresh/build.app" "$target"
+    mv "$fresh/Orchestrator.app" "$target"
     rm -rf "$fresh"
 }
 dock_has() { defaults read com.apple.dock persistent-apps 2>/dev/null | grep -q "file://$target/"; }
@@ -91,7 +97,7 @@ remove_from_dock() {
     killall Dock
 }
 make_alias() {
-    local link="$alias_dir/build"
+    local link="$alias_dir/Orchestrator"
     if [ -e "$link" ] || [ -L "$link" ]; then
         [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ] && return
         echo "note: $link exists and is not ours, the Desktop was left alone"
@@ -100,7 +106,7 @@ make_alias() {
     ln -s "$target" "$link"
 }
 remove_alias() {
-    local link="$alias_dir/build"
+    local link="$alias_dir/Orchestrator"
     if [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ]; then rm "$link"; fi
 }
 # Only the installed place is announced, never a test folder.
@@ -112,8 +118,8 @@ case "$action" in
         stopped
         mine_or_absent
         if [ -z "$app" ]; then
-            "$root/desktop/scripts/bundle" "$root/desktop/dist"
-            app="$root/desktop/dist/build.app"
+            "$root/desktop/scripts/bundle" "$root/desktop/dist" ${preview[@]+"${preview[@]}"}
+            app="$root/desktop/dist/Orchestrator.app"
         fi
         checked "$app"
         swap_in "$app"
@@ -128,8 +134,8 @@ case "$action" in
         mine_or_absent
         [ -e "$previous" ] || fail "there is no version to go back to"
         back=$(mktemp -d)
-        ditto "$previous" "$back/build.app"
-        swap_in "$back/build.app"
+        ditto "$previous" "$back/Orchestrator.app"
+        swap_in "$back/Orchestrator.app"
         rm -rf "$back"
         register
         echo "back to $(plutil -extract CFBundleVersion raw "$target/Contents/Info.plist")"
@@ -141,6 +147,11 @@ case "$action" in
         [ $dock = 0 ] || remove_from_dock
         rm -rf "$target" "$keep/previous"
         rmdir "$keep" 2>/dev/null || true
+        # All that the app itself wrote. The draft of a message goes with it.
+        rm -rf "$support" "$HOME/Library/Logs/$id" "$HOME/Library/Caches/$id" \
+            "$HOME/Library/HTTPStorages/$id" "$HOME/Library/Saved Application State/$id.savedState"
+        defaults delete "$id" >/dev/null 2>&1 || true
+        rm -f "$HOME/Library/Preferences/$id.plist"
         echo "removed $target. Your runtime, its sessions and ~/.config/orchestrator are untouched."
         ;;
 esac

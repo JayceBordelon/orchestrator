@@ -1,19 +1,22 @@
 #!/bin/bash
-# Builds build.app into a directory. It installs nothing.
+# Builds Orchestrator.app into a directory. It installs nothing.
 #   bundle <output dir> [--server <binary>] [--id <bundle id>]
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 out=${1:?usage: bundle <output dir> [--server <binary>] [--id <bundle id>]}
 shift
 server=""
-id=dev.build.desktop
+id=dev.orchestrator.desktop
 test_runtime=""
+preview=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --server) server=$2; shift 2 ;;
         --id) id=$2; shift 2 ;;
         # Binds the app to one test runtime and to no other.
         --test-runtime) test_runtime=$2; shift 2 ;;
+        # Only watches a runtime and never starts one.
+        --preview) preview=1; id=dev.orchestrator.preview; shift ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -32,10 +35,10 @@ products=$(cd "$root/desktop" && swift build -c release --show-bin-path)
 mkdir -p "$out"
 work=$(mktemp -d "$out/.bundle.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-app="$work/build.app"
+app="$work/Orchestrator.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
-cp "$products/BuildDesktop" "$app/Contents/MacOS/build-desktop"
-cp "$server" "$app/Contents/Helpers/build"
+cp "$products/BuildDesktop" "$app/Contents/MacOS/orchestrator-desktop"
+cp "$server" "$app/Contents/Helpers/orchestrator"
 cp -R "$products/SwiftTerm_SwiftTerm.bundle" "$app/Contents/Resources/"
 cp "$root/desktop/vendor/SwiftTerm/LICENSE" "$app/Contents/Resources/SwiftTerm-LICENSE.txt"
 cp "$root/LICENSE" "$app/Contents/Resources/LICENSE.txt"
@@ -47,10 +50,10 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>build</string>
-    <key>CFBundleDisplayName</key><string>build</string>
+    <key>CFBundleName</key><string>Orchestrator</string>
+    <key>CFBundleDisplayName</key><string>Orchestrator</string>
     <key>CFBundleIdentifier</key><string>$id</string>
-    <key>CFBundleExecutable</key><string>build-desktop</string>
+    <key>CFBundleExecutable</key><string>orchestrator-desktop</string>
     <key>CFBundleIconFile</key><string>icon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$version</string>
@@ -64,11 +67,12 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 [ -z "$test_runtime" ] || plutil -insert BuildTestRuntime -string "$test_runtime" "$app/Contents/Info.plist"
+[ $preview = 0 ] || plutil -insert OrchestratorPreview -bool true "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 # Inside out: the helper first, then the app that seals it.
-codesign --force --sign - "$app/Contents/Helpers/build"
+codesign --force --sign - "$app/Contents/Helpers/orchestrator"
 codesign --force --sign - "$app"
 codesign --verify --strict --deep "$app"
-rm -rf "$out/build.app"
-mv "$app" "$out/build.app"
-echo "$out/build.app"
+rm -rf "$out/Orchestrator.app"
+mv "$app" "$out/Orchestrator.app"
+echo "$out/Orchestrator.app"

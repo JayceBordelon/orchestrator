@@ -9,7 +9,7 @@ hours=${1:?hours}; app=${2:?app bundle}; out=${3:?output dir}
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 export DEV_HOME=${DEV_HOME:-/tmp/build-soak}
 run="$root/desktop/scripts/dev-runtime"
-binary="$app/Contents/MacOS/build-desktop"
+binary="$app/Contents/MacOS/orchestrator-desktop"
 mkdir -p "$out"
 log="$out/soak.log"
 end=$(($(date +%s) + $(printf '%.0f' "$(echo "$hours * 3600" | bc)")))
@@ -21,7 +21,7 @@ say() { echo "$(date '+%F %T') $*" >> "$log"; }
 # The pid of the server of this run and of nothing else, or empty. A kill
 # without a pid that was proven here would reach a whole process group.
 server_pid() {
-    for found in $(pgrep -f "build server|Helpers/build|orchestrator server"); do
+    for found in $(pgrep -f "build server|Helpers/orchestrator|orchestrator server"); do
         [ "$found" -gt 1 ] || continue
         ps -Eww -o command= -p "$found" 2>/dev/null | grep -q "HOME=$DEV_HOME " && { echo "$found"; return; }
     done
