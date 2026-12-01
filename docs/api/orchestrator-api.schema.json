@@ -8360,7 +8360,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Where an answer came from. Only on `answered`, since 0.9.6."
+              "description": "Where it came from. On `answered` and `attached`, since 0.9.6."
             },
             "text": {
               "description": "The prompt, or the kind of agent that was started.",
@@ -8396,6 +8396,11 @@
             {
               "const": "read",
               "description": "One pane read the screen of another. Kept in memory only.",
+              "type": "string"
+            },
+            {
+              "const": "attached",
+              "description": "A client other than our app came to a terminal, or took it over. Since 0.9.6.",
               "type": "string"
             },
             {

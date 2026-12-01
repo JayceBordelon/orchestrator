@@ -313,16 +313,16 @@ fn pane_read_recent_contains(
 }
 
 fn pane_report_agent(socket_path: &Path, pane_id: &str, agent: &str, state: &str, source: &str) {
-    let response = send_json_request(
+    let response = support::relay::as_pane(
         socket_path,
-        "pane_report_agent",
-        "pane.report_agent",
-        json!({
+        pane_id,
+        &json!({ "id": "pane_report_agent", "method": "pane.report_agent", "params": {
             "pane_id": pane_id,
             "agent": agent,
             "state": state,
             "source": source,
-        }),
+        } })
+        .to_string(),
     );
     assert!(
         response.get("error").is_none(),
@@ -597,6 +597,7 @@ fn cross_area_agent_process_survives_detach_and_reattach() {
         .to_string();
 
     // Ensure detected agent surface is populated by running fake `pi`.
+    support::relay::start(&api_socket, &pane_id);
     pane_send_text(&api_socket, &pane_id, "pi");
     pane_send_input(&api_socket, &pane_id, "");
     let detected_before_hook = {

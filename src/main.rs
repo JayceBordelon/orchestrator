@@ -60,6 +60,7 @@ mod render_prof;
 mod render_signal;
 #[cfg(unix)]
 mod runtime_teardown;
+mod secrets;
 mod selection;
 mod server;
 mod session;

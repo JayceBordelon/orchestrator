@@ -124,6 +124,7 @@ fn test_headless_server_with_event_hub(event_hub: api::EventHub) -> HeadlessServ
         server_config_diagnostic_without_keybindings: None,
         terminal_attach_owners: HashMap::new(),
         answers_noted: HashMap::new(),
+        attaches_noted: Default::default(),
         pending_alt_screen_reads: Vec::new(),
         deferred_alt_screen_reads: Vec::new(),
         next_activity_stamp: 1,
@@ -7924,6 +7925,7 @@ fn api_report_agent_stores_valid_resume_argv_and_rejects_invalid() {
         .clone();
     let report = |resume_argv: Vec<&str>| {
         api::schema::Method::PaneReportAgent(api::schema::PaneReportAgentParams {
+            sender: crate::api::schema::Sender::Test,
             pane_id: public_pane_id.clone(),
             source: "prime-agent".into(),
             agent: "prime-agent".into(),
@@ -7985,6 +7987,7 @@ fn api_report_agent_stores_valid_resume_argv_and_rejects_invalid() {
             id: "not-owner".into(),
             method: api::schema::Method::PaneReportAgentSession(
                 api::schema::PaneReportAgentSessionParams {
+                    sender: crate::api::schema::Sender::Test,
                     pane_id: public_pane_id.clone(),
                     source: "custom:intruder".into(),
                     agent: "intruder".into(),
@@ -8027,6 +8030,7 @@ fn api_resume_argv_is_ignored_when_its_session_report_is_refused() {
     });
     let report = |session: &str| {
         api::schema::Method::PaneReportAgentSession(api::schema::PaneReportAgentSessionParams {
+            sender: crate::api::schema::Sender::Test,
             pane_id: public_pane_id.clone(),
             source: "orchestrator:claude".into(),
             agent: "claude".into(),
@@ -8100,6 +8104,7 @@ fn completion_guard_api_startup_blocker_respects_suppression() {
         completion_guard_api_report(
             &mut server,
             api::schema::Method::PaneReportAgent(api::schema::PaneReportAgentParams {
+                sender: crate::api::schema::Sender::Test,
                 pane_id: public_pane_id.clone(),
                 source: "custom:pi".into(),
                 agent: "pi".into(),
@@ -8166,6 +8171,7 @@ fn completion_guard_api_session_replacement_does_not_notify_finished() {
             completion_guard_api_report(
                 &mut server,
                 Method::PaneReportAgentSession(PaneReportAgentSessionParams {
+                    sender: crate::api::schema::Sender::Test,
                     pane_id: public_pane_id.clone(),
                     source: "orchestrator:pi".into(),
                     agent: "pi".into(),
@@ -8177,6 +8183,7 @@ fn completion_guard_api_session_replacement_does_not_notify_finished() {
                 }),
             );
             let mut report = PaneReportAgentParams {
+                sender: crate::api::schema::Sender::Test,
                 pane_id: public_pane_id,
                 source: "orchestrator:pi".into(),
                 agent: "pi".into(),
@@ -8368,6 +8375,7 @@ fn stale_api_agent_report_does_not_forward_done_sound() {
         request: api::schema::Request {
             id: "stale".into(),
             method: api::schema::Method::PaneReportAgent(api::schema::PaneReportAgentParams {
+                sender: crate::api::schema::Sender::Test,
                 pane_id: public_pane_id,
                 source: "orchestrator:pi".into(),
                 agent: "pi".into(),
@@ -8495,6 +8503,8 @@ async fn only_an_attached_person_types_into_a_question() {
         pixel_mouse: false,
         writer,
     });
+    assert!(!server.clients[&7].peer.person, "nothing is known of it");
+    server.clients.get_mut(&7).unwrap().peer.person = true;
     let keys = |server: &mut HeadlessServer, sender, keys: &[&str]| {
         let (respond_to, response) = std::sync::mpsc::channel();
         server.handle_api_request_with_shutdown_check(api::ApiRequestMessage {
@@ -8526,6 +8536,21 @@ async fn only_an_attached_person_types_into_a_question() {
         terminal_id: terminal_id.to_string(),
         takeover: false,
     });
+    // Whoever comes to a terminal is a step, and a hundred of them push nothing out.
+    let attached = |server: &HeadlessServer| {
+        let steps = server.app.orchestration.after(0, 1000);
+        let attached = steps
+            .into_iter()
+            .filter(|step| step.kind == OrchestrationKind::Attached);
+        attached
+            .map(|step| (step.source, step.text))
+            .collect::<Vec<_>>()
+    };
+    let step = (
+        Some(AnswerSource::Terminal),
+        Some("attached to the terminal".to_owned()),
+    );
+    assert_eq!(attached(&server), [step]);
     for (sender, what) in [
         (Sender::Nobody, &["esc"][..]),
         (Sender::Process(4_000_002), &["esc"]),
@@ -8555,12 +8580,11 @@ async fn only_an_attached_person_types_into_a_question() {
     // The app's Stop, and it is in the journal.
     assert_eq!(keys(&mut server, person, &["esc"]), None);
     assert!(typed.try_recv().is_ok());
-    let answers = |server: &HeadlessServer| -> Vec<_> {
+    let answers = |server: &HeadlessServer| {
         let steps = server.app.orchestration.after(0, 1000);
-        let answers = steps
+        steps
             .into_iter()
-            .filter(|step| step.kind == OrchestrationKind::Answered);
-        answers
+            .filter(|step| step.kind == OrchestrationKind::Answered)
             .map(|step| {
                 (
                     step.source,
@@ -8568,31 +8592,40 @@ async fn only_an_attached_person_types_into_a_question() {
                     step.text.unwrap_or_default(),
                 )
             })
-            .collect()
+            .collect::<Vec<_>>()
     };
     let stopped = answers(&server);
     assert_eq!(stopped.len(), 1);
     assert_eq!(stopped[0].0, Some(AnswerSource::AppStop));
     assert!(stopped[0].1 && stopped[0].2.starts_with("stopped by the person\n"));
 
-    // What the person types at that terminal goes in as ever.
-    let mut input = |server: &mut HeadlessServer| {
+    // What the person types at that terminal goes in as ever. It is in the journal
+    // that they answered, with what they chose, and without what they wrote.
+    let mut input = |server: &mut HeadlessServer, data: &[u8]| {
         while typed.try_recv().is_ok() {}
         server.handle_server_event(ServerEvent::ClientInput {
             client_id: 7,
-            data: b"1".to_vec(),
+            data: data.to_vec(),
         });
         typed.try_recv().is_ok()
     };
-    assert!(input(&mut server));
-    // And is in the journal, as that of someone of whom the kernel says nothing.
-    let typed_in = answers(&server);
-    assert_eq!(typed_in.len(), 2);
-    assert_eq!(typed_in[1].0, Some(AnswerSource::Unknown));
-    assert!(typed_in[1].1 && typed_in[1].2.starts_with("1\n"));
-    server.clients.get_mut(&7).unwrap().peer.person = true;
-    assert!(input(&mut server));
-    assert_eq!(answers(&server)[2].0, Some(AnswerSource::Terminal));
+    for piece in [
+        &b"p"[..],
+        b"a",
+        b"5",
+        b"5",
+        b"\x1b[200~word\x1b[201~",
+        b"\r",
+    ] {
+        assert!(input(&mut server, piece));
+    }
+    let kept = answers(&server)[1..].to_vec();
+    let said: Vec<_> = kept.iter().map(|(_, _, text)| text.as_str()).collect();
+    assert!(said[0].starts_with("text, which is not kept\n"), "{said:?}");
+    assert_eq!(said[1..], ["Enter\n"]);
+    assert!(kept
+        .iter()
+        .all(|(source, by, _)| *source == Some(AnswerSource::Terminal) && *by));
     // What a terminal reports by itself is no answer.
     for report in [
         &b"\x1b[I"[..],
@@ -8600,27 +8633,123 @@ async fn only_an_attached_person_types_into_a_question() {
         b"\x1b[<64;1;1M",
         b"\x1b[<0;1;1m",
     ] {
-        server.handle_server_event(ServerEvent::ClientInput {
-            client_id: 7,
-            data: report.to_vec(),
-        });
+        assert!(input(&mut server, report));
     }
     assert_eq!(answers(&server).len(), 3);
-    // A click is, and a flood is cut, so it pushes nothing out.
+    // A digit that the screen offers was chosen, and stands for no text.
+    let shown = super::Typed::bytes(b"2");
+    assert_eq!(
+        shown.chosen("Proceed?\n \u{276f} 1. Yes\n   2. No"),
+        Some("2")
+    );
+    assert_eq!(shown.chosen("Password:"), None);
+    assert_eq!(shown.chosen("in 2 minutes"), None);
+    // A flood is cut, so it pushes nothing out.
     for _ in 0..200 {
-        server.handle_server_event(ServerEvent::ClientInput {
-            client_id: 7,
-            data: b"\x1b[<0;1;1M".to_vec(),
-        });
+        input(&mut server, b"\x1b[<0;1;1M\x1b");
+        input(&mut server, b"\r");
     }
     let flood = answers(&server);
     assert_eq!(flood.len(), super::MAX_NOTED as usize + 2);
     assert!(flood.last().unwrap().2.starts_with("and more"));
-    // A client that an agent started types nothing and stops nothing.
-    server.clients.get_mut(&7).unwrap().peer.in_a_pane = true;
-    assert!(!input(&mut server));
+    // The next question counts anew.
+    set(&mut server, crate::detect::AgentState::Working);
+    set(&mut server, crate::detect::AgentState::Blocked);
+    server
+        .app
+        .state
+        .terminals
+        .get_mut(&terminal_id)
+        .unwrap()
+        .last_agent_state_change_seq = Some(77);
+    assert!(input(&mut server, b"\r"));
+    assert!(answers(&server).last().unwrap().2.starts_with("Enter"));
+    // A client that no person started types nothing and stops nothing.
+    server.clients.get_mut(&7).unwrap().peer.person = false;
+    assert!(!input(&mut server, b"1"));
     assert_eq!(keys(&mut server, person, &["esc"]), asks);
     set(&mut server, crate::detect::AgentState::Idle);
-    assert!(input(&mut server));
+    assert!(input(&mut server, b"1"));
+    for _ in 0..200 {
+        server.note_attached(7, Some(terminal_id.as_str()), true);
+    }
+    let steps = attached(&server);
+    assert_eq!(steps.len(), super::MAX_ATTACHES_NOTED + 1);
+    assert_eq!(
+        steps[1],
+        (
+            Some(AnswerSource::Unknown),
+            Some("took the terminal over".to_owned())
+        )
+    );
+    assert!(steps
+        .last()
+        .unwrap()
+        .1
+        .as_ref()
+        .unwrap()
+        .starts_with("more"));
+    shutdown_test_runtimes(&mut server);
+}
+
+/// The detector looks every so often, so a question counts from the moment it is on
+/// the screen. One that is gone does not.
+#[tokio::test]
+async fn a_question_on_the_screen_counts_before_the_detector_says_so() {
+    use api::schema::{Method, PaneSendTextParams, Sender};
+    let mut server = test_headless_server();
+    let workspace = crate::workspace::Workspace::test_new("shows");
+    let pane_id = workspace.tabs[0].root_pane;
+    server.app.state.workspaces = vec![workspace];
+    server.app.state.ensure_test_terminals();
+    let terminal_id = server.app.state.workspaces[0]
+        .terminal_id(pane_id)
+        .cloned()
+        .unwrap();
+    server
+        .app
+        .state
+        .terminals
+        .get_mut(&terminal_id)
+        .unwrap()
+        .set_detected_state(
+            Some(crate::detect::Agent::Claude),
+            crate::detect::AgentState::Working,
+        );
+    let (runtime, _typed) =
+        crate::terminal::TerminalRuntime::test_with_channel_capacity(80, 24, 64);
+    server
+        .app
+        .terminal_runtimes
+        .insert(terminal_id.clone(), runtime);
+    let pane = server.app.public_pane_id(0, pane_id).unwrap();
+    let send = |server: &mut HeadlessServer| {
+        let (respond_to, response) = std::sync::mpsc::channel();
+        server.handle_api_request_with_shutdown_check(api::ApiRequestMessage {
+            request: api::schema::Request {
+                id: "text".into(),
+                method: Method::PaneSendText(PaneSendTextParams {
+                    pane_id: pane.clone(),
+                    text: "1".into(),
+                    sender: Sender::Nobody,
+                }),
+            },
+            respond_to,
+            response_write_complete: None,
+        });
+        response.recv().unwrap()
+    };
+    let draw = |server: &HeadlessServer, bytes: &str| {
+        let runtime = server.app.terminal_runtimes.get(&terminal_id).unwrap();
+        runtime.test_process_pty_bytes(bytes.as_bytes());
+    };
+    assert!(!send(&mut server).contains("agent_asks"));
+    draw(
+        &server,
+        "\x1b[2J\x1b[H──────────\r\nPick one\r\n❯ 1. Red\r\n  2. Blue\r\n\r\nEnter to select · ↑/↓ to navigate · Esc to cancel",
+    );
+    assert!(send(&mut server).contains("agent_asks"));
+    draw(&server, "\x1b[2J\x1b[H● Red it is.\r\n");
+    assert!(!send(&mut server).contains("agent_asks"));
     shutdown_test_runtimes(&mut server);
 }

@@ -105,18 +105,16 @@ impl Runtime {
     }
 
     fn report(&self, pane: &str, state: &str) {
-        let output = self.run(&[
-            "pane",
-            "report-agent",
+        let said = support::relay::as_pane(
+            &self.base.join("s.sock"),
             pane,
-            "--source",
-            "custom:fake",
-            "--agent",
-            "pi",
-            "--state",
-            state,
-        ]);
-        assert!(output.status.success(), "{output:?}");
+            &serde_json::json!({
+                "id": "report", "method": "pane.report_agent",
+                "params": { "pane_id": pane, "source": "custom:fake", "agent": "pi", "state": state }
+            })
+            .to_string(),
+        );
+        assert!(said.get("error").is_none(), "{said}");
     }
 
     /// `handoff check` as a process inside `pane` would run it.

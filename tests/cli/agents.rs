@@ -301,6 +301,7 @@ fn agent_start_command_works() {
         assert_eq!(error["error"]["code"], "invalid_agent_timeout");
     }
 
+    crate::support::relay::start(&socket_path, &pane_id);
     let started = run_cli_json(
         &socket_path,
         &[
@@ -356,7 +357,7 @@ fn agent_start_command_works() {
 
     let prompts_before_blocked = fs::read(&captured_prompts).unwrap();
     let blocked_report = run_cli(
-        &socket_path,
+        &crate::support::relay::socket(&socket_path, &pane_id),
         &[
             "pane",
             "report-agent",
@@ -395,7 +396,7 @@ fn agent_start_command_works() {
 
     let report_agent = |state| {
         run_cli(
-            &socket_path,
+            &crate::support::relay::socket(&socket_path, &pane_id),
             &[
                 "pane",
                 "report-agent",
@@ -578,7 +579,7 @@ fn agent_start_timeout_releases_the_name_for_reuse() {
         .to_string();
 
     assert!(run_cli(
-        &socket_path,
+        &crate::support::relay::socket(&socket_path, &reuse_pane_id),
         &[
             "pane",
             "report-agent",
@@ -679,7 +680,7 @@ fn agent_start_reports_detected_kind_mismatch_before_released_name() {
     assert_eq!(error["error"]["code"], "agent_kind_mismatch");
 
     assert!(run_cli(
-        &socket_path,
+        &crate::support::relay::socket(&socket_path, &reuse_pane_id),
         &[
             "pane",
             "report-agent",
@@ -821,7 +822,7 @@ fn agent_start_and_rename_reject_invalid_names() {
     assert_eq!(error["error"]["message"], expected_message);
 
     assert!(run_cli(
-        &socket_path,
+        &crate::support::relay::socket(&socket_path, &pane_id),
         &[
             "pane",
             "report-agent",
@@ -871,7 +872,7 @@ fn agent_commands_work() {
         .to_string();
 
     let reported = run_cli(
-        &socket_path,
+        &crate::support::relay::socket(&socket_path, &root_pane_id),
         &[
             "pane",
             "report-agent",
@@ -911,7 +912,7 @@ fn agent_commands_work() {
     assert_eq!(prompted_json["error"]["code"], "agent_not_ready");
 
     let working = run_cli(
-        &socket_path,
+        &crate::support::relay::socket(&socket_path, &root_pane_id),
         &[
             "pane",
             "report-agent",
@@ -930,7 +931,7 @@ fn agent_commands_work() {
     let blocked_transition = thread::spawn(move || {
         thread::sleep(Duration::from_millis(100));
         let blocked = run_cli(
-            &blocked_socket,
+            &crate::support::relay::socket(&blocked_socket, &blocked_pane),
             &[
                 "pane",
                 "report-agent",
@@ -959,7 +960,7 @@ fn agent_commands_work() {
     );
 
     assert!(run_cli(
-        &socket_path,
+        &crate::support::relay::socket(&socket_path, &root_pane_id),
         &[
             "pane",
             "report-agent",
@@ -979,7 +980,7 @@ fn agent_commands_work() {
     let idle_transition = thread::spawn(move || {
         thread::sleep(Duration::from_millis(100));
         assert!(run_cli(
-            &idle_socket,
+            &crate::support::relay::socket(&idle_socket, &idle_pane),
             &[
                 "pane",
                 "report-agent",
@@ -1006,7 +1007,7 @@ fn agent_commands_work() {
     ));
 
     assert!(run_cli(
-        &socket_path,
+        &crate::support::relay::socket(&socket_path, &root_pane_id),
         &[
             "pane",
             "report-agent",
@@ -1030,7 +1031,7 @@ fn agent_commands_work() {
     assert_eq!(timeout["error"]["code"], "timeout");
 
     assert!(run_cli(
-        &socket_path,
+        &crate::support::relay::socket(&socket_path, &root_pane_id),
         &[
             "pane",
             "report-agent",
@@ -1120,7 +1121,7 @@ fn agent_wait_returns_immediately_for_unseen_done_agent() {
         .status
         .success());
     assert!(run_cli(
-        &socket_path,
+        &crate::support::relay::socket(&socket_path, &first),
         &[
             "pane",
             "report-agent",
@@ -1141,7 +1142,7 @@ fn agent_wait_returns_immediately_for_unseen_done_agent() {
             .success()
     );
     assert!(run_cli(
-        &socket_path,
+        &crate::support::relay::socket(&socket_path, &first),
         &[
             "pane",
             "report-agent",
@@ -1180,7 +1181,7 @@ fn agent_wait_tolerates_detection_uncertainty_and_pane_target_rename() {
         .unwrap()
         .to_string();
     assert!(run_cli(
-        &socket_path,
+        &crate::support::relay::socket(&socket_path, &pane_id),
         &[
             "pane",
             "report-agent",
@@ -1217,8 +1218,9 @@ fn agent_wait_tolerates_detection_uncertainty_and_pane_target_rename() {
         )
     });
     thread::sleep(Duration::from_millis(150));
-    let cleared = send_request(
+    let cleared = crate::support::relay::as_pane(
         &socket_path,
+        &pane_id,
         &format!(
             r#"{{"id":"agent_wait_uncertain","method":"pane.clear_agent_authority","params":{{"pane_id":"{}","source":"custom:uncertain"}}}}"#,
             pane_id
@@ -1236,7 +1238,7 @@ fn agent_wait_tolerates_detection_uncertainty_and_pane_target_rename() {
     assert_eq!(waited["result"]["agent"]["name"], "worker");
 
     assert!(run_cli(
-        &socket_path,
+        &crate::support::relay::socket(&socket_path, &pane_id),
         &[
             "pane",
             "report-agent",
@@ -1274,7 +1276,7 @@ fn agent_wait_tolerates_detection_uncertainty_and_pane_target_rename() {
             .success()
     );
     assert!(run_cli(
-        &socket_path,
+        &crate::support::relay::socket(&socket_path, &pane_id),
         &[
             "pane",
             "report-agent",
@@ -1328,7 +1330,7 @@ fn agent_wait_pins_the_original_terminal_when_name_is_reused() {
         .unwrap()
         .to_string();
     assert!(run_cli(
-        &socket_path,
+        &crate::support::relay::socket(&socket_path, &first),
         &[
             "pane",
             "report-agent",
@@ -1363,7 +1365,7 @@ fn agent_wait_pins_the_original_terminal_when_name_is_reused() {
             .success()
     );
     assert!(run_cli(
-        &socket_path,
+        &crate::support::relay::socket(&socket_path, &second),
         &[
             "pane",
             "report-agent",
@@ -1418,7 +1420,7 @@ fn agent_wait_ignores_other_panes_and_errors_when_its_pane_closes() {
         .unwrap()
         .to_string();
     assert!(run_cli(
-        &socket_path,
+        &crate::support::relay::socket(&socket_path, &first),
         &[
             "pane",
             "report-agent",
@@ -1449,7 +1451,7 @@ fn agent_wait_ignores_other_panes_and_errors_when_its_pane_closes() {
     });
     thread::sleep(Duration::from_millis(150));
     assert!(run_cli(
-        &socket_path,
+        &crate::support::relay::socket(&socket_path, &second),
         &[
             "pane",
             "report-agent",

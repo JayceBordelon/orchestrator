@@ -310,7 +310,7 @@ impl App {
         Some((0, *tab.layout.pane_ids().first()?))
     }
 
-    pub(super) fn master_public_pane(&self) -> Option<String> {
+    pub(crate) fn master_public_pane(&self) -> Option<String> {
         let (ws_idx, pane) = self.master_pane()?;
         self.public_pane_id(ws_idx, pane)
     }
@@ -389,11 +389,13 @@ impl App {
         const REFUSED: &str =
             "the agent asks something, and only the person at its terminal or the \
                                orchestrator answers it. Nothing was sent";
-        if !self.asks(ws_idx, pane_id) {
+        if !self.asks(ws_idx, pane_id) && !self.shows_question(ws_idx, pane_id) {
             return Ok(None);
         }
         let pid = match sender {
             Sender::Attached => return Ok(None),
+            #[cfg(test)]
+            Sender::Test => return Ok(None),
             Sender::Nobody => return Err(REFUSED),
             Sender::Process(pid) => pid,
         };
@@ -459,21 +461,36 @@ impl App {
         source: crate::api::schema::AnswerSource,
         by: Option<String>,
         what: &str,
+        screen: &str,
     ) {
         let Some(pane) = self.public_pane_id(ws_idx, pane_id) else {
             return;
         };
-        let screen = self
-            .lookup_runtime_sender(ws_idx, pane_id)
-            .map(|runtime| runtime.detection_text())
-            .unwrap_or_default();
         let answer = crate::orchestration::Answer {
             what: what.to_owned(),
             source,
             from_pane_id: None,
             by,
         };
-        self.orchestration.record_answer(&pane, answer, &screen);
+        self.orchestration.record_answer(&pane, answer, screen);
+    }
+
+    /// A question on the screen that the detector, which looks every so often, has
+    /// not come to yet.
+    fn shows_question(&self, ws_idx: usize, pane_id: crate::layout::PaneId) -> bool {
+        let agent = self
+            .state
+            .workspaces
+            .get(ws_idx)
+            .and_then(|workspace| workspace.terminal_id(pane_id))
+            .and_then(|terminal_id| self.state.terminals.get(terminal_id))
+            .and_then(|terminal| terminal.effective_known_agent());
+        agent.is_some()
+            && self
+                .lookup_runtime_sender(ws_idx, pane_id)
+                .is_some_and(|runtime| {
+                    crate::detect::detect_agent(agent, &runtime.detection_text()).visible_blocker
+                })
     }
 
     pub(crate) fn asks(&self, ws_idx: usize, pane_id: crate::layout::PaneId) -> bool {
@@ -550,12 +567,90 @@ impl App {
         }
     }
 
-    /// The pane whose program the process `pid` descends from. The pid is from
-    /// the kernel and the panes' programs are the server's own children, so
-    /// this is nothing a caller can claim.
+    /// An agent only speaks for itself: a report counts from a process in its own
+    /// pane. `presentation` is no state, so programs the runtime itself started,
+    /// as plugins are, may report that for any pane.
+    pub(super) fn refuse_report(
+        &self,
+        id: &str,
+        pane: &str,
+        sender: crate::api::schema::Sender,
+        presentation: bool,
+    ) -> Option<String> {
+        use crate::api::schema::Sender;
+        let pid = match sender {
+            #[cfg(test)]
+            Sender::Test => return None,
+            Sender::Process(pid) => Some(pid),
+            Sender::Nobody | Sender::Attached => None,
+        };
+        // No kernel names a process here, so the old way stays.
+        if cfg!(not(unix)) {
+            return None;
+        }
+        let (ws_idx, pane_id) = self.parse_pane_id(pane)?;
+        let from = self.pane_of_process(pid);
+        if pid.is_some() && from.is_some() && from == self.public_pane_id(ws_idx, pane_id) {
+            return None;
+        }
+        #[cfg(unix)]
+        if presentation
+            && from.is_none()
+            && pid.is_some_and(|pid| {
+                crate::platform::process_ancestry(pid).contains(&std::process::id())
+            })
+        {
+            return None;
+        }
+        Some(encode_error(
+            id.to_owned(),
+            "not_your_pane",
+            "an agent only speaks for itself, so a report counts from a process in its own pane",
+        ))
+    }
+
+    /// A process that a person started and no pane of this runtime did. One that
+    /// nothing is known of is nobody.
+    pub(crate) fn is_person(&self, pid: Option<u32>) -> bool {
+        #[cfg(unix)]
+        {
+            let Some(pid) = pid else { return false };
+            if self.pane_of_process(Some(pid)).is_some() {
+                return false;
+            }
+            // For tests on a real runtime, which no person starts.
+            #[cfg(debug_assertions)]
+            if let Ok(Ok(person)) =
+                std::env::var("ORCHESTRATOR_RT_TEST_PERSON").map(|text| text.parse::<u32>())
+            {
+                if crate::platform::process_ancestry(pid).contains(&person) {
+                    return true;
+                }
+            }
+            crate::platform::started_by_a_person(pid)
+        }
+        // No kernel names a process here.
+        #[cfg(not(unix))]
+        {
+            let _ = pid;
+            true
+        }
+    }
+
+    /// The pane whose program the process `pid` descends from, or in whose session
+    /// it is when it lost its parent. The pid is from the kernel and the panes'
+    /// programs are the server's own children, so this is nothing a caller can claim.
     pub(crate) fn pane_of_process(&self, pid: Option<u32>) -> Option<String> {
         #[cfg(unix)]
-        let ancestry = crate::platform::process_ancestry(pid?);
+        let ancestry = {
+            let mut ancestry = crate::platform::process_ancestry(pid?);
+            let sessions: Vec<u32> = ancestry
+                .iter()
+                .filter_map(|pid| crate::platform::process_session(*pid))
+                .collect();
+            ancestry.extend(sessions);
+            ancestry
+        };
         #[cfg(not(unix))]
         let ancestry: Vec<u32> = Vec::new();
         #[cfg(not(unix))]

@@ -912,13 +912,13 @@ impl HeadlessServer {
         client_id: u64,
         mut msg: api::ApiRequestMessage,
     ) -> bool {
-        // What the person at this client does, unless an agent started it.
+        // What the person at this client does, if a person it is.
         let peer = self
             .clients
             .get(&client_id)
             .map(|client| client.peer.clone());
         let sender = match &peer {
-            Some(peer) if !peer.in_a_pane => api::schema::Sender::Attached,
+            Some(peer) if peer.person => api::schema::Sender::Attached,
             Some(peer) => peer
                 .pid
                 .map_or(api::schema::Sender::Nobody, api::schema::Sender::Process),
@@ -949,6 +949,7 @@ impl HeadlessServer {
         };
         if let Some((pane, typed)) = typed.filter(|_| sender == api::schema::Sender::Attached) {
             if let Some((ws_idx, pane)) = self.app.parse_pane_id(pane) {
+                let typed = super::Typed::bytes(typed.as_bytes());
                 self.note_typed(client_id, ws_idx, pane, &typed);
             }
         }

@@ -1420,9 +1420,10 @@ fn live_handoff_accepts_canonical_pane_id_from_child_env() {
     drop(spawned);
     wait_for_api(&api_socket, Duration::from_secs(10));
 
-    assert_ok(request(
+    assert_ok(support::relay::as_pane(
         &api_socket,
-        serde_json::json!({
+        &old_pane_id,
+        &serde_json::json!({
             "id": "test:old-pane-report",
             "method": "pane.report_agent",
             "params": {
@@ -1431,7 +1432,8 @@ fn live_handoff_accepts_canonical_pane_id_from_child_env() {
                 "agent": "pi",
                 "state": "working"
             }
-        }),
+        })
+        .to_string(),
     ));
     let agents = request(
         &api_socket,
@@ -1496,6 +1498,7 @@ fn live_handoff_keeps_unmanaged_agent_name_bound_to_saved_session() {
         .as_str()
         .unwrap()
         .to_string();
+    support::relay::start(&api_socket, &pane_id);
     assert_ok(request(
         &api_socket,
         serde_json::json!({
@@ -1505,9 +1508,10 @@ fn live_handoff_keeps_unmanaged_agent_name_bound_to_saved_session() {
         }),
     ));
     support::wait_for_file(&started_marker, Duration::from_secs(5));
-    assert_ok(request(
+    assert_ok(support::relay::as_pane(
         &api_socket,
-        serde_json::json!({
+        &pane_id,
+        &serde_json::json!({
             "id": "test:agent:session",
             "method": "pane.report_agent_session",
             "params": {
@@ -1518,11 +1522,13 @@ fn live_handoff_keeps_unmanaged_agent_name_bound_to_saved_session() {
                 "agent_session_path": old_session,
                 "session_start_source": "startup"
             }
-        }),
+        })
+        .to_string(),
     ));
-    assert_ok(request(
+    assert_ok(support::relay::as_pane(
         &api_socket,
-        serde_json::json!({
+        &pane_id,
+        &serde_json::json!({
             "id": "test:agent:report",
             "method": "pane.report_agent",
             "params": {
@@ -1533,7 +1539,8 @@ fn live_handoff_keeps_unmanaged_agent_name_bound_to_saved_session() {
                 "seq": 2,
                 "agent_session_path": old_session
             }
-        }),
+        })
+        .to_string(),
     ));
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -1570,9 +1577,10 @@ fn live_handoff_keeps_unmanaged_agent_name_bound_to_saved_session() {
     drop(spawned);
     wait_for_api(&api_socket, Duration::from_secs(10));
 
-    assert_ok(request(
+    assert_ok(support::relay::as_pane(
         &api_socket,
-        serde_json::json!({
+        &pane_id,
+        &serde_json::json!({
             "id": "test:agent:new-session",
             "method": "pane.report_agent_session",
             "params": {
@@ -1583,7 +1591,8 @@ fn live_handoff_keeps_unmanaged_agent_name_bound_to_saved_session() {
                 "agent_session_path": new_session,
                 "session_start_source": "new"
             }
-        }),
+        })
+        .to_string(),
     ));
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {

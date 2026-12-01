@@ -998,6 +998,15 @@ fn is_a_persons_program(path: &str) -> bool {
     app || path == "/usr/sbin/sshd" || path.starts_with("/usr/libexec/sshd-")
 }
 
+/// Our own app, which shows what it does itself.
+pub(crate) fn is_our_app(pid: u32) -> bool {
+    let app = format!(
+        "/Applications/{}.app/Contents/MacOS/",
+        crate::fork_identity::PRODUCT_NAME
+    );
+    process_path(pid).is_some_and(|path| path.starts_with(&app))
+}
+
 /// Also of a process of another user, as `login` is, which tells little else.
 fn parent_of_any(pid: u32) -> Option<u32> {
     #[repr(C)]

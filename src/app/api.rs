@@ -1254,18 +1254,43 @@ impl App {
             Method::PaneRename(params) => return self.handle_pane_rename(request.id, params),
             Method::PaneRead(params) => return self.handle_pane_read(request.id, params),
             Method::PaneReportAgent(params) => {
+                if let Some(refused) =
+                    self.refuse_report(&request.id, &params.pane_id, params.sender, false)
+                {
+                    return refused;
+                }
                 return self.handle_pane_report_agent(request.id, params);
             }
             Method::PaneReportAgentSession(params) => {
+                if let Some(refused) =
+                    self.refuse_report(&request.id, &params.pane_id, params.sender, false)
+                {
+                    return refused;
+                }
                 return self.handle_pane_report_agent_session(request.id, params);
             }
             Method::PaneReportMetadata(params) => {
+                if let Some(refused) =
+                    self.refuse_report(&request.id, &params.pane_id, params.sender, true)
+                {
+                    return refused;
+                }
                 return self.handle_pane_report_metadata(request.id, params);
             }
             Method::PaneClearAgentAuthority(params) => {
+                if let Some(refused) =
+                    self.refuse_report(&request.id, &params.pane_id, params.sender, false)
+                {
+                    return refused;
+                }
                 return self.handle_pane_clear_agent_authority(request.id, params);
             }
             Method::PaneReleaseAgent(params) => {
+                if let Some(refused) =
+                    self.refuse_report(&request.id, &params.pane_id, params.sender, false)
+                {
+                    return refused;
+                }
                 return self.handle_pane_release_agent(request.id, params);
             }
             Method::PaneSendText(params) => return self.handle_pane_send_text(request.id, params),

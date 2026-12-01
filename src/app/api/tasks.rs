@@ -18,14 +18,19 @@ const LOOK_EVERY: Duration = Duration::from_secs(5);
 enum Caller {
     Orchestrator,
     Agent(String),
-    /// Not in a pane: the person's own shell.
-    Outside,
+    /// The person's own shell, in no pane.
+    Person,
+    /// In no pane, and nothing says that a person started it. Reads and notes.
+    Nobody,
 }
 
 impl App {
     fn task_caller(&self, pid: Option<u32>) -> Caller {
         let Some(pane) = self.pane_of_process(pid) else {
-            return Caller::Outside;
+            return match self.is_person(pid) {
+                true => Caller::Person,
+                false => Caller::Nobody,
+            };
         };
         if Some(&pane) == self.master_public_pane().as_ref() {
             return Caller::Orchestrator;
@@ -108,7 +113,7 @@ impl App {
         let (role, agent) = match self.task_caller(params.pid.or(params.caller_pid)) {
             Caller::Orchestrator => (Role::Orchestrator, None),
             Caller::Agent(agent) => (Role::Agent, Some(agent)),
-            Caller::Outside => (Role::Outside, None),
+            Caller::Person | Caller::Nobody => (Role::Outside, None),
         };
         encode_success(id, ResponseResult::AgentRole { role, agent })
     }
@@ -148,7 +153,8 @@ impl App {
     pub(super) fn handle_task_open(&mut self, id: String, params: TaskOpenParams) -> String {
         let parent = match self.task_caller(params.caller_pid) {
             Caller::Agent(agent) => Some(agent),
-            Caller::Orchestrator | Caller::Outside => None,
+            Caller::Orchestrator | Caller::Person => None,
+            Caller::Nobody => return not_yours(id, &params.agent),
         };
         let pane = self.live_agent(&params.agent).map(|live| live.pane_id);
         match self.tasks.open_task(params, parent, pane, now_ms()) {
@@ -159,7 +165,8 @@ impl App {
 
     pub(super) fn handle_task_update(&mut self, id: String, params: TaskUpdateParams) -> String {
         let allowed = match self.task_caller(params.caller_pid) {
-            Caller::Orchestrator | Caller::Outside => true,
+            Caller::Orchestrator | Caller::Person => true,
+            Caller::Nobody => matches!(params.change, TaskChange::Note { .. }),
             // An agent never says for itself that the user was asked.
             Caller::Agent(agent) => {
                 let own = agent == params.agent;
@@ -183,10 +190,13 @@ impl App {
     }
 
     pub(super) fn handle_task_close(&mut self, id: String, params: TaskCloseParams) -> String {
-        if let Caller::Agent(agent) = self.task_caller(params.caller_pid) {
-            if !self.is_parent(&agent, &params.agent) {
-                return not_yours(id, &params.agent);
-            }
+        let allowed = match self.task_caller(params.caller_pid) {
+            Caller::Orchestrator | Caller::Person => true,
+            Caller::Agent(agent) => self.is_parent(&agent, &params.agent),
+            Caller::Nobody => false,
+        };
+        if !allowed {
+            return not_yours(id, &params.agent);
         }
         let live = self.live_agent(&params.agent);
         let status = live.as_ref().map(|live| live.status);
@@ -286,7 +296,7 @@ fn not_yours(id: String, agent: &str) -> String {
     encode_error(
         id,
         "not_your_task",
-        format!("only {agent}, its parent and the orchestrator change this task"),
+        format!("only {agent}, its parent, the orchestrator and the person change this task"),
     )
 }
 

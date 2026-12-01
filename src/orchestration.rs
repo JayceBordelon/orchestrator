@@ -14,6 +14,8 @@ const MAX_FILE_LINES: usize = MAX_ENTRIES * 2;
 const MAX_TEXT_BYTES: usize = 8 * 1024;
 /// Reads are many and say little, so few are kept and none reach the disk.
 const MAX_READS: usize = 64;
+/// Characters of one answer.
+const MAX_ANSWER: usize = 200;
 const READ_BATCH_MS: u64 = 2000;
 const FILE_NAME: &str = "orchestration.jsonl";
 
@@ -124,12 +126,40 @@ impl Journal {
         self.keep(entry);
     }
 
+    /// A client came to a terminal.
+    pub(crate) fn record_attached(
+        &mut self,
+        pane_id: &str,
+        source: AnswerSource,
+        by: Option<String>,
+        text: &str,
+    ) {
+        self.next_seq += 1;
+        let entry = OrchestrationEntry {
+            seq: self.next_seq,
+            at_ms: now_ms(),
+            kind: OrchestrationKind::Attached,
+            pane_id: pane_id.to_owned(),
+            parent_pane_id: None,
+            source: Some(source),
+            by,
+            name: None,
+            from_pane_id: None,
+            text: Some(text.to_owned()),
+        };
+        self.append(&entry);
+        self.keep(entry);
+    }
+
     /// Something went into the question of an agent: what, and below it what the
     /// screen asked.
     pub(crate) fn record_answer(&mut self, pane_id: &str, answer: Answer, screen: &str) {
         self.next_seq += 1;
         // One line, so it can not shift what was asked below it.
         let what = answer.what.replace(|ch: char| ch.is_control(), " ");
+        let what = crate::secrets::masked(&what);
+        let what = what.chars().take(MAX_ANSWER).collect::<String>();
+        let screen = crate::secrets::masked(&screen[screen.len() - tail(screen)..]);
         let entry = OrchestrationEntry {
             seq: self.next_seq,
             at_ms: now_ms(),
@@ -283,6 +313,15 @@ fn private_file(path: &Path, append: bool) -> io::Result<std::fs::File> {
         options.mode(0o600);
     }
     options.open(path)
+}
+
+/// The length of the end of a screen that a step has room for.
+fn tail(screen: &str) -> usize {
+    let mut start = screen.len().saturating_sub(MAX_TEXT_BYTES / 2);
+    while !screen.is_char_boundary(start) {
+        start += 1;
+    }
+    screen.len() - start
 }
 
 fn cut(text: &str) -> String {

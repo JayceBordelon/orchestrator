@@ -2405,6 +2405,7 @@ mod tests {
 
     fn metadata_params(pane_id: String) -> PaneReportMetadataParams {
         PaneReportMetadataParams {
+            sender: crate::api::schema::Sender::Test,
             pane_id,
             source: "user:metadata.test-1".into(),
             agent: None,

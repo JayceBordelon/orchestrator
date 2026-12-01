@@ -584,3 +584,25 @@ fn other_words_are_no_progress() {
     }
     assert!(woken <= 4, "woken {woken} times in an hour");
 }
+
+#[test]
+fn more_done_wins_the_wakes_back_and_none_sooner() {
+    let mut book = Book::default();
+    book.open_task(opened("a", "g"), None, None, 0).unwrap();
+    book.report("a", "w1:p2", said(1, 9, ""), 0).unwrap();
+    let seen = [live("a", AgentStatus::Idle)];
+    let mut woken = Vec::new();
+    for minute in 0..120 {
+        if wakes(&look(&mut book, &seen, minute * MIN)) > 0 {
+            woken.push(minute * MIN);
+            let done = book.progress("a").unwrap().done + 1;
+            book.report("a", "w1:p2", said(done.min(8), 9, ""), minute * MIN)
+                .unwrap();
+        }
+    }
+    assert!(woken.len() > 2);
+    assert!(
+        woken.windows(2).all(|two| two[1] - two[0] >= WAKE_EVERY_MS),
+        "{woken:?}"
+    );
+}
