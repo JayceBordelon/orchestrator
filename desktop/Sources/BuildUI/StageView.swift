@@ -268,7 +268,7 @@ final class StageView: NSView {
         motion.follow(
             order.map(\.id), inner: inner, height: full, least: found.scrolls ? found.cardWidth : Stage.narrowest, animated: canMove,
             width: isSeen ? found.cardWidth : nil,
-            room: Stage.Room(edge: found.edge, chrome: found.chrome, over: found.over, under: found.under, gap: found.gap))
+            room: Stage.Room(edge: found.edge, chrome: found.chrome, over: found.over, under: found.under, gap: found.gap), isSeen: isSeen)
         for row in rows where looks[row.id] == nil || !canMove { looks[row.id] = wantedLook(row) }
         if !canMove { barLook = wantedBar }
         showStrip(found)

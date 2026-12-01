@@ -67,6 +67,21 @@ final class MainWindow: NSWindow {
         setFrame(NSRect(x: frame.minX, y: frame.maxY - tall, width: wide, height: tall), display: true)
     }
 
+    /// Where a window goes whose screen is another now: moved and made smaller as
+    /// little as it takes, or in the middle where it was not on it at all.
+    static func frame(_ frame: NSRect, on screen: NSRect, least: NSSize) -> NSRect {
+        let size = NSSize(
+            width: max(min(frame.width, screen.width), least.width),
+            height: max(min(frame.height, screen.height), least.height))
+        guard frame.intersects(screen) else {
+            return NSRect(x: screen.midX - size.width / 2, y: max(screen.midY - size.height / 2, screen.maxY - max(size.height, screen.height)), width: size.width, height: size.height)
+        }
+        // Its top is never above the screen, so it can be taken hold of.
+        let x = max(min(frame.minX, screen.maxX - size.width), screen.minX)
+        let y = min(max(frame.maxY - size.height, screen.minY), screen.maxY - size.height)
+        return NSRect(x: x, y: y, width: size.width, height: size.height)
+    }
+
     static let farAway = NSPoint(x: -40_000, y: -40_000)
 
     override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect {

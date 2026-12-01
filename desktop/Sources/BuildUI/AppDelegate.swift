@@ -194,7 +194,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     /// A window on a display that is gone comes back to one that is there.
     public func windowDidChangeScreen(_ notification: Notification) {
         guard let window, window.screen == nil, let screen = NSScreen.main else { return }
-        window.setFrame(window.frame.intersection(screen.visibleFrame), display: true)
+        window.setFrame(
+            MainWindow.frame(window.frame, on: screen.visibleFrame, least: window.minSize), display: true)
     }
 
     // MARK: Menu bar item, badge, notifications

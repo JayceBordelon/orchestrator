@@ -82,7 +82,7 @@ struct RowMotion {
     /// The agents in their own order, which does not change with their states.
     mutating func follow(
         _ ids: [String], inner: CGFloat, height full: CGFloat, least: CGFloat = Stage.narrowest, animated: Bool,
-        width wanted: CGFloat? = nil, room: Stage.Room = Stage.Room()
+        width wanted: CGFloat? = nil, room: Stage.Room = Stage.Room(), isSeen: Bool = true
     ) {
         let target = [room.edge, room.chrome, ids.isEmpty ? 0 : room.over, ids.isEmpty ? 0 : room.under, room.gap]
         for index in rooms.indices { rooms[index].target = Double(target[index]) }
@@ -112,7 +112,7 @@ struct RowMotion {
         let before = Double(min(CGFloat(ids.count), inner / max(CGFloat(min(wide, width.value)), 1)))
         fastest = 0.9 * max(7, Double(inner) * 0.003) * 120 / max(before, 1)
         // What is not shown has nothing to ease.
-        if wanted == nil, room.over == 0 {
+        if !isSeen {
             width.value = wide
             width.speed = 0
             self.least.value = self.least.target

@@ -145,11 +145,22 @@ final class LayoutTests: XCTestCase {
     override func setUp() { Probes.on = true }
     override func tearDown() { Probes.on = false }
 
-    func testEveryViewFits() {
+    // In parts, so several can run at once. Together they are every one.
+    func testEveryViewFits1() { everyViewFits(0) }
+    func testEveryViewFits2() { everyViewFits(1) }
+    func testEveryViewFits3() { everyViewFits(2) }
+    func testEveryViewFits4() { everyViewFits(3) }
+    func testEveryViewFits5() { everyViewFits(4) }
+    func testEveryViewFits6() { everyViewFits(5) }
+
+    private func everyViewFits(_ part: Int) {
+        var number = 0
         for (index, sample) in Self.samples.enumerated() {
             for width in Self.widths {
                 for scale in Self.scales {
                     for height in index == 1 ? Self.heights : [Self.heights[0]] {
+                        number += 1
+                        guard number % 6 == part else { continue }
                         let model = model(sample)
                         let size = CGSize(width: width, height: height)
                         let context = "sample \(index), \(Int(width)) by \(Int(height)), text \(scale)"
@@ -433,5 +444,24 @@ final class LayoutTests: XCTestCase {
                 XCTAssertNotEqual(layout.row, .none, "text \(scale), \(agents) agents")
             }
         }
+    }
+
+    func testAWindowComesBackFromAScreenThatIsGone() {
+        let screen = NSRect(x: 0, y: 0, width: 1728, height: 1079), least = WindowLayout.least(1)
+        for frame in [NSRect(x: 4000, y: 200, width: 1200, height: 800), NSRect(x: -3000, y: -900, width: 3000, height: 2000), NSRect(x: 5000, y: 5000, width: 440, height: 326)] {
+            let now = MainWindow.frame(frame, on: screen, least: least)
+            XCTAssertTrue(screen.contains(now), "\(now)")
+            XCTAssertEqual(now.midX, screen.midX, accuracy: 1)
+            XCTAssertEqual(now.midY, screen.midY, accuracy: 1)
+            XCTAssertEqual(now.width, min(frame.width, screen.width))
+        }
+        for frame in [NSRect(x: 1500, y: 200, width: 1200, height: 800), NSRect(x: -400, y: -300, width: 1200, height: 800), NSRect(x: 100, y: 100, width: 1200, height: 800)] {
+            let now = MainWindow.frame(frame, on: screen, least: least)
+            XCTAssertTrue(screen.contains(now), "\(now)")
+            XCTAssertEqual(now.size, frame.size)
+        }
+        XCTAssertEqual(MainWindow.frame(NSRect(x: 100, y: 100, width: 1200, height: 800), on: screen, least: least).origin, CGPoint(x: 100, y: 100))
+        let small = MainWindow.frame(NSRect(x: 4000, y: 0, width: 900, height: 700), on: NSRect(x: 0, y: 0, width: 400, height: 300), least: least)
+        XCTAssertEqual(small.size, least)
     }
 }
