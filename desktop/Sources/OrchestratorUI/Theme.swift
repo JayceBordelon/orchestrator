@@ -138,6 +138,7 @@ struct StateLabel: View {
         case .working: "circle.lefthalf.filled"
         case .done: "checkmark.circle.fill"
         case .idle: "circle"
+        case .ended: "circle.slash"
         }
     }
 

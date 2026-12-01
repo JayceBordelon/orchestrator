@@ -253,7 +253,7 @@ enum Theme {
         case .failed: badNS
         case .working: workingNS
         case .done: okNS
-        case .idle: idleNS
+        case .idle, .ended: idleNS
         }
     }
 

@@ -452,8 +452,8 @@ final class OpenFindingsTests: XCTestCase {
         for after in all {
             XCTAssertEqual(try state(["spawned", "prompted", "working", after]), after == "finished" ? .done : .failed, "working, then \(after)")
             XCTAssertEqual(try state(["working", "asked", after]), after == "finished" ? .done : .failed, "asked, then \(after)")
-            XCTAssertEqual(try state(["working", "finished", after]), ["working", "asked"].contains(after) ? .failed : .done, "finished, then \(after)")
-            if !says.contains(after) { XCTAssertEqual(try state(["spawned", after]), .done, "it never worked, \(after)") }
+            XCTAssertEqual(try state(["working", "finished", after]), ["working", "asked"].contains(after) ? .failed : after == "prompted" ? .ended : .done, "finished, then \(after)")
+            if !says.contains(after) { XCTAssertEqual(try state(["spawned", after]), after == "prompted" ? .ended : .done, "it never worked, \(after)") }
             // Two of them, as when it is read and told again.
             for second in all where !says.contains(after) && !says.contains(second) { XCTAssertEqual(try state(["working", after, second]), .failed, "working, \(after), \(second)") }
         }
@@ -467,6 +467,50 @@ final class OpenFindingsTests: XCTestCase {
             XCTAssertEqual(try rests(["working", "finished", after]), begins ? .idle : .done, "rests, \(after)")
             XCTAssertEqual(try rests(["working", after]), after == "finished" ? .done : .idle, "rests, working, \(after)")
         }
+    }
+
+    /// 120. One that is gone and had not begun with the last message ended, in no color,
+    /// and says so. One that was asked to leave is done.
+    func testOneThatEndedBeforeItWorked() throws {
+        func entry(_ seq: Int, _ kind: String, _ text: String? = nil) throws -> JournalEntry {
+            var object: [String: Any] = ["seq": seq, "at_ms": seq, "kind": kind, "pane_id": "w1:p2"]
+            object["text"] = text
+            return try JSONDecoder().decode(JournalEntry.self, from: JSONSerialization.data(withJSONObject: object))
+        }
+        func row(_ text: String?, _ before: [String] = ["working", "finished"], _ after: [String] = []) throws -> AgentRow {
+            var steps = try [entry(1, "spawned"), entry(2, "prompted", "Fix it")]
+            for (index, kind) in before.enumerated() { steps.append(try entry(3 + index, kind)) }
+            steps.append(try entry(20, "prompted", text))
+            for (index, kind) in after.enumerated() { steps.append(try entry(21 + index, kind)) }
+            let object: [String: Any] = [
+                "version": "1", "protocol": 22, "workspaces": [["workspace_id": "w1"]], "agents": [],
+                "tabs": [["tab_id": "w1:t1", "workspace_id": "w1"], ["tab_id": "w1:t2", "workspace_id": "w1"]],
+                "panes": [("w1:p1", "w1:t1"), ("w1:p2", "w1:t2")].map { ["pane_id": $0.0, "terminal_id": "t", "workspace_id": "w1", "tab_id": $0.1, "agent_status": "unknown", "revision": 1] as [String: Any] },
+            ]
+            let snapshot = try JSONDecoder().decode(SessionSnapshot.self, from: JSONSerialization.data(withJSONObject: object))
+            return try XCTUnwrap(RowBuilder.rows(snapshot: snapshot, journal: steps, screens: ["w1:p2": "⏺ All is done.\n"], places: [:], firstSeen: [:], now: Date()).first)
+        }
+        for text in ["And now the docs", "exit the loop at 3", "/exit later", "/compact", "", nil] as [String?] {
+            let found = try row(text)
+            XCTAssertEqual(found.state, .ended, "\(text ?? "nil")")
+            XCTAssertEqual(found.activity, "Ended before it worked on the last message.")
+            XCTAssertEqual(AgentCardText.note(found, showsTask: true), "Ended before it worked on the last message.")
+            XCTAssertEqual(found.word, "ended")
+        }
+        for text in ["/exit", " /exit\n", "/quit", "/EXIT", "exit", "quit", ":q", ":wq", "/logout"] {
+            let found = try row(text)
+            XCTAssertEqual(found.state, .done, text)
+            XCTAssertEqual(found.activity, "All is done.", "its own last words stay")
+        }
+        XCTAssertEqual(try row("Go on", ["working"]).state, .failed, "it worked when it was told more")
+        XCTAssertEqual(try row("Go on", ["working", "finished"], ["working"]).state, .failed, "it had begun")
+        XCTAssertEqual(try row("Go on", ["working", "finished"], ["working", "finished"]).state, .done)
+        XCTAssertEqual(try row("Go on", [], []).state, .ended, "it never worked at all")
+        // Not green and not red.
+        XCTAssertEqual(Theme.nsColor(.ended), Theme.nsColor(.idle))
+        XCTAssertNotEqual(Theme.nsColor(.ended), Theme.nsColor(.done))
+        XCTAssertNotEqual(Theme.nsColor(.ended), Theme.nsColor(.failed))
+        XCTAssertEqual(RowState.allCases.max(), .ended, "it comes after all others")
     }
 }
 

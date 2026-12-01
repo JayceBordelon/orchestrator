@@ -2,7 +2,8 @@ import Foundation
 
 /// The five states a person has to tell apart, in order of urgency.
 public enum RowState: Int, Comparable, Sendable, CaseIterable {
-    case needsYou, failed, working, done, idle
+    /// Ended is neither: it is gone, and had not begun with the last message.
+    case needsYou, failed, working, done, idle, ended
 
     public static func < (a: RowState, b: RowState) -> Bool { a.rawValue < b.rawValue }
 
@@ -13,6 +14,7 @@ public enum RowState: Int, Comparable, Sendable, CaseIterable {
         case .working: "working"
         case .done: "done"
         case .idle: "idle"
+        case .ended: "ended"
         }
     }
 }
@@ -102,7 +104,7 @@ public enum RowBuilder {
             let cwd = agent?.foregroundCwd ?? agent?.cwd ?? pane.foregroundCwd ?? pane.cwd
             let place = cwd.flatMap { places[$0] }
             let title = Masked.seen(agent?.title ?? agent?.terminalTitle ?? pane.title ?? "")
-            let activity = Activity.line(screen: screen, state: status) ?? ""
+            let activity = state == .ended ? endedNote : Activity.line(screen: screen, state: status) ?? ""
             rows.append(AgentRow(
                 id: pane.paneID, number: rows.count + 1, name: name,
                 kind: agent?.agent ?? "",
@@ -128,6 +130,14 @@ public enum RowBuilder {
         return told
     }
 
+    /// Whether a message only asks the program to end, as Claude Code's own commands do.
+    static func isLeave(_ text: String) -> Bool {
+        let word = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return ["/exit", "/quit", "/q", "/logout", "exit", "quit", ":q", ":q!", ":wq", ":wq!"].contains(word)
+    }
+
+    public static let endedNote = "Ended before it worked on the last message."
+
     /// What says where the work of an agent is. All else, as that it was read, says nothing
     /// of that, and neither does a kind that comes later.
     private static let ofWork: Set<JournalEntry.Kind> = [.working, .asked, .finished]
@@ -137,8 +147,11 @@ public enum RowBuilder {
     static func state(agent: AgentInfo?, steps: [JournalEntry]) -> RowState {
         guard let agent else {
             // The program is gone. It failed if that was in the middle of work.
-            let last = steps.last { Self.ofWork.contains($0.kind) }?.kind
-            return last == .working || last == .asked ? .failed : .done
+            let last = steps.lastIndex { Self.ofWork.contains($0.kind) }
+            if let last, steps[last].kind != .finished { return .failed }
+            // Told something after that, and gone before it began.
+            let told = steps[(last.map { $0 + 1 } ?? 0)...].last { $0.kind == .prompted }
+            return told.map { isLeave($0.text ?? "") } ?? true ? .done : .ended
         }
         switch agent.agentStatus {
         case .blocked: return .needsYou
@@ -157,7 +170,7 @@ public enum RowBuilder {
         case .needsYou: wanted = .asked
         case .working: wanted = .working
         case .done: wanted = .finished
-        case .failed, .idle: return steps.last?.date
+        case .failed, .idle, .ended: return steps.last?.date
         }
         return steps.last { $0.kind == wanted }?.date
     }

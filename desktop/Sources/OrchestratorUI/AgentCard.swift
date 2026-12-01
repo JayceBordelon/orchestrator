@@ -92,7 +92,7 @@ struct AgentCardText: View {
             } else {
                 row.activity
             }
-        case .failed, .idle: row.activity
+        case .failed, .idle, .ended: row.activity
         }
     }
 }
