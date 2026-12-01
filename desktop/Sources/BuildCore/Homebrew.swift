@@ -32,7 +32,7 @@ public final class Homebrew: @unchecked Sendable {
     /// The installed one, unless this is a test run. A test run names its own
     /// or has none, so it can never upgrade this Mac.
     public static func forThisRun(environment: [String: String]) -> Homebrew {
-        if bundledTestDirectory != nil { return Homebrew(binary: nil) }
+        if bundledTestDirectory != nil || isPreview { return Homebrew(binary: nil) }
         if environment["ORCHESTRATOR_RT_DESKTOP_DIR"] != nil {
             return Homebrew(binary: environment["ORCHESTRATOR_RT_DESKTOP_BREW"])
         }

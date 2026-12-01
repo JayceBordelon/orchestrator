@@ -22,6 +22,8 @@ public final class ServerLauncher: @unchecked Sendable {
     }
 
     public func start(location: RuntimeLocation) async -> Outcome {
+        if isPreview { return .failed("This preview starts no runtime. It shows the one that runs.") }
+        if location.isWatched { return .failed("The runtime is not there. This app only watches it and does not start it.") }
         guard let binary else { return .failed("The app has no server inside it.") }
         return await withCheckedContinuation { continuation in
             queue.async {
@@ -40,6 +42,7 @@ public final class ServerLauncher: @unchecked Sendable {
     public func setBypass(_ on: Bool) async -> Bypass? { await config([on ? "on" : "off"]) }
 
     private func config(_ arguments: [String]) async -> Bypass? {
+        if isPreview { return nil }
         guard let binary else { return nil }
         return await withCheckedContinuation { continuation in
             queue.async {

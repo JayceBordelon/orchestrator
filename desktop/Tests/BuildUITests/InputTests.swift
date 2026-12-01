@@ -17,13 +17,13 @@ final class InputTests: XCTestCase {
         var input: Data { lock.withLock { _input } }
         var tags: [UInt64] { lock.withLock { _tags } }
 
-        init() {
+        init(socket name: String = "orchestrator-client.sock") {
             try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
             listener = socket(AF_UNIX, SOCK_STREAM, 0)
             var address = sockaddr_un()
             address.sun_family = sa_family_t(AF_UNIX)
             withUnsafeMutableBytes(of: &address.sun_path) {
-                $0.copyBytes(from: Array("\(directory)/orchestrator-client.sock".utf8))
+                $0.copyBytes(from: Array("\(directory)/\(name)".utf8))
             }
             _ = withUnsafePointer(to: &address) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {

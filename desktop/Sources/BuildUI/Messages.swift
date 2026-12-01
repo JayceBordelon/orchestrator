@@ -6,7 +6,7 @@ import BuildCore
 extension AppModel {
     /// Whether a key has a use in the orchestrator's own terminal: it asks
     /// something, or the person chose so for a menu.
-    public var keysGoToTerminal: Bool { wantsTerminal || store.masterState == .blocked || store.master == nil }
+    public var keysGoToTerminal: Bool { !store.location.isWatched && (wantsTerminal || store.masterState == .blocked || store.master == nil) }
 
     public func focusMessage() {
         // After the view that holds it exists.
@@ -36,6 +36,10 @@ extension AppModel {
 
     /// A pasted picture becomes a file the message names.
     func putPicture(_ png: Data) {
+        guard !store.location.isWatched else {
+            notice = "The app only watches this runtime, so the picture was not kept."
+            return focusMessage()
+        }
         do {
             let path = try PictureStore(directory: store.location.directory).add(png: png)
             putInMessage(TerminalHost.quoted(path) + " ")
@@ -65,6 +69,10 @@ extension AppModel {
     public func sendMessage() {
         let text = (messageText?.string ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        guard !store.location.isWatched else {
+            notice = "The app only watches this runtime until it is switched. Nothing was sent, your text stays here."
+            return focusMessage()
+        }
         switch store.masterState {
         case .working:
             outbox.append(text)

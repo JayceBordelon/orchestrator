@@ -12,12 +12,19 @@ public enum Identity {
 /// The runtime a test bundle is bound to, from its Info.plist.
 public let bundledTestDirectory = Bundle.main.object(forInfoDictionaryKey: "BuildTestRuntime") as? String
 
+/// A copy made to be looked at first: it never starts a runtime.
+public let isPreview = Bundle.main.object(forInfoDictionaryKey: "OrchestratorPreview") as? Bool == true
+
 /// Which runtime the app talks to. A debug or test run never shares the
 /// directory of the installed one.
 public struct RuntimeLocation: Equatable, Sendable {
     public let directory: URL
     /// A runtime from before the rename listens under its old names.
     public let usesOldNames: Bool
+
+    /// The app only watches a runtime from before the rename. It takes no terminal
+    /// over, asks only what changes nothing and writes nothing, until it was switched.
+    public var isWatched: Bool { usesOldNames }
 
     public init(directory: URL, usesOldNames: Bool = false) {
         self.directory = directory

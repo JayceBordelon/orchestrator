@@ -18,12 +18,22 @@ public final class ApiClient: @unchecked Sendable {
     // A server that hangs must not be able to pile up threads here.
     private let slots = DispatchSemaphore(value: 8)
 
-    public init(location: RuntimeLocation) { path = location.apiSocket }
+    private let isWatched: Bool
+    /// What a runtime that is only watched may be asked. Nothing here changes it.
+    static let reads: Set<String> = ["session.snapshot", "orchestration.history", "pane.read"]
+
+    public init(location: RuntimeLocation) {
+        path = location.apiSocket
+        isWatched = location.isWatched
+    }
 
     /// Blocks. Only for the queues of this module and for tests.
     public func callBlocking(
         _ method: String, _ params: JSONValue = [:], timeout: Double = 10
     ) throws -> Data {
+        guard !isWatched || Self.reads.contains(method) else {
+            throw ApiFailure(code: "watching", message: "The app only watches this runtime, so nothing was sent.")
+        }
         let request: JSONValue = ["id": UUID().uuidString, "method": method, "params": params]
         var line = try JSONSerialization.data(withJSONObject: request)
         line.append(0x0A)

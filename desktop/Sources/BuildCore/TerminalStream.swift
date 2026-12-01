@@ -63,6 +63,7 @@ public final class TerminalStream: @unchecked Sendable {
     private var queuedFor: ServerIdentity?
     private var queuedSince: Date?
     private let keepsInput: Bool
+    private let isWatched: Bool
     private let writer = DispatchQueue(label: "build.terminal.write", qos: .userInteractive)
 
     public init(
@@ -70,6 +71,7 @@ public final class TerminalStream: @unchecked Sendable {
         onEvents: @escaping @Sendable ([Event]) -> Void
     ) {
         path = location.clientSocket
+        isWatched = location.isWatched
         self.target = target
         self.size = size
         self.keepsInput = keepsInput
@@ -97,6 +99,7 @@ public final class TerminalStream: @unchecked Sendable {
     }
 
     public func input(_ data: Data) {
+        if isWatched { return }
         condition.lock()
         if !live {
             if queuedFor == nil { queuedFor = lastIdentity ?? ServerIdentity.of(socket: path) }
@@ -128,6 +131,8 @@ public final class TerminalStream: @unchecked Sendable {
     }
 
     public func send(_ message: ClientMessage) {
+        // Its own size is all a watcher says. The program's stays as it is.
+        if isWatched { guard case .resize = message else { return } }
         writer.async { [self] in
             condition.lock()
             let socket = live ? self.socket : nil
@@ -204,7 +209,8 @@ public final class TerminalStream: @unchecked Sendable {
                     }
                     welcomed = true
                     socket.setTimeout(read: 0, write: 5)
-                    try socket.write(ClientMessage.control(target: target, takeover: true).framed())
+                    let ask: ClientMessage = isWatched ? .observe(target: target) : .control(target: target, takeover: true)
+                    try socket.write(ask.framed())
                     events.append(.connected)
                     becomeLive(socket, identity: identity, sent: size)
                 case let .terminal(_, _, _, full, bytes):
