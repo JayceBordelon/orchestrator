@@ -634,9 +634,8 @@ impl App {
         #[cfg(unix)]
         if presentation
             && from.is_none()
-            && pid.is_some_and(|pid| {
-                crate::platform::process_ancestry(pid).contains(&std::process::id())
-            })
+            && pid
+                .is_some_and(|pid| crate::platform::process_kin(pid).contains(&std::process::id()))
         {
             return None;
         }
@@ -680,15 +679,7 @@ impl App {
     /// programs are the server's own children, so this is nothing a caller can claim.
     pub(crate) fn pane_of_process(&self, pid: Option<u32>) -> Option<String> {
         #[cfg(unix)]
-        let ancestry = {
-            let mut ancestry = crate::platform::process_ancestry(pid?);
-            let sessions: Vec<u32> = ancestry
-                .iter()
-                .filter_map(|pid| crate::platform::process_session(*pid))
-                .collect();
-            ancestry.extend(sessions);
-            ancestry
-        };
+        let ancestry = crate::platform::process_kin(pid?);
         #[cfg(not(unix))]
         let ancestry: Vec<u32> = Vec::new();
         #[cfg(not(unix))]

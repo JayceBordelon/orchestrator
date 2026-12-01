@@ -1340,8 +1340,8 @@ mod person_tests {
     fn a_program_that_launchd_started_is_a_persons_only_when_it_is_an_app() {
         let mut others = 0;
         for pid in 2..100_000 {
-            let top =
-                parent_of_any(pid) == Some(1) && crate::platform::process_session(pid) == Some(1);
+            let top = parent_of_any(pid) == Some(1)
+                && super::super::unix_common::process_session(pid) == Some(1);
             let Some(path) = top.then(|| process_path(pid)).flatten() else {
                 continue;
             };

@@ -421,6 +421,48 @@ pub(crate) fn process_ancestry(pid: u32) -> Vec<u32> {
     found
 }
 
+/// Processes that connected lately, with what they descended from and the sessions
+/// of those, for one that has ended before it is asked who it was.
+static KIN: std::sync::Mutex<std::collections::VecDeque<(u32, Vec<u32>, std::time::Instant)>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+const KIN_KEPT: std::time::Duration = std::time::Duration::from_secs(30);
+const MAX_KIN: usize = 256;
+
+pub(crate) fn remember_kin(pid: u32) {
+    let kin = kin_now(pid);
+    let now = std::time::Instant::now();
+    let mut known = KIN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    known.retain(|(known, _, at)| *known != pid && now.duration_since(*at) < KIN_KEPT);
+    if known.len() >= MAX_KIN {
+        known.pop_front();
+    }
+    known.push_back((pid, kin, now));
+}
+
+/// A process, what it descends from, and their sessions. Of one that is alive as it
+/// is now, so a pid that was given anew is never taken for the one before it.
+pub(crate) fn process_kin(pid: u32) -> Vec<u32> {
+    if super::process_name_and_parent(pid).is_some() {
+        return kin_now(pid);
+    }
+    let known = KIN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    known
+        .iter()
+        .find(|(known, _, at)| *known == pid && at.elapsed() < KIN_KEPT)
+        .map_or_else(|| vec![pid], |(_, kin, _)| kin.clone())
+}
+
+fn kin_now(pid: u32) -> Vec<u32> {
+    let mut kin = process_ancestry(pid);
+    let sessions: Vec<u32> = kin.iter().filter_map(|pid| process_session(*pid)).collect();
+    kin.extend(sessions);
+    kin
+}
+
 /// The session of a process, which it keeps when it loses its parent.
 pub(crate) fn process_session(pid: u32) -> Option<u32> {
     let session = unsafe { libc::getsid(libc::pid_t::try_from(pid).ok()?) };
@@ -995,5 +1037,35 @@ mod shared_ssh_tests {
             std::io::ErrorKind::PermissionDenied
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod kin_tests {
+    use super::*;
+
+    #[test]
+    fn who_a_process_was_is_known_for_a_while_after_its_end() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        remember_kin(pid);
+        let alive = process_kin(pid);
+        assert!(alive.contains(&std::process::id()));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(process_kin(pid), alive);
+        // One that was never seen is only itself.
+        let mut other = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        other.wait().unwrap();
+        assert_eq!(process_kin(other.id()), [other.id()]);
+        // And what is remembered is bounded.
+        for pid in 4_000_000..4_000_000 + 2 * MAX_KIN as u32 {
+            remember_kin(pid);
+        }
+        assert_eq!(KIN.lock().unwrap().len(), MAX_KIN);
+        assert_eq!(process_kin(pid), [pid]);
     }
 }

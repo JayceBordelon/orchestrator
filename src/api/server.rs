@@ -338,6 +338,8 @@ fn handle_connection_with_stop(
         debug!(err = %err, "api connection write timeout unavailable");
     }
 
+    // Before anything else, because a hook does not wait for its answer and is gone.
+    let peer = peer_pid(&stream);
     let Some(line) = read_initial_request_line(&mut stream)? else {
         return Ok(());
     };
@@ -459,7 +461,7 @@ fn handle_connection_with_stop(
             finish_wait_response(&mut stream, response, &request_id, method, changes_ui)
         }
         Method::AgentPrompt(mut params) => {
-            params.caller_pid = peer_pid(&stream);
+            params.caller_pid = peer;
             let response = prompt_agent(
                 request_id.clone(),
                 params,
@@ -492,16 +494,16 @@ fn handle_connection_with_stop(
                 Method::AgentRead(params) => params.caller_pid = peer_pid(&stream),
                 Method::AgentProgress(params) => params.caller_pid = peer_pid(&stream),
                 Method::AgentRole(params) => params.caller_pid = peer_pid(&stream),
-                Method::PaneSplit(params) => params.sender = sender(&stream),
-                Method::PaneReportAgent(params) => params.sender = sender(&stream),
-                Method::PaneReportAgentSession(params) => params.sender = sender(&stream),
-                Method::PaneReportMetadata(params) => params.sender = sender(&stream),
-                Method::PaneClearAgentAuthority(params) => params.sender = sender(&stream),
-                Method::PaneReleaseAgent(params) => params.sender = sender(&stream),
-                Method::PaneSendText(params) => params.sender = sender(&stream),
-                Method::PaneSendInput(params) => params.sender = sender(&stream),
-                Method::PaneSendKeys(params) => params.sender = sender(&stream),
-                Method::AgentSendKeys(params) => params.sender = sender(&stream),
+                Method::PaneSplit(params) => params.sender = sender(peer),
+                Method::PaneReportAgent(params) => params.sender = sender(peer),
+                Method::PaneReportAgentSession(params) => params.sender = sender(peer),
+                Method::PaneReportMetadata(params) => params.sender = sender(peer),
+                Method::PaneClearAgentAuthority(params) => params.sender = sender(peer),
+                Method::PaneReleaseAgent(params) => params.sender = sender(peer),
+                Method::PaneSendText(params) => params.sender = sender(peer),
+                Method::PaneSendInput(params) => params.sender = sender(peer),
+                Method::PaneSendKeys(params) => params.sender = sender(peer),
+                Method::AgentSendKeys(params) => params.sender = sender(peer),
                 Method::TaskOpen(params) => params.caller_pid = peer_pid(&stream),
                 Method::TaskUpdate(params) => params.caller_pid = peer_pid(&stream),
                 Method::TaskClose(params) => params.caller_pid = peer_pid(&stream),
@@ -541,8 +543,8 @@ fn handle_connection_with_stop(
 }
 
 /// The process on the other end, from the kernel.
-fn sender(stream: &LocalStream) -> crate::api::schema::Sender {
-    peer_pid(stream).map_or(
+fn sender(peer: Option<u32>) -> crate::api::schema::Sender {
+    peer.map_or(
         crate::api::schema::Sender::Nobody,
         crate::api::schema::Sender::Process,
     )
@@ -550,7 +552,11 @@ fn sender(stream: &LocalStream) -> crate::api::schema::Sender {
 
 fn peer_pid(stream: &LocalStream) -> Option<u32> {
     #[cfg(unix)]
-    return crate::platform::local_stream_peer_pid(stream);
+    {
+        let pid = crate::platform::local_stream_peer_pid(stream)?;
+        crate::platform::remember_kin(pid);
+        Some(pid)
+    }
     #[cfg(not(unix))]
     {
         let _ = stream;
