@@ -81,6 +81,9 @@ private final class CardHost: NSView {
 
     private func put(_ host: NSHostingView<Staged<AgentCard>>) {
         host.sizingOptions = []
+        // What is safe changes with the place in the window, and it would lay its text out
+        // again for each frame of motion.
+        host.safeAreaRegions = []
         host.wantsLayer = true
         addSubview(host)
     }
@@ -220,6 +223,8 @@ final class StageView: NSView {
         for host in [paneHost, barHost] as [NSView] { host.autoresizingMask = [] }
         paneHost.wantsLayer = true
         paneHost.sizingOptions = []
+        paneHost.safeAreaRegions = []
+        barHost.safeAreaRegions = []
         barHost.sizingOptions = []
         pane.addSubview(paneHost)
         for view in [world, rowView, stripHost, pane, barHost, strands, leftCount, rightCount] as [NSView] { addSubview(view) }
