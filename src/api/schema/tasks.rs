@@ -54,12 +54,16 @@ pub enum Role {
     Outside,
 }
 
-/// What the caller is in this runtime, by the pane it runs in.
+/// What the caller is in this runtime, by the pane it runs in. The app asks with the
+/// `pid` that the kernel gave it for a caller of its own.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentRoleParams {
     /// It is being given the rules for it.
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub rules: bool,
+    /// Another process than the caller. It only answers, rules are never given this way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
     #[serde(skip)]
     pub caller_pid: Option<u32>,
 }

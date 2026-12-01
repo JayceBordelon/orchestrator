@@ -1231,6 +1231,16 @@ fn the_rules_are_those_of_the_role_and_outside_there_are_none() {
     let master = run_in(&home, &panes[0], "master", "rules");
     assert!(master.starts_with("# You are the orchestrator"), "{master}");
     assert!(master.contains("goal: fix it") && !master.contains("My own rule."));
+    // The app asks for a caller of its own, with the pid the kernel gave it.
+    let role = |pid: u32| {
+        home.api(None, "agent.role", json!({ "pid": pid }))["role"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(role(home.pane_pid(None, &panes[0])), "orchestrator");
+    assert_eq!(role(home.pane_pid(None, &panes[1])), "agent");
+    assert_eq!(role(std::process::id()), "outside");
     let outside = home.run(&["rules"]);
     assert!(
         outside.status.success() && outside.stdout.is_empty(),
@@ -1343,4 +1353,58 @@ fn an_agent_that_stands_is_woken_and_the_orchestrator_hears_of_questions() {
         heard("master").contains("one says it is done (5/5): all of it")
     });
     assert_eq!(heard("one").matches("you stand still").count(), 1);
+}
+
+#[test]
+fn a_page_is_asked_of_the_app_and_without_one_it_says_so() {
+    let mut home = Home::new();
+    home.start_server(None);
+    let show = |args: &[&str]| {
+        let output = home.run(args);
+        (
+            output.status.code(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            ),
+        )
+    };
+    let args = ["ui", "show", "settings", "memories", "a b"];
+    assert_eq!(
+        show(&args),
+        (Some(1), "the Orchestrator app is not running\n".to_owned())
+    );
+    assert_eq!(show(&["ui", "show", "other"]).0, Some(2));
+    assert_eq!(show(&["ui", "show", "settings", "a\u{1b}b"]).0, Some(2));
+
+    let socket = home.socket(None).with_file_name(format!("{NAME}-app.sock"));
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    fs::set_permissions(&socket, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    let app = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let pid = peer_pid(&stream).unwrap();
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        writeln!(
+            &stream,
+            "{}",
+            json!({ "id": "cli:ui:show", "error": { "code": "not_master", "message": "no" } })
+        )
+        .unwrap();
+        (line, pid)
+    });
+    let (code, said) = show(&args);
+    assert!(
+        code == Some(1) && said.contains("not_master"),
+        "{code:?} {said}"
+    );
+    let (line, pid) = app.join().unwrap();
+    assert!(pid > 0);
+    let request: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        request,
+        json!({ "id": "cli:ui:show", "method": "ui.show",
+        "params": { "view": "settings", "page": "memories", "name": "a b" } })
+    );
 }

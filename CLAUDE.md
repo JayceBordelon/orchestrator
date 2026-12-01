@@ -84,6 +84,18 @@ Agents running inside Orchestrator learn this model from `skills/orchestrator/SK
 layout model or a keybind it names changes, or agents report intended
 behavior as bugs.
 
+## Work
+
+`src/tasks.rs` is the book of progress and tasks (`tasks.json`, private). It is pure:
+`due` says what must happen and `did` what did, `src/app/api/tasks.rs` does it. Who
+asks is known from the kernel (`pane_of_process`), never from a parameter. The runtime
+wakes an agent that stands still (once, then every 20 minutes, at most 6 times, then one
+notification, and only progress resets it) and never prompts over a half typed message
+or into a question. The rules every session gets are `skills/rules/*.md`, printed by
+`orchestrator rules` for the caller's role, which the Claude hook runs at session start.
+Why the 30 known tests fail is in `KNOWN.md`, and every remaining use of the old name in
+`scripts/rename/remaining.tsv`, which `scripts/test_rename_gate.py` holds.
+
 Untrusted text (titles, pane screens) goes through `ui::sanitize_line` before
 it is drawn. The board's layout test renders a matrix of sizes, counts and text
 shapes. Extend it rather than adding one-off cases.

@@ -38,6 +38,7 @@ pub(crate) mod tab;
 mod target;
 mod tasks;
 mod title;
+mod ui;
 mod workspace;
 pub(crate) mod workspace_bindings;
 pub(crate) mod worktree;
@@ -140,6 +141,7 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         "progress" => tasks::run_progress_command(&args[2..])?,
         "task" => tasks::run_task_command(&args[2..])?,
         "rules" => tasks::run_rules_command(&args[2..])?,
+        "ui" => ui::run_ui_command(&args[2..])?,
         "session" => run_session_command(&args[2..])?,
         _ => return Ok(CommandOutcome::NotCli),
     };

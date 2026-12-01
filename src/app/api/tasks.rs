@@ -97,11 +97,15 @@ impl App {
         id: String,
         params: crate::api::schema::AgentRoleParams,
     ) -> String {
-        let pane = self.pane_of_process(params.caller_pid);
-        if let (true, Some(pane)) = (params.rules, pane) {
-            self.ruled_panes.insert(pane);
+        if params.rules && params.pid.is_some() {
+            return encode_error(id, "invalid_params", "rules are for the caller itself");
         }
-        let (role, agent) = match self.task_caller(params.caller_pid) {
+        if params.rules {
+            if let Some(pane) = self.pane_of_process(params.caller_pid) {
+                self.ruled_panes.insert(pane);
+            }
+        }
+        let (role, agent) = match self.task_caller(params.pid.or(params.caller_pid)) {
             Caller::Orchestrator => (Role::Orchestrator, None),
             Caller::Agent(agent) => (Role::Agent, Some(agent)),
             Caller::Outside => (Role::Outside, None),

@@ -683,6 +683,7 @@ fn main() -> io::Result<()> {
         println!("       orchestrator progress [<done> <total> <now>]");
         println!("       orchestrator task <subcommand> ...");
         println!("       orchestrator rules [agent|orchestrator]");
+        println!("       orchestrator ui show settings [<page>]");
         println!("       orchestrator skill <install|print> teardown");
         println!();
         println!("Common commands:");
@@ -854,6 +855,7 @@ fn main() -> io::Result<()> {
                 "progress",
                 "task",
                 "rules",
+                "ui",
                 "session",
                 "integration",
             ]

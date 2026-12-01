@@ -35,10 +35,10 @@ Choice for master: (1) keep them as they are, (2) mark them `#[ignore]` with the
 | `client::shell::tests::endpoints::workspace_navigation::navigation_highlight_ends_for_noop_focus_and_focused_creation` | A | It looks for, clicks or drags a workspace in the list. |
 | `client::shell::tests::endpoints::workspace_navigation::navigation_highlight_requires_enqueued_focus_and_yields_to_new_intent` | A | It looks for, clicks or drags a workspace in the list. |
 | `client::shell::tests::endpoints::workspace_navigation::pending_navigation_highlight_does_not_survive_identity_changes` | A | It looks for, clicks or drags a workspace in the list. |
-| `client::shell::tests::graphics::endpoint_notice_and_multiline_diagnostic_cover_the_actual_rows` | B | It looks for the notice over the pane, where the left sidebar put it. |
+| `client::shell::tests::graphics::endpoint_notice_and_multiline_diagnostic_cover_the_actual_rows` | B | Its notice and its fixed rectangle at the right edge are over the pane only with a left sidebar. |
 | `client::shell::tests::input_domain::client_shell_graphics_follow_final_shell_origin_and_local_overlay_visibility` | B | It expects the pane at column 27, right of a left sidebar of 26. |
 | `client::shell::tests::popup_focus_projection::desktop_composition_keeps_shell_outside_origin_relative_surface` | A | It looks for, clicks or drags a workspace in the list. |
 | `client::shell::tests::popup_focus_projection::sidebar_scrollbars_use_proportional_shared_geometry_and_drag` | A | It looks for, clicks or drags a workspace in the list. |
 | `remote::attach::tests::resolve_install_source_uses_override_binary_without_temporary_cleanup` | C | It installs on a remote host. With `DISTRIBUTION_ENABLED` true it passes (tried). |
 | `client_mode federated_client_starts_without_local_and_survives_its_restart` | A | It waits for a workspace's label on screen, which stood in the list. Everything before passes. |
-| `machine_setup machine_setup_old_install_requires_one_explicit_stop_approval` | A | It looks for, clicks or drags a workspace in the list. |
+| `machine_setup machine_setup_old_install_requires_one_explicit_stop_approval` | C | It installs on a remote host. With `DISTRIBUTION_ENABLED` true it passes (tried). |

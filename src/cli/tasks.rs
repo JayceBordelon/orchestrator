@@ -158,6 +158,7 @@ pub(super) fn run_rules_command(args: &[String]) -> std::io::Result<i32> {
                 id: "cli:rules".into(),
                 method: Method::AgentRole(AgentRoleParams {
                     rules: true,
+                    pid: None,
                     caller_pid: None,
                 }),
             })?;

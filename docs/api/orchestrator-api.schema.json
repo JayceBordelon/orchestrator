@@ -1373,8 +1373,17 @@
           "type": "object"
         },
         "AgentRoleParams": {
-          "description": "What the caller is in this runtime, by the pane it runs in.",
+          "description": "What the caller is in this runtime, by the pane it runs in. The app asks with the\n`pid` that the kernel gave it for a caller of its own.",
           "properties": {
+            "pid": {
+              "description": "Another process than the caller. It only answers, rules are never given this way.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "rules": {
               "description": "It is being given the rules for it.",
               "type": "boolean"
