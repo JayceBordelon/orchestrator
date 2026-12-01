@@ -1,7 +1,29 @@
 use super::*;
 
 /// Run the headless server. This is the entry point called from main.rs.
+/// For tests on a real runtime. One that is killed, or whose run was, ends nothing.
+#[cfg(all(unix, debug_assertions))]
+fn end_with_the_test() {
+    let owner = std::env::var("ORCHESTRATOR_RT_TEST_OWNER").map(|text| text.parse::<libc::pid_t>());
+    let Ok(Ok(owner)) = owner else { return };
+    let watch = crate::thread_spawn::spawn_named("test-owner", move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        // SAFETY: signal 0 only asks, and the other goes to this process itself.
+        unsafe {
+            if libc::kill(owner, 0) != 0 {
+                libc::kill(libc::getpid(), libc::SIGTERM);
+                return;
+            }
+        }
+    });
+    if let Err(err) = watch {
+        tracing::warn!(%err, "the test is not watched");
+    }
+}
+
 pub fn run_server() -> io::Result<()> {
+    #[cfg(all(unix, debug_assertions))]
+    end_with_the_test();
     let launcher_warning = crate::platform::leave_launcher_job();
     crate::platform::ignore_server_hangup();
     let args: Vec<String> = std::env::args().collect();

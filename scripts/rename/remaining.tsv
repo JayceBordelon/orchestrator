@@ -3,7 +3,7 @@ command	scripts/seed_navigator_demo.sh	1	making software: the verb, a tool's fil
 crate	src/old_name.rs	2	the compatibility layer, remove after the first month
 directory	src/old_name.rs	1	the compatibility layer, remove after the first month
 directory	src/persist/snapshot.rs	3	a saved file of before, still read
-directory	tests/runtime_launcher.rs	2	proves that what stands from before is recognized and replaced
+directory	tests/runtime_launcher.rs	3	proves that what stands from before is recognized and replaced
 env	src/integration/rename_tests.rs	1	proves that what stands from before is recognized and replaced
 env	src/old_name.rs	7	the compatibility layer, remove after the first month
 env	tests/runtime_launcher.rs	2	proves that what stands from before is recognized and replaced
@@ -120,7 +120,7 @@ product name	tests/fixtures/plugin-smoke/build-plugin.toml	3	a saved file of bef
 product name	tests/fixtures/session/legacy-pre-tabs-v2.json	1	a saved file of before, still read
 product name	tests/machine_api.rs	6	remote hosts of before: the bridge marker on the wire, the command's old name, and sample paths
 product name	tests/machine_setup.rs	4	the name of before is still accepted here
-product name	tests/runtime_launcher.rs	1	proves that what stands from before is recognized and replaced
+product name	tests/runtime_launcher.rs	2	proves that what stands from before is recognized and replaced
 product name	tests/support/mod.rs	5	making software: the verb, a tool's file or a variable
 socket	src/cli/ui.rs	1	sample data of a test: a folder, host, label or user called build
 socket	src/old_name.rs	4	the compatibility layer, remove after the first month

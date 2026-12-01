@@ -32,6 +32,8 @@ const CLIENT_MESSAGE_ENDPOINT_CONTROL: u32 = 20;
 pub fn isolate_orchestrator_test_process(command: &mut CommandBuilder) {
     command.env_remove("ORCHESTRATOR_RT_STARTUP_CWD");
     command.env_remove("ORCHESTRATOR_RT_SESSION");
+    // A server ends with its test, also with one that is killed.
+    command.env("ORCHESTRATOR_RT_TEST_OWNER", std::process::id().to_string());
     // What this test does itself counts as done by the person.
     command.env(
         "ORCHESTRATOR_RT_TEST_PERSON",

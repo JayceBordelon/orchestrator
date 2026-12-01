@@ -379,7 +379,10 @@ fn is_runtime(runtime: &RuntimeSockets) -> io::Result<bool> {
                 io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
             ) =>
         {
-            Ok(false)
+            // Its API socket can be gone, as by a cleaner of old files, and the server
+            // still be there behind the other one.
+            Ok(all_runtimes().contains(runtime)
+                && runtime_teardown::server_identity(&runtime.client).is_ok())
         }
         _ if all_runtimes().contains(runtime) => Ok(true),
         _ => Err(io::Error::other(format!(

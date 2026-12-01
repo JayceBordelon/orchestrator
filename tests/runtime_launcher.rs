@@ -49,6 +49,17 @@ fn alive(pid: u32) -> bool {
 struct Home {
     dir: PathBuf,
     server_pids: BTreeSet<u32>,
+    /// When each of them started, so a pid that was given anew is left alone.
+    started: std::collections::BTreeMap<u32, String>,
+}
+
+fn started(pid: u32) -> Option<String> {
+    let output = Command::new("ps")
+        .args(["-o", "lstart=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let start = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (!start.is_empty()).then_some(start)
 }
 
 impl Home {
@@ -65,6 +76,7 @@ impl Home {
         let home = Self {
             dir,
             server_pids: BTreeSet::new(),
+            started: Default::default(),
         };
         fs::create_dir_all(home.config_dir()).unwrap();
         fs::write(
@@ -111,6 +123,8 @@ impl Home {
             .args(args)
             .env_clear()
             .envs(self.env())
+            // A server that a command of this test starts ends with the test.
+            .env("ORCHESTRATOR_RT_TEST_OWNER", std::process::id().to_string())
             .current_dir(&self.dir)
             .stdin(Stdio::null());
         command
@@ -139,6 +153,7 @@ impl Home {
                 "ORCHESTRATOR_RT_TEST_PERSON",
                 std::process::id().to_string(),
             )
+            .env("ORCHESTRATOR_RT_TEST_OWNER", std::process::id().to_string())
             // No notification of a test is on anyone's screen.
             .env("ORCHESTRATOR_RT_TEST_NOTIFIED", self.file("notified"))
             .envs(extra.iter().copied())
@@ -147,11 +162,13 @@ impl Home {
             .spawn()
             .unwrap();
         let pid = child.id();
-        self.server_pids.insert(pid);
+        self.owns(pid);
         // Reap it whenever it ends.
         std::thread::spawn(move || child.wait());
         let socket = self.socket(session);
         wait_until("the server", || UnixStream::connect(&socket).is_ok());
+        let client = socket.with_file_name(format!("{NAME}-client.sock"));
+        wait_until("its other socket", || client.exists());
         pid
     }
 
@@ -280,6 +297,7 @@ impl Home {
         for (key, value) in self.env() {
             command.env(key, value);
         }
+        command.env("ORCHESTRATOR_RT_TEST_OWNER", std::process::id().to_string());
         for (key, value) in extra {
             command.env(key, value);
         }
@@ -305,6 +323,41 @@ impl Home {
         }
     }
 
+    fn owns(&mut self, pid: u32) {
+        self.server_pids.insert(pid);
+        if let Some(start) = started(pid) {
+            self.started.entry(pid).or_insert(start);
+        }
+    }
+
+    /// Ends the servers of this home that the product's own teardown left, by their
+    /// pids, and says which.
+    fn left_servers(&self) -> Vec<u32> {
+        let still = |pid: &u32| alive(*pid) && started(*pid) == self.started.get(pid).cloned();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.server_pids.iter().any(still) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let left: Vec<u32> = self
+            .server_pids
+            .iter()
+            .copied()
+            .filter(|pid| still(pid))
+            .collect();
+        for pid in &left {
+            // SAFETY: a server this home started, which has the start time of then.
+            unsafe { libc::kill(*pid as libc::pid_t, libc::SIGKILL) };
+        }
+        left
+    }
+
+    fn server_log(&self) -> String {
+        let log = fs::read_to_string(self.config_dir().join("orchestrator-server.log"));
+        let log = log.unwrap_or_default();
+        let lines: Vec<&str> = log.lines().collect();
+        lines[lines.len().saturating_sub(20)..].join("\n")
+    }
+
     fn server_pid(&self, session: Option<&str>) -> Option<u32> {
         let stream = UnixStream::connect(self.socket(session)).ok()?;
         peer_pid(&stream)
@@ -315,7 +368,9 @@ impl Drop for Home {
     fn drop(&mut self) {
         // Only servers on this home's own sockets.
         for session in [None, Some("work")] {
-            self.server_pids.extend(self.server_pid(session));
+            if let Some(pid) = self.server_pid(session) {
+                self.owns(pid);
+            }
             let args: &[&str] = match session {
                 Some(_) => &[
                     "--session",
@@ -333,6 +388,18 @@ impl Drop for Home {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();
+        }
+        let left = self.left_servers();
+        if !left.is_empty() {
+            let said = format!(
+                "the teardown left {left:?} in {}:\n{}",
+                self.dir.display(),
+                self.server_log()
+            );
+            if !std::thread::panicking() {
+                panic!("{said}");
+            }
+            eprintln!("{said}");
         }
         if std::thread::panicking() {
             eprintln!("kept {}", self.dir.display());
@@ -2432,6 +2499,90 @@ fn after_all_wakes_the_person_is_told_once() {
         .filter(|entry| entry["kind"] == "stands")
         .count();
     assert_eq!(steps, 1, "{history}");
+}
+
+fn teardown_now(home: &Home) -> Output {
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"])
+}
+
+/// The place of before was moved by the first start, which the sockets and the
+/// folders are named after in two ways.
+#[test]
+fn teardown_ends_a_runtime_whose_place_was_moved() {
+    let mut home = Home::new();
+    fs::remove_dir_all(home.config_dir()).unwrap();
+    let old = home.config_dir().with_file_name(if cfg!(debug_assertions) {
+        "build-dev"
+    } else {
+        "build"
+    });
+    fs::create_dir_all(&old).unwrap();
+    fs::write(old.join("config.toml"), "onboarding = false\n").unwrap();
+    let pid = home.start_server(None);
+    assert!(old.symlink_metadata().unwrap().is_symlink());
+    let said = teardown_now(&home);
+    wait_until(&format!("its end: {said:?}"), || !alive(pid));
+}
+
+/// One of its two sockets was removed, as a cleaner of old files may.
+#[test]
+fn teardown_finds_a_runtime_by_either_socket() {
+    for name in ["orchestrator.sock", "orchestrator-client.sock"] {
+        let mut home = Home::new();
+        let pid = home.start_server(None);
+        fs::remove_file(home.config_dir().join(name)).unwrap();
+        let said = teardown_now(&home);
+        assert!(said.status.success(), "{said:?}");
+        wait_until(&format!("its end without {name}: {said:?}"), || !alive(pid));
+    }
+}
+
+/// What the product can not find any more, the tests still end, and say so.
+#[test]
+fn a_test_leaves_no_server_behind_and_fails_for_one() {
+    let mut home = Home::new();
+    let pid = home.start_server(None);
+    for name in ["orchestrator.sock", "orchestrator-client.sock"] {
+        fs::remove_file(home.config_dir().join(name)).unwrap();
+    }
+    let dir = home.dir.clone();
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(home)));
+    let said = *failed.unwrap_err().downcast::<String>().unwrap();
+    assert!(
+        said.contains(&pid.to_string()) && said.contains("api server listening"),
+        "{said}"
+    );
+    wait_until("its end", || !alive(pid));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A test that is killed ends nothing itself, so its servers end without it.
+#[test]
+fn a_server_of_a_test_ends_with_the_test() {
+    let mut home = Home::new();
+    let mut test = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+    let owner = test.id().to_string();
+    let pid = home.start_server_with(None, &[("ORCHESTRATOR_RT_TEST_OWNER", &owner)]);
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(alive(pid), "as long as the test is there");
+    test.kill().unwrap();
+    test.wait().unwrap();
+    wait_until("its end", || !alive(pid));
+}
+
+/// Right after it was asked for, when its sockets may not be there yet.
+#[test]
+fn teardown_right_after_a_start_leaves_nothing() {
+    for wait in [0, 20, 60, 120, 300, 800] {
+        let home = Home::new();
+        let terminal = home.terminal(&[]);
+        std::thread::sleep(Duration::from_millis(wait));
+        drop(terminal);
+        teardown_now(&home);
+        std::thread::sleep(Duration::from_secs(3));
+        let left = home.server_pid(None);
+        assert_eq!(left, None, "after {wait} ms");
+    }
 }
 
 #[test]
