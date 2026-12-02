@@ -183,4 +183,29 @@ final class GrowthTests: XCTestCase {
         XCTAssertNotEqual(rig.stage.frames.cards, cards, "it scrolled")
         XCTAssertEqual(rig.stage.rowWaitsFor, "a scroll", "while it is scrolled")
     }
+
+    /// The long run on the app keeps every sample in its log too. A log it can not
+    /// write refuses the run before anything starts, so a night is never measured
+    /// for nothing.
+    func testTheLongRunRefusesALogItCanNotWrite() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let shut = NSTemporaryDirectory() + "growth-shut-\(getpid())"
+        try FileManager.default.createDirectory(atPath: shut, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: shut)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shut)
+            try? FileManager.default.removeItem(atPath: shut)
+        }
+        let process = Process(), said = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = [root.appendingPathComponent("scripts/growth-test").path, "/nowhere/Orchestrator.app", "8"]
+        process.environment = ["GROWTH_LOG": shut + "/samples", "PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory()]
+        process.standardError = said
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        let words = String(decoding: said.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        XCTAssertEqual(process.terminationStatus, 1)
+        XCTAssertEqual(words, "refused: can not write \(shut)/samples\n")
+    }
 }
