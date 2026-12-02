@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 mod agent_view;
 mod agents;
+mod awake;
 mod env;
 mod integrations;
 mod layouts;
@@ -1125,6 +1126,16 @@ impl App {
             Method::TaskOpen(params) => return self.handle_task_open(request.id, params),
             Method::TaskUpdate(params) => return self.handle_task_update(request.id, params),
             Method::TaskClose(params) => return self.handle_task_close(request.id, params),
+            Method::AwakeGet(_) => return self.handle_awake_get(request.id),
+            // Answered where the connection is, so a loop that hangs holds up no guard.
+            Method::AwakeGuard(_) => {
+                return responses::encode_error(
+                    request.id,
+                    "not_the_guard",
+                    "not this runtime's guard",
+                )
+            }
+            Method::AwakeSet(params) => return self.handle_awake_set(request.id, params),
             Method::OrchestrationHistory(params) => {
                 return self.handle_orchestration_history(request.id, params);
             }
@@ -1257,7 +1268,7 @@ impl App {
             Method::PaneRead(params) => return self.handle_pane_read(request.id, params),
             Method::PaneReportAgent(params) => {
                 if let Some(refused) =
-                    self.refuse_report(&request.id, &params.pane_id, params.sender, false)
+                    self.refuse_report(&request.id, &params.pane_id, params.sender.clone(), false)
                 {
                     return refused;
                 }
@@ -1265,7 +1276,7 @@ impl App {
             }
             Method::PaneReportAgentSession(params) => {
                 if let Some(refused) =
-                    self.refuse_report(&request.id, &params.pane_id, params.sender, false)
+                    self.refuse_report(&request.id, &params.pane_id, params.sender.clone(), false)
                 {
                     return refused;
                 }
@@ -1273,7 +1284,7 @@ impl App {
             }
             Method::PaneReportMetadata(params) => {
                 if let Some(refused) =
-                    self.refuse_report(&request.id, &params.pane_id, params.sender, true)
+                    self.refuse_report(&request.id, &params.pane_id, params.sender.clone(), true)
                 {
                     return refused;
                 }
@@ -1281,7 +1292,7 @@ impl App {
             }
             Method::PaneClearAgentAuthority(params) => {
                 if let Some(refused) =
-                    self.refuse_report(&request.id, &params.pane_id, params.sender, false)
+                    self.refuse_report(&request.id, &params.pane_id, params.sender.clone(), false)
                 {
                     return refused;
                 }
@@ -1289,7 +1300,7 @@ impl App {
             }
             Method::PaneReleaseAgent(params) => {
                 if let Some(refused) =
-                    self.refuse_report(&request.id, &params.pane_id, params.sender, false)
+                    self.refuse_report(&request.id, &params.pane_id, params.sender.clone(), false)
                 {
                     return refused;
                 }

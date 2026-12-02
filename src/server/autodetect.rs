@@ -2,7 +2,7 @@
 //!
 //! When the user runs `orchestrator` with no subcommand:
 //! 1. Check if a server is already listening on the client socket
-//! 2. If no server → spawn one as a background daemon → wait for socket readiness (up to 15s)
+//! 2. If no server → spawn one as a background daemon → wait for socket readiness (up to 30s)
 //! 3. Attach as a client to the server
 
 use std::io;
@@ -16,8 +16,25 @@ use tracing::info;
 use super::socket_paths::client_socket_path;
 
 /// Maximum time to wait for the server's client socket to become ready
-/// after spawning the server process.
-const SERVER_READY_TIMEOUT: Duration = Duration::from_secs(15);
+/// after spawning the server process. macOS looks through a new binary before its first
+/// start (XProtect), one after the other: 0.4 s for one of 24 MB alone, 8 s were measured
+/// while others were new too. As long as a handoff waits.
+pub(crate) const SERVER_READY_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub(crate) fn ready_timeout() -> Duration {
+    // A test of one that never answers need not take all of it.
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("ORCHESTRATOR_RT_TEST_READY_MS")
+        .ok()
+        .and_then(|text| text.parse().ok())
+    {
+        return Duration::from_millis(ms);
+    }
+    SERVER_READY_TIMEOUT
+}
+
+/// After this the person is told that it goes on.
+const SERVER_SLOW_AFTER: Duration = Duration::from_secs(3);
 
 /// Poll interval when waiting for the server socket to appear.
 const SOCKET_POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -200,8 +217,8 @@ fn validate_running_server_compatibility(saved_federation: bool) -> io::Result<(
 ///   socket overrides, etc.), except inherited socket overrides are cleared when
 ///   this CLI invocation explicitly selected a session.
 ///
-/// Returns the PID of the spawned server process.
-pub fn spawn_server_daemon() -> io::Result<u32> {
+/// Returns what is needed to see whether it goes on.
+pub fn spawn_server_daemon() -> io::Result<StartedServer> {
     let exe = std::env::current_exe().map_err(|err| {
         io::Error::new(
             err.kind(),
@@ -212,6 +229,8 @@ pub fn spawn_server_daemon() -> io::Result<u32> {
     info!(exe = %exe.display(), "spawning server daemon");
 
     let mut command = build_server_daemon_command(exe);
+    let mut started = StartedServer::new();
+    command.env(STARTED_PID_ENV_VAR, &started.pid_file);
 
     let pid =
         crate::platform::launch_server_daemon_command(&mut command).map_err(|err: io::Error| {
@@ -221,8 +240,109 @@ pub fn spawn_server_daemon() -> io::Result<u32> {
             )
         })?;
     info!(pid, "server daemon spawned");
+    started.pid = Some(pid).filter(|pid| *pid != 0);
 
-    Ok(pid)
+    Ok(started)
+}
+
+/// Where a started server writes its process id, as launchd does not say it.
+pub(crate) const STARTED_PID_ENV_VAR: &str = "ORCHESTRATOR_RT_STARTED_PID";
+
+/// A server that was started and is not known to serve yet.
+pub struct StartedServer {
+    pid: Option<u32>,
+    pid_file: PathBuf,
+    /// How long its log was before.
+    log_from: u64,
+}
+
+impl StartedServer {
+    fn new() -> Self {
+        let dir = crate::session::data_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        Self {
+            pid: None,
+            pid_file: dir.join(format!("started-{}-{}", std::process::id(), now.as_nanos())),
+            log_from: std::fs::metadata(server_log()).map_or(0, |meta| meta.len()),
+        }
+    }
+
+    /// Whether its process is known and there no more.
+    fn ended(&mut self) -> bool {
+        // Believed when that process was seen to live since the time it says.
+        #[cfg(unix)]
+        if self.pid.is_none() {
+            self.pid = crate::ipc::recorded_process(&self.pid_file);
+        }
+        #[cfg(unix)]
+        if let Some(pid) = self.pid.and_then(|pid| libc::pid_t::try_from(pid).ok()) {
+            // SAFETY: the first takes the end of a child of this process, the other asks.
+            return unsafe {
+                libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) == pid
+                    || libc::kill(pid, 0) != 0
+                        && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+            };
+        }
+        false
+    }
+
+    /// The last lines that came to the log since.
+    fn said(&self, most: usize) -> Vec<String> {
+        let text = std::fs::read(server_log()).unwrap_or_default();
+        // A log that was begun anew is shorter.
+        let from = usize::try_from(self.log_from).unwrap_or(0);
+        let text = String::from_utf8_lossy(text.get(from..).unwrap_or(&text)).into_owned();
+        let lines: Vec<String> = crate::secrets::masked(&text)
+            .lines()
+            .map(|line| {
+                line.chars()
+                    .filter(|ch| !ch.is_control())
+                    .take(300)
+                    .collect()
+            })
+            .collect();
+        lines[lines.len().saturating_sub(most)..].to_vec()
+    }
+}
+
+impl Drop for StartedServer {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.pid_file);
+    }
+}
+
+pub(crate) fn server_log() -> PathBuf {
+    crate::session::data_dir().join("orchestrator-server.log")
+}
+
+/// Says who this server is to who started it. Panes do not inherit it.
+pub(crate) fn tell_started_pid() {
+    let Some(file) = std::env::var_os(STARTED_PID_ENV_VAR) else {
+        return;
+    };
+    std::env::remove_var(STARTED_PID_ENV_VAR);
+    let _ = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(file)
+        .and_then(|mut file| {
+            let pid = std::process::id();
+            let start = crate::platform::process_start_token(pid).unwrap_or_default();
+            io::Write::write_all(&mut file, format!("{pid} {start}").as_bytes())
+        });
+    TOLD.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+static TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Before a server ends while it starts: who started it must have seen it live.
+pub(crate) fn let_the_starter_see() {
+    if TOLD.load(std::sync::atomic::Ordering::Relaxed) {
+        std::thread::sleep(SOCKET_POLL_INTERVAL * 6);
+    }
 }
 
 fn build_server_daemon_command(exe: PathBuf) -> Command {
@@ -262,10 +382,28 @@ fn build_server_daemon_command(exe: PathBuf) -> Command {
 /// Polls the socket path at regular intervals until a connection succeeds
 /// or the timeout elapses. Returns an error if the server doesn't become
 /// ready within the timeout.
+#[cfg(test)]
 pub fn wait_for_server_socket(socket_path: &Path, timeout: Duration) -> io::Result<()> {
-    let deadline = std::time::Instant::now() + timeout;
+    wait_for_started(None, socket_path, timeout)
+}
 
-    while std::time::Instant::now() < deadline {
+/// Like it, and ends as soon as the started server has.
+pub fn wait_for_started(
+    mut started: Option<StartedServer>,
+    socket_path: &Path,
+    timeout: Duration,
+) -> io::Result<()> {
+    let began = std::time::Instant::now();
+    let mut told = false;
+
+    while began.elapsed() < timeout {
+        if !told && began.elapsed() >= SERVER_SLOW_AFTER {
+            told = true;
+            eprintln!(
+                "{}: the server is still starting. The first start of a new version takes longer.",
+                crate::fork_identity::PRODUCT_NAME
+            );
+        }
         #[cfg(windows)]
         if client_protocol_accepts_hello(socket_path)? {
             info!(path = %socket_path.display(), "server client protocol ready");
@@ -275,7 +413,31 @@ pub fn wait_for_server_socket(socket_path: &Path, timeout: Duration) -> io::Resu
         #[cfg(not(windows))]
         if is_server_listening_at(socket_path)? {
             info!(path = %socket_path.display(), "server socket ready");
+            if let Some(started) = &started {
+                let without = started.said(200);
+                let without = without
+                    .iter()
+                    .find_map(|line| Some(&line[line.find(crate::ipc::WITHOUT_PLACE_MARK)?..]));
+                if let Some(said) = without {
+                    eprintln!("{}: {said}", crate::fork_identity::PRODUCT_NAME);
+                }
+            }
             return Ok(());
+        }
+        // Another one may have come to serve, so it is asked for once more.
+        #[cfg(not(windows))]
+        if let Some(started) = started.as_mut() {
+            if started.ended() && !is_server_listening_at(socket_path)? {
+                let said = started.said(5);
+                return Err(io::Error::other(format!(
+                    "the server ended while it started. The end of its log:\n{}",
+                    if said.is_empty() {
+                        "(nothing)".to_owned()
+                    } else {
+                        said.join("\n")
+                    }
+                )));
+            }
         }
         std::thread::sleep(SOCKET_POLL_INTERVAL);
     }
@@ -326,9 +488,14 @@ pub fn auto_detect_launch(saved_federation: bool) -> io::Result<()> {
                 validate_running_server_compatibility(false)
             }
         } else {
+            #[cfg(unix)]
+            if let Some(holder) = crate::ipc::Holder::that_may_live(&crate::api::socket_path()) {
+                return Err(silent_server(holder));
+            }
             info!("no server running, spawning server daemon");
-            spawn_server_daemon()
-                .and_then(|_| wait_for_server_socket(&socket_path, SERVER_READY_TIMEOUT))
+            spawn_server_daemon().and_then(|started| {
+                wait_for_started(Some(started), &socket_path, SERVER_READY_TIMEOUT)
+            })
         }
     });
     if let Err(error) = startup {
@@ -366,11 +533,29 @@ pub fn attach_running(saved_federation: bool) -> io::Result<()> {
     crate::client::run_client()
 }
 
+/// One that lives and takes no connection is not started over.
+#[cfg(unix)]
+pub(crate) fn silent_server(holder: crate::ipc::Holder) -> io::Error {
+    let who = match holder {
+        crate::ipc::Holder::Process(pid) => {
+            format!("a runtime is there and does not answer yet. It is process {pid}")
+        }
+        _ => "the system does not say whether a runtime is there, and nothing answers yet".into(),
+    };
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        format!(
+            "{who}, its log is {}. Nothing was ended and nothing was started",
+            server_log().display()
+        ),
+    )
+}
+
 /// Starts the server daemon and waits until clients can connect.
 #[cfg(unix)]
 pub(crate) fn start_server_and_wait() -> io::Result<()> {
-    spawn_server_daemon()?;
-    wait_for_server_socket(&client_socket_path(), SERVER_READY_TIMEOUT)
+    let started = spawn_server_daemon()?;
+    wait_for_started(Some(started), &client_socket_path(), SERVER_READY_TIMEOUT)
 }
 
 // ---------------------------------------------------------------------------
@@ -574,6 +759,35 @@ test "$sid" = "$$"
         assert!(!is_server_listening_at(&path).unwrap());
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_process_of_a_file_is_believed_when_it_was_seen_to_live() {
+        let mut started = StartedServer {
+            pid: None,
+            pid_file: std::env::temp_dir().join(format!("op-started-{}", std::process::id())),
+            log_from: 0,
+        };
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let token = crate::platform::process_start_token(child.id()).unwrap();
+        let mut dead = Command::new("true").spawn().unwrap();
+        let dead_pid = dead.id();
+        dead.wait().unwrap();
+        // Written by whoever was first.
+        for text in [
+            dead_pid.to_string(),
+            format!("{dead_pid} 1"),
+            format!("{} {}", child.id(), token + 1),
+            String::new(),
+        ] {
+            std::fs::write(&started.pid_file, &text).unwrap();
+            assert!(!started.ended() && started.pid.is_none(), "{text}");
+        }
+        std::fs::write(&started.pid_file, format!("{} {token}", child.id())).unwrap();
+        assert!(!started.ended() && started.pid == Some(child.id()));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(started.ended());
     }
 
     #[test]

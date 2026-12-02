@@ -21,6 +21,7 @@ macro_rules! println {
 
 pub(crate) mod agent;
 mod api;
+mod awake;
 mod completion;
 mod handoff;
 mod integration;
@@ -140,6 +141,7 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         "skill" => handoff::run_skill_command(&args[2..])?,
         "progress" => tasks::run_progress_command(&args[2..])?,
         "task" => tasks::run_task_command(&args[2..])?,
+        "awake" => awake::run_command(&args[2..])?,
         "rules" => tasks::run_rules_command(&args[2..])?,
         "ui" => ui::run_ui_command(&args[2..])?,
         "session" => run_session_command(&args[2..])?,

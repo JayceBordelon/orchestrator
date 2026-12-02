@@ -196,6 +196,7 @@ final class SettingsModel: ObservableObject {
     /// Everything that is shown comes from disk, never from memory of it.
     func read(_ page: SettingsPage? = nil) {
         let page = page ?? self.page
+        if page == .orchestrator { Task { await app.readAwake() } }
         readings[page]?.cancel()
         isReading.insert(page)
         readings[page] = Task { [weak self] in
@@ -324,7 +325,8 @@ final class SettingsModel: ObservableObject {
     /// What the arrows go through, from the top.
     var items: [String] {
         switch page {
-        case .orchestrator: (app.bypass == nil ? [] : ["bypass"]) + rules.map(\.id)
+        case .orchestrator:
+            (app.bypass == nil ? [] : ["bypass"]) + (app.awake.map { ["awake"] + AwakeChoice.switches($0).map(\.title) } ?? []) + rules.map(\.id)
         case .memories: shownMemories.map(\.id)
         case .instructions: instructions.flatMap(\.files).map(\.id)
         case .skills:
@@ -377,6 +379,10 @@ final class SettingsModel: ObservableObject {
 
     /// Left and right: the size of the text, or the memories of another project.
     func sideways(_ step: Int) -> Bool {
+        if page == .orchestrator, selected == "awake" {
+            turnAwake(step)
+            return true
+        }
         if page == .appearance, selected == "text" {
             setText(Preferences.textScale + CGFloat(step) * 0.1)
             return true
@@ -404,10 +410,24 @@ final class SettingsModel: ObservableObject {
         }
     }
 
+    /// To the mode beside the one that is set.
+    func turnAwake(_ step: Int) {
+        guard let awake = app.awake else { return }
+        let all: [Awake.Mode] = [.whileWorking, .always, .off]
+        let at = awake.mode.flatMap(all.firstIndex) ?? 0
+        app.setAwake(AwakeChoice.Change.mode(all[(at + step + all.count) % all.count]).params(now: Date()))
+    }
+
     /// What a click does too.
     func activate(_ id: String) {
         selected = id
         if id == "bypass", let bypass = app.bypass { return app.setBypass(bypass != .on) }
+        if let awake = app.awake, page == .orchestrator {
+            if id == "awake" { return turnAwake(1) }
+            if let choice = AwakeChoice.switches(awake).first(where: { $0.title == id }) {
+                return app.setAwake(choice.change.params(now: Date()))
+            }
+        }
         if id == "hooks" { return setHooks(!extensions.hooksRun) }
         switch page {
         case .memories, .sessions: opened = opened == id ? nil : id

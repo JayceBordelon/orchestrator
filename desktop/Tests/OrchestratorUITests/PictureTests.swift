@@ -177,7 +177,12 @@ final class PictureTests: XCTestCase {
     func picture(
         _ name: String, size: NSSize = NSSize(width: 1440, height: 880), _ make: () -> AppModel
     ) throws {
+        // For the atlas, two more sizes where the pictures are kept.
+        let atlas = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] != nil && size == NSSize(width: 1440, height: 880)
+        let sizes = atlas ? [(size, ""), (NSSize(width: 1180, height: 760), "-1180"), (NSSize(width: 900, height: 600), "-900")] : [(size, "")]
+        for (size, wide) in sizes {
         for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            let suffix = suffix + wide
             let model = make()
             let parts = try MockupGateTests.Composite(model, size: size, dark: appearance == .darkAqua)
             XCTAssertFalse(parts.stage.shownPanes.isEmpty, name)
@@ -192,6 +197,7 @@ final class PictureTests: XCTestCase {
                 try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
                 try MockupGateTests.write(image, "\(directory)/\(name)-\(suffix).png")
             }
+        }
         }
     }
 
@@ -234,7 +240,11 @@ final class PictureTests: XCTestCase {
         try picture("starting") { model(phase: .starting, rows: []) }
         try picture("upgrading") { model(phase: .upgrading("Pouring zig 0.16.0"), rows: []) }
         try picture("offline") {
-            model(phase: .offline("The shell did not answer in time."), rows: [])
+            model(phase: .offline(ServerLauncher.words("error: the disk is full\n")), rows: [])
+        }
+        try picture("not-answering") { model(phase: .notAnswering(pid: 5321), rows: []) }
+        try picture("unreachable") {
+            model(phase: .there(ServerLauncher.words("orchestrator: a runtime is there but its API socket /Users/me/.config/orchestrator/orchestrator.sock is gone. It is process 5321, its log is /Users/me/.config/orchestrator/orchestrator-server.log. Nothing was ended."), waits: false), rows: [])
         }
         try picture("reconnecting") { model(phase: .reconnecting(since: Self.now)) }
         try picture("mismatch") { model(phase: .versionMismatch(server: 23)) }
@@ -293,6 +303,21 @@ final class PictureTests: XCTestCase {
         let data = TerminalHost.bracketed("a\u{1b}[201~rm -rf /\n")
         XCTAssertEqual(
             String(decoding: data, as: UTF8.self), "\u{1b}[200~a[201~rm -rf /\n\u{1b}[201~")
+    }
+
+    /// Files pasted or dropped become their quoted paths in the message, a link its
+    /// address, and nothing is sent by it.
+    func testPastedFilesAreTheirPaths() {
+        let model = model()
+        model.store.show(phase: .live, rows: [], journal: [], master: Self.master, masterState: .idle)
+        let board = NSPasteboard(name: NSPasteboard.Name("paste-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.writeObjects([URL(fileURLWithPath: "/tmp/a report.pdf") as NSURL, URL(fileURLWithPath: "/tmp/it's.png") as NSURL, URL(string: "https://example.invalid/x")! as NSURL])
+        XCTAssertTrue(model.put(from: board))
+        XCTAssertEqual(model.draft, "'/tmp/a report.pdf' '/tmp/it'\\''s.png' https://example.invalid/x ")
+        XCTAssertTrue(model.outbox.isEmpty)
+        XCTAssertTrue(model.sent.isEmpty)
     }
 
     func testDroppedPathsAreQuoted() {

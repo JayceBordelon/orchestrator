@@ -11,11 +11,13 @@ const NESTED_MESSAGES: [&str; 6] = [
     "recursion detected. base case not found. aborting.",
 ];
 
+mod after_sleep;
 mod agent_bypass;
 mod agent_resume;
 mod agent_view_eval;
 mod api;
 mod app;
+mod awake;
 mod build_info;
 mod checksum;
 mod cli;
@@ -44,6 +46,7 @@ mod old_name;
 mod orchestration;
 mod pane;
 use ghostty_vt::pane_graphics_files;
+mod peer;
 mod persist;
 mod platform;
 mod plugin_command;
@@ -535,7 +538,22 @@ fn finish_cli(outcome: io::Result<cli::CommandOutcome>) -> io::Result<()> {
     }
 }
 
-fn main() -> io::Result<()> {
+/// What fails is said in words, not in the form a program prints.
+fn main() {
+    // Settles and migrates nothing.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|word| word == awake::guard::COMMAND)
+    {
+        std::process::exit(awake::guard::run());
+    }
+    if let Err(err) = run() {
+        eprintln!("{}: {err}", fork_identity::PRODUCT_NAME);
+        std::process::exit(1);
+    }
+}
+
+fn run() -> io::Result<()> {
     old_name::adopt_env();
     fork_identity::detach_from_legacy_runtime_env();
     let mut words = std::env::args().skip(1);

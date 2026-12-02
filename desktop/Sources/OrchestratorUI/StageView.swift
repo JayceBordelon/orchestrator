@@ -58,7 +58,11 @@ private final class CardHost: NSView {
     /// of each view that was ever added, in the view it was added to and in those
     /// around it. So a card that had many changes is made anew, as a whole.
     private var changes = 0
-    static let most = 120
+    static let most: Int = {
+        // A test run may ask for another, to see where AppKit keeps what it keeps.
+        if TestRun.isOn, let wanted = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_RENEW_AFTER"].flatMap(Int.init) { return wanted }
+        return 120
+    }()
     var isWorn: Bool { changes > Self.most && way >= 1 }
     /// How far the one shown has come.
     private var way = 1.0
@@ -182,7 +186,16 @@ final class StageView: NSView {
     private var full: CGFloat = 0
     private var cards: [String: CardHost] = [:]
     private var rows: [AgentRow] = []
-    private let rowView = FlippedView()
+    /// Made anew after many cards were, see `renewRow`.
+    private var rowView = StageView.newRow()
+    /// Cards made anew into this row so far.
+    private var renewedIn = 0
+    /// How often the row itself was made anew, for tests.
+    private(set) var rowRenewals = 0
+    static let rowMost: Int = {
+        if TestRun.isOn, let wanted = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_ROW_RENEW_AFTER"].flatMap(Int.init) { return wanted }
+        return 300
+    }()
     private let pane = FlippedView()
     private let world = WorldView()
     private var looks: [String: CardLook] = [:]
@@ -228,9 +241,6 @@ final class StageView: NSView {
         barHost.sizingOptions = []
         pane.addSubview(paneHost)
         for view in [world, rowView, stripHost, pane, barHost, strands, leftCount, rightCount] as [NSView] { addSubview(view) }
-        rowView.setAccessibilityElement(true)
-        rowView.setAccessibilityRole(.group)
-        rowView.setAccessibilityLabel("Agents")
         setAccessibilityChildrenInNavigationOrder([rowView, stripHost, pane, barHost])
         // The time in a card's hint and in what VoiceOver says goes on by itself.
         let minute = Timer(timeInterval: 60, repeats: true) { [weak self] timer in
@@ -302,7 +312,53 @@ final class StageView: NSView {
         rowView.replaceSubview(old, with: fresh)
         fresh.layoutSubtreeIfNeeded()
         rowView.setAccessibilityChildrenInNavigationOrder(rows.compactMap { cards[$0.id] })
+        renewedIn += 1
+        if renewedIn >= Self.rowMost, mayRenewRow { renewRow() }
     }
+
+    private static func newRow() -> FlippedView {
+        let row = FlippedView()
+        row.setAccessibilityElement(true)
+        row.setAccessibilityRole(.group)
+        row.setAccessibilityLabel("Agents")
+        return row
+    }
+
+    /// AppKit keeps something in a view of each view that was put into it, also after
+    /// that one is gone. A card made anew leaves that in the row, so after many the row
+    /// is made anew too, with the same cards in the same order and place.
+    func renewRow() {
+        let fresh = Self.newRow()
+        fresh.frame = rowView.frame
+        fresh.isHidden = rowView.isHidden
+        for card in rowView.subviews { fresh.addSubview(card) }
+        replaceSubview(rowView, with: fresh)
+        rowView = fresh
+        renewedIn = 0
+        rowRenewals += 1
+        rowView.setAccessibilityChildrenInNavigationOrder(rows.compactMap { cards[$0.id] })
+        setAccessibilityChildrenInNavigationOrder([rowView, stripHost, pane, barHost])
+    }
+
+    /// Only where nobody can see or feel it: nothing moves, no button is down, no
+    /// scroll goes on, and neither the keys nor VoiceOver are on something in the row.
+    /// Else at the next card that is made anew.
+    var mayRenewRow: Bool { rowWaitsFor == nil }
+
+    /// What the row waits for before it may be made anew, nil when for nothing.
+    var rowWaitsFor: String? {
+        if !motion.isAtRest { return "motion" }
+        if NSEvent.pressedMouseButtons != 0 { return "a button" }
+        if Date().timeIntervalSince(lastScroll) <= 1 { return "a scroll" }
+        if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: rowView) { return "the keys" }
+        if let focused = NSApp.accessibilityFocusedUIElement as? NSView, focused.isDescendant(of: rowView) { return "VoiceOver" }
+        return nil
+    }
+
+    private var lastScroll = Date.distantPast
+
+    /// The cards as they stand in the row, for tests.
+    var rowCards: [NSView] { rowView.subviews }
 
     /// Nothing is made anew where no one sees it.
     func minutePassed() {
@@ -692,6 +748,7 @@ final class StageView: NSView {
         let room = motion.scrollRoom(inner: stage.inner)
         let at = convert(event.locationInWindow, from: nil)
         guard room > 0, rowView.frame.contains(at) else { return super.scrollWheel(with: event) }
+        lastScroll = Date()
         let moved = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
         motion.scroll = min(max(motion.scroll - moved, 0), room)
         place()

@@ -174,6 +174,7 @@ impl App {
             self.next_tab_bar_status_deadline(),
             self.next_task_look(now),
             self.next_need_look(),
+            self.next_awake_look(now),
             render_deadline,
         ]
         .into_iter()

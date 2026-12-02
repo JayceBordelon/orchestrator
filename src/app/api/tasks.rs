@@ -17,6 +17,7 @@ const LOOK_EVERY: Duration = Duration::from_secs(5);
 const TAKE_OVER_EVERY: Duration = Duration::from_secs(60);
 
 /// Who asks, as the kernel knows it.
+#[derive(PartialEq)]
 enum Caller {
     Orchestrator,
     /// Its name, or its pane while it has none, and its pane.
@@ -28,9 +29,9 @@ enum Caller {
 }
 
 impl App {
-    fn task_caller(&self, pid: Option<u32>) -> Caller {
-        let Some(pane) = self.pane_of_process(pid) else {
-            return match self.is_person(pid) {
+    fn caller_of(&self, seen: &crate::peer::Seen) -> Caller {
+        let Some(pane) = self.pane_of_seen(seen) else {
+            return match self.is_person(Some(seen)) {
                 true => Caller::Person,
                 false => Caller::Nobody,
             };
@@ -39,6 +40,23 @@ impl App {
             return Caller::Orchestrator;
         }
         Caller::Agent(self.agent_key(&pane), pane)
+    }
+
+    /// The opener and the sender. What is asked must be allowed to each.
+    fn task_callers(&self, peer: &Option<crate::peer::Peer>) -> Vec<Caller> {
+        match peer {
+            Some(peer) => peer.each().map(|seen| self.caller_of(seen)).collect(),
+            // No kernel names a process there.
+            None if cfg!(not(unix)) => vec![Caller::Person],
+            None => vec![Caller::Nobody],
+        }
+    }
+
+    /// Who asks, when there is only one answer to that.
+    fn task_caller(&self, peer: &Option<crate::peer::Peer>) -> Option<Caller> {
+        let mut callers = self.task_callers(peer).into_iter();
+        let first = callers.next()?;
+        callers.all(|caller| caller == first).then_some(first)
     }
 
     /// An agent's name, or its pane while it has none.
@@ -71,7 +89,7 @@ impl App {
         id: String,
         params: AgentProgressParams,
     ) -> String {
-        let Some(pane) = self.pane_of_process(params.caller_pid) else {
+        let Some(pane) = self.pane_of_process(&params.caller_pid) else {
             return encode_error(
                 id,
                 "not_an_agent",
@@ -109,14 +127,18 @@ impl App {
             return encode_error(id, "invalid_params", "rules are for the caller itself");
         }
         if params.rules {
-            if let Some(pane) = self.pane_of_process(params.caller_pid) {
+            if let Some(pane) = self.pane_of_process(&params.caller_pid) {
                 self.ruled_panes.insert(pane);
             }
         }
-        let (role, agent) = match self.task_caller(params.pid.or(params.caller_pid)) {
-            Caller::Orchestrator => (Role::Orchestrator, None),
-            Caller::Agent(agent, _) => (Role::Agent, Some(agent)),
-            Caller::Person | Caller::Nobody => (Role::Outside, None),
+        let asked = match params.pid {
+            Some(pid) => crate::peer::Peer::of(pid),
+            None => params.caller_pid,
+        };
+        let (role, agent) = match self.task_caller(&asked) {
+            Some(Caller::Orchestrator) => (Role::Orchestrator, None),
+            Some(Caller::Agent(agent, _)) => (Role::Agent, Some(agent)),
+            Some(Caller::Person | Caller::Nobody) | None => (Role::Outside, None),
         };
         encode_success(id, ResponseResult::AgentRole { role, agent })
     }
@@ -155,9 +177,9 @@ impl App {
 
     pub(super) fn handle_task_open(&mut self, id: String, mut params: TaskOpenParams) -> String {
         let live = self.live_agent(&params.agent);
-        let parent = match self.task_caller(params.caller_pid) {
+        let parent = match self.task_caller(&params.caller_pid) {
             // For an agent whose pane it made, and as its parent, whatever it says.
-            Caller::Agent(agent, pane) => {
+            Some(Caller::Agent(agent, pane)) => {
                 let made = live
                     .as_ref()
                     .is_some_and(|live| self.made_by(&live.pane_id, &pane));
@@ -167,8 +189,8 @@ impl App {
                 params.parent = None;
                 Some(agent)
             }
-            Caller::Orchestrator | Caller::Person => None,
-            Caller::Nobody => return not_yours(id, &params.agent),
+            Some(Caller::Orchestrator | Caller::Person) => None,
+            Some(Caller::Nobody) | None => return not_yours(id, &params.agent),
         };
         let pane = live.map(|live| live.pane_id);
         match self.tasks.open_task(params, parent, pane, now_ms()) {
@@ -178,10 +200,12 @@ impl App {
     }
 
     pub(super) fn handle_task_update(&mut self, id: String, params: TaskUpdateParams) -> String {
-        let caller = self.task_caller(params.caller_pid);
+        let callers = self.task_callers(&params.caller_pid);
         let answers = matches!(params.change, TaskChange::Resume)
-            && !matches!(&caller, Caller::Agent(agent, _) if *agent == params.agent);
-        let allowed = match caller {
+            && !callers
+                .iter()
+                .any(|caller| matches!(caller, Caller::Agent(agent, _) if *agent == params.agent));
+        let allowed = callers.into_iter().all(|caller| match caller {
             Caller::Orchestrator | Caller::Person => true,
             Caller::Nobody => matches!(params.change, TaskChange::Note { .. }),
             // An agent never says for itself that the user was asked.
@@ -190,7 +214,7 @@ impl App {
                 let parent = self.is_parent(&pane, &params.agent);
                 parent || (own && !matches!(params.change, TaskChange::WaitUser { .. }))
             }
-        };
+        });
         if !allowed {
             return not_yours(id, &params.agent);
         }
@@ -224,11 +248,12 @@ impl App {
     }
 
     pub(super) fn handle_task_close(&mut self, id: String, params: TaskCloseParams) -> String {
-        let allowed = match self.task_caller(params.caller_pid) {
+        let mut callers = self.task_callers(&params.caller_pid).into_iter();
+        let allowed = callers.all(|caller| match caller {
             Caller::Orchestrator | Caller::Person => true,
             Caller::Agent(_, pane) => self.is_parent(&pane, &params.agent),
             Caller::Nobody => false,
-        };
+        });
         if !allowed {
             return not_yours(id, &params.agent);
         }
@@ -292,6 +317,8 @@ impl App {
         let mut told = false;
         for act in self.tasks.due(&seen, now_ms()) {
             let done = match &act {
+                // An agent that a sleep cut off is told to go on by that, not twice.
+                Act::Wake { pane_id, .. } if self.after_sleep.has_in_hand(pane_id) => false,
                 Act::Wake { pane_id, text, .. } => self.prompt_pane(pane_id.clone(), text.clone()),
                 Act::Tell { text, .. } => {
                     !told
@@ -318,7 +345,7 @@ impl App {
 
     /// Not over a half typed message, because Enter would send it, and not into a
     /// question, because Enter would answer it.
-    fn prompt_pane(&mut self, pane: String, text: String) -> bool {
+    pub(super) fn prompt_pane(&mut self, pane: String, text: String) -> bool {
         let Some((ws_idx, pane_id)) = self.parse_pane_id(&pane) else {
             return false;
         };

@@ -642,8 +642,7 @@ fn removed_show_changelog_flag_fails_before_nested_guard() {
 #[cfg(unix)]
 #[test]
 fn the_old_command_is_the_same_program_and_its_help_says_so() {
-    let folder = std::env::temp_dir().join(format!("old-command-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
+    let folder = crate::support::place::new("old-command");
     let old = folder.join("build");
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_orchestrator"), &old).unwrap();
     for (args, usage) in [

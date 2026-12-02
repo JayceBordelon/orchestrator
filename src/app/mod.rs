@@ -118,10 +118,13 @@ pub struct App {
     pub(crate) last_take_over: Option<Instant>,
     /// When the orchestrator last could not be told of an agent that waits.
     pub(crate) need_refused: Option<Instant>,
+    pub(crate) awake: crate::awake::Keeper<Box<dyn crate::awake::PowerService>>,
+    pub(crate) last_awake_look: Option<Instant>,
+    pub(crate) after_sleep: crate::after_sleep::AfterSleep,
     /// Panes whose agent was given the rules.
     pub(crate) ruled_panes: std::collections::HashSet<String>,
     /// Processes of clients that show a terminal of this runtime to a person.
-    pub(crate) attached_pids: std::collections::HashSet<u32>,
+    pub(crate) attached_pids: std::collections::HashSet<(u32, u64)>,
     pub(crate) last_focus: Option<(usize, crate::layout::PaneId)>,
     pub(crate) policy: AppPolicy,
     pub(crate) config_diagnostic_deadline: Option<Instant>,
@@ -727,6 +730,16 @@ impl App {
                 .flatten(),
             last_take_over: None,
             need_refused: None,
+            awake: if policy.persist_session {
+                crate::awake::Keeper::open(
+                    crate::platform::power_service(&crate::session::data_dir()),
+                    Some(&crate::session::data_dir()),
+                )
+            } else {
+                crate::awake::Keeper::open(Box::new(crate::awake::NoPower), None)
+            },
+            last_awake_look: None,
+            after_sleep: Default::default(),
             ruled_panes: Default::default(),
             attached_pids: Default::default(),
             last_focus,

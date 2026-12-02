@@ -86,7 +86,7 @@ final class GuardTests: XCTestCase {
             api.status = status
             let store = SessionStore(location: api.location, launcher: ServerLauncher(binary: nil))
             await store.interrupt(try row())
-            let sent = api.calls.filter { $0.method != "session.snapshot" && $0.method != "orchestration.history" && $0.method != "pane.read" && !$0.method.hasPrefix("events.") }
+            let sent = api.calls.filter { $0.method != "session.snapshot" && $0.method != "orchestration.history" && $0.method != "pane.read" && $0.method != "task.list" && !$0.method.hasPrefix("events.") }
             XCTAssertTrue(api.calls.contains { $0.method == "session.snapshot" }, "it looks first, \(status)")
             if isSent {
                 XCTAssertEqual(sent.map(\.method), ["pane.send_keys"], status)

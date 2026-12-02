@@ -1,5 +1,6 @@
 import AppKit
 import OrchestratorCore
+import os
 import SwiftUI
 
 /// The text size of the interface, 1 is the system's own.
@@ -21,8 +22,13 @@ struct Fit: View {
     var color: Color = Theme.text
     /// Keeps ids, numbers and times on one line.
     var whole = false
+    /// Its lines, where it has more than one.
+    var alignment = TextAlignment.leading
 
-    init(_ text: String, _ style: TextStyle = .body, color: Color = Theme.text, whole: Bool = false) {
+    init(
+        _ text: String, _ style: TextStyle = .body, color: Color = Theme.text, whole: Bool = false, alignment: TextAlignment = .leading
+    ) {
+        self.alignment = alignment
         self.text = text
         self.style = style
         self.color = color
@@ -37,7 +43,7 @@ struct Fit: View {
         SwiftUI.Text(whole ? text : Self.breakable(text))
             .font(style.font(scale))
             .foregroundStyle(color)
-            .multilineTextAlignment(.leading)
+            .multilineTextAlignment(alignment)
             .fixedSize(horizontal: whole, vertical: true)
             .probe("text")
             .accessibilityLabel(text)
@@ -174,12 +180,17 @@ struct GlassButton: ButtonStyle {
             .font(TextStyle.label.font(scale))
             .foregroundStyle(enabled ? Theme.text : Theme.muted)
             .padding(.horizontal, 11).padding(.vertical, 5)
-            .background(shape.fill(Theme.white.opacity(configuration.isPressed ? 0.22 : 0.08)))
-            .overlay(
-                shape.strokeBorder(
-                    LinearGradient(
-                        colors: [Theme.white.opacity(scheme == .dark ? 0.24 : 0.9), Theme.white.opacity(0.06)],
-                        startPoint: .top, endPoint: .bottom), lineWidth: Theme.Stroke.rim))
+            // On a pale ground in light, white alone would leave no button to see.
+            .background(shape.fill(Theme.white.opacity(scheme == .dark ? (configuration.isPressed ? 0.22 : 0.08) : (configuration.isPressed ? 0.35 : 0.7))))
+            .overlay {
+                if scheme == .dark {
+                    shape.strokeBorder(
+                        LinearGradient(colors: [Theme.white.opacity(0.24), Theme.white.opacity(0.06)], startPoint: .top, endPoint: .bottom),
+                        lineWidth: Theme.Stroke.rim)
+                } else {
+                    shape.strokeBorder(Theme.line, lineWidth: Theme.Stroke.rim)
+                }
+            }
             .contentShape(shape)
     }
 }
@@ -187,6 +198,8 @@ struct GlassButton: ButtonStyle {
 /// A block on a sheet or in a page, a little lighter than what it lies on.
 struct Card: ViewModifier {
     var needsYou = false
+    /// Over the text of a terminal, which must not be read through it.
+    var overText = false
     var isHeld = false
     @Environment(\.surfaces) private var surfaces
 
@@ -194,7 +207,7 @@ struct Card: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.card)
         content
             .clipShape(shape)
-            .background(shape.fill(surfaces.isSolid ? Theme.panel : isHeld ? Theme.heldGround : Theme.inset))
+            .background(shape.fill(surfaces.isSolid || overText ? Theme.panel : isHeld ? Theme.heldGround : Theme.inset))
             .overlay(shape.strokeBorder(
                 surfaces.moreContrast ? Theme.text : needsYou ? Theme.color(.needsYou) : Theme.line,
                 lineWidth: Theme.Stroke.rim))
@@ -266,8 +279,34 @@ struct Lines: View {
     }
 
     /// The lines as they are drawn, and the size of the text in them.
+    private struct Asked: Hashable {
+        var text: String, style: TextStyle, scale: CGFloat, room: CGFloat, most: Int, tall: CGFloat?
+        /// The face and the size that this is now, whatever made it so.
+        var face: String, size: CGFloat
+    }
+
+    /// What was laid out already. Most texts of a card stay as they are while one
+    /// changes, and a long name takes a while to fit.
+    private static let known = OSAllocatedUnfairLock<[Asked: (lines: [String], size: CGFloat)]>(uncheckedState: [:])
+
     static func layout(
         _ text: String, style: TextStyle, scale: CGFloat, room: CGFloat, most: Int = .max, tall: CGFloat? = nil
+    ) -> (lines: [String], size: CGFloat) {
+        let font = style.nsFont(scale)
+        let asked = Asked(
+            text: text, style: style, scale: scale, room: room, most: most, tall: tall, face: font.fontName, size: font.pointSize)
+        if let found = known.withLock({ $0[asked] }) { return found }
+        let found = laidOut(text, style: style, scale: scale, room: room, most: most, tall: tall)
+        known.withLock {
+            // Widths change all the time while a window is resized.
+            if $0.count >= 4000 { $0.removeAll(keepingCapacity: true) }
+            $0[asked] = found
+        }
+        return found
+    }
+
+    static func laidOut(
+        _ text: String, style: TextStyle, scale: CGFloat, room: CGFloat, most: Int, tall: CGFloat?
     ) -> (lines: [String], size: CGFloat) {
         let whole = style.nsFont(scale)
         func lines(_ size: CGFloat) -> ([String], NSFont, Bool) {

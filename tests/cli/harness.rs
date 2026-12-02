@@ -4,7 +4,7 @@ pub(super) use std::os::unix::net::{UnixListener, UnixStream};
 pub(super) use std::path::{Path, PathBuf};
 pub(super) use std::process::{Command, Stdio};
 pub(super) use std::thread;
-pub(super) use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+pub(super) use std::time::{Duration, Instant};
 
 pub(super) use crate::support::{
     cleanup_test_base, isolate_orchestrator_test_process, register_runtime_dir,
@@ -13,11 +13,7 @@ pub(super) use crate::support::{
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 
 pub(super) fn unique_test_dir() -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    PathBuf::from(format!("/tmp/hcli-{}-{nanos}", std::process::id()))
+    crate::support::place::new("hcli")
 }
 
 pub(super) fn managed_github_plugin_dir(config_home: &Path) -> PathBuf {
@@ -106,6 +102,9 @@ pub(super) fn cleanup_spawned_orchestrator(spawned: SpawnedOrchestrator, base: P
 }
 
 pub(super) fn wait_for_socket(path: &Path, timeout: Duration) {
+    // macOS can hold a program for seconds before its first instruction, see
+    // SERVER_READY_TIMEOUT. As long as the product waits for its server.
+    let timeout = timeout.max(Duration::from_secs(30));
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if path.exists() && std::os::unix::net::UnixStream::connect(path).is_ok() {

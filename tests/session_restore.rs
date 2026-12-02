@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 struct RestoredServer {
     child: std::process::Child,
@@ -58,15 +58,7 @@ fn server_restores_while_git_metadata_is_blocked() {
     use std::os::unix::fs::OpenOptionsExt;
 
     for saved_membership in [false, true] {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let base = PathBuf::from(format!(
-            "/tmp/orchestrator-restore-{}-{nonce}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&base).unwrap();
+        let base = support::place::new("orr");
         let base = fs::canonicalize(base).unwrap();
         let config_home = base.join("config");
         let runtime_dir = base.join("runtime");

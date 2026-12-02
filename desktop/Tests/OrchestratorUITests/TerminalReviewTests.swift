@@ -20,6 +20,8 @@ final class TerminalReviewTests: XCTestCase {
         private var _holds = false
         /// What each message was, by its number.
         var tags: [UInt64] { lock.withLock { _tags } }
+        /// The version of the client protocol it speaks.
+        var version: UInt8 = 22
         /// Whether it keeps clients waiting for its welcome.
         var holds: Bool {
             get { lock.withLock { _holds } }
@@ -58,7 +60,7 @@ final class TerminalReviewTests: XCTestCase {
 
         private func serve(_ client: Int32) {
             while holds { usleep(2000) }
-            let welcome = Data([4, 0, 0, 0, 0, 22, 1, 0])
+            let welcome = Data([4, 0, 0, 0, 0, version, 1, 0])
             _ = welcome.withUnsafeBytes { Darwin.write(client, $0.baseAddress, $0.count) }
             var splitter = FrameSplitter()
             var buffer = [UInt8](repeating: 0, count: 65536)
@@ -111,6 +113,24 @@ final class TerminalReviewTests: XCTestCase {
         let end = Date().addingTimeInterval(seconds)
         while Date() < end, !done() { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         XCTAssertTrue(done(), what)
+    }
+
+    /// A newer runtime: its version is said, and nothing is sent to it but the hello.
+    func testANewerRuntimeIsSaidAndGetsNothing() {
+        let server = Server()
+        server.version = 23
+        defer { server.stop() }
+        let host = TerminalHost(paneID: "w1:p1", location: server.location, isMaster: true, metal: false)
+        var told: [UInt32] = []
+        host.onMismatch = { told.append($0) }
+        host.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+        host.connect()
+        until("the version is said") { told == [23] }
+        host.send(key: "x")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(server.tags, [0], "the hello and nothing else")
+        XCTAssertEqual(server.input, Data())
+        host.disconnect()
     }
 
     func testATerminalThatWasTakenOverSaysSoAndCanBeTakenBack() {

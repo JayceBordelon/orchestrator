@@ -1,11 +1,14 @@
 #![cfg(target_os = "linux")]
 
+#[path = "support/place.rs"]
+mod place;
+
 use std::io::{BufRead, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 struct ChildGuard(Child);
 
@@ -108,15 +111,7 @@ fn api(socket: &Path, method: &str, params: serde_json::Value) -> serde_json::Va
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires dbus-daemon; exercises a private bus and disposable named server, not host shutdown"]
 async fn host_shutdown_saves_layout_before_releasing_delay_lock() {
-    let base = std::path::PathBuf::from(format!(
-        "/var/tmp/hhs-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&base).unwrap();
+    let base = place::new_in(std::path::Path::new("/var/tmp"), "hhs");
     let address = format!("unix:path={}", base.join("bus").display());
     let mut bus = private_bus(&address);
     let peer = Arc::new(Mutex::new(None));

@@ -51,6 +51,10 @@ pub(crate) struct HandoffManifest {
     /// committed. Absent from manifests written before this field existed.
     #[serde(default)]
     pub host_shutdown_intent: Option<crate::platform::HostShutdownIntent>,
+    /// What the person switched on for a closed lid, and on battery. Any other start
+    /// has both off. Absent from manifests written before this field existed.
+    #[serde(default)]
+    pub awake_lid: Option<(bool, bool)>,
 }
 
 #[cfg(unix)]
@@ -323,6 +327,7 @@ pub(crate) fn manifest_for(
         panes,
         api_window_title,
         host_shutdown_intent,
+        awake_lid: None,
     }
 }
 

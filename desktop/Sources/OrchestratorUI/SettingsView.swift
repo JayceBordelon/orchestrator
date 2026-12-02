@@ -415,6 +415,46 @@ private struct FileRow: View {
 
 // MARK: Orchestrator
 
+private struct AwakeRows: View {
+    @ObservedObject var model: SettingsModel
+    @ObservedObject var app: AppModel
+    let awake: Awake
+
+    var body: some View {
+        SettingsRow(model: model, id: "awake", act: { model.selected = "awake" }) {
+            VStack(alignment: .leading, spacing: 6) {
+                Fit("Keep the Mac awake")
+                ForEach(AwakeChoice.status(awake), id: \.self) { line in
+                    Fit(line, .small, color: awake.lidNotReleased && line.contains("NOT") ? Theme.text : Theme.muted)
+                }
+                WrapLayout(spacing: 6) {
+                    ForEach(AwakeChoice.modes(awake), id: \.title) { choice in
+                        Button { app.setAwake(choice.change.params(now: Date())) } label: {
+                            Fit(choice.title, .small, color: choice.isOn ? Theme.text : Theme.muted)
+                                .padding(.horizontal, 10).padding(.vertical, 5).frame(minHeight: 28)
+                                .background(RoundedRectangle(cornerRadius: Theme.Radius.chip).fill(choice.isOn ? Theme.button : Theme.clear))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(choice.isOn ? .isSelected : [])
+                    }
+                }
+            }
+        }
+        // What is held changes by itself.
+        .task {
+            while (try? await Task.sleep(for: .seconds(5))) != nil {
+                if app.store.phase == .live { await app.readAwake() }
+            }
+        }
+        ForEach(AwakeChoice.switches(awake), id: \.title) { choice in
+            SettingsRow(model: model, id: choice.title, act: { model.selected = choice.title }) {
+                SettingsSwitch(title: choice.title, isOn: choice.isOn, set: { _ in app.setAwake(choice.change.params(now: Date())) })
+            }
+        }
+    }
+}
+
 private struct OrchestratorPage: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject var app: AppModel
@@ -432,6 +472,7 @@ private struct OrchestratorPage: View {
                     isOn: bypass == .on, set: { app.setBypass($0) })
             }
         }
+        if let awake = app.awake { AwakeRows(model: model, app: app, awake: awake) }
         ForEach([("Never", model.extensions.deny), ("Ask first", model.extensions.ask), ("Always", model.extensions.allow)], id: \.0) { title, rules in
             if !rules.isEmpty {
                 SettingsSection(title: title)

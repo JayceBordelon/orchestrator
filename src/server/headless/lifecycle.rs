@@ -105,7 +105,7 @@ impl HeadlessServer {
             .iter()
             .map(|(_, runtime)| runtime.clone())
             .collect();
-        let manifest = crate::server::handoff::manifest_for(
+        let mut manifest = crate::server::handoff::manifest_for(
             snapshot,
             panes,
             params.expected_protocol,
@@ -113,6 +113,8 @@ impl HeadlessServer {
             self.api_window_title.clone(),
             self.host_shutdown_intent.get(),
         );
+        let awake = self.app.awake.settings();
+        manifest.awake_lid = Some((awake.lid, awake.lid_on_battery));
         let mut import_child = match crate::server::handoff::spawn_handoff_import(
             import_exe.as_deref(),
             &socket_path,
@@ -252,8 +254,9 @@ impl HeadlessServer {
         )?;
 
         let client_path = client_socket_path();
-        prepare_socket_path(&client_path)?;
+        let place = prepare_socket_path(&client_path)?;
         let listener = bind_local_listener(&client_path)?;
+        drop(place);
         restrict_socket_permissions(&client_path)?;
         let client_socket_identity = socket_file_identity(&client_path)?;
         listener.set_nonblocking(ListenerNonblockingMode::Accept)?;

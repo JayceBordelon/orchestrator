@@ -289,13 +289,16 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
         looks += 1
         let terminal = screen.getTerminal()
         let found = isMaster && screen.getSelection()?.isEmpty != false
-            ? SaidLines.find(rows: terminal.rows) { row, column in
+            ? SaidLines.find(rows: terminal.rows, isWrapped: { terminal.getLine(row: $0)?.isWrapped ?? false }) { row, column in
                 guard let line = terminal.getLine(row: row), column < terminal.cols else { return nil }
                 let cell = line[column]
                 // The second half of a wide character has no text of its own.
                 let isHalf = cell.width == 0
                 let character = terminal.getCharacter(for: cell)
-                return (isHalf ? "" : character == "\0" ? " " : String(character), Self.isSaidGround(cell.attribute.bg))
+                // Nothing in the last column of a row that goes on is where a wide character
+                // did not fit (139).
+                let isPad = character == "\0" && column == terminal.cols - 1
+                return (isHalf || isPad ? "" : character == "\0" ? " " : String(character), Self.isSaidGround(cell.attribute.bg))
             }.map { item in
                 // Drawn again and larger than the screen has it.
                 SaidLines.Item(rows: item.rows, text: Masked.seen(item.text))

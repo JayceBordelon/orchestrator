@@ -534,8 +534,8 @@ pub(crate) enum ServerEvent {
     /// A new client completed the handshake.
     ClientConnected {
         client_id: u64,
-        /// The process at the other end, as the kernel names it.
-        peer_pid: Option<u32>,
+        /// Who opened the connection.
+        peer: Option<crate::peer::Seen>,
         cols: u16,
         rows: u16,
         cell_width_px: u32,
@@ -546,7 +546,7 @@ pub(crate) enum ServerEvent {
     /// A client-owned shell completed its dedicated handshake.
     ClientShellConnected {
         client_id: u64,
-        peer_pid: Option<u32>,
+        peer: Option<crate::peer::Seen>,
         surface_cols: u16,
         surface_rows: u16,
         cell_width_px: u32,
@@ -816,10 +816,8 @@ pub(crate) fn handle_client_handshake(
     if should_quit.load(Ordering::Acquire) {
         return Ok(());
     }
-    #[cfg(unix)]
-    let peer_pid = crate::platform::local_stream_peer_pid(&stream);
-    #[cfg(not(unix))]
-    let peer_pid = None;
+    let peer = crate::peer::Seen::opener(&stream);
+    let opener = peer.clone();
 
     // Reset to blocking mode — the accept loop sets nonblocking but
     // the handshake thread needs blocking I/O for read_message/write_message.
@@ -848,6 +846,12 @@ pub(crate) fn handle_client_handshake(
             return Ok(());
         }
     };
+
+    // Opened by one and spoken on by another.
+    if crate::peer::Peer::heard(peer.clone(), &stream).is_some_and(|peer| peer.both().is_some()) {
+        warn!(client_id, "connection of another process refused");
+        return Ok(());
+    }
 
     let (
         client_cols,
@@ -1035,7 +1039,7 @@ pub(crate) fn handle_client_handshake(
     )) = shell_options
     {
         ServerEvent::ClientShellConnected {
-            peer_pid,
+            peer,
             client_id,
             surface_cols: client_cols,
             surface_rows: client_rows,
@@ -1053,7 +1057,7 @@ pub(crate) fn handle_client_handshake(
         }
     } else {
         ServerEvent::ClientConnected {
-            peer_pid,
+            peer,
             client_id,
             cols: client_cols,
             rows: client_rows,
@@ -1080,6 +1084,7 @@ pub(crate) fn handle_client_handshake(
         server_event_tx,
         should_quit,
         endpoint_control_writer.as_ref(),
+        opener,
     )
 }
 
@@ -1150,7 +1155,15 @@ fn client_read_loop(
     server_event_tx: &mpsc::Sender<ServerEvent>,
     should_quit: &Arc<AtomicBool>,
 ) -> io::Result<()> {
-    client_read_loop_with_endpoint_controls(stream, client_id, server_event_tx, should_quit, None)
+    let opener = crate::peer::Seen::opener(&stream);
+    client_read_loop_with_endpoint_controls(
+        stream,
+        client_id,
+        server_event_tx,
+        should_quit,
+        None,
+        opener,
+    )
 }
 
 fn client_read_loop_with_endpoint_controls(
@@ -1159,6 +1172,7 @@ fn client_read_loop_with_endpoint_controls(
     server_event_tx: &mpsc::Sender<ServerEvent>,
     should_quit: &Arc<AtomicBool>,
     endpoint_control_writer: Option<&ClientControlWriter>,
+    opener: Option<crate::peer::Seen>,
 ) -> io::Result<()> {
     while !should_quit.load(Ordering::Acquire) {
         #[cfg(unix)]
@@ -1192,6 +1206,19 @@ fn client_read_loop_with_endpoint_controls(
                 break;
             }
         };
+
+        // What it may was decided at the handshake, for the process of then.
+        if opener
+            .as_ref()
+            .is_some_and(|opener| !opener.speaks_alone(&stream))
+        {
+            warn!(
+                client_id,
+                "another process speaks on the connection, closing"
+            );
+            let _ = server_event_tx.blocking_send(ServerEvent::ClientDisconnected { client_id });
+            break;
+        }
 
         let event = match msg {
             ClientMessage::Input { data } => {
@@ -2530,6 +2557,148 @@ mod tests {
             .expect("read thread join")
             .expect("read thread result");
         assert!(server_event_rx.try_recv().is_err());
+    }
+
+    /// The hello of another process than the opener is refused. The process is `cat`,
+    /// which writes into the same socket, and what it writes is right in itself.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_hello_that_another_process_sends_is_refused() {
+        use std::os::fd::{AsFd as _, OwnedFd};
+        let mut hello = Vec::new();
+        protocol::write_message(
+            &mut hello,
+            &ClientMessage::TerminalHello {
+                version: PROTOCOL_VERSION,
+                cols: 100,
+                rows: 30,
+                cell_width_px: 8,
+                cell_height_px: 16,
+                pixel_mouse: false,
+            },
+        )
+        .unwrap();
+        for handed_over in [false, true] {
+            let (mut client, server, _path) = local_stream_pair("client-hello-handed-over");
+            let (events, mut seen) = mpsc::channel(4);
+            let quit = Arc::new(AtomicBool::new(false));
+            let handle =
+                std::thread::spawn(move || handle_client_handshake(server, 7, &events, &quit));
+            // It looked at who opened it, and waits for the hello.
+            std::thread::sleep(Duration::from_millis(300));
+            let mut cat = None;
+            if handed_over {
+                let LocalStream::UdSocket(socket) = &client;
+                let fd: OwnedFd = socket.as_fd().try_clone_to_owned().unwrap();
+                let mut child = std::process::Command::new("/bin/cat")
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(fd)
+                    .spawn()
+                    .unwrap();
+                child.stdin.as_mut().unwrap().write_all(&hello).unwrap();
+                cat = Some(child);
+                // It stays, so it can be seen. A client that came of it would stay too.
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                while !handle.is_finished() && std::time::Instant::now() < deadline {
+                    assert!(seen.try_recv().is_err(), "a client came of it");
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                handle.join().unwrap().unwrap();
+                assert!(seen.try_recv().is_err(), "a client came of it");
+            } else {
+                client.write_all(&hello).unwrap();
+                assert!(matches!(
+                    recv_server_event(&mut seen, "the client"),
+                    ServerEvent::ClientConnected {
+                        client_id: 7,
+                        peer: Some(_),
+                        ..
+                    }
+                ));
+                drop(client);
+                handle.join().unwrap().unwrap();
+            }
+            if let Some(mut child) = cat {
+                drop(child.stdin.take());
+                child.wait().unwrap();
+            }
+        }
+    }
+
+    /// The loop goes by who the handshake saw, also when the pid is another's by now.
+    #[cfg(unix)]
+    #[test]
+    fn a_client_is_who_the_handshake_saw() {
+        let me = crate::peer::Seen::now(std::process::id()).unwrap();
+        let mut before = me.clone();
+        before.start += 1;
+        for (opener, speaks) in [(Some(me), true), (Some(before), false), (None, true)] {
+            let (mut client, server, _path) = local_stream_pair("client-handshake-saw");
+            let (events, mut seen) = mpsc::channel(4);
+            let quit = Arc::new(AtomicBool::new(false));
+            let handle = std::thread::spawn(move || {
+                client_read_loop_with_endpoint_controls(server, 7, &events, &quit, None, opener)
+            });
+            let typed = ClientMessage::Input {
+                data: b"1".to_vec(),
+            };
+            let mut input = Vec::new();
+            protocol::write_message(&mut input, &typed).unwrap();
+            client.write_all(&input).unwrap();
+            let first = recv_server_event(&mut seen, "the first event");
+            assert_eq!(matches!(first, ServerEvent::ClientInput { .. }), speaks);
+            drop(client);
+            handle.join().unwrap().unwrap();
+        }
+    }
+
+    /// A connection that was given to another process ends at the first thing that
+    /// one says. The process here is `cat`, which writes into the same socket.
+    // Linux names who connected, not who used the other end last.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_client_connection_that_another_process_speaks_on_is_closed() {
+        use std::os::fd::{AsFd as _, OwnedFd};
+        let mut input = Vec::new();
+        let typed = ClientMessage::Input {
+            data: b"1".to_vec(),
+        };
+        protocol::write_message(&mut input, &typed).unwrap();
+        for handed_over in [false, true] {
+            let (mut client, server, _path) = local_stream_pair("client-handed-over");
+            let (events, mut seen) = mpsc::channel(4);
+            let quit = Arc::new(AtomicBool::new(false));
+            let handle = std::thread::spawn(move || client_read_loop(server, 7, &events, &quit));
+            client.write_all(&input).unwrap();
+            assert!(matches!(
+                recv_server_event(&mut seen, "its own input"),
+                ServerEvent::ClientInput { client_id: 7, .. }
+            ));
+            if handed_over {
+                let LocalStream::UdSocket(socket) = &client;
+                let fd: OwnedFd = socket.as_fd().try_clone_to_owned().unwrap();
+                let mut cat = std::process::Command::new("/bin/cat")
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(fd)
+                    .spawn()
+                    .unwrap();
+                cat.stdin.as_mut().unwrap().write_all(&input).unwrap();
+                assert!(matches!(
+                    recv_server_event(&mut seen, "the end"),
+                    ServerEvent::ClientDisconnected { client_id: 7 }
+                ));
+                drop(cat.stdin.take());
+                cat.wait().unwrap();
+            } else {
+                client.write_all(&input).unwrap();
+                assert!(matches!(
+                    recv_server_event(&mut seen, "more of its own"),
+                    ServerEvent::ClientInput { client_id: 7, .. }
+                ));
+                drop(client);
+            }
+            handle.join().unwrap().unwrap();
+        }
     }
 
     #[test]

@@ -9,9 +9,28 @@ public enum Phase: Equatable, Sendable {
     case live
     /// The connection is gone, the last picture stays on screen.
     case reconnecting(since: Date)
+    /// A server has the socket and does not answer. Nothing is started over it.
+    case notAnswering(pid: Int32)
+    /// The same, in the runtime's own words. `false` when it can not be reached at all.
+    case there(String, waits: Bool)
     /// Nothing runs, and starting it did not work.
     case offline(String)
     case versionMismatch(server: UInt32)
+
+    /// No runtime answers, or not one the app can talk to.
+    public var isThere: Bool {
+        switch self {
+        case .notAnswering, .there: true
+        default: false
+        }
+    }
+
+    public var isGone: Bool {
+        switch self {
+        case .offline, .notAnswering, .there, .versionMismatch: true
+        default: false
+        }
+    }
 }
 
 public struct NewQuestion: Equatable, Sendable {
@@ -83,6 +102,22 @@ public final class SessionStore: ObservableObject {
     private var timer: Task<Void, Never>?
     private var serverIdentity: ServerIdentity?
     private var startAttempted = false
+    private var toldLive = false
+    /// Who opened whose task, and at which step of the journal that was read.
+    private var parents: [String: TaskParent] = [:]
+    private var parentsAt: UInt64?
+    private var startingSince = Date()
+    /// Who has the socket. For tests.
+    var holder: @Sendable (String) -> UnixSocket.Holder = { UnixSocket.holder(of: $0) } { didSet { lastLook = nil } }
+    /// Since when the kernel does not say who has the socket. The person may start one
+    /// then, by `startAnyway`, which the runtime refuses while anything has it.
+    @Published public private(set) var unknownSince: Date?
+    /// How long the kernel did not say before the person is offered to start one.
+    public var beforeStart: TimeInterval = 120
+    /// The last look at the kernel, which is a look at every process (133).
+    private var lastLook: (at: Date, path: String, holder: UnixSocket.Holder)?
+    /// A start that takes longer than this without an answer says so.
+    var patience: TimeInterval = 12
 
     public init(
         location: RuntimeLocation, launcher: ServerLauncher, homebrew: Homebrew = Homebrew(binary: nil),
@@ -146,8 +181,34 @@ public final class SessionStore: ObservableObject {
         Task { await refresh() }
     }
 
+    /// After two minutes in which the kernel did not say: the runtime is asked to start,
+    /// and it looks at the kernel itself and refuses while anything has the socket.
+    public func startAnyway() {
+        guard case .there = phase, unknownSince.map({ Date().timeIntervalSince($0) >= beforeStart }) == true else { return }
+        lastLook = nil
+        Task {
+            let outcome = await launcher.start(location: location)
+            switch outcome {
+            case .ready:
+                unknownSince = nil
+                phase = .starting
+                await refresh()
+            case let .waiting(words): phase = .there(words, waits: true)
+            case let .unreachable(words): phase = .there(words, waits: false)
+            case let .failed(reason): phase = .offline(reason.isEmpty ? "It did not start." : reason)
+            }
+        }
+    }
+
     public func tryAgain() {
+        // One that has the socket is asked again, and nothing is started over it.
+        if phase.isThere {
+            lastLook = nil
+            Task { await refresh() }
+            return
+        }
         startAttempted = false
+        startingSince = Date()
         phase = .starting
         Task { await refresh() }
     }
@@ -199,6 +260,11 @@ public final class SessionStore: ObservableObject {
         }
         startAttempted = false
         wasLive = true
+        // Rarely changes, and then with an event of the journal.
+        if parents.isEmpty || journal.last?.seq != parentsAt {
+            parents = await api.parents()
+            parentsAt = journal.last?.seq
+        }
         if let entries = try? await api.history(after: journal.last?.seq ?? 0) {
             // What happened before the app looked is history, not traffic.
             if hasHistory || seenUntil != nil, wasRead { onTraffic(entries.filter { $0.atMs > seenUntil ?? 0 }) }
@@ -216,6 +282,11 @@ public final class SessionStore: ObservableObject {
         if case .versionMismatch = phase {} else if phase != .live { phase = .live }
         follow(snapshot.panes.map(\.paneID))
         rebuild()
+        if !toldLive {
+            toldLive = true
+            // For the measure of a cold open.
+            Log.shared.info("live with \(rows.count) agents")
+        }
     }
 
     /// A runtime that was switched to another name answers in another place. Only
@@ -260,17 +331,61 @@ public final class SessionStore: ObservableObject {
         case .live:
             phase = .reconnecting(since: Date())
         case .versionMismatch, .offline: return
+        case .notAnswering, .there:
+            await noAnswer()
+            return
         case .starting, .reconnecting, .upgrading: break
         }
         if case let .reconnecting(since) = phase, Date().timeIntervalSince(since) < 3 { return }
         // A server that is busy or restarting is not a server that is gone.
         let gone = error as? WireError == .io(ENOENT) || error as? WireError == .io(ECONNREFUSED)
-        guard gone, !startAttempted else { return }
+        guard gone, !startAttempted else {
+            if Date().timeIntervalSince(startingSince) >= patience { await noAnswer() }
+            return
+        }
+        if await noAnswer() { return }
         startAttempted = true
         await upgradeFirst()
-        if case let .failed(reason) = await launcher.start(location: location) {
-            phase = .offline(reason.isEmpty ? "The server did not start." : reason)
+        // It may have come meanwhile.
+        if await noAnswer() { return }
+        let outcome = await launcher.start(location: location)
+        startingSince = Date()
+        switch outcome {
+        case .ready: break
+        case let .waiting(words): phase = .there(words, waits: true)
+        case let .unreachable(words): phase = .there(words, waits: false)
+        case let .failed(reason):
+            if await !noAnswer() { phase = .offline(reason.isEmpty ? "It did not start." : reason) }
         }
+    }
+
+    /// Whether a server has the socket, which is said then. One that had it and is gone
+    /// may be started, by the person.
+    @discardableResult
+    private func noAnswer() async -> Bool {
+        let path = location.apiSocket, holder = holder
+        let found: UnixSocket.Holder
+        if let last = lastLook, last.path == path, Date().timeIntervalSince(last.at) < 3 {
+            found = last.holder
+        } else {
+            found = await Task.detached { holder(path) }.value
+            lastLook = (Date(), path, found)
+        }
+        if case .unknown = found { unknownSince = unknownSince ?? Date() } else { unknownSince = nil }
+        if case .live = phase { return true }
+        let now: Phase
+        switch found {
+        case let .process(pid):
+            if case .there = phase { return true }
+            now = .notAnswering(pid: pid)
+        case .unknown:
+            now = .there("Whether it runs can not be told. Nothing was ended and nothing was started. Waiting.", waits: true)
+        case .nobody:
+            if phase.isThere { phase = .offline("It ended by itself.") }
+            return false
+        }
+        if phase != now { phase = now }
+        return true
     }
 
     /// Only for a runtime that is new. One that went away while the app was
@@ -383,7 +498,7 @@ public final class SessionStore: ObservableObject {
         }
         let built = RowBuilder.rows(
             snapshot: snapshot, journal: journal, screens: screens, places: places,
-            firstSeen: firstSeen, now: now)
+            firstSeen: firstSeen, now: now, parents: parents)
         let ordered = order.update(built, frozen: frozen)
         // Publishing only what changed keeps a quiet app quiet.
         if rows != ordered { rows = ordered }

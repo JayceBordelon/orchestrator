@@ -46,7 +46,7 @@ public final class AppModel: ObservableObject {
     var draft = "" { didSet { saveMessages(); draftChanged() } }
     /// Written while the orchestrator worked, sent in order when it is done.
     @Published public internal(set) var outbox: [String] = [] { didSet { saveMessages() } }
-    private let messageFile: MessageFile
+    var messageFile: MessageFile
     private var messageSave: Task<Void, Never>?
 
     /// A moment after the last key, so a fast typist is not slowed by the disk.
@@ -60,10 +60,17 @@ public final class AppModel: ObservableObject {
 
     func saveMessagesNow() {
         messageSave?.cancel()
-        do { try messageFile.save(.init(draft: draft, queue: outbox, sending: sending)) } catch {
+        do {
+            try messageFile.save(.init(draft: draft, queue: outbox, sending: sending))
+            if notice == Self.notKept { notice = nil }
+        } catch {
             Log.shared.error("the message could not be kept on disk: \(error)")
+            // Said once, it stays until a save works again.
+            if notice == nil { notice = Self.notKept }
         }
     }
+
+    static let notKept = "Your text can not be kept on disk, the disk may be full. It stays here while the app runs."
     /// Newest last.
     var sent: [String] = []
     var isSending: Bool { sending != nil }
@@ -79,6 +86,44 @@ public final class AppModel: ObservableObject {
 
     /// Whether agents run without permission questions. Nil until it is known.
     @Published var bypass: ServerLauncher.Bypass?
+
+    /// Whether the Mac stays awake. Nil while no runtime says it.
+    @Published var awake: Awake?
+
+    /// Counts what was asked, so an answer that is older than the last one taken, or
+    /// than the last change, does not replace it.
+    private var awakeAsked = 0, awakeTaken = 0
+
+    func readAwake() async {
+        awakeAsked += 1
+        let asked = awakeAsked
+        let now = try? await store.api.awake()
+        takeAwake(now, asked: asked)
+    }
+
+    func takeAwake(_ now: Awake?, asked: Int) {
+        guard asked > awakeTaken else { return }
+        awakeTaken = asked
+        awake = now
+    }
+
+    func nextAwakeAsk() -> Int {
+        awakeAsked += 1
+        return awakeAsked
+    }
+
+    func setAwake(_ change: [String: any Sendable]) {
+        Task {
+            do {
+                let now = try await store.api.setAwake(change)
+                // Newer than whatever was asked before its answer came.
+                takeAwake(now, asked: nextAwakeAsk())
+            } catch {
+                await readAwake()
+                notice = "The change was not taken. Only the installed app changes it."
+            }
+        }
+    }
 
     func readBypass() async { bypass = await store.launcher.bypass() }
 
@@ -117,6 +162,11 @@ public final class AppModel: ObservableObject {
         onSendChange()
     }
 
+    private var masterState = AgentState.unknown
+    private var isLive = false
+    /// A server that is gone has nobody who works.
+    private func lightMaster() { strands.masterWorks = masterState == .working && isLive }
+
     private var bag: Set<AnyCancellable> = []
     let defaults: UserDefaults
 
@@ -149,8 +199,13 @@ public final class AppModel: ObservableObject {
             self?.strands.follow(rows)
             self?.prune(rows)
         }.store(in: &bag)
+        store.$phase.sink { [weak self] phase in
+            self?.isLive = phase == .live
+            self?.lightMaster()
+        }.store(in: &bag)
         store.$masterState.sink { [weak self] state in
-            self?.strands.masterWorks = state == .working
+            self?.masterState = state
+            self?.lightMaster()
             // After the store has it, so what follows reads the new state.
             DispatchQueue.main.async { self?.orchestratorChanged(to: state) }
         }.store(in: &bag)

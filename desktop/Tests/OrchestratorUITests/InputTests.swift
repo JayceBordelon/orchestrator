@@ -272,6 +272,17 @@ final class InputTests: XCTestCase {
         XCTAssertEqual(host.screen.hiddenRows, [], "a selection shows the rows as they came")
     }
 
+    /// 139. A wide character that did not fit at the end of a row leaves no space in the line.
+    func testAWideCharacterAtTheWrapLeavesNoSpace() {
+        for wide in ["日本", "👍🏽"] {
+            let host = said(isMaster: true)
+            let columns = host.screen.getTerminal().cols
+            let filler = String(repeating: "a", count: columns - 3)
+            host.show(Data("\u{1b}[48;2;55;55;55m\u{276F} \(filler)\(wide) end\u{1b}[K\u{1b}[0m\r\n\u{23FA} ok".utf8))
+            XCTAssertEqual(host.saidTexts, ["\(filler)\(wide) end"], wide)
+        }
+    }
+
     /// A picture becomes a private file the message names, text stays text, and
     /// nothing is sent by it.
     func testAPastedPictureIsNamedInTheMessage() throws {
@@ -346,6 +357,46 @@ final class InputTests: XCTestCase {
         XCTAssertEqual(host.saidTexts, [])
     }
 
+    /// Screens of the real Claude Code, recorded read only, from a folder that is named by
+    /// ORCHESTRATOR_RT_SCREENS and never part of the repository. Idle ones and one at work:
+    /// no question is found in them, what it does is a sentence, and the empty input box
+    /// is left out while the line of its mode stays.
+    func testRealScreensOfClaudeCode() throws {
+        guard let folder = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_SCREENS"] else { throw XCTSkip("no screens given") }
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder).filter { $0.hasSuffix(".ansi") }.sorted()
+        XCTAssertFalse(names.isEmpty)
+        var working = 0
+        for name in names {
+            let bytes = try Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent(name))
+            let text = String(decoding: bytes, as: UTF8.self)
+                .replacingOccurrences(of: "\u{1b}\\[[0-?]*[ -/]*[@-~]", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "\u{1b}\\][^\u{7}]*\u{7}", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "\r", with: "")
+            // A question is only read where the runtime says that one is asked.
+            let busy = text.contains("esc to interrupt")
+            if busy { working += 1 }
+            let line = try XCTUnwrap(Activity.line(screen: text, state: busy ? .working : .idle), name)
+            XCTAssertFalse(line.isEmpty || line.unicodeScalars.contains { $0.value < 32 }, "\(name): \(line)")
+            let rows = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            guard let input = rows.lastIndex(where: { $0.hasPrefix("\u{276F}") }) else { XCTFail("\(name): no input line"); continue }
+            // As wide and as tall as it was recorded.
+            let columns = rows.map { $0.count }.max() ?? 80
+            let host = said(isMaster: true)
+            host.frame = NSRect(x: 0, y: 0, width: 2400, height: 2400)
+            host.layoutSubtreeIfNeeded()
+            host.screen.getTerminal().resize(cols: columns, rows: rows.count)
+            host.show(bytes)
+            let terminal = host.screen.getTerminal()
+            let mode = (0..<terminal.rows).first { terminal.getLine(row: $0)?.translateToString(trimRight: true).contains("bypass permissions") == true }
+            let mark = (0..<terminal.rows).last { terminal.getLine(row: $0)?.translateToString(trimRight: true).hasPrefix("\u{276F}") == true }
+            XCTAssertNotNil(mark, "\(name): input at row \(input)")
+            if let mark { XCTAssertTrue(host.screen.hiddenRows.isSuperset(of: [mark - 1, mark, mark + 1]), "\(name): the empty input box stays, \(host.screen.hiddenRows.sorted())") }
+            if let mode { XCTAssertFalse(host.screen.hiddenRows.contains(mode), "\(name): its mode is left out") }
+            print("real screen \(name): \(busy ? "working" : "idle"), \(host.screen.hiddenRows.count) rows left out, says: \(line.prefix(80))")
+        }
+        print("real screens: \(names.count), working \(working)")
+    }
+
     private func said(isMaster: Bool) -> TerminalHost {
         let host = TerminalHost(
             paneID: "w1:p1", location: RuntimeLocation(directory: URL(fileURLWithPath: "/x")), isMaster: isMaster, metal: false)
@@ -356,6 +407,84 @@ final class InputTests: XCTestCase {
 
     /// In a window that is never shown: who has the cursor, at the start, after
     /// a click in a pane, after a sheet, and when the orchestrator asks.
+    /// Send and Enter are one way, and there is nothing to send when the field is empty.
+    /// Shift Enter is a new line. In a window that is never shown.
+    func testSendAndEnterDoTheSame() throws {
+        let model = PictureTests().model()
+        model.store.show(phase: .live, rows: [], journal: [], master: PictureTests.master, masterState: .working)
+        let window = MainWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let stage = StageView(model: model, settings: StageSettings(scale: 1, now: PictureTests.now))
+        window.contentView = stage
+        stage.layoutSubtreeIfNeeded()
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        settle()
+        let field = try XCTUnwrap(MockupGateTests.findAll(MessageText.self, in: stage).first)
+        func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 1, windowNumber: window.windowNumber, context: nil,
+                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: code)!
+        }
+        XCTAssertFalse(model.canSend, "empty")
+        field.keyDown(with: key(36))
+        XCTAssertEqual(model.outbox, [], "Enter on nothing sends nothing")
+        field.put("by Enter")
+        settle()
+        XCTAssertTrue(model.canSend)
+        field.keyDown(with: key(36))
+        settle()
+        XCTAssertEqual(model.outbox, ["by Enter"], "queued while the orchestrator works")
+        XCTAssertEqual(field.string, "")
+        XCTAssertFalse(model.canSend)
+        field.put("by the button")
+        field.keyDown(with: key(36, .shift))
+        settle()
+        XCTAssertEqual(model.outbox, ["by Enter"], "Shift Enter sends nothing")
+        XCTAssertTrue(field.string.contains("\n"))
+        // What the button does.
+        model.sendMessage()
+        settle()
+        XCTAssertEqual(model.outbox, ["by Enter", "by the button"])
+        XCTAssertEqual(field.string, "")
+    }
+
+    /// An input method has Enter and the arrows while it composes: nothing is sent and
+    /// nothing is recalled until the text is committed, then Enter sends it.
+    func testAnInputMethodKeepsItsKeys() throws {
+        let model = PictureTests().model()
+        model.store.show(phase: .live, rows: [], journal: [], master: PictureTests.master, masterState: .working)
+        let window = MainWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let stage = StageView(model: model, settings: StageSettings(scale: 1, now: PictureTests.now))
+        window.contentView = stage
+        stage.layoutSubtreeIfNeeded()
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        settle()
+        let field = try XCTUnwrap(MockupGateTests.findAll(MessageText.self, in: stage).first)
+        func key(_ code: UInt16) -> NSEvent {
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
+                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: code)!
+        }
+        model.sent = ["an older message"]
+        field.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(field.hasMarkedText())
+        for code: UInt16 in [36, 76, 126] { field.keyDown(with: key(code)) }
+        settle()
+        XCTAssertEqual(model.outbox, [], "nothing is sent while it composes")
+        XCTAssertFalse(field.string.contains("an older message"), "nothing is recalled")
+        field.insertText("日本", replacementRange: field.markedRange())
+        XCTAssertFalse(field.hasMarkedText())
+        settle()
+        field.keyDown(with: key(36))
+        settle()
+        XCTAssertEqual(model.outbox, ["日本"])
+    }
+
     func testTheCursorIsInTheMessage() {
         let model = PictureTests().model()
         let window = MainWindow(

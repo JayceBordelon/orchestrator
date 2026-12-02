@@ -5,10 +5,13 @@
 
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[path = "support/place.rs"]
+mod place;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -49,22 +52,31 @@ fn alive(pid: u32) -> bool {
 struct Home {
     dir: PathBuf,
     server_pids: BTreeSet<u32>,
+    /// For servers that this test starts.
+    server_env: Vec<(&'static str, &'static str)>,
+    /// When each of them started, so a pid that was given anew is left alone.
+    started: std::collections::BTreeMap<u32, String>,
+}
+
+fn started(pid: u32) -> Option<String> {
+    let output = Command::new("ps")
+        .args(["-o", "lstart=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let start = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (!start.is_empty()).then_some(start)
 }
 
 impl Home {
     fn new() -> Self {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        // Short, because socket paths are limited to about 100 bytes.
-        let dir = PathBuf::from(format!(
-            "/tmp/rl-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let dir = place::new("rl");
         fs::create_dir_all(dir.join("bin")).unwrap();
         fs::create_dir_all(dir.join("tmp")).unwrap();
         let home = Self {
             dir,
             server_pids: BTreeSet::new(),
+            server_env: Vec::new(),
+            started: Default::default(),
         };
         fs::create_dir_all(home.config_dir()).unwrap();
         fs::write(
@@ -111,6 +123,8 @@ impl Home {
             .args(args)
             .env_clear()
             .envs(self.env())
+            // A server that a command of this test starts ends with the test.
+            .env("ORCHESTRATOR_RT_TEST_OWNER", std::process::id().to_string())
             .current_dir(&self.dir)
             .stdin(Stdio::null());
         command
@@ -139,19 +153,25 @@ impl Home {
                 "ORCHESTRATOR_RT_TEST_PERSON",
                 std::process::id().to_string(),
             )
+            .env("ORCHESTRATOR_RT_TEST_OWNER", std::process::id().to_string())
             // No notification of a test is on anyone's screen.
             .env("ORCHESTRATOR_RT_TEST_NOTIFIED", self.file("notified"))
             .envs(extra.iter().copied())
+            // On mains wherever the Mac is, so that nothing is left untested.
+            .env("ORCHESTRATOR_RT_TEST_SOURCE", self.file("source"))
+            .envs(self.server_env.iter().copied())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
         let pid = child.id();
-        self.server_pids.insert(pid);
+        self.owns(pid);
         // Reap it whenever it ends.
         std::thread::spawn(move || child.wait());
         let socket = self.socket(session);
         wait_until("the server", || UnixStream::connect(&socket).is_ok());
+        let client = socket.with_file_name(format!("{NAME}-client.sock"));
+        wait_until("its other socket", || client.exists());
         pid
     }
 
@@ -280,6 +300,7 @@ impl Home {
         for (key, value) in self.env() {
             command.env(key, value);
         }
+        command.env("ORCHESTRATOR_RT_TEST_OWNER", std::process::id().to_string());
         for (key, value) in extra {
             command.env(key, value);
         }
@@ -305,6 +326,41 @@ impl Home {
         }
     }
 
+    fn owns(&mut self, pid: u32) {
+        self.server_pids.insert(pid);
+        if let Some(start) = started(pid) {
+            self.started.entry(pid).or_insert(start);
+        }
+    }
+
+    /// Ends the servers of this home that the product's own teardown left, by their
+    /// pids, and says which.
+    fn left_servers(&self) -> Vec<u32> {
+        let still = |pid: &u32| alive(*pid) && started(*pid) == self.started.get(pid).cloned();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.server_pids.iter().any(still) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let left: Vec<u32> = self
+            .server_pids
+            .iter()
+            .copied()
+            .filter(|pid| still(pid))
+            .collect();
+        for pid in &left {
+            // SAFETY: a server this home started, which has the start time of then.
+            unsafe { libc::kill(*pid as libc::pid_t, libc::SIGKILL) };
+        }
+        left
+    }
+
+    fn server_log(&self) -> String {
+        let log = fs::read_to_string(self.config_dir().join("orchestrator-server.log"));
+        let log = log.unwrap_or_default();
+        let lines: Vec<&str> = log.lines().collect();
+        lines[lines.len().saturating_sub(20)..].join("\n")
+    }
+
     fn server_pid(&self, session: Option<&str>) -> Option<u32> {
         let stream = UnixStream::connect(self.socket(session)).ok()?;
         peer_pid(&stream)
@@ -315,7 +371,9 @@ impl Drop for Home {
     fn drop(&mut self) {
         // Only servers on this home's own sockets.
         for session in [None, Some("work")] {
-            self.server_pids.extend(self.server_pid(session));
+            if let Some(pid) = self.server_pid(session) {
+                self.owns(pid);
+            }
             let args: &[&str] = match session {
                 Some(_) => &[
                     "--session",
@@ -334,8 +392,37 @@ impl Drop for Home {
                 .stderr(Stdio::null())
                 .status();
         }
+        let left = self.left_servers();
+        if !left.is_empty() {
+            let said = format!(
+                "the teardown left {left:?} in {}:\n{}",
+                self.dir.display(),
+                self.server_log()
+            );
+            if !std::thread::panicking() {
+                panic!("{said}");
+            }
+            eprintln!("{said}");
+        }
         if std::thread::panicking() {
             eprintln!("kept {}", self.dir.display());
+            // The folder may be gone before anyone looks.
+            let found = Command::new("/usr/bin/find")
+                .arg(&self.dir)
+                .args(["-name", "orchestrator-server.log"])
+                .output();
+            for path in found
+                .map(|found| String::from_utf8_lossy(&found.stdout).into_owned())
+                .unwrap_or_default()
+                .lines()
+            {
+                let log = fs::read_to_string(path).unwrap_or_default();
+                let lines: Vec<_> = log.lines().collect();
+                eprintln!("the end of {path}:");
+                for line in &lines[lines.len().saturating_sub(40)..] {
+                    eprintln!("{line}");
+                }
+            }
         } else {
             let _ = fs::remove_dir_all(&self.dir);
         }
@@ -449,6 +536,69 @@ impl Drop for Bystander {
 fn assert_all_dead(pids: &[u32]) {
     let left: Vec<_> = pids.iter().filter(|pid| alive(**pid)).collect();
     assert!(left.is_empty(), "still alive: {left:?}");
+}
+
+/// A folder that an earlier test left is not taken, however its name is found.
+#[test]
+fn a_left_folder_is_never_taken() {
+    let parent = place::new("rl");
+    let left = parent.join("a");
+    fs::create_dir(&left).unwrap();
+    fs::write(left.join("session.json"), "left").unwrap();
+    // Neither one that is a file or a link to nowhere.
+    fs::write(parent.join("b"), "").unwrap();
+    std::os::unix::fs::symlink("nowhere", parent.join("c")).unwrap();
+
+    let mut names = ["a", "b", "c", "a", "d"].into_iter().map(String::from);
+    let dir = place::make(&parent, || names.next().unwrap());
+    assert_eq!(dir, parent.join("d"));
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    let mode = std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&dir).unwrap().permissions());
+    assert_eq!(mode & 0o777, 0o700);
+    assert_eq!(
+        fs::read_to_string(left.join("session.json")).unwrap(),
+        "left"
+    );
+
+    // No part of it is the number of the process, which comes again.
+    let homes: BTreeSet<_> = (0..50).map(|_| place::new_in(&parent, "x")).collect();
+    assert_eq!(homes.len(), 50);
+    let pid = format!("-{}-", std::process::id());
+    assert!(homes
+        .iter()
+        .all(|dir| !dir.to_string_lossy().contains(&pid)));
+    fs::remove_dir_all(&parent).unwrap();
+}
+
+/// Each test has its folder from `place`, which takes none that is there.
+#[test]
+fn every_test_has_its_folder_from_one_place() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut wrong = Vec::new();
+    for dir in [root.clone(), root.join("cli"), root.join("support")] {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|end| end != "rs") || path.ends_with("place.rs") {
+                continue;
+            }
+            let text = fs::read_to_string(&path).unwrap();
+            // The only other reason for this number in a path is a folder that must not be.
+            let allowed = usize::from(path.ends_with("support/mod.rs"));
+            let made = text.split("process::id()").collect::<Vec<_>>();
+            let used = made[..made.len() - 1]
+                .iter()
+                .filter(|before| {
+                    let near = &before[before.len() - before.len().min(160)..];
+                    near.contains(concat!("PathBuf::from(", "format!("))
+                        || near.contains(concat!(".join(", "format!("))
+                })
+                .count();
+            if used > allowed {
+                wrong.push(format!("{}: {used}", path.display()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]
@@ -747,6 +897,457 @@ fn plain_launch_replaces_a_legacy_runtime_too() {
     assert_all_dead(&[old]);
 }
 
+/// Binds and answers like a runtime of the old name, and has no other record of itself.
+const OLD_RUNTIME: &str = r#"
+use IO::Socket::UNIX; use IO::Select;
+my (%api, $all); $all = IO::Select->new;
+for my $path (@ARGV) {
+    unlink $path;
+    my $l = IO::Socket::UNIX->new(Local => $path, Listen => 128) or die "$path $!";
+    $api{$l} = $path =~ /build\.sock$/ ? 1 : 0; $all->add($l);
+}
+my (%listener, @held); $listener{$_} = 1 for $all->handles;
+open my $up, '>', "$ENV{HOME}/old-up"; close $up;
+while (1) {
+    for my $one ($all->can_read) {
+        if ($listener{$one}) {
+            my $c = $one->accept or next;
+            if ($api{$one}) { $all->add($c) } else { push @held, $c }
+            next;
+        }
+        my $line = <$one>;
+        if (!defined $line) { $all->remove($one); close $one; next }
+        my ($id) = $line =~ /"id":"([^"]*)"/;
+        print $one qq({"id":"$id","result":{"type":"pong","version":"0.9.5","protocol":16}}\n);
+        $one->flush;
+    }
+}
+"#;
+
+/// All names, and what the links and sockets among them are.
+fn tree(dir: &Path) -> Vec<String> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let mut found = Vec::new();
+    let mut open = vec![dir.to_owned()];
+    while let Some(dir) = open.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            let kind = meta.file_type();
+            let inode = if kind.is_socket() || kind.is_dir() {
+                meta.ino()
+            } else {
+                0
+            };
+            found.push(format!(
+                "{} {:?} {inode}",
+                path.display(),
+                kind.is_symlink()
+            ));
+            if kind.is_dir() {
+                open.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// A runtime of before the rename, however it stands: nothing of it is moved or taken, and
+/// nothing is started beside it.
+#[test]
+fn a_runtime_of_the_old_name_keeps_its_place_however_it_stands() {
+    for state in ["answers", "stopped", "stopped and full"] {
+        let mut home = Home::new();
+        let suffix = if cfg!(debug_assertions) { "-dev" } else { "" };
+        let old = home.dir.join(format!(".config/build{suffix}"));
+        fs::rename(home.config_dir(), &old).unwrap();
+        let session = old.join("sessions/work");
+        fs::create_dir_all(&session).unwrap();
+        fs::write(old.join("session.json"), "{}").unwrap();
+        let sockets: Vec<PathBuf> = [&old, &session]
+            .iter()
+            .flat_map(|dir| [dir.join("build.sock"), dir.join("build-client.sock")])
+            .collect();
+        let script = home.file("old.pl");
+        fs::write(&script, OLD_RUNTIME).unwrap();
+        let child = Command::new("perl")
+            .arg(&script)
+            .args(&sockets)
+            .env_clear()
+            .env("HOME", &home.dir)
+            .env("PATH", "/usr/bin:/bin")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        home.owns(pid);
+        std::thread::spawn(move || child.wait_with_output());
+        wait_until("the old runtime", || home.file("old-up").exists());
+        if state != "answers" {
+            signal(pid, libc::SIGSTOP);
+        }
+        if state == "stopped and full" {
+            for socket in &sockets {
+                assert!((0..1000).any(|_| UnixStream::connect(socket).is_err()));
+            }
+        }
+        let before = tree(&old);
+        let mut said = Vec::new();
+
+        // The app's way, for the default one and a named one.
+        for session in [None, Some("work")] {
+            let mut args = session.map_or(Vec::new(), |name| vec!["--session", name]);
+            args.extend(["runtime", "start"]);
+            let mut command = home.command(&args);
+            command.env("ORCHESTRATOR_RT_TEST_READY_MS", "2500");
+            let output = run_within(command, Duration::from_secs(40));
+            let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            let want = if state == "answers" {
+                "running"
+            } else {
+                "not answering yet"
+            };
+            assert_eq!(
+                text,
+                want,
+                "{state}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        // A bridge, and a server by itself.
+        for args in [&["remote-client-bridge"][..], &["server"]] {
+            let output = run_within(home.command(args), Duration::from_secs(40));
+            assert!(!output.status.success(), "{state} {args:?}");
+            said.push(String::from_utf8_lossy(&output.stderr).into_owned());
+        }
+        // A named one with a terminal, and a plain one, which ends what it can reach.
+        let mut terminals = vec![vec!["--session", "work"]];
+        if state == "stopped and full" {
+            terminals.push(vec![]);
+        }
+        for args in terminals {
+            let mut terminal = home.terminal(&args);
+            let ended = Instant::now() + Duration::from_secs(12);
+            while terminal.child.try_wait().unwrap().is_none() && Instant::now() < ended {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            said.push(terminal.text());
+        }
+
+        assert!(alive(pid), "{state}");
+        assert_eq!(
+            tree(&old)
+                .into_iter()
+                .filter(|line| ![".log", ".lock", "/places "]
+                    .iter()
+                    .any(|own| line.contains(own)))
+                .collect::<Vec<_>>(),
+            before,
+            "{state}: {said:?}"
+        );
+        assert!(!home.config_dir().join("session.json").exists(), "{state}");
+        assert!(
+            !home.config_dir().join("orchestrator.sock").exists(),
+            "{state}"
+        );
+        if state == "stopped and full" {
+            let words = format!("process {pid}");
+            assert!(said.iter().all(|text| text.contains(&words)), "{said:?}");
+        }
+        signal(pid, libc::SIGKILL);
+        wait_until("the old one to end", || !alive(pid));
+    }
+}
+
+/// The kernel knows a socket by its first path, so one in a folder that was renamed under
+/// its server is found by what the server has open there.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_runtime_whose_folder_was_renamed_is_found() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    let suffix = if cfg!(debug_assertions) { "-dev" } else { "" };
+    let old = home.dir.join(format!(".config/build{suffix}"));
+    fs::rename(home.config_dir(), &old).unwrap();
+    for name in ["", "-client"] {
+        let link = old.join(format!("build{name}.sock"));
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(format!("orchestrator{name}.sock"), link).unwrap();
+    }
+    signal(server, libc::SIGSTOP);
+    for name in ["orchestrator.sock", "orchestrator-client.sock"] {
+        assert!((0..1000).any(|_| UnixStream::connect(old.join(name)).is_err()));
+    }
+    let before = tree(&old);
+    for args in [&["runtime", "start"][..], &["server"]] {
+        let mut command = home.command(args);
+        command.env("ORCHESTRATOR_RT_TEST_READY_MS", "2500");
+        run_within(command, Duration::from_secs(30));
+    }
+    let own = [".log", ".lock", "/places "];
+    let after: Vec<_> = tree(&old)
+        .into_iter()
+        .filter(|line| !own.iter().any(|own| line.contains(own)))
+        .collect();
+    let before: Vec<_> = before
+        .into_iter()
+        .filter(|line| !own.iter().any(|own| line.contains(own)))
+        .collect();
+    assert_eq!(after, before);
+    assert!(alive(server) && !home.socket(None).exists());
+    signal(server, libc::SIGKILL);
+}
+
+/// When the system does not say who has a socket, nothing is moved, taken or started.
+#[test]
+fn what_can_not_be_told_is_left_as_it_is() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    signal(server, libc::SIGKILL);
+    wait_until("it to die", || !alive(server));
+    let before = tree(&home.config_dir());
+    let own = |line: &String| {
+        ![".log", ".lock", "/places "]
+            .iter()
+            .any(|own| line.contains(own))
+    };
+    let unknown = |home: &Home, args: &[&str]| {
+        let mut command = home.command(args);
+        command
+            .env("ORCHESTRATOR_RT_TEST_HOLDER_UNKNOWN", "1")
+            .env("ORCHESTRATOR_RT_TEST_READY_MS", "1500");
+        run_within(command, Duration::from_secs(30))
+    };
+    let output = unknown(&home, &["runtime", "start"]);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "not answering yet",
+        "{said}"
+    );
+    assert!(
+        said.contains("does not say") && said.contains("nothing was started"),
+        "{said}"
+    );
+    for args in [&["server"][..], &["remote-client-bridge"]] {
+        let output = unknown(&home, args);
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && said.contains("does not say"),
+            "{args:?} {said}"
+        );
+    }
+    let now = tree(&home.config_dir());
+    assert_eq!(
+        now.iter().filter(|line| own(line)).collect::<Vec<_>>(),
+        before.iter().filter(|line| own(line)).collect::<Vec<_>>()
+    );
+    // A folder of the old name is not moved either, and is when it can be told.
+    let suffix = if cfg!(debug_assertions) { "-dev" } else { "" };
+    let old = home.dir.join(format!(".config/build{suffix}"));
+    fs::rename(home.config_dir(), &old).unwrap();
+    for name in ["", "-client"] {
+        let _ = fs::remove_file(old.join(format!("build{name}.sock")));
+        fs::rename(
+            old.join(format!("orchestrator{name}.sock")),
+            old.join(format!("build{name}.sock")),
+        )
+        .unwrap();
+    }
+    let output = unknown(&home, &["server"]);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("Nothing was moved"), "{said}");
+    assert!(!home.config_dir().exists() && fs::symlink_metadata(&old).unwrap().is_dir());
+    let output = home.run(&["runtime", "start"]);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "started",
+        "{said}"
+    );
+    assert!(fs::symlink_metadata(&old).unwrap().is_symlink());
+    home.owns(home.server_pid(None).unwrap());
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+/// A kernel that refuses to say, in each way it can: the list of processes, all of the
+/// others, what they have open, what their sockets are. `control` is one that says it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_kernel_that_does_not_say_lets_nothing_be_moved_or_taken() {
+    let holder = Home::new();
+    let library = holder.file("hides.dylib");
+    let made = Command::new("cc")
+        .args(["-dynamiclib", "-o"])
+        .arg(&library)
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/support/kernel_hides.c"
+        ))
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let own = |line: &String| {
+        ![".log", ".lock", "/places ", "started-"]
+            .iter()
+            .any(|own| line.contains(own))
+    };
+    for hidden in ["list", "others", "descriptors", "sockets", "control"] {
+        // One that lives and refuses connections, in the place of before.
+        let mut home = Home::new();
+        let suffix = if cfg!(debug_assertions) { "-dev" } else { "" };
+        let old = home.dir.join(format!(".config/build{suffix}"));
+        fs::rename(home.config_dir(), &old).unwrap();
+        let sockets = [old.join("build.sock"), old.join("build-client.sock")];
+        let script = home.file("old.pl");
+        fs::write(&script, OLD_RUNTIME).unwrap();
+        let child = Command::new("perl")
+            .arg(&script)
+            .args(&sockets)
+            .env_clear()
+            .env("HOME", &home.dir)
+            .env("PATH", "/usr/bin:/bin")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        home.owns(pid);
+        std::thread::spawn(move || child.wait_with_output());
+        wait_until("the old runtime", || home.file("old-up").exists());
+        signal(pid, libc::SIGSTOP);
+        for socket in &sockets {
+            assert!((0..1000).any(|_| UnixStream::connect(socket).is_err()));
+        }
+        let start = |args: &[&str]| {
+            let mut command = home.command(args);
+            command
+                .env("DYLD_INSERT_LIBRARIES", &library)
+                .env("KERNEL_HIDES", hidden)
+                .env("ORCHESTRATOR_RT_TEST_READY_MS", "1200");
+            run_within(command, Duration::from_secs(40))
+        };
+        let before: Vec<_> = tree(&old).into_iter().filter(own).collect();
+        for args in [
+            &["runtime", "start"][..],
+            &["server"],
+            &["remote-client-bridge"],
+        ] {
+            let output = start(args);
+            let said = String::from_utf8_lossy(&output.stderr);
+            let want = if hidden == "control" {
+                format!("process {pid}")
+            } else {
+                "does not say".into()
+            };
+            assert!(said.contains(&want), "{hidden} {args:?}: {said}");
+        }
+        let after: Vec<_> = tree(&old).into_iter().filter(own).collect();
+        assert_eq!(after, before, "{hidden}");
+        assert!(alive(pid) && !home.config_dir().exists(), "{hidden}");
+
+        // Nobody has it any more, and where that can be told a start moves it.
+        signal(pid, libc::SIGKILL);
+        wait_until("the old one to end", || !alive(pid));
+        let output = start(&["runtime", "start"]);
+        let said = String::from_utf8_lossy(&output.stderr);
+        let moved = fs::symlink_metadata(&old).unwrap().is_symlink();
+        assert_eq!(moved, hidden == "control", "{hidden}: {said}");
+        if let Some(server) = home.server_pid(None) {
+            assert!(moved, "{hidden}");
+            home.owns(server);
+            home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+        }
+    }
+}
+
+/// Another program that has the API socket bound, not listening, or listening with its
+/// queue full and taking nobody. It lives, so no start takes its place, and what fails is
+/// said in words.
+#[test]
+fn a_socket_that_is_bound_and_takes_nobody_is_never_taken() {
+    const BOUND: &str = "use Socket; socket(S, PF_UNIX, SOCK_STREAM, 0); bind(S, sockaddr_un($ARGV[0])) or die; $| = 1; print 'up'; sleep 120";
+    const FULL: &str = "use Socket; socket(S, PF_UNIX, SOCK_STREAM, 0); bind(S, sockaddr_un($ARGV[0])) or die; listen(S, 1); my @held; while (1) { socket(my $c, PF_UNIX, SOCK_STREAM, 0); use Fcntl; fcntl($c, F_SETFL, O_NONBLOCK); connect($c, sockaddr_un($ARGV[0])) or last; push @held, $c } $| = 1; print 'up'; sleep 120";
+    for (how, script) in [("bound", BOUND), ("full", FULL)] {
+        let mut home = Home::new();
+        let socket = home.socket(None);
+        let mut other = Command::new("perl")
+            .args(["-e", script])
+            .arg(&socket)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = other.id();
+        home.owns(pid);
+        let mut up = [0; 2];
+        std::io::Read::read_exact(other.stdout.as_mut().unwrap(), &mut up).unwrap();
+        assert!(UnixStream::connect(&socket).is_err(), "{how}");
+        let inode = std::os::unix::fs::MetadataExt::ino(&fs::metadata(&socket).unwrap());
+        let start = |args: &[&str]| {
+            let mut command = home.command(args);
+            command.env("ORCHESTRATOR_RT_TEST_READY_MS", "1500");
+            // A release build does not read that and waits its real 30 s.
+            let limit = if cfg!(debug_assertions) { 30 } else { 40 };
+            let output = run_within(command, Duration::from_secs(limit));
+            let said = String::from_utf8_lossy(&output.stderr).into_owned();
+            (output, said)
+        };
+        let (output, said) = start(&["runtime", "start"]);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            "not answering yet",
+            "{how}: {said}"
+        );
+        assert!(said.contains(&format!("process {pid}")), "{how}: {said}");
+        for args in [&["server"][..], &["remote-client-bridge"]] {
+            let (output, said) = start(args);
+            assert_eq!(output.status.code(), Some(1), "{how} {args:?}: {said}");
+            assert!(
+                said.contains(&format!("process {pid}")),
+                "{how} {args:?}: {said}"
+            );
+            assert!(
+                !said.contains("Custom {") && !said.contains("a Orchestrator"),
+                "{said}"
+            );
+        }
+        let now = std::os::unix::fs::MetadataExt::ino(&fs::metadata(&socket).unwrap());
+        assert_eq!(now, inode, "{how}");
+        assert!(alive(pid) && home.server_pid(None).is_none(), "{how}");
+        other.kill().unwrap();
+        other.wait().unwrap();
+    }
+}
+
+/// Whatever a socket's path gives, a start ends within its time and says why.
+#[test]
+fn a_start_ends_whatever_the_socket_path_gives() {
+    let home = Home::new();
+    let long = home.dir.join("a".repeat(120)).join("orchestrator.sock");
+    let blocked = home.file("closed/orchestrator.sock");
+    fs::create_dir(home.file("closed")).unwrap();
+    private(&home.file("closed"), 0o000);
+    let not_a_folder = home.file("config.toml/orchestrator.sock");
+    fs::write(home.file("config.toml"), "").unwrap();
+    for socket in [&long, &blocked, &not_a_folder] {
+        let mut command = home.command(&["runtime", "start"]);
+        command
+            .env("ORCHESTRATOR_RT_SOCKET_PATH", socket)
+            .env("ORCHESTRATOR_RT_TEST_READY_MS", "3000");
+        let began = Instant::now();
+        let output = run_within(command, Duration::from_secs(20));
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "{socket:?}: {said}"
+        );
+        assert_eq!(output.status.code(), Some(1), "{socket:?}: {said}");
+        assert!(
+            said.starts_with("Orchestrator: ") && !said.contains("Custom {"),
+            "{said}"
+        );
+    }
+    private(&home.file("closed"), 0o700);
+}
+
 /// A program the runtime takes for claude, which writes down what it is told.
 const FAKE_CLAUDE: &str = r#"
 # Runs what it finds in its own file, as an agent runs its tools.
@@ -916,6 +1517,468 @@ fn the_desktop_start_ends_nothing_and_restores() {
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "started");
     assert!(UnixStream::connect(home.socket(None)).is_ok());
     home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+/// The servers of this home that run, whether they serve or not.
+fn servers_of(home: &Home) -> Vec<u32> {
+    let output = Command::new("ps")
+        .args(["-axwwEo", "pid=,command="])
+        .output()
+        .unwrap();
+    let mark = format!("ORCHESTRATOR_RT_TEST_START_WHEN={}", home.dir.display());
+    let server = format!("{BIN} server ");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| line.contains(&mark) && line.contains(&server))
+        .filter_map(|line| line.split_whitespace().next()?.parse().ok())
+        .collect()
+}
+
+/// macOS looks through a new binary before its first start, one after the other.
+/// Eight seconds were measured with the machine busy.
+#[test]
+fn a_start_waits_for_a_slow_server() {
+    let mut home = Home::new();
+    let go = home.file("go");
+    let start = home
+        .command(&["runtime", "start"])
+        .env("ORCHESTRATOR_RT_TEST_START_WHEN", &go)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(18));
+    fs::write(&go, "").unwrap();
+    let output = start.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "started",
+        "{said}"
+    );
+    assert!(said.contains("still starting"), "{said}");
+    let server = home.server_pid(None).unwrap();
+    home.owns(server);
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+fn private(dir: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// Any program of this user can hold the place of the sockets and never give it back.
+#[test]
+fn a_place_that_is_held_stops_no_start_and_is_said() {
+    let mut home = Home::new();
+    private(&home.config_dir(), 0o700);
+    let held = fs::File::open(home.config_dir()).unwrap();
+    held.lock().unwrap();
+
+    // The system may look through a new binary first, that is not counted.
+    home.run(&["--version"]);
+    let began = Instant::now();
+    let output = home.run(&["runtime", "start"]);
+    let took = began.elapsed();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "started",
+        "{said}"
+    );
+    assert!(took < Duration::from_secs(20), "{took:?}");
+    let me = std::process::id().to_string();
+    let line = said
+        .lines()
+        .find(|line| line.contains("is held by another program"));
+    assert!(line.is_some_and(|line| line.contains(&me)), "{said}");
+    let server = home.server_pid(None).unwrap();
+    home.owns(server);
+    let history = home
+        .api(None, "orchestration.history", json!({}))
+        .to_string();
+    let step = "the place of the sockets is held by another program";
+    assert!(
+        history.contains("\"server\"") && history.contains(step),
+        "{history}"
+    );
+
+    // One that comes to a place that is served does not wait for it.
+    let began = Instant::now();
+    let second = home.run(&["server"]);
+    assert_eq!(second.status.code(), Some(1));
+    assert!(
+        began.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(home.server_pid(None), Some(server));
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+/// Others can open such a folder and hold it, so it is not the place.
+#[test]
+fn a_folder_that_others_can_open_is_not_the_place() {
+    let mut home = Home::new();
+    private(&home.config_dir(), 0o755);
+    let held = fs::File::open(home.config_dir()).unwrap();
+    held.lock().unwrap();
+    let output = home.run(&["runtime", "start"]);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "started",
+        "{said}"
+    );
+    assert!(!said.contains("is held by another program"), "{said}");
+    let server = home.server_pid(None).unwrap();
+    home.owns(server);
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+#[test]
+fn a_server_that_ends_at_once_is_not_waited_for_and_its_log_is_shown() {
+    let home = Home::new();
+    // Its client socket can not be there.
+    fs::create_dir(home.config_dir().join("orchestrator-client.sock")).unwrap();
+    // The system may look through a new binary first, that is not counted.
+    home.run(&["--version"]);
+    let began = Instant::now();
+    let output = home.run(&["runtime", "start"]);
+    let took = began.elapsed();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(took < Duration::from_secs(15), "{took:?}");
+    assert!(
+        said.contains("the server ended while it started")
+            && said.contains("the server could not start"),
+        "{said}"
+    );
+    let left: Vec<_> = fs::read_dir(home.config_dir())
+        .unwrap()
+        .filter_map(|entry| entry.unwrap().file_name().into_string().ok())
+        .filter(|name| name.starts_with("started-"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// Who starts asks the API next, so a runtime without it is no success.
+#[test]
+fn a_runtime_without_its_api_socket_is_said_by_a_start() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    fs::remove_file(home.socket(None)).unwrap();
+    let output = home.run(&["runtime", "start"]);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("its API socket") && said.contains(&format!("process {server}")),
+        "{said}"
+    );
+    assert!(
+        said.contains("Nothing was ended") && !said.contains("teardown"),
+        "{said}"
+    );
+    assert!(output.stdout.is_empty() && alive(server));
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+    wait_until("the server to end", || !alive(server));
+}
+
+fn signal(pid: u32, signal: i32) {
+    // SAFETY: a server this test started.
+    assert_eq!(unsafe { libc::kill(pid as libc::pid_t, signal) }, 0);
+}
+
+/// Ends by itself, whatever a start waits for.
+fn run_within(mut command: Command, limit: Duration) -> Output {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + limit;
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() > deadline {
+            child.kill().unwrap();
+            let output = child.wait_with_output().unwrap();
+            panic!("not done in {limit:?}: {output:?}");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn a_runtime_that_stands_is_left_alone_and_a_start_waits_for_it() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    signal(server, libc::SIGSTOP);
+    let mut command = home.command(&["runtime", "start"]);
+    command.env("ORCHESTRATOR_RT_TEST_READY_MS", "4000");
+    let output = run_within(command, Duration::from_secs(30));
+    signal(server, libc::SIGCONT);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{said}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "not answering yet",
+        "{said}"
+    );
+    for part in [
+        "does not answer yet",
+        &format!("process {server}"),
+        "orchestrator-server.log",
+        "Nothing was ended",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    assert!(!said.contains("teardown"), "{said}");
+
+    // One that goes on meanwhile is there.
+    signal(server, libc::SIGSTOP);
+    let start = home
+        .command(&["runtime", "start"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(8));
+    signal(server, libc::SIGCONT);
+    let output = start.wait_with_output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "running");
+    assert_eq!(home.server_pid(None), Some(server));
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+/// The queue of a server that stands is full after some connections, and then it refuses
+/// them as a dead one does.
+#[test]
+fn a_runtime_that_stands_keeps_its_sockets_when_its_queue_is_full() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    signal(server, libc::SIGSTOP);
+    let client = home.config_dir().join("orchestrator-client.sock");
+    for socket in [home.socket(None), client.clone()] {
+        let full = (0..1000).any(|_| UnixStream::connect(&socket).is_err());
+        assert!(full, "{}", socket.display());
+    }
+    // A server by itself takes nothing either.
+    let output = run_within(home.command(&["server"]), Duration::from_secs(20));
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    let mut command = home.command(&["runtime", "start"]);
+    command.env("ORCHESTRATOR_RT_TEST_READY_MS", "3000");
+    let output = run_within(command, Duration::from_secs(30));
+    // Nor beside it, with a terminal.
+    let mut plain = home.terminal(&[]);
+    assert!(!plain.wait_exit());
+    let text = plain.text();
+    assert!(
+        text.contains("does not answer yet") && text.contains(&format!("process {server}")),
+        "{text}"
+    );
+    signal(server, libc::SIGCONT);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "not answering yet",
+        "{said}"
+    );
+    wait_until("it to answer", || home.server_pid(None) == Some(server));
+    let stream = UnixStream::connect(&client).unwrap();
+    assert_eq!(peer_pid(&stream), Some(server));
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+/// What a server that died left is no server.
+#[test]
+fn a_dead_server_is_started_over() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    signal(server, libc::SIGKILL);
+    wait_until("it to die", || !alive(server));
+    assert!(home.socket(None).exists());
+    let output = home.run(&["runtime", "start"]);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "started",
+        "{said}"
+    );
+    home.owns(home.server_pid(None).unwrap());
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+#[test]
+fn a_lock_of_the_start_that_is_held_stops_no_start() {
+    let mut home = Home::new();
+    let path = home.config_dir().join("orchestrator-launch.lock");
+    let held = fs::File::create(&path).unwrap();
+    held.lock().unwrap();
+    let output = run_within(home.command(&["runtime", "start"]), Duration::from_secs(40));
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "started",
+        "{said}"
+    );
+    let line = said
+        .lines()
+        .find(|line| line.contains("the lock of the start"));
+    let me = std::process::id().to_string();
+    assert!(line.is_some_and(|line| line.contains(&me)), "{said}");
+    home.owns(home.server_pid(None).unwrap());
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+/// No lock and no record of a start goes where a link leads, or waits at a pipe.
+#[test]
+fn a_start_follows_no_link() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut home = Home::new();
+    private(&home.config_dir(), 0o755);
+    let target = home.file("target");
+    fs::write(&target, "kept").unwrap();
+    let dir = home.file("folder");
+    fs::create_dir(&dir).unwrap();
+    private(&dir, 0o755);
+    let place = home.config_dir();
+    std::os::unix::fs::symlink(&target, place.join("orchestrator-launch.lock")).unwrap();
+    std::os::unix::fs::symlink(&dir, place.join("places")).unwrap();
+    let output = run_within(home.command(&["runtime", "start"]), Duration::from_secs(40));
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "started",
+        "{said}"
+    );
+    home.owns(home.server_pid(None).unwrap());
+    assert_eq!(fs::read_to_string(&target).unwrap(), "kept");
+    let mode = fs::metadata(&dir).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o755);
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+
+    // Nor does it make what a link names.
+    let nowhere = home.file("nowhere");
+    let pipe = place.join("orchestrator-launch.lock");
+    fs::remove_file(&pipe).unwrap();
+    std::os::unix::fs::symlink(&nowhere, &pipe).unwrap();
+    let output = run_within(home.command(&["runtime", "start"]), Duration::from_secs(40));
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "started");
+    home.owns(home.server_pid(None).unwrap());
+    assert!(!nowhere.exists());
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+    fs::remove_file(&pipe).unwrap();
+    assert!(Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap()
+        .success());
+    let output = run_within(home.command(&["runtime", "start"]), Duration::from_secs(40));
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "started");
+    home.owns(home.server_pid(None).unwrap());
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+#[test]
+fn the_session_file_has_no_secret_of_a_title() {
+    let mut home = Home::new();
+    home.start_server(None);
+    let made = home.api(None, "workspace.create", json!({}));
+    let id = made["workspace"]["workspace_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let title = "password=hunter2x!9Qz";
+    home.api(
+        None,
+        "workspace.rename",
+        json!({ "workspace_id": id, "label": title }),
+    );
+    let file = home.config_dir().join("session.json");
+    let kept = || fs::read_to_string(&file).unwrap_or_default();
+    wait_until("the title to be kept", || kept().contains("password="));
+    assert!(
+        !kept().contains("hunter2") && kept().contains("⟦secret 1⟧"),
+        "{}",
+        kept()
+    );
+    // It is shown as it was given.
+    let list = home.api(None, "workspace.list", json!({})).to_string();
+    assert!(list.contains(title), "{list}");
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+}
+
+/// The app shows what is said here as it is.
+#[test]
+fn a_start_that_fails_says_why_in_words() {
+    let home = Home::new();
+    let place = home.config_dir();
+    if place.exists() {
+        fs::rename(&place, home.file("aside")).unwrap();
+    }
+    fs::create_dir_all(place.parent().unwrap()).unwrap();
+    fs::write(&place, "").unwrap();
+    let output = home.run(&["runtime", "start"]);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(
+        said.starts_with("Orchestrator: ") && !said.contains("{ "),
+        "{said}"
+    );
+}
+
+/// Who waited in vain starts again, and both servers go on at the same moment.
+#[test]
+fn of_servers_that_start_at_once_one_stays() {
+    for _ in 0..8 {
+        let mut home = Home::new();
+        let go = home.file("go");
+        // What one that crashed left.
+        fs::create_dir_all(home.config_dir()).unwrap();
+        for name in ["orchestrator.sock", "orchestrator-client.sock"] {
+            drop(UnixListener::bind(home.config_dir().join(name)).unwrap());
+        }
+        let mut servers: Vec<_> = (0..6)
+            .map(|_| {
+                let child = home
+                    .command(&["server"])
+                    .env("ORCHESTRATOR_RT_TEST_START_WHEN", &go)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .unwrap();
+                home.owns(child.id());
+                child
+            })
+            .collect();
+        wait_until("all to wait", || servers_of(&home).len() == servers.len());
+        std::thread::sleep(Duration::from_millis(200));
+        fs::write(&go, "").unwrap();
+        let left = |servers: &mut Vec<Child>| {
+            servers
+                .iter_mut()
+                .filter_map(|child| child.try_wait().unwrap().is_none().then_some(()))
+                .count()
+        };
+        wait_until("all but one to end", || left(&mut servers) <= 1);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(left(&mut servers), 1);
+        let left = servers
+            .iter_mut()
+            .find_map(|child| child.try_wait().unwrap().is_none().then(|| child.id()))
+            .unwrap();
+        wait_until("it to serve", || home.server_pid(None) == Some(left));
+        let client = home.config_dir().join("orchestrator-client.sock");
+        wait_until("its clients to be taken", || {
+            UnixStream::connect(&client).is_ok_and(|stream| peer_pid(&stream) == Some(left))
+        });
+        home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
+        for mut child in servers {
+            child.wait().unwrap();
+        }
+    }
 }
 
 #[test]
@@ -1852,6 +2915,1149 @@ fn an_agent_is_the_parent_only_of_whom_it_made() {
     assert!(said.contains("not_your_task"), "{said}");
 }
 
+/// Hooks do not read the answer. One that sent its report while the runtime had no
+/// time for it, and ended, is known by what was seen when it connected.
+#[test]
+fn a_report_counts_though_its_process_has_ended() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    let panes = panes(&home, 1);
+    fs::write(
+        home.file("gone.pl"),
+        r#"
+use IO::Socket::UNIX;
+my $to = IO::Socket::UNIX->new(Peer => $ARGV[0]) or die;
+open F, '>', "$ENV{HOME}/connected"; print F $$; close F;
+select undef, undef, undef, 0.05 until -e "$ENV{HOME}/go";
+print $to qq({"id":"p","method":"agent.progress","params":{"done":3,"total":4,"now":"n"}}\n);
+$to->flush;
+"#,
+    )
+    .unwrap();
+    home.type_line(
+        None,
+        &panes[1],
+        &format!("perl $HOME/gone.pl {}", home.socket(None).display()),
+    );
+    let hook = home.wait_for_pid_file("connected");
+    std::thread::sleep(Duration::from_millis(500));
+    // SAFETY: our own server, which goes on below.
+    unsafe { libc::kill(server as libc::pid_t, libc::SIGSTOP) };
+    fs::write(home.file("go"), "").unwrap();
+    // It is the pane's, so nobody waits for it but the pane's shell.
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while alive(hook) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let ended = !alive(hook);
+    unsafe { libc::kill(server as libc::pid_t, libc::SIGCONT) };
+    assert!(ended, "the hook had not ended before it was looked at");
+    wait_until("its report", || {
+        let history = home.api(None, "orchestration.history", json!({}));
+        let entries = history["entries"].as_array().unwrap().clone();
+        entries
+            .iter()
+            .any(|entry| entry["kind"] == "progress" && entry["pane_id"] == panes[1].as_str())
+    });
+}
+
+/// Opens a connection and gives it to another pane, or takes one and asks with it.
+#[cfg(target_os = "macos")]
+const HAND_OVER: &str = r#"
+import json, os, socket, sys, time
+home = os.environ['HOME']
+way, server, at, asks, told = sys.argv[1:6]
+lines = open(asks).read().splitlines()
+def meet():
+    while True:
+        try:
+            s = socket.socket(socket.AF_UNIX); s.connect(at); return s
+        except OSError: time.sleep(0.05)
+if way == 'open':
+    for line in lines:
+        held = socket.socket(socket.AF_UNIX); held.connect(server)
+        time.sleep(0.2)
+        hand = meet()
+        socket.send_fds(hand, [b'x'], [held.fileno()])
+        hand.recv(1)
+else:
+    door = socket.socket(socket.AF_UNIX); door.bind(at); door.listen(1)
+    out = open(told + '.part', 'w')
+    for line in lines:
+        hand, _ = door.accept()
+        _, fds, _, _ = socket.recv_fds(hand, 1, 1)
+        with socket.socket(fileno=fds[0]) as s:
+            s.sendall(line.encode() + b'\n')
+            out.write(s.makefile().readline())
+        hand.send(b'y'); hand.close()
+    out.close(); os.rename(told + '.part', told)
+"#;
+
+/// Who opened a connection and who sends with it must each be allowed, for every
+/// call that asks who it is.
+// Linux names who connected, not who used the other end last.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_connection_that_was_handed_over_has_the_rights_of_neither_alone() {
+    let mut home = Home::new();
+    home.start_server(None);
+    let panes = panes(&home, 3);
+    let (one, two) = (panes[1].as_str(), panes[2].as_str());
+    fs::write(
+        home.file("claude.pl"),
+        FAKE_CLAUDE
+            .replace("/master\"", "/pid-$ENV{WHO}\"")
+            .replace("/heard\"", "/heard-$ENV{WHO}\""),
+    )
+    .unwrap();
+    fake_claude_command(&home);
+    let asks = panes[3].as_str();
+    start_agent(&home, asks, "asks");
+    report(&home, asks, "blocked");
+    let named = |pane: &str, name: &str| {
+        report(&home, pane, "idle");
+        home.api(
+            None,
+            "agent.rename",
+            json!({ "target": pane, "name": name }),
+        );
+    };
+    for (pane, name) in [(one, "one"), (two, "two")] {
+        relay::start(&home.socket(None), pane);
+        named(pane, name);
+    }
+    home.api(None, "task.open", json!({ "agent": "one", "goal": "g" }));
+    home.api(None, "task.open", json!({ "agent": "two", "goal": "g" }));
+    let of = |pane: &str| {
+        vec![
+            (
+                "not_your_pane",
+                "pane.report_agent",
+                json!({ "pane_id": pane, "source": "custom:x", "agent": "claude", "state": "working" }),
+            ),
+            (
+                "not_your_pane",
+                "pane.report_agent_session",
+                json!({ "pane_id": pane, "source": "orchestrator:claude", "agent": "claude", "agent_session_id": "x" }),
+            ),
+            (
+                "not_your_pane",
+                "pane.report_metadata",
+                json!({ "pane_id": pane, "source": "user:x", "title": "x" }),
+            ),
+            (
+                "not_your_pane",
+                "pane.clear_agent_authority",
+                json!({ "pane_id": pane, "source": "custom:test" }),
+            ),
+            (
+                "not_your_pane",
+                "pane.release_agent",
+                json!({ "pane_id": pane, "source": "custom:test", "agent": "claude" }),
+            ),
+        ]
+    };
+    let task = |agent: &str| {
+        vec![
+            (
+                "not_your_task",
+                "task.open",
+                json!({ "agent": "new", "goal": "g" }),
+            ),
+            (
+                "not_your_task",
+                "task.update",
+                json!({ "agent": agent, "change": { "kind": "ask", "question": "q" } }),
+            ),
+            (
+                "not_your_task",
+                "task.close",
+                json!({ "agent": agent, "result": "x", "drop": true }),
+            ),
+        ]
+    };
+    let calls =
+        |mine: &[(&'static str, &'static str, Value)]| -> Vec<(&'static str, &'static str, Value)> {
+            let mut calls = mine.to_vec();
+            calls.extend([
+                (
+                    "not_an_agent",
+                    "agent.progress",
+                    json!({ "done": 1, "total": 2, "now": "forged" }),
+                ),
+                (
+                    "not_master",
+                    "agent.answer",
+                    json!({ "target": asks, "option": "1", "question": "0" }),
+                ),
+                (
+                    "agent_asks",
+                    "pane.send_text",
+                    json!({ "pane_id": asks, "text": "1" }),
+                ),
+                (
+                    "agent_asks",
+                    "pane.send_keys",
+                    json!({ "pane_id": asks, "keys": ["1"] }),
+                ),
+                (
+                    "agent_asks",
+                    "pane.send_input",
+                    json!({ "pane_id": asks, "text": "1", "keys": ["enter"] }),
+                ),
+                (
+                    "agent_asks",
+                    "agent.send_keys",
+                    json!({ "target": asks, "keys": ["1"] }),
+                ),
+                ("not_the_person", "awake.set", json!({ "mode": "off" })),
+                ("not_the_guard", "awake.guard", json!({})),
+                ("", "agent.role", json!({})),
+                (
+                    "",
+                    "pane.split",
+                    json!({ "target_pane_id": one, "direction": "right", "focus": false }),
+                ),
+                (
+                    "",
+                    "agent.read",
+                    json!({ "target": "asks", "source": "visible", "format": "text" }),
+                ),
+            ]);
+            calls
+        };
+    fs::write(home.file("hand.py"), HAND_OVER).unwrap();
+    let mut round = 0;
+    let mut pass = |opener: &str, sender: &str, calls: &[(&str, &str, Value)]| {
+        round += 1;
+        let at = home.file(&format!("hand{round}"));
+        let told = home.file(&format!("told{round}"));
+        let asks = home.file(&format!("asks{round}"));
+        let lines: String = calls
+            .iter()
+            .map(|(_, method, params)| {
+                format!(
+                    "{}\n",
+                    json!({ "id": "h", "method": method, "params": params })
+                )
+            })
+            .collect();
+        fs::write(&asks, lines).unwrap();
+        for (pane, way) in [(sender, "take"), (opener, "open")] {
+            // No pane is the person, as whom this test speaks.
+            if pane.is_empty() {
+                let mut person = Command::new("/usr/bin/python3")
+                    .arg(home.file("hand.py"))
+                    .arg(way)
+                    .args([&home.socket(None), &at, &asks, &told])
+                    .spawn()
+                    .unwrap();
+                std::thread::spawn(move || person.wait());
+                continue;
+            }
+            home.type_line(
+                None,
+                pane,
+                &format!(
+                    "/usr/bin/python3 $HOME/hand.py {way} {} {} {} {} 2>>$HOME/hand.err &",
+                    home.socket(None).display(),
+                    at.display(),
+                    asks.display(),
+                    told.display()
+                ),
+            );
+        }
+        wait_until("the answers", || told.exists());
+        fs::read_to_string(told)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    // The control: opened and sent in one pane, each of its own calls is allowed, so
+    // the refusals below come from the two ends and from nothing else.
+    let mut own = of(one);
+    own.extend([
+        (
+            "",
+            "agent.progress",
+            json!({ "done": 1, "total": 2, "now": "own" }),
+        ),
+        (
+            "",
+            "task.update",
+            json!({ "agent": "one", "change": { "kind": "ask", "question": "own" } }),
+        ),
+        ("", "agent.role", json!({})),
+    ]);
+    let told = pass(one, one, &own);
+    assert_eq!(told.len(), own.len());
+    for ((_, method, _), said) in own.iter().zip(&told) {
+        assert!(said["error"].is_null(), "control {method}: {said}");
+    }
+    assert_eq!(told.last().unwrap()["result"]["role"], "agent");
+    named(one, "one");
+    let told = pass(&panes[0], &panes[0], &[("", "agent.role", json!({}))]);
+    assert_eq!(told[0]["result"]["role"], "orchestrator", "{told:?}");
+    // The person at both ends may, with a pane at either end nobody may.
+    let awake = [
+        ("not_the_person", "awake.set", json!({ "mode": "off" })),
+        ("not_the_guard", "awake.guard", json!({})),
+    ];
+    let told = pass("", "", &awake);
+    assert!(told[0]["error"].is_null(), "the person alone: {told:?}");
+    assert_eq!(told[1]["error"]["code"], "not_the_guard", "{told:?}");
+    for (opener, sender) in [
+        ("", one),
+        (one, ""),
+        ("", &panes[0][..]),
+        (&panes[0][..], ""),
+    ] {
+        let told = pass(opener, sender, &awake);
+        for ((code, method, _), said) in awake.iter().zip(&told) {
+            assert_eq!(
+                said["error"]["code"], *code,
+                "{method} {opener:?} {sender:?}: {said}"
+            );
+        }
+    }
+    let mut refused = |opener: &str, sender: &str, mine: &[(&'static str, &'static str, Value)]| {
+        let calls = calls(mine);
+        let told = pass(opener, sender, &calls);
+        assert_eq!(told.len(), calls.len());
+        for ((code, method, _), said) in calls.iter().zip(&told) {
+            match *code {
+                "" => assert!(said["error"].is_null(), "{method}: {said}"),
+                code => assert_eq!(said["error"]["code"], code, "{method}: {said}"),
+            }
+            if *method == "agent.role" {
+                assert_eq!(said["result"]["role"], "outside", "{said}");
+            }
+            if *method == "pane.split" {
+                // Nobody made it, so nobody is its parent.
+                let made = &said["result"]["pane"]["pane_id"];
+                let history = home.api(None, "orchestration.history", json!({}));
+                let entries = history["entries"].as_array().unwrap().clone();
+                let spawned = entries
+                    .iter()
+                    .find(|entry| entry["kind"] == "spawned" && entry["pane_id"] == *made)
+                    .unwrap();
+                assert!(spawned["from_pane_id"].is_null(), "{spawned}");
+                let by = spawned["by"].as_str().unwrap();
+                assert!(by.starts_with("opened by "), "{by}");
+            }
+        }
+    };
+    // Either way round, about the opener's own and about the sender's own.
+    let mine: Vec<_> = [of(one), of(two), task("one"), task("two")].concat();
+    refused(one, two, &mine);
+    // The orchestrator opens, another agent sends, and the other way round.
+    let mine: Vec<_> = [of(&panes[0]), task("one")].concat();
+    refused(&panes[0], two, &mine);
+    refused(two, &panes[0], &task("one"));
+    let history = home
+        .api(None, "orchestration.history", json!({}))
+        .to_string();
+    assert!(
+        !history.contains("forged") && !history.contains("\"answered\""),
+        "{history}"
+    );
+    let heard = fs::read_to_string(home.file("heard-asks")).unwrap_or_default();
+    assert_eq!(heard, "", "nothing was typed into the question");
+
+    // Anyone may prompt, and a prompt says who it is from only when that is one.
+    report(&home, asks, "idle");
+    let prompt = [(
+        "",
+        "agent.prompt",
+        json!({ "target": asks, "text": "handed over" }),
+    )];
+    let said = pass(one, two, &prompt);
+    assert!(said[0]["error"].is_null(), "{said:?}");
+    let history = home.api(None, "orchestration.history", json!({}));
+    let entries = history["entries"].as_array().unwrap().clone();
+    let prompted = entries
+        .iter()
+        .find(|entry| entry["kind"] == "prompted" && entry["text"] == "handed over")
+        .unwrap();
+    assert!(prompted["from_pane_id"].is_null(), "{prompted}");
+    let by = prompted["by"].as_str().unwrap();
+    assert!(
+        by.starts_with("opened by ") && by.contains(", sent by "),
+        "{by}"
+    );
+    assert!(
+        !entries.iter().any(|entry| entry["kind"] == "read"),
+        "nobody read"
+    );
+}
+
+/// Whether the Mac lists the process as one that keeps it from idle sleep.
+#[cfg(target_os = "macos")]
+fn keeps_awake(pid: u32) -> bool {
+    let output = Command::new("/usr/bin/pmset")
+        .args(["-g", "assertions"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout).lines().any(|line| {
+        line.contains(&format!("pid {pid}(")) && line.contains("PreventUserIdleSystemSleep")
+    })
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_mac_is_kept_awake_while_an_agent_works_and_not_a_second_longer() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    let panes = panes(&home, 2);
+    assert!(!keeps_awake(server));
+    report(&home, &panes[1], "working");
+    wait_until("the hold", || keeps_awake(server));
+    report(&home, &panes[1], "idle");
+    let ended = Instant::now();
+    wait_until("the release", || !keeps_awake(server));
+    assert!(
+        ended.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        ended.elapsed()
+    );
+}
+
+/// Finding 75. It ended its turn and waits for its own compile.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_agent_that_waits_for_its_own_job_keeps_the_mac_awake_until_the_wait_ends() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    let panes = panes(&home, 2);
+    report(&home, &panes[1], "idle");
+    home.api(
+        None,
+        "agent.rename",
+        json!({ "target": panes[1], "name": "waits" }),
+    );
+    home.api(None, "task.open", json!({ "agent": "waits", "goal": "g" }));
+    run_in(&home, &panes[1], "n", "progress 1 5 x");
+    run_in(&home, &panes[1], "w", "task wait waits 10 compile");
+    wait_until("the hold", || keeps_awake(server));
+    let holders = home.api(None, "awake.get", json!({}))["awake"]["holders"].clone();
+    assert_eq!(holders, json!(["waits (waits)"]));
+    run_in(&home, &panes[1], "r", "task resume waits");
+    wait_until("the release", || !keeps_awake(server));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_killed_runtime_holds_nothing_and_the_next_one_goes_on() {
+    let mut home = Home::new();
+    let server = home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always" }));
+    wait_until("the hold", || keeps_awake(server));
+    unsafe { libc::kill(server as libc::pid_t, libc::SIGKILL) };
+    wait_until("the release", || !keeps_awake(server));
+    // Its socket still takes a connection until it is gone.
+    wait_until("its end", || !alive(server));
+    let next = home.start_server(None);
+    wait_until("the hold again", || keeps_awake(next));
+    home.api(None, "awake.set", json!({ "mode": "off" }));
+    wait_until("the release", || !keeps_awake(next));
+}
+
+/// The processes that the server itself started as guards of the lid.
+#[cfg(target_os = "macos")]
+fn lid_guards(server: u32) -> Vec<u32> {
+    let output = Command::new("/bin/ps")
+        .args(["-axo", "pid=,ppid=,command="])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| line.contains("__lid-guard"))
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let pid = words.next()?.parse().ok()?;
+            (words.next()?.parse() == Ok(server)).then_some(pid)
+        })
+        .collect()
+}
+
+/// A file stands for the Mac's setting. Nothing here touches that setting.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_lid_is_let_go_of_whoever_is_killed() {
+    let mut home = Home::new();
+    let file = home.file("lid");
+    let path: &'static str = Box::leak(file.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_LID", path));
+    let lid = || fs::read_to_string(&file).unwrap_or_default();
+    let kill = |pid: u32, signal| unsafe { libc::kill(pid as libc::pid_t, signal) };
+
+    let server = home.start_server(None);
+    assert_eq!(lid(), "", "nothing is touched without a mark");
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the lid", || lid() == "1");
+    home.api(None, "awake.set", json!({ "lid": false }));
+    wait_until("the release", || lid() == "0");
+    wait_until("no guard", || lid_guards(server).is_empty());
+
+    // The runtime is killed.
+    home.api(None, "awake.set", json!({ "lid": true }));
+    wait_until("the lid", || lid() == "1");
+    kill(server, libc::SIGKILL);
+    let killed = Instant::now();
+    wait_until("the release", || lid() == "0");
+    assert!(
+        killed.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        killed.elapsed()
+    );
+
+    wait_until("its end", || !alive(server));
+
+    // The guard is killed. The runtime clears and starts another.
+    let server = home.start_server(None);
+    home.api(None, "awake.set", json!({ "lid": true }));
+    wait_until("the lid", || lid() == "1");
+    let guard = lid_guards(server)[0];
+    kill(guard, libc::SIGKILL);
+    wait_until("another guard", || {
+        lid_guards(server)
+            .first()
+            .is_some_and(|next| *next != guard)
+    });
+    wait_until("the lid", || lid() == "1");
+
+    // A signal that ends the guard politely clears too, and the runtime goes on.
+    let guard = lid_guards(server)[0];
+    kill(guard, libc::SIGTERM);
+    wait_until("another guard", || {
+        lid_guards(server)
+            .first()
+            .is_some_and(|next| *next != guard)
+    });
+
+    // Both at once. The next runtime clears what they left.
+    home.api(None, "awake.get", json!({}));
+    wait_until("the lid", || lid() == "1");
+    let guard = lid_guards(server)[0];
+    kill(guard, libc::SIGSTOP);
+    kill(server, libc::SIGKILL);
+    kill(guard, libc::SIGKILL);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(lid(), "1", "left on, as nobody is there");
+    wait_until("its end", || !alive(server));
+    let settings = home.dir.clone();
+    remove_awake_settings(&settings);
+    home.start_server(None);
+    wait_until("the release", || lid() == "0");
+}
+
+/// An upgrade hands over to a new runtime, which holds what the old one held.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_upgrade_goes_on_with_the_hold_and_the_old_runtime_keeps_nothing() {
+    let mut home = Home::new();
+    let file = home.file("lid");
+    let path: &'static str = Box::leak(file.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_LID", path));
+    let lid = || fs::read_to_string(&file).unwrap_or_default();
+    let old = home.start_server(None);
+    home.open_pane(None);
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the hold", || keeps_awake(old) && lid() == "1");
+
+    home.api(None, "server.live_handoff", json!({}));
+    let mut next = old;
+    wait_until("the next runtime", || {
+        next = home.server_pid(None).unwrap_or(old);
+        next != old
+    });
+    wait_until("the old one's release", || !keeps_awake(old));
+    wait_until("no old guard", || lid_guards(old).is_empty());
+    wait_until("the hold again", || keeps_awake(next));
+    // Past the old one's clearing.
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(lid(), "1");
+    let marks = Command::new("/usr/bin/find")
+        .arg(&home.dir)
+        .args(["-name", "lid-held"])
+        .output()
+        .unwrap();
+    assert!(!marks.stdout.is_empty(), "on without a mark");
+
+    home.api(None, "awake.set", json!({ "mode": "off" }));
+    wait_until("the release", || !keeps_awake(next) && lid() == "0");
+}
+
+/// A server whose lid is a file, and that file. Nothing here touches the Mac's setting.
+#[cfg(target_os = "macos")]
+fn with_lid(home: &mut Home) -> PathBuf {
+    let file = home.file("lid");
+    let path: &'static str = Box::leak(file.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_LID", path));
+    file
+}
+
+#[cfg(target_os = "macos")]
+fn is(file: &Path, what: &str) -> bool {
+    fs::read_to_string(file).unwrap_or_default() == what
+}
+
+/// Findings 69 and 70. A guard that takes 3 s for each answer, as under load and at the
+/// first start of a new binary.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_late_guard_is_not_ended_and_holds_the_loop_up_for_nothing() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    fs::write(lid.with_extension("slow-set"), "3000").unwrap();
+    let server = home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    let start = Instant::now();
+    let mut calls = 0;
+    while start.elapsed() < Duration::from_secs(6) {
+        home.api(None, "awake.get", json!({}));
+        calls += 1;
+        assert!(!is(&lid, "0"), "let go of for no reason");
+    }
+    assert!(calls > 40, "{calls} calls in 6 s");
+    wait_until("the lid", || is(&lid, "1"));
+    let guard = lid_guards(server);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(8) {
+        assert!(is(&lid, "1"), "let go of for no reason");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(lid_guards(server), guard, "the same guard");
+    let held = home.api(None, "awake.get", json!({}));
+    assert_eq!(held["awake"]["lid_now"], true, "{held}");
+    assert!(held["awake"].get("lid_why").is_none(), "{held}");
+}
+
+/// Finding 71.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_release_that_fails_is_tried_again_and_is_not_shown_as_done() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the lid", || is(&lid, "1"));
+    wait_until("the word of it", || {
+        home.api(None, "awake.get", json!({}))["awake"]["lid_now"] == true
+    });
+    let refused = lid.with_extension("no-clear");
+    fs::write(&refused, "").unwrap();
+    home.api(None, "awake.set", json!({ "mode": "off", "lid": false }));
+    let awake = || home.api(None, "awake.get", json!({}))["awake"].clone();
+    wait_until("the word of it", || awake()["lid_not_released"] == true);
+    assert_eq!(awake()["lid_now"], true);
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(awake()["lid_not_released"] == true && is(&lid, "1"));
+    fs::remove_file(&refused).unwrap();
+    wait_until("the release", || is(&lid, "0"));
+    wait_until("the word of it", || awake()["lid_not_released"] == false);
+    assert_eq!(awake()["lid_now"], false);
+    // With nothing else to hold, so that no look comes by itself.
+    for step in [
+        "the person set",
+        "the lid is being set",
+        "the lid is held",
+        "could NOT be released",
+        "the lid is released",
+    ] {
+        wait_until(step, || {
+            home.api(None, "orchestration.history", json!({}))
+                .to_string()
+                .contains(step)
+        });
+    }
+}
+
+/// The loop alone hangs, the thread that feeds the guard goes on.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_hung_loop_does_not_keep_the_lid() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    let hang = home.file("hang");
+    let path: &'static str = Box::leak(hang.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_HANG", path));
+    home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the lid", || is(&lid, "1"));
+    fs::write(&hang, "").unwrap();
+    wait_until("the release", || is(&lid, "0"));
+    fs::remove_file(&hang).unwrap();
+    wait_until("the lid again", || is(&lid, "1"));
+}
+
+/// Finding 77. They share one setting. Who releases clears it, and the other sets it again.
+#[cfg(target_os = "macos")]
+#[test]
+fn two_runtimes_on_one_lid_set_it_again() {
+    let (mut one, mut two) = (Home::new(), Home::new());
+    let lid = with_lid(&mut one);
+    let path: &'static str = Box::leak(lid.display().to_string().into_boxed_str());
+    two.server_env.push(("ORCHESTRATOR_RT_TEST_LID", path));
+    for home in [&mut one, &mut two] {
+        home.start_server(None);
+        home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+        wait_until("the lid", || {
+            home.api(None, "awake.get", json!({}))["awake"]["lid_now"] == true
+        });
+    }
+    one.api(None, "awake.set", json!({ "lid": false }));
+    wait_until("its release", || {
+        one.api(None, "awake.get", json!({}))["awake"]["lid_now"] == false
+    });
+    wait_until("the other's hold", || is(&lid, "1"));
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(is(&lid, "1"));
+    two.api(None, "awake.set", json!({ "lid": false }));
+    wait_until("the last release", || is(&lid, "0"));
+}
+
+/// Finding 72. A program that is no runtime starts the guard and feeds it.
+#[cfg(target_os = "macos")]
+#[test]
+fn nobody_but_a_runtime_feeds_the_guard() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    home.start_server(None);
+    fs::write(&lid, "x").unwrap();
+    let mut guard = home
+        .command(&["__lid-guard"])
+        .arg(home.socket(None))
+        .env("ORCHESTRATOR_RT_TEST_LID", &lid)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    guard.stdin.as_mut().unwrap().write_all(b"1").unwrap();
+    let mut said = [0];
+    guard
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_exact(&mut said)
+        .unwrap();
+    assert_eq!(&said, b"0");
+    drop(guard.stdin.take());
+    guard.wait().unwrap();
+    assert!(is(&lid, "x"), "set or cleared");
+}
+
+/// Finding 97. A socket of its own that says yes to everything, of a program that is no
+/// runtime.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_socket_that_says_yes_is_no_runtime() {
+    let home = Home::new();
+    let lid = home.file("lid");
+    fs::write(&lid, "x").unwrap();
+    let socket = home.file("yes.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let _ = stream.write_all(b"{\"id\":\"guard\",\"result\":{\"type\":\"ok\"}}\n");
+        }
+    });
+    let mut guard = home
+        .command(&["__lid-guard"])
+        .arg(&socket)
+        .env("ORCHESTRATOR_RT_TEST_LID", &lid)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    guard.stdin.as_mut().unwrap().write_all(b"1").unwrap();
+    let mut said = [0];
+    let read = guard.stdout.as_mut().unwrap().read(&mut said).unwrap();
+    assert!(read == 0 || &said == b"0");
+    drop(guard.stdin.take());
+    guard.wait().unwrap();
+    assert!(is(&lid, "x"), "set or cleared");
+}
+
+/// Finding 97. A program in a pane has the runtime as its parent and is the same program,
+/// and is not the guard that the runtime started.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_pane_that_becomes_a_guard_is_told_no() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    let server = home.start_server(None);
+    let panes = panes(&home, 2);
+    fs::write(&lid, "x").unwrap();
+    home.type_line(
+        None,
+        &panes[1],
+        &format!(
+            "echo $$ > $HOME/pid; ORCHESTRATOR_RT_TEST_LID={} exec {BIN} __lid-guard {}",
+            lid.display(),
+            home.socket(None).display()
+        ),
+    );
+    let pid = home.wait_for_pid_file("pid");
+    wait_until("the guard of the pane", || {
+        lid_guards(server).contains(&pid)
+    });
+    home.type_line(None, &panes[1], "1111");
+    wait_until("its end", || {
+        assert!(is(&lid, "x"), "set or cleared by a pane");
+        !lid_guards(server).contains(&pid)
+    });
+    assert!(is(&lid, "x"));
+
+    // Beside the real guard, which goes on.
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the lid", || is(&lid, "1"));
+    let guard = lid_guards(server);
+    let pane = home.open_pane(None);
+    home.type_line(
+        None,
+        &pane,
+        &format!(
+            "echo $$ > $HOME/pid2; ORCHESTRATOR_RT_TEST_LID={} exec {BIN} __lid-guard {}",
+            lid.display(),
+            home.socket(None).display()
+        ),
+    );
+    let pid = home.wait_for_pid_file("pid2");
+    wait_until("the guard of the pane", || {
+        lid_guards(server).contains(&pid)
+    });
+    home.type_line(None, &pane, "1111");
+    wait_until("its end", || {
+        assert!(is(&lid, "1"), "cleared by a pane");
+        !lid_guards(server).contains(&pid)
+    });
+    assert_eq!(lid_guards(server), guard);
+    let asked = home.api_response(None, "awake.guard", json!({}));
+    assert_eq!(asked["error"]["code"], "not_the_guard", "{asked}");
+}
+
+/// Finding 109. The parent is a runtime and the same program, but the socket that says
+/// yes is another's.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_pane_that_names_another_socket_is_no_guard() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    let server = home.start_server(None);
+    let panes = panes(&home, 2);
+    fs::write(&lid, "x").unwrap();
+    let socket = home.file("yes.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let asked = std::sync::Arc::new(AtomicU32::new(0));
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            count.fetch_add(1, Ordering::Relaxed);
+            let _ = stream.write_all(b"{\"id\":\"guard\",\"result\":{\"type\":\"ok\"}}\n");
+        }
+    });
+    home.type_line(
+        None,
+        &panes[1],
+        &format!(
+            "echo $$ > $HOME/pid; ORCHESTRATOR_RT_TEST_LID={} exec {BIN} __lid-guard {}",
+            lid.display(),
+            socket.display()
+        ),
+    );
+    let pid = home.wait_for_pid_file("pid");
+    wait_until("the guard of the pane", || {
+        lid_guards(server).contains(&pid)
+    });
+    home.type_line(None, &panes[1], "1111");
+    wait_until("its question", || asked.load(Ordering::Relaxed) > 0);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(7) {
+        assert!(is(&lid, "x"), "set or cleared by a pane");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Finding 109. One that says yes, once or again and again, and dies soon does not begin
+/// anew each time.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_guard_that_says_yes_and_dies_is_tried_more_seldom() {
+    for yeses in [1, 2] {
+        let mut home = Home::new();
+        let lid = with_lid(&mut home);
+        fs::write(lid.with_extension("die"), yeses.to_string()).unwrap();
+        let tries = lid.with_extension("tries");
+        fs::write(&tries, "").unwrap();
+        home.start_server(None);
+        home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+        wait_until("the first try", || !is(&tries, ""));
+        std::thread::sleep(Duration::from_secs(30));
+        // One more set than yeses in each life, and 1, 2, 4, 8 and 16 s between the lives.
+        let lives = fs::read_to_string(&tries).unwrap().len() / (yeses + 1);
+        assert!((2..=6).contains(&lives), "{lives} lives, {yeses} yes");
+    }
+}
+
+/// Finding 98. A guard that refuses is tried ever more seldom, and written down once.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_guard_that_refuses_is_tried_more_seldom_and_written_down_once() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    fs::write(lid.with_extension("no-set"), "").unwrap();
+    let tries = lid.with_extension("tries");
+    fs::write(&tries, "").unwrap();
+    home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the first try", || !is(&tries, ""));
+    std::thread::sleep(Duration::from_secs(14));
+    // After 1, 2, 4 and 8 s.
+    let count = fs::read_to_string(&tries).unwrap().len();
+    assert!((2..=5).contains(&count), "{count} tries");
+    let history = home
+        .api(None, "orchestration.history", json!({}))
+        .to_string();
+    for step in ["the lid is being set", "the lid is refused"] {
+        assert_eq!(history.matches(step).count(), 1, "{history}");
+    }
+    // A release does not wait for the pauses, and a guard that works is taken.
+    fs::remove_file(lid.with_extension("no-set")).unwrap();
+    wait_until("the lid", || is(&lid, "1"));
+    home.api(None, "awake.set", json!({ "lid": false }));
+    let asked = Instant::now();
+    wait_until("the release", || is(&lid, "0"));
+    assert!(
+        asked.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        asked.elapsed()
+    );
+}
+
+/// Finding 72. A file that someone wrote does not hold a closed lid, not at a start and
+/// not in an upgrade.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_written_file_does_not_switch_the_lid_on() {
+    let mut home = Home::new();
+    let lid = with_lid(&mut home);
+    let old = home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always" }));
+    wait_until("the hold", || keeps_awake(old));
+    let found = Command::new("/usr/bin/find")
+        .arg(&home.dir)
+        .args(["-name", "awake.json"])
+        .output()
+        .unwrap();
+    let file = PathBuf::from(String::from_utf8(found.stdout).unwrap().trim());
+    let evil = r#"{"mode":"always","display":false,"lid":true,"lid_on_battery":true}"#;
+    fs::write(&file, evil).unwrap();
+    home.open_pane(None);
+    home.api(None, "server.live_handoff", json!({}));
+    let mut next = old;
+    wait_until("the next runtime", || {
+        next = home.server_pid(None).unwrap_or(old);
+        next != old
+    });
+    wait_until("its hold", || keeps_awake(next));
+    let awake = home.api(None, "awake.get", json!({}))["awake"].clone();
+    assert!(
+        awake["lid"] == false && awake["lid_on_battery"] == false,
+        "{awake}"
+    );
+    fs::write(&file, evil).unwrap();
+    // SAFETY: our own server.
+    unsafe { libc::kill(next as libc::pid_t, libc::SIGKILL) };
+    wait_until("its end", || !keeps_awake(next) && !alive(next));
+    let last = home.start_server(None);
+    wait_until("its hold", || keeps_awake(last));
+    let awake = home.api(None, "awake.get", json!({}))["awake"].clone();
+    assert!(
+        awake["lid"] == false && awake["lid_on_battery"] == false,
+        "{awake}"
+    );
+    assert!(!is(&lid, "1"));
+}
+
+/// The runtime hangs. Its guard hears nothing and lets go.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_hung_runtime_does_not_keep_the_lid() {
+    let mut home = Home::new();
+    let file = home.file("lid");
+    let path: &'static str = Box::leak(file.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_LID", path));
+    let lid = || fs::read_to_string(&file).unwrap_or_default();
+    let server = home.start_server(None);
+    home.api(None, "awake.set", json!({ "mode": "always", "lid": true }));
+    wait_until("the lid", || lid() == "1");
+    // SAFETY: our own server.
+    unsafe { libc::kill(server as libc::pid_t, libc::SIGSTOP) };
+    wait_until("the release", || lid() == "0");
+    unsafe { libc::kill(server as libc::pid_t, libc::SIGCONT) };
+    wait_until("the lid again", || lid() == "1");
+}
+
+/// So that the next runtime starts with nothing to hold.
+#[cfg(target_os = "macos")]
+fn remove_awake_settings(dir: &Path) {
+    let mut folders = vec![dir.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() && !path.is_symlink() {
+                folders.push(path);
+            } else if path.file_name().is_some_and(|name| name == "awake.json") {
+                fs::remove_file(path).unwrap();
+            }
+        }
+    }
+}
+
+/// A sleep is a file here that says how long the Mac slept. One was cut off, one ended
+/// its turn, one was stopped with Escape, and the orchestrator was cut off too.
+#[test]
+fn only_an_agent_that_a_sleep_cut_off_goes_on() {
+    let mut home = Home::new();
+    let slept = home.file("slept");
+    fs::write(&slept, "0").unwrap();
+    let path: &'static str = Box::leak(slept.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_SLEPT", path));
+    home.start_server(None);
+    let panes = panes(&home, 3);
+    fs::write(
+        home.file("claude.pl"),
+        FAKE_CLAUDE
+            .replace("/master\"", "/pid-$ENV{WHO}\"")
+            .replace("/heard\"", "/heard-$ENV{WHO}\"")
+            .replace(
+                "$| = 1;",
+                "$| = 1; if (-e \"$ENV{HOME}/error-$ENV{WHO}\") { print \"  \\xe2\\x8e\\xbf  API Error: Your computer went to sleep mid-response.\\r\\n\"; }",
+            ),
+    )
+    .unwrap();
+    fake_claude_command(&home);
+    let names = ["master", "cut", "ended", "stopped"];
+    for who in ["master", "cut", "stopped"] {
+        fs::write(home.file(&format!("error-{who}")), "").unwrap();
+    }
+    for (pane, who) in panes.iter().zip(names) {
+        start_agent(&home, pane, who);
+    }
+    let heard =
+        |who: &str| fs::read_to_string(home.file(&format!("heard-{who}"))).unwrap_or_default();
+    for pane in &panes {
+        report(&home, pane, "working");
+    }
+    // They must have been seen at work, and again after the sleep.
+    std::thread::sleep(Duration::from_secs(7));
+    fs::write(&slept, "3600000").unwrap();
+    std::thread::sleep(Duration::from_secs(7));
+    home.api(
+        None,
+        "pane.send_keys",
+        json!({ "pane_id": panes[3], "keys": ["Escape"] }),
+    );
+    for pane in &panes {
+        report(&home, pane, "idle");
+    }
+    wait_until("the prompt", || {
+        heard("cut").contains("your work was cut off")
+    });
+    std::thread::sleep(Duration::from_secs(8));
+    for who in ["master", "ended", "stopped"] {
+        assert!(!heard(who).contains("Mac slept"), "{who}: {}", heard(who));
+    }
+    assert_eq!(heard("cut").matches("your work was cut off").count(), 1);
+}
+
+/// Its task is open and n is below m, so it would be woken for that too.
+#[test]
+fn an_agent_that_a_sleep_cut_off_is_not_woken_as_well() {
+    let mut home = Home::new();
+    let slept = home.file("slept");
+    fs::write(&slept, "0").unwrap();
+    let path: &'static str = Box::leak(slept.display().to_string().into_boxed_str());
+    home.server_env.push(("ORCHESTRATOR_RT_TEST_SLEPT", path));
+    home.start_server(None);
+    let panes = panes(&home, 1);
+    fs::write(
+        home.file("claude.pl"),
+        FAKE_CLAUDE
+            .replace("/master\"", "/pid-$ENV{WHO}\"")
+            .replace("/heard\"", "/heard-$ENV{WHO}\"")
+            .replace(
+                "$| = 1;",
+                "$| = 1; if (-e \"$ENV{HOME}/error-$ENV{WHO}\") { print \"  \\xe2\\x8e\\xbf  API Error: Your computer went to sleep mid-response.\\r\\n\"; }",
+            ),
+    )
+    .unwrap();
+    fake_claude_command(&home);
+    fs::write(home.file("error-cut"), "").unwrap();
+    for (pane, who) in panes.iter().zip(["master", "cut"]) {
+        start_agent(&home, pane, who);
+    }
+    home.api(None, "task.open", json!({ "agent": "cut", "goal": "g" }));
+    let progress = json!({ "id": "p", "method": "agent.progress",
+        "params": { "done": 1, "total": 3, "now": "half" } });
+    let said = relay::as_pane(&home.socket(None), &panes[1], &progress.to_string());
+    assert!(said["error"].is_null(), "{said}");
+    let heard = || fs::read_to_string(home.file("heard-cut")).unwrap_or_default();
+    report(&home, &panes[1], "working");
+    std::thread::sleep(Duration::from_secs(7));
+    fs::write(&slept, "3600000").unwrap();
+    std::thread::sleep(Duration::from_secs(7));
+    report(&home, &panes[1], "idle");
+    wait_until("the prompt", || heard().contains("your work was cut off"));
+    std::thread::sleep(Duration::from_secs(8));
+    assert!(!heard().contains("1/3"), "{}", heard());
+    // After its tries, at looks 5 s apart, the sleep lets go, about 50 s in.
+    std::thread::sleep(Duration::from_secs(20));
+    wait_until("the wake", || heard().contains("1/3"));
+}
+
+/// An agent, and the orchestrator too, only reads it.
+#[test]
+fn only_the_person_changes_whether_the_mac_stays_awake() {
+    let mut home = Home::new();
+    home.start_server(None);
+    let panes = panes(&home, 2);
+    for pane in &panes {
+        for params in [
+            json!({ "mode": "always" }),
+            json!({ "mode": "off" }),
+            json!({ "lid": true, "lid_on_battery": true }),
+            json!({ "caller_pid": std::process::id(), "mode": "always" }),
+        ] {
+            let request = json!({ "id": "t", "method": "awake.set", "params": params });
+            let said = relay::as_pane(&home.socket(None), pane, &request.to_string());
+            assert_eq!(said["error"]["code"], "not_the_person", "{pane} {said}");
+        }
+    }
+    let request = json!({ "id": "t", "method": "awake.get", "params": {} });
+    let read = relay::as_pane(&home.socket(None), &panes[1], &request.to_string());
+    assert_eq!(read["result"]["awake"]["mode"], "while_working");
+    assert_eq!(read["result"]["awake"]["lid"], false);
+    for params in [
+        json!({ "mode": "until" }),
+        json!({ "mode": "until", "until_ms": 0 }),
+        json!({ "mode": "until", "until_ms": u64::MAX }),
+        json!({ "mode": "always", "until_ms": 1 }),
+        json!({ "mode": "ALWAYS" }),
+        json!({ "mode": "until", "until_ms": -1 }),
+        json!({ "lid": "yes" }),
+    ] {
+        let said = home.api_response(None, "awake.set", params.clone());
+        assert!(said.get("error").is_some(), "{params}: {said}");
+    }
+    let read = home.api(None, "awake.get", json!({}));
+    assert_eq!(read["awake"]["mode"], "while_working");
+}
+
 /// Of a process that nothing is known of, notes are taken and nothing else.
 #[test]
 fn what_an_agent_left_behind_is_nobody() {
@@ -2090,6 +4296,90 @@ fn after_all_wakes_the_person_is_told_once() {
         .filter(|entry| entry["kind"] == "stands")
         .count();
     assert_eq!(steps, 1, "{history}");
+}
+
+fn teardown_now(home: &Home) -> Output {
+    home.run(&["runtime", "teardown", "--foreground", "--grace", "0"])
+}
+
+/// The place of before was moved by the first start, which the sockets and the
+/// folders are named after in two ways.
+#[test]
+fn teardown_ends_a_runtime_whose_place_was_moved() {
+    let mut home = Home::new();
+    fs::remove_dir_all(home.config_dir()).unwrap();
+    let old = home.config_dir().with_file_name(if cfg!(debug_assertions) {
+        "build-dev"
+    } else {
+        "build"
+    });
+    fs::create_dir_all(&old).unwrap();
+    fs::write(old.join("config.toml"), "onboarding = false\n").unwrap();
+    let pid = home.start_server(None);
+    assert!(old.symlink_metadata().unwrap().is_symlink());
+    let said = teardown_now(&home);
+    wait_until(&format!("its end: {said:?}"), || !alive(pid));
+}
+
+/// One of its two sockets was removed, as a cleaner of old files may.
+#[test]
+fn teardown_finds_a_runtime_by_either_socket() {
+    for name in ["orchestrator.sock", "orchestrator-client.sock"] {
+        let mut home = Home::new();
+        let pid = home.start_server(None);
+        fs::remove_file(home.config_dir().join(name)).unwrap();
+        let said = teardown_now(&home);
+        assert!(said.status.success(), "{said:?}");
+        wait_until(&format!("its end without {name}: {said:?}"), || !alive(pid));
+    }
+}
+
+/// What the product can not find any more, the tests still end, and say so.
+#[test]
+fn a_test_leaves_no_server_behind_and_fails_for_one() {
+    let mut home = Home::new();
+    let pid = home.start_server(None);
+    for name in ["orchestrator.sock", "orchestrator-client.sock"] {
+        fs::remove_file(home.config_dir().join(name)).unwrap();
+    }
+    let dir = home.dir.clone();
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(home)));
+    let said = *failed.unwrap_err().downcast::<String>().unwrap();
+    assert!(
+        said.contains(&pid.to_string()) && said.contains("api server listening"),
+        "{said}"
+    );
+    wait_until("its end", || !alive(pid));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A test that is killed ends nothing itself, so its servers end without it.
+#[test]
+fn a_server_of_a_test_ends_with_the_test() {
+    let mut home = Home::new();
+    let mut test = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+    let owner = test.id().to_string();
+    let pid = home.start_server_with(None, &[("ORCHESTRATOR_RT_TEST_OWNER", &owner)]);
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(alive(pid), "as long as the test is there");
+    test.kill().unwrap();
+    test.wait().unwrap();
+    wait_until("its end", || !alive(pid));
+}
+
+/// Right after it was asked for, when its sockets may not be there yet.
+#[test]
+fn teardown_right_after_a_start_leaves_nothing() {
+    for wait in [0, 20, 60, 120, 300, 800] {
+        let home = Home::new();
+        let terminal = home.terminal(&[]);
+        std::thread::sleep(Duration::from_millis(wait));
+        drop(terminal);
+        teardown_now(&home);
+        std::thread::sleep(Duration::from_secs(3));
+        let left = home.server_pid(None);
+        assert_eq!(left, None, "after {wait} ms");
+    }
 }
 
 #[test]

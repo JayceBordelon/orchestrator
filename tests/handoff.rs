@@ -21,12 +21,7 @@ const ENV_PREFIX: &str = "ORCHESTRATOR_RT";
 
 /// Short, because socket paths have a length limit.
 fn test_base() -> PathBuf {
-    let nanos = Instant::now().elapsed().subsec_nanos()
-        ^ std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .subsec_nanos();
-    PathBuf::from(format!("/tmp/hho-{}-{nanos}", std::process::id()))
+    support::place::new("hho")
 }
 
 /// Nothing is inherited, so no test can reach the runtime it runs inside.

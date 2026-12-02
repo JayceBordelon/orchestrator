@@ -1,3 +1,5 @@
+pub mod place;
+
 use std::collections::HashSet;
 use std::fs;
 use std::io::{Read, Write};
@@ -32,6 +34,8 @@ const CLIENT_MESSAGE_ENDPOINT_CONTROL: u32 = 20;
 pub fn isolate_orchestrator_test_process(command: &mut CommandBuilder) {
     command.env_remove("ORCHESTRATOR_RT_STARTUP_CWD");
     command.env_remove("ORCHESTRATOR_RT_SESSION");
+    // A server ends with its test, also with one that is killed.
+    command.env("ORCHESTRATOR_RT_TEST_OWNER", std::process::id().to_string());
     // What this test does itself counts as done by the person.
     command.env(
         "ORCHESTRATOR_RT_TEST_PERSON",
@@ -122,6 +126,9 @@ pub fn cleanup_test_base(base: &Path) {
 }
 
 pub fn wait_for_socket(path: &Path, timeout: Duration) {
+    // macOS can hold a program for seconds before its first instruction, see
+    // SERVER_READY_TIMEOUT. As long as the product waits for its server.
+    let timeout = timeout.max(Duration::from_secs(30));
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if path.exists() && UnixStream::connect(path).is_ok() {

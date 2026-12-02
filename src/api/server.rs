@@ -85,9 +85,10 @@ fn start_server_inner(
     server_stop: Option<ServerStop>,
 ) -> std::io::Result<ServerHandle> {
     let path = socket_path();
-    prepare_socket_path(&path)?;
+    let place = prepare_socket_path(&path)?;
 
     let listener = bind_local_listener(&path)?;
+    drop(place);
     restrict_socket_permissions(&path)?;
     let identity = socket_file_identity(&path)?;
     info!(path = %path.display(), "api server listening");
@@ -292,7 +293,7 @@ fn retired_pane_graphics_method_error(line: &str, id: &str) -> Option<ErrorRespo
     })
 }
 
-fn prepare_socket_path(path: &Path) -> std::io::Result<()> {
+fn prepare_socket_path(path: &Path) -> std::io::Result<crate::ipc::SocketPlace> {
     crate::ipc::prepare_socket_path(path, |path| {
         format!(
             "Orchestrator is already running (socket busy at {})",
@@ -338,10 +339,13 @@ fn handle_connection_with_stop(
         debug!(err = %err, "api connection write timeout unavailable");
     }
 
+    // Before anything else, because a hook does not wait for its answer and is gone.
+    let opener = crate::peer::Seen::opener(&stream);
     let Some(line) = read_initial_request_line(&mut stream)? else {
         return Ok(());
     };
 
+    let peer = crate::peer::Peer::heard(opener, &stream);
     let line = line.trim();
     if line.is_empty() {
         return Ok(());
@@ -459,7 +463,7 @@ fn handle_connection_with_stop(
             finish_wait_response(&mut stream, response, &request_id, method, changes_ui)
         }
         Method::AgentPrompt(mut params) => {
-            params.caller_pid = peer_pid(&stream);
+            params.caller_pid = peer.clone();
             let response = prompt_agent(
                 request_id.clone(),
                 params,
@@ -486,25 +490,43 @@ fn handle_connection_with_stop(
                 wait_for_output(request_id.clone(), params, &mut stream, api_tx, running)?;
             finish_wait_response(&mut stream, response, &request_id, method, changes_ui)
         }
+        Method::AwakeGuard(_) => {
+            let response = if crate::awake::guard::is_mine(peer.as_ref()) {
+                serde_json::to_string(&SuccessResponse {
+                    id: request_id.clone(),
+                    result: ResponseResult::Ok {},
+                })?
+            } else {
+                serde_json::to_string(&ErrorResponse {
+                    id: request_id.clone(),
+                    error: ErrorBody {
+                        code: "not_the_guard".into(),
+                        message: "not this runtime's guard".into(),
+                    },
+                })?
+            };
+            finish_wait_response(&mut stream, Some(response), &request_id, method, changes_ui)
+        }
         mut method_body => {
             match &mut method_body {
-                Method::AgentAnswer(params) => params.caller_pid = peer_pid(&stream),
-                Method::AgentRead(params) => params.caller_pid = peer_pid(&stream),
-                Method::AgentProgress(params) => params.caller_pid = peer_pid(&stream),
-                Method::AgentRole(params) => params.caller_pid = peer_pid(&stream),
-                Method::PaneSplit(params) => params.sender = sender(&stream),
-                Method::PaneReportAgent(params) => params.sender = sender(&stream),
-                Method::PaneReportAgentSession(params) => params.sender = sender(&stream),
-                Method::PaneReportMetadata(params) => params.sender = sender(&stream),
-                Method::PaneClearAgentAuthority(params) => params.sender = sender(&stream),
-                Method::PaneReleaseAgent(params) => params.sender = sender(&stream),
-                Method::PaneSendText(params) => params.sender = sender(&stream),
-                Method::PaneSendInput(params) => params.sender = sender(&stream),
-                Method::PaneSendKeys(params) => params.sender = sender(&stream),
-                Method::AgentSendKeys(params) => params.sender = sender(&stream),
-                Method::TaskOpen(params) => params.caller_pid = peer_pid(&stream),
-                Method::TaskUpdate(params) => params.caller_pid = peer_pid(&stream),
-                Method::TaskClose(params) => params.caller_pid = peer_pid(&stream),
+                Method::AgentAnswer(params) => params.caller_pid = peer.clone(),
+                Method::AgentRead(params) => params.caller_pid = peer.clone(),
+                Method::AgentProgress(params) => params.caller_pid = peer.clone(),
+                Method::AgentRole(params) => params.caller_pid = peer.clone(),
+                Method::PaneSplit(params) => params.sender = sender(&peer),
+                Method::PaneReportAgent(params) => params.sender = sender(&peer),
+                Method::PaneReportAgentSession(params) => params.sender = sender(&peer),
+                Method::PaneReportMetadata(params) => params.sender = sender(&peer),
+                Method::PaneClearAgentAuthority(params) => params.sender = sender(&peer),
+                Method::PaneReleaseAgent(params) => params.sender = sender(&peer),
+                Method::PaneSendText(params) => params.sender = sender(&peer),
+                Method::PaneSendInput(params) => params.sender = sender(&peer),
+                Method::PaneSendKeys(params) => params.sender = sender(&peer),
+                Method::AgentSendKeys(params) => params.sender = sender(&peer),
+                Method::TaskOpen(params) => params.caller_pid = peer.clone(),
+                Method::TaskUpdate(params) => params.caller_pid = peer.clone(),
+                Method::TaskClose(params) => params.caller_pid = peer.clone(),
+                Method::AwakeSet(params) => params.caller_pid = peer.clone(),
                 _ => {}
             }
             let (response_write_tx, response_write_rx) = std::sync::mpsc::channel();
@@ -540,22 +562,11 @@ fn handle_connection_with_stop(
     }
 }
 
-/// The process on the other end, from the kernel.
-fn sender(stream: &LocalStream) -> crate::api::schema::Sender {
-    peer_pid(stream).map_or(
+fn sender(peer: &Option<crate::peer::Peer>) -> crate::api::schema::Sender {
+    peer.clone().map_or(
         crate::api::schema::Sender::Nobody,
         crate::api::schema::Sender::Process,
     )
-}
-
-fn peer_pid(stream: &LocalStream) -> Option<u32> {
-    #[cfg(unix)]
-    return crate::platform::local_stream_peer_pid(stream);
-    #[cfg(not(unix))]
-    {
-        let _ = stream;
-        None
-    }
 }
 
 fn finish_wait_response(
@@ -1854,6 +1865,49 @@ mod tests {
         let result = done_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert!(result.is_ok());
         server_thread.join().unwrap();
+    }
+
+    /// One that has the pid of the opener later is not the opener, and a pid that
+    /// nobody has any more leaves the opener alone.
+    #[cfg(unix)]
+    #[test]
+    fn a_pid_that_was_given_anew_is_another_process() {
+        let me = std::process::id();
+        // Two looks when the connection opens, the rest after the request.
+        for (looks, seen) in [
+            (&[Some(1), Some(1), Some(1)][..], Some(&[1][..])),
+            (&[Some(1), Some(1), None], Some(&[1])),
+            (
+                &[Some(1), Some(1), Some(2), Some(2), Some(2)],
+                Some(&[1, 2]),
+            ),
+            (&[Some(1), Some(1), Some(2), Some(2), None], Some(&[1, 0])),
+            (&[Some(1), Some(1), Some(2), None], Some(&[1, 0])),
+            (&[Some(1), None], None),
+            (&[None], None),
+        ] {
+            let (api_tx, mut api_rx) = mpsc::unbounded_channel::<ApiRequestMessage>();
+            let (mut client, server, _path) = local_stream_pair("api-reused-pid");
+            client
+                .write_all(b"{\"id\":\"p\",\"method\":\"task.close\",\"params\":{\"agent\":\"a\",\"result\":\"x\"}}\n")
+                .unwrap();
+            client.flush().unwrap();
+            let thread = std::thread::spawn(move || {
+                crate::peer::tests::fake_starts(me, looks);
+                let running = Arc::new(AtomicBool::new(true));
+                let _ = handle_connection(server, &api_tx, &EventHub::default(), &running, None);
+            });
+            let message = api_rx.blocking_recv().unwrap();
+            let Method::TaskClose(params) = message.request.method else {
+                panic!("{:?}", message.request.method);
+            };
+            let starts = params
+                .caller_pid
+                .map(|peer| peer.each().map(|seen| seen.start).collect::<Vec<_>>());
+            assert_eq!(starts.as_deref(), seen, "{looks:?}");
+            let _ = message.respond_to.send("{}".into());
+            thread.join().unwrap();
+        }
     }
 
     #[test]

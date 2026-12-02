@@ -124,7 +124,7 @@ struct PhaseView: View {
         case .live:
             EmptyView()
         case .starting:
-            card("Starting", "Connecting to the server.", nil)
+            card("Starting", "Connecting to the server. The first start after an update can take a few seconds.", nil)
         case let .upgrading(line):
             VStack(spacing: 1.5 * Theme.unit) {
                 MarkView(height: 52)
@@ -152,7 +152,19 @@ struct PhaseView: View {
                 Spacer()
             }
         case let .offline(reason):
-            card("The server is not running", reason, "Start it again")
+            card("The server is not running", reason, "Start it again", logs: true)
+        case let .notAnswering(pid):
+            card(
+                "The server is not answering yet", "It is there, as process \(String(pid)). Nothing was ended. Waiting.",
+                "Try again", logs: true)
+        case let .there(words, waits):
+            TimelineView(.periodic(from: .now, by: 5)) { time in
+                let long = store.unknownSince.map { time.date.timeIntervalSince($0) >= store.beforeStart } ?? false
+                card(
+                    waits ? "The server is not answering yet" : "The server can not be reached",
+                    long ? words + " The server can be asked to start. It looks for itself and does not start while anything may have its place." : words,
+                    "Try again", logs: true, start: long)
+            }
         case let .versionMismatch(server):
             card(
                 "This app and the server do not match",
@@ -162,28 +174,36 @@ struct PhaseView: View {
         }
     }
 
-    private func card(_ title: String, _ text: String, _ action: String?) -> some View {
+    private func card(_ title: String, _ text: String, _ action: String?, logs: Bool = false, start: Bool = false) -> some View {
         // Taller than the pane, it scrolls. It is never cut.
         ViewThatFits(in: .vertical) {
-            cardBody(title, text, action)
-            ScrollView { cardBody(title, text, action) }
+            cardBody(title, text, action, logs, start)
+            ScrollView { cardBody(title, text, action, logs, start) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func cardBody(_ title: String, _ text: String, _ action: String?) -> some View {
+    private func cardBody(_ title: String, _ text: String, _ action: String?, _ logs: Bool, _ start: Bool = false) -> some View {
         VStack(spacing: 1.5 * Theme.unit) {
             MarkView(height: 52)
             Fit(title, .big)
-            Fit(text, color: Theme.muted)
-                .multilineTextAlignment(.center).frame(maxWidth: 400)
+            Fit(text, color: Theme.muted, alignment: .center).frame(maxWidth: 400)
             if let action {
-                Button(action) { store.tryAgain() }.buttonStyle(GlassButton()).padding(.top, Theme.unit)
+                HStack(spacing: Theme.unit) {
+                    Button(action) { store.tryAgain() }.buttonStyle(GlassButton())
+                    if start {
+                        Button("Start it") { store.startAnyway() }.buttonStyle(GlassButton())
+                    }
+                    if logs {
+                        Button("Show Logs") { NSWorkspace.shared.open(Log.shared.directory) }.buttonStyle(GlassButton())
+                    }
+                }
+                .padding(.top, Theme.unit)
             }
         }
         .multilineTextAlignment(.center)
         .padding(3 * Theme.unit)
-        .modifier(Card())
+        .modifier(Card(overText: true))
         .padding(2 * Theme.unit)
         .frame(maxWidth: .infinity)
     }

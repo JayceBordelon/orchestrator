@@ -20,6 +20,10 @@ pub enum OrchestrationKind {
     Stands,
     /// The agent said how far it is. Since 0.9.6.
     Progress,
+    /// Something about staying awake was set, held or released. Since 0.9.6.
+    Awake,
+    /// Something of the server itself that the person should know. Since 0.9.6.
+    Server,
     /// A kind from a newer version.
     #[serde(other)]
     Other,
@@ -56,7 +60,8 @@ pub struct OrchestrationEntry {
     /// Where it came from. On `answered` and `attached`, since 0.9.6.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<AnswerSource>,
-    /// The process of that source and what it descends from. Since 0.9.6.
+    /// The process of that source and what it descends from, or both ends of a
+    /// connection that are not in one pane. Since 0.9.6.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

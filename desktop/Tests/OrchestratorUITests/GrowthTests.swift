@@ -116,4 +116,71 @@ final class GrowthTests: XCTestCase {
         XCTAssertTrue(rig.spoken(now.host).contains { $0.contains("agent-1") })
         XCTAssertEqual(now.card.row.activity, rig.model.store.rows[1].activity)
     }
+
+    /// The row made anew keeps every card, in its order and place, and what VoiceOver
+    /// is told of it. AppKit's records of the cards that were put into the old row go
+    /// with it (measured on the app, `scripts/growth-test`).
+    func testARowMadeAnewIsTheSameRow() throws {
+        let rig = try BreakerRig(size: CGSize(width: 1440, height: 900), scale: 1, dark: true, moves: false)
+        defer { rig.close() }
+        var world = BreakerWorld()
+        for (name, prompt) in BreakerSceneTests.day.prefix(6) { world.apply(.join(name, prompt)) }
+        rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .working)
+        rig.turn(5)
+        let before = rig.stage.rowCards, frames = rig.stage.frames
+        XCTAssertEqual(before.count, 6)
+        XCTAssertTrue(rig.stage.mayRenewRow, "at rest")
+        let seen = try rig.picture(1)
+        rig.stage.renewRow()
+        let after = try rig.picture(1)
+        // Not a pixel differs at the swap.
+        XCTAssertEqual(seen.tiffRepresentation, after.tiffRepresentation, "the frame of the swap is the frame before")
+        rig.turn(3)
+        XCTAssertEqual(rig.stage.rowRenewals, 1)
+        XCTAssertTrue(zip(rig.stage.rowCards, before).allSatisfy { $0 === $1 }, "the same cards in the same order")
+        XCTAssertEqual(rig.stage.frames.cards, frames.cards, "in the same place")
+        XCTAssertEqual(rig.stage.frames.row, frames.row)
+        let row = try XCTUnwrap(rig.stage.rowCards.first?.superview)
+        XCTAssertEqual(row.accessibilityLabel(), "Agents")
+        XCTAssertEqual(row.accessibilityChildrenInNavigationOrder()?.count, 6)
+        XCTAssertTrue(rig.stage.accessibilityChildrenInNavigationOrder()?.first as AnyObject === row)
+        // It goes on as before, and while a card joins it is not made anew.
+        world.apply(.join("seventh", "Write the notes"))
+        rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .working)
+        rig.turn(5)
+        XCTAssertEqual(rig.stage.rowCards.count, 7)
+        XCTAssertTrue(rig.stage.rowCards.allSatisfy { $0.superview === row })
+    }
+
+    /// Not while a card moves in, and not while the row is scrolled.
+    func testARowIsNotMadeAnewWhileItMovesOrScrolls() throws {
+        let rig = try BreakerRig(size: CGSize(width: 1180, height: 760), scale: 1, dark: true, moves: true)
+        defer { rig.close() }
+        var world = BreakerWorld()
+        for index in 0..<16 { world.apply(.join("agent-\(index)", "Work")) }
+        rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .working)
+        for _ in 0..<900 where !rig.stage.mayRenewRow { _ = rig.frame(1.0 / 60); rig.turn(1) }
+        XCTAssertTrue(rig.stage.mayRenewRow, "at rest at last, it waits for \(rig.stage.rowWaitsFor ?? "")")
+        world.apply(.join("joins", "Write the notes"))
+        rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .working)
+        _ = rig.frame(1.0 / 60)
+        rig.turn(1)
+        XCTAssertEqual(rig.stage.rowWaitsFor, "motion", "while a card moves in")
+        for _ in 0..<900 where !rig.stage.mayRenewRow { _ = rig.frame(1.0 / 60); rig.turn(1) }
+        XCTAssertTrue(rig.stage.mayRenewRow)
+        // Sixteen do not fit in a row of 1180, so it scrolls.
+        let row = rig.stage.frames.row
+        let at = rig.stage.convert(NSPoint(x: row.midX, y: row.midY), to: nil)
+        let wheel = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: -40, wheel3: 0))
+        let screen = rig.stage.window!.convertPoint(toScreen: at)
+        // A CGEvent counts from the top of the main screen, AppKit from its foot.
+        wheel.location = CGPoint(x: screen.x, y: (NSScreen.screens.first?.frame.height ?? 0) - screen.y)
+        let cards = rig.stage.frames.cards
+        let event = try XCTUnwrap(NSEvent(cgEvent: wheel))
+        XCTAssertEqual(rig.stage.convert(event.locationInWindow, from: nil).x, row.midX, accuracy: 1)
+        rig.stage.scrollWheel(with: event)
+        rig.turn(1)
+        XCTAssertNotEqual(rig.stage.frames.cards, cards, "it scrolled")
+        XCTAssertEqual(rig.stage.rowWaitsFor, "a scroll", "while it is scrolled")
+    }
 }

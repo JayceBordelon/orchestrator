@@ -29,8 +29,8 @@ if [ -z "$server" ]; then
     (cd "$root" && CARGO_TARGET_DIR="$root/target/desktop" cargo build --release --locked -j "$jobs")
     server="$root/target/desktop/release/orchestrator"
 fi
-(cd "$root/desktop" && swift build -c release --product OrchestratorDesktop -j "$jobs")
-products=$(cd "$root/desktop" && swift build -c release --show-bin-path)
+(cd "$root/desktop" && swift build -c release --disable-sandbox --product OrchestratorDesktop -j "$jobs")
+products=$(cd "$root/desktop" && swift build -c release --disable-sandbox --show-bin-path)
 
 mkdir -p "$out"
 work=$(mktemp -d "$out/.bundle.XXXXXX")

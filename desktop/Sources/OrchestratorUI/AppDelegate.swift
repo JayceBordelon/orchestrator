@@ -66,7 +66,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         store.$phase.combineLatest(store.$location)
             .receive(on: RunLoop.main)
             .sink { [weak self] phase, location in
-                if phase == .live { self?.model.listen(to: location) }
+                guard phase == .live else { return }
+                self?.model.listen(to: location)
+                Task { await self?.model.readAwake() }
             }
             .store(in: &bag)
         store.start()
@@ -264,9 +266,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         return image
     }
 
+    private var someWorked = false
+
     private func refreshCounts() {
         let waiting = store.count(.needsYou)
         let working = store.count(.working)
+        // The first and the last that works change it.
+        if store.phase == .live, (working > 0) != someWorked {
+            someWorked = working > 0
+            Task { await model.readAwake() }
+        }
         NSApp.dockTile.badgeLabel = Preferences.badge && waiting > 0 ? "\(waiting)" : nil
         let counts = waiting > 0 ? " \(waiting)" : working > 0 ? " \(working)" : ""
         statusItem?.button?.title = (TestRun.isOn ? " TEST" : "") + counts
@@ -372,6 +381,27 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 }
 
 extension AppDelegate: NSMenuDelegate {
+    /// One choice, with a check at what is set. It is read again, and shown in the open
+    /// menu, because what is held changes by itself.
+    private func addAwake(to menu: NSMenu) {
+        guard let awake = model.awake else {
+            Task { await model.readAwake() }
+            return
+        }
+        let item = AwakeChoice.menuItem(awake, target: self, action: #selector(setAwake(_:)))
+        menu.addItem(item)
+        Task {
+            await model.readAwake()
+            guard let awake = model.awake else { return }
+            AwakeChoice.fill(item, awake, target: self, action: #selector(setAwake(_:)))
+        }
+    }
+
+    @objc private func setAwake(_ item: NSMenuItem) {
+        guard let choice = item.representedObject as? AwakeChoice.Change else { return }
+        model.setAwake(choice.params(now: Date()))
+    }
+
     public func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         func line(_ title: String) {
@@ -385,6 +415,8 @@ extension AppDelegate: NSMenuDelegate {
             if store.count(.working) > 0 { line("\(store.count(.working)) working") }
         case .starting, .upgrading: line("Starting")
         case .reconnecting: line("Reconnecting")
+        case .notAnswering, .there(_, waits: true): line("The server is not answering yet")
+        case .there: line("The server can not be reached")
         case .offline: line("The server is not running")
         case .versionMismatch: line("Version mismatch")
         }
@@ -395,6 +427,7 @@ extension AppDelegate: NSMenuDelegate {
             item.representedObject = row.id
             menu.addItem(item)
         }
+        addAwake(to: menu)
         menu.addItem(.separator())
         let open = NSMenuItem(title: "Open \(Identity.productName)", action: #selector(showMain(_:)), keyEquivalent: "")
         open.target = self

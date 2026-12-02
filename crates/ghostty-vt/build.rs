@@ -40,8 +40,8 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     for path in [
         vendor_dir.join("libghostty-vt.vendor.json"),
-        vendored_dir.join("Orchestrator.zig"),
-        vendored_dir.join("Orchestrator.zig.zon"),
+        vendored_dir.join("build.zig"),
+        vendored_dir.join("build.zig.zon"),
         vendored_dir.join("include"),
         vendored_dir.join("pkg"),
         vendored_dir.join("src"),
