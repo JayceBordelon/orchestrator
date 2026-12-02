@@ -319,10 +319,20 @@ enum CaptureSession {
     /// The time between ticks while something moved. What can be seen moves at the
     /// screen's rate, key or not, active or not: at 60 a frame is 16.7 ms.
     private static func ticks(_ name: String, _ window: NSWindow) -> String {
-        let sorted = StrandView.ticks.sorted()
+        // A wait the run made itself, taking a picture on the main thread, is the run's.
+        let own = busy
+        let all = Array(zip(StrandView.ticks, StrandView.tickEnds))
+        let app = all.filter { gap, end in !own.contains { $0.from < end && $0.to > end - gap } }.map(\.0)
+        let sorted = app.sorted()
+        report.append("  \(all.count - app.count) waits of the run's own pictures and wallpapers left out")
         StrandView.ticks = []
+        StrandView.tickEnds = []
         for wait in StrandView.waits.prefix(5) { report.append("  a wait while moving, \(name): \(wait)") }
+        report.append("  \(WorldView.slow.count) slow world drawables, \(name), world pictures sent \(WorldView.sent), taken by the screen \(WorldView.taken)")
+        for line in WorldView.slow.prefix(5) { report.append("  \(line)") }
+        WorldView.slow = []
         StrandView.waits = []
+        busy = []
         guard sorted.count > 10 else { return "ticks while moving, \(name): too few (\(sorted.count))" }
         let p99 = sorted[sorted.count * 99 / 100]
         return String(
@@ -352,10 +362,19 @@ enum CaptureSession {
         panel.orderOut(nil)
     }
 
+    /// The run's own work on the main thread, from when to when, beside the waits.
+    static var busy: [(name: String, from: Double, to: Double)] = []
+    static func timed<T>(_ name: String, _ work: () -> T) -> T {
+        let begin = CACurrentMediaTime()
+        let result = work()
+        if CACurrentMediaTime() - begin > 0.05, busy.count < 400 { busy.append((name, begin, CACurrentMediaTime())) }
+        return result
+    }
+
     private static func show(_ name: String, _ look: String, _ window: NSWindow) async -> Bool {
         TestHooks.wallpaper?.orderOut(nil)
-        NSApp.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua)
-        TestHooks.wallpaper = TestHooks.makeWallpaper(name, under: window)
+        timed("appearance \(look)") { NSApp.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua) }
+        TestHooks.wallpaper = timed("wallpaper \(name.split(separator: "/").last ?? "")") { TestHooks.makeWallpaper(name, under: window) }
         // Glass takes a moment to see what is behind it.
         await wait(1.3)
         return TestHooks.wallpaper != nil
@@ -364,7 +383,7 @@ enum CaptureSession {
     private static func picture(_ name: String, _ window: NSWindow, _ directory: String) {
         let folder = "\(directory)/\(name)"
         TestHooks.shots = 0
-        TestHooks.capture(window, into: folder)
+        timed("picture \(name)") { TestHooks.capture(window, into: folder) }
         let there = FileManager.default.fileExists(atPath: "\(folder)/window-1.png")
         report.append("\(there ? "ok" : "MISSING") \(name)")
     }

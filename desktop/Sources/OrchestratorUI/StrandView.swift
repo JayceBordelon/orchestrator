@@ -18,6 +18,8 @@ final class StrandView: NSView {
     private var lastDrawn = 0.0
     /// The time between ticks while something moves, for a run with a window.
     static var ticks: [Double] = []
+    /// When each of those ended.
+    static var tickEnds: [Double] = []
     /// What stood around a long wait between two ticks, for a run with a window.
     static var waits: [String] = []
     private var lastTick = 0.0
@@ -25,6 +27,8 @@ final class StrandView: NSView {
     /// more than the layer can give waits up to a second on the main thread, and
     /// every motion waits with it.
     private var onTheirWay: [Double] = []
+    /// How long the last ask for a drawable took.
+    private var drawableTook = 0.0
 
     init(field: StrandField) {
         self.field = field
@@ -120,9 +124,10 @@ final class StrandView: NSView {
         let now = StrandField.now
         if TestRun.isOn, !field.isCalm, lastTick > 0, Self.ticks.count < 20_000 {
             Self.ticks.append(now - lastTick)
+            Self.tickEnds.append(now)
             if now - lastTick > 0.1, Self.waits.count < 20 {
                 Self.waits.append(String(
-                    format: "%.0f ms, seen %@, link ran %@, pictures on their way %d, key %@, active %@", (now - lastTick) * 1000,
+                    format: "%.0f ms ending at %.2f, drawable took %.0f ms, seen %@, link ran %@, pictures on their way %d, key %@, active %@", (now - lastTick) * 1000, now, drawableTook * 1000,
                     window?.occlusionState.contains(.visible) == true ? "yes" : "no", runsWithTheDisplay ? "yes" : "no",
                     onTheirWay.count, window?.isKeyWindow == true ? "yes" : "no", NSApp.isActive ? "yes" : "no"))
             }
@@ -151,7 +156,11 @@ final class StrandView: NSView {
         field.dark = isDark
         // One that never showed is not waited for longer than a second.
         onTheirWay.removeAll { now - $0 > 1 }
-        guard onTheirWay.count < metal.maximumDrawableCount - 1, let drawable = metal.nextDrawable() else { return }
+        guard onTheirWay.count < metal.maximumDrawableCount - 1 else { return }
+        let asked = CACurrentMediaTime()
+        let next = metal.nextDrawable()
+        drawableTook = CACurrentMediaTime() - asked
+        guard let drawable = next else { return }
         onTheirWay.append(now)
         drawable.addPresentedHandler { [weak self] _ in
             DispatchQueue.main.async { if self?.onTheirWay.isEmpty == false { self?.onTheirWay.removeFirst() } }

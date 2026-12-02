@@ -153,7 +153,8 @@ enum WindowHands {
         window.makeFirstResponder(model.messageText)
         typeText("work 6")
         _ = clickProbe("send", in: "bar")
-        await wait(1.5)
+        // It queues only while the orchestrator works.
+        for _ in 0..<60 where model.store.masterState != .working { await wait(0.1) }
         window.makeFirstResponder(model.messageText)
         typeText("Queued while it works.")
         _ = clickProbe("send", in: "bar")
@@ -183,7 +184,9 @@ enum WindowHands {
         await wait(1)
         result(stage.rowScroll > start, "Count at the edge: click shows the next", "scroll \(Int(start)) to \(Int(stage.rowScroll))")
         picture("hands-count")
-        let point = middle(of: stage.cardViews.values.first ?? right)
+        // The middle of the row, where a card always stands.
+        let row = stage.frames.row
+        let point = stage.convert(NSPoint(x: row.midX, y: row.midY), to: nil)
         // To the view under that point in its own window, so no other window and no
         // cursor is involved.
         let wheelView = target(point, window)
