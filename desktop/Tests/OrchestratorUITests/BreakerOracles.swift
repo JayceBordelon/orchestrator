@@ -511,9 +511,9 @@ enum Oracles {
     /// last line its shares give it. A short last line ('4,', '5.') that is not drawn
     /// leaves the ink a whole line short, which the reader can not tell from a line
     /// it did not read. The shares are counted here as the card counts them.
-    static func lastLine(_ rig: BreakerRig) -> [Violation] {
-        for card in rig.cards where card.card.form == .cards && abs(card.host.frame.width - card.card.width) < 0.5 && abs(card.frame.width - card.card.width) < 0.5 {
-            guard (card.host.superview?.alphaValue ?? 0) > 0.9, card.host.superview?.isHidden == false, let pixels = rig.ink(card.host, 1) else { continue }
+    /// Where a card's texts end, from its top, as its shares lay them out: the
+    /// bottom, the height of the last line, and the lines of each part.
+    static func laidOut(_ card: BreakerRig.Card) -> (bottom: CGFloat, last: CGFloat, lines: String) {
             let row = card.card.row, scale = card.card.scale, inset = AgentCard.inset(card.card.width, scale)
             let room = card.card.width - inset.leading - inset.trailing
             let all = named(card.card)
@@ -545,6 +545,14 @@ enum Oracles {
             let lines = [CGFloat(name.lines.count) * Lines.drawnHeight(name, .title, scale, tall), CGFloat(state) * line, CGFloat(made) * small, task > 0 ? CGFloat(task) * line + 2 : 0, CGFloat(note) * small]
             let bottom = inset.top + lines.reduce(0, +)
             let last = note > 0 ? small : task > 0 ? line : made > 0 ? small : state > 0 ? line : Lines.lineHeight(.title) * scale
+            return (bottom, last, "lines \(name.lines.count) \(state) \(made) \(task) \(note)")
+    }
+
+    static func lastLine(_ rig: BreakerRig) -> [Violation] {
+        for card in rig.cards where card.card.form == .cards && abs(card.host.frame.width - card.card.width) < 0.5 && abs(card.frame.width - card.card.width) < 0.5 {
+            guard (card.host.superview?.alphaValue ?? 0) > 0.9, card.host.superview?.isHidden == false, let pixels = rig.ink(card.host, 1) else { continue }
+            let row = card.card.row, scale = card.card.scale
+            let (bottom, last, lines) = laidOut(card)
             // The line of its progress stands in the last points and is no text.
             var lowest: CGFloat = 0, y = Int(card.host.bounds.height) - 12
             while y > 0 {
@@ -552,7 +560,21 @@ enum Oracles {
                 y -= 1
             }
             if lowest > 0, lowest < bottom - 0.75 * last {
-                return [Violation(kind: "a card's last line is not drawn", detail: "\(card.id) \(row.name.prefix(30)): ink ends at \(Int(lowest)), its texts at \(Int(bottom)), lines \(name.lines.count) \(state) \(made) \(task) \(note), host \(Int(card.host.bounds.height)) high, card \(card.card.height.map { "\(Int($0))" } ?? "natural"), \(Int(card.card.width)) wide, scale \(scale)")]
+                return [Violation(kind: "a card's last line is not drawn", detail: "\(card.id) \(row.name.prefix(30)): ink ends at \(Int(lowest)), its texts at \(Int(bottom)), \(lines), host \(Int(card.host.bounds.height)) high, card \(card.card.height.map { "\(Int($0))" } ?? "natural"), \(Int(card.card.width)) wide, scale \(scale)")]
+            }
+        }
+        return []
+    }
+
+    /// A card's texts end inside the card that is drawn, also while it moves. Text laid
+    /// out for a taller card than the one drawn runs under its border (real window,
+    /// look-dark-photo on 79dc1004).
+    static func inside(_ rig: BreakerRig) -> [Violation] {
+        for card in rig.cards where card.card.form == .cards && card.frame.width > 40 {
+            guard (card.host.superview?.alphaValue ?? 0) > 0.5, card.host.superview?.isHidden == false else { continue }
+            let (bottom, last, lines) = laidOut(card)
+            if bottom - 0.25 * last > card.frame.height + 0.5 {
+                return [Violation(kind: "a card's line is drawn outside its card", detail: "\(card.id) \(card.card.row.name.prefix(30)): texts end at \(Int(bottom)), the card at \(Int(card.frame.height)), \(lines), laid out \(card.card.height.map { "\(Int($0))" } ?? "natural") high and \(Int(card.card.width)) wide, drawn \(Int(card.frame.width)) wide")]
             }
         }
         return []

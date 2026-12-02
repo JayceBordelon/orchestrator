@@ -18,7 +18,7 @@ final class BreakerPlantTests: XCTestCase {
 
     private func everything(_ rig: BreakerRig, _ bar: BreakerMatrix.Bar) -> [String] {
         var all = Oracles.places(rig) + Oracles.words(rig) + Oracles.cardInk(rig) + Oracles.askedElsewhere(rig)
-        all += Oracles.inSight(rig) + Oracles.shortened(rig) + Oracles.lastLine(rig) + Oracles.drawn(rig) + Oracles.pane(rig, hasContent: true)
+        all += Oracles.inSight(rig) + Oracles.shortened(rig) + Oracles.lastLine(rig) + Oracles.inside(rig) + Oracles.drawn(rig) + Oracles.pane(rig, hasContent: true)
         all += Oracles.said(rig) + Oracles.contrast(rig) + BreakerMatrixTests.judge(rig, bar) + BreakerReader.check(rig)
         all += Oracles.field(rig)
         return all.map(\.kind)
@@ -108,6 +108,11 @@ final class BreakerPlantTests: XCTestCase {
             Plant(rule: "a card has no room for its note") { self.madeCard($0, 1, height: 60) },
             // A short last line ('4,') that is not drawn: the reader can not see it is
             // gone, the ink that ends a line short does.
+            Plant(rule: "a card's line is drawn outside its card") { rig in
+                // The card drawn a line shorter than its texts, as while it grows.
+                let (bottom, last, _) = Oracles.laidOut(rig.cards[1])
+                rig.cards[1].host.superview!.frame.size.height = bottom - last
+            },
             Plant(rule: "a card's last line is not drawn") { rig in
                 self.recard(rig, 1) { row in row.name = "audit"; row.parentName = nil; row.state = .idle; row.activity = "error: could not parse session.json at line 4," }
                 rig.cards[1].host.frame.size.height -= Lines.lineHeight(.small) * rig.cards[1].card.scale

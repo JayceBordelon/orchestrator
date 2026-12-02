@@ -89,6 +89,16 @@ final class BreakerRig {
         return model.strands.advance(time) && !model.strands.isCalm
     }
 
+    /// One tick of a display that fires once in `seconds`, as the real window's did
+    /// while the app was not active: the wall's clock runs, the stage sees one frame.
+    func tick(_ seconds: Double) {
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+        time += seconds
+        StrandField.clock = { [time] in time }
+        _ = model.strands.advance(time)
+        view.layoutSubtreeIfNeeded()
+    }
+
     /// Runs for so long by the wall's clock, as a display would.
     func live(_ seconds: Double, _ look: (Double) throws -> Void = { _ in }) rethrows {
         let began = CACurrentMediaTime(), start = time
