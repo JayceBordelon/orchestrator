@@ -18,6 +18,8 @@ final class StrandView: NSView {
     private var lastDrawn = 0.0
     /// The time between ticks while something moves, for a run with a window.
     static var ticks: [Double] = []
+    /// What stood around a long wait between two ticks, for a run with a window.
+    static var waits: [String] = []
     private var lastTick = 0.0
     /// When each picture that is not on the screen yet was sent. Asking for one
     /// more than the layer can give waits up to a second on the main thread, and
@@ -116,7 +118,15 @@ final class StrandView: NSView {
 
     @objc private func tick() {
         let now = StrandField.now
-        if TestRun.isOn, !field.isCalm, lastTick > 0, Self.ticks.count < 20_000 { Self.ticks.append(now - lastTick) }
+        if TestRun.isOn, !field.isCalm, lastTick > 0, Self.ticks.count < 20_000 {
+            Self.ticks.append(now - lastTick)
+            if now - lastTick > 0.1, Self.waits.count < 20 {
+                Self.waits.append(String(
+                    format: "%.0f ms, seen %@, link ran %@, pictures on their way %d, key %@, active %@", (now - lastTick) * 1000,
+                    window?.occlusionState.contains(.visible) == true ? "yes" : "no", runsWithTheDisplay ? "yes" : "no",
+                    onTheirWay.count, window?.isKeyWindow == true ? "yes" : "no", NSApp.isActive ? "yes" : "no"))
+            }
+        }
         lastTick = now
         let moves = field.advance(now)
         let isSeen = window?.occlusionState.contains(.visible) ?? false

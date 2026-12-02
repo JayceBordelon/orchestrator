@@ -321,6 +321,8 @@ enum CaptureSession {
     private static func ticks(_ name: String, _ window: NSWindow) -> String {
         let sorted = StrandView.ticks.sorted()
         StrandView.ticks = []
+        for wait in StrandView.waits.prefix(5) { report.append("  a wait while moving, \(name): \(wait)") }
+        StrandView.waits = []
         guard sorted.count > 10 else { return "ticks while moving, \(name): too few (\(sorted.count))" }
         let p99 = sorted[sorted.count * 99 / 100]
         return String(

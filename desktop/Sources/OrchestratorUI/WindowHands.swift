@@ -121,18 +121,17 @@ enum WindowHands {
         menu("Palette")
         await wait(0.6)
         let palette = model.paletteShown
-        typeText("Hist")
+        typeText("docs")
         key(String(UnicodeScalar(NSDownArrowFunctionKey)!), 125, [], window)
         key(String(UnicodeScalar(NSUpArrowFunctionKey)!), 126, [], window)
         await wait(0.4)
         picture("hands-palette")
         key("\r", 36, [], window)
         await wait(0.8)
-        let ran = model.showsHistory
-        result(palette && ran && !model.paletteShown, "Palette: type, arrows, Enter, Escape, each command", "shown \(palette), 'Hist' and Enter opened history \(ran)", keys: true)
-        key("\u{1b}", 53, [], window)
+        let ran = model.open.last == id("docs")
+        result(palette && ran && !model.paletteShown, "Palette: type, arrows, Enter, Escape, each command", "shown \(palette), 'docs' and Enter opened \(row(model.open.last))", keys: true)
+        model.closeAll()
         await wait(0.5)
-        model.showsHistory = false
         menu("Palette")
         await wait(0.5)
         key("\u{1b}", 53, [], window)
@@ -147,11 +146,15 @@ enum WindowHands {
         await wait(0.3)
         let before = model.sent.count
         let sendable = clickProbe("send", in: "bar")
-        await wait(1)
+        // Sent is known when the orchestrator took it.
+        for _ in 0..<50 where model.sent.count == before { await wait(0.1) }
         result(sendable && model.sent.count > before, "Send by mouse", "sent \(model.sent.last ?? "nothing")", keys: true)
+        // A click on Send leaves the keys where SwiftUI put them, so back to the message.
+        window.makeFirstResponder(model.messageText)
         typeText("work 6")
         _ = clickProbe("send", in: "bar")
         await wait(1.5)
+        window.makeFirstResponder(model.messageText)
         typeText("Queued while it works.")
         _ = clickProbe("send", in: "bar")
         await wait(0.8)
