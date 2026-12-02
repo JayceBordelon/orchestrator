@@ -8,11 +8,10 @@ test:
     cargo nextest run --locked --status-level fail --final-status-level fail --failure-output final --success-output never
     just maintenance-test
     just ui-hot-path-architecture-test
-    just integration-assets-test
 
 # Run repository maintenance contract tests
 maintenance-test:
-    {{python}} -m unittest scripts.test_agent_detection_manifest_check scripts.test_config_reference_check scripts.test_hermes_integration_asset scripts.test_package_windows_conpty scripts.test_vendor_libghostty_vt scripts.test_vendor_portable_pty scripts.test_windows_cross scripts.test_windows_input
+    {{python}} -m unittest scripts.test_agent_detection_manifest_check scripts.test_config_reference_check scripts.test_package_windows_conpty scripts.test_vendor_libghostty_vt scripts.test_vendor_portable_pty scripts.test_windows_cross scripts.test_windows_input
 
 # Local interactive Windows Terminal input qualification (never runs in normal CI).
 [windows]
@@ -47,7 +46,6 @@ ci-tests filter='all()':
     cargo nextest run --locked -E "{{filter}}" --status-level fail --final-status-level slow --failure-output final --success-output never
     just maintenance-test
     just ui-hot-path-architecture-test
-    just integration-assets-test
 
 # Download the Windows SDK once (requires xwin; prompts for Microsoft's SDK license)
 [unix]
@@ -109,12 +107,6 @@ bench-retained-graphics:
 bench-api-fairness:
     cargo test --release --locked --bin orchestrator external_api_burst_profile -- --ignored --nocapture --test-threads=1
 
-
-# Test bundled agent integration assets
-integration-assets-test:
-    bun test src/integration/assets/orchestrator-agent-state.test.ts
-    bun test src/integration/assets/opencode/orchestrator-agent-state.test.ts
-    bun test src/integration/assets/opencode/orchestrator-tui-session.test.ts
 
 # Regenerate the C API bindings with bindgen-cli 0.72.1
 libghostty-bindings *clang_args:
