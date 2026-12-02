@@ -94,8 +94,8 @@ struct MessageBar: View {
             .buttonStyle(.plain)
             .opacity(model.canSend ? 1 : 0.35)
             .allowsHitTesting(model.canSend)
-            // Said so to VoiceOver too.
-            .disabled(!model.canSend)
+            // Said so to VoiceOver too, without another look than the one above.
+            .accessibilityRespondsToUserInteraction(model.canSend)
             .padding(.leading, isTight ? 10 : 18).padding(.trailing, isTight ? 7.5 : 11)
             .padding(.bottom, Self.send(scale, tight: isTight).foot)
         }
