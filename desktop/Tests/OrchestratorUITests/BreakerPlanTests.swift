@@ -254,6 +254,25 @@ final class BreakerPlanTests: XCTestCase {
         return (rig, try XCTUnwrap(rig.terminal))
     }
 
+    /// A card that asks says the sentence that asks, not the first line of what it is
+    /// about. Read from its pixels: the card's own idea of its question is not asked.
+    func testACardSaysTheSentenceThatAsks() throws {
+        let asked = "Shall I run it now and then open the report?"
+        let question = Question(text: ["Bash command", "", "cargo build --release", "This builds everything again.", "", asked], options: ["Yes", "No"])
+        XCTAssertEqual(question.gist, asked)
+        let rig = try BreakerRig(size: CGSize(width: 1440, height: 900), scale: 1, dark: true, moves: false)
+        defer { rig.close() }
+        var world = BreakerWorld()
+        world.apply(.join("builder", "Build it"))
+        world.apply(.join("other", "Wait"))
+        world.apply(.ask(0, ["Bash command", "", "cargo build --release", "This builds everything again.", "", asked], ["Yes", "No"]))
+        show(rig, &world)
+        rig.turn(5)
+        let card = try XCTUnwrap(rig.cards.first { $0.card.row.state == .needsYou })
+        let read = BreakerReader.lines(card, rig).joined(separator: " ")
+        XCTAssertGreaterThan(BreakerReader.share(of: "Shall I run it now", in: read), 0.85, "the card reads '\(read)'")
+    }
+
     /// A path put into a message is the same path to a shell.
     func testEveryFileNameStaysTheSamePath() throws {
         for name in ["plain.txt", "a b", "it's", "\"q\"", "$HOME", "`id`", "a\nb", "ü日本👩‍👩‍👧‍👦", "-rf", "a\\b", "*?[x]", "!history", "a;b&c|d", "~", "#x", "(a)", "tab\tx"] {
