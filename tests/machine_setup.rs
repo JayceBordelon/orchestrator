@@ -88,20 +88,18 @@ struct SetupOptions<'a> {
     noninteractive: bool,
 }
 
-fn setup(installed: &str, answer: &str, handoff: bool) -> SetupResult {
-    setup_with_strict_host_key_failure(installed, answer, handoff, false)
+fn setup(installed: &str, answer: &str) -> SetupResult {
+    setup_with_strict_host_key_failure(installed, answer, false)
 }
 
 fn setup_with_strict_host_key_failure(
     installed: &str,
     answer: &str,
-    handoff: bool,
     strict_host_key_failure: bool,
 ) -> SetupResult {
     setup_options(
         installed,
         answer,
-        handoff,
         strict_host_key_failure,
         SetupOptions::default(),
     )
@@ -110,7 +108,6 @@ fn setup_with_strict_host_key_failure(
 fn setup_options(
     installed: &str,
     answer: &str,
-    handoff: bool,
     strict_host_key_failure: bool,
     options: SetupOptions<'_>,
 ) -> SetupResult {
@@ -140,13 +137,9 @@ fn setup_options(
 
     let pair = native_pty_system().openpty(PtySize::default()).unwrap();
     let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
-    if handoff {
-        command.args(["--remote", "fake-host", "--handoff"]);
-    } else {
-        command.args(["machine", "add", "fake-host", "--label", "VPS"]);
-        if let Some(session) = options.explicit_session {
-            command.args(["--remote-session", session]);
-        }
+    command.args(["machine", "add", "fake-host", "--label", "VPS"]);
+    if let Some(session) = options.explicit_session {
+        command.args(["--remote-session", session]);
     }
     command.env(
         "PATH",
@@ -317,7 +310,7 @@ fn machine_add_accepts_help_argument_order() {
 
 #[test]
 fn machine_add_fresh_host_offers_installation_and_cancellation_saves_nothing() {
-    let result = setup("missing", "n\n", false);
+    let result = setup("missing", "n\n");
     assert_eq!(result.probes, "platform\ncandidates\n", "{}", result.output);
     assert_eq!(result.prompts, 1, "{}", result.output);
     assert!(
@@ -346,7 +339,6 @@ fn machine_add_discovers_sessions_once_and_prepares_the_selected_session() {
         let result = setup_options(
             "new",
             "y\n",
-            false,
             false,
             SetupOptions {
                 sessions: Some(sessions),
@@ -409,7 +401,6 @@ fn machine_add_failed_discovery_and_cancel_never_prepare_or_save() {
             "new",
             "y\n",
             false,
-            false,
             SetupOptions {
                 sessions: Some(sessions),
                 selection,
@@ -438,7 +429,6 @@ fn machine_add_skips_discovery_for_scripts_and_explicit_sessions() {
             "new",
             "y\n",
             false,
-            false,
             SetupOptions {
                 noninteractive,
                 explicit_session,
@@ -466,7 +456,7 @@ fn machine_add_skips_discovery_for_scripts_and_explicit_sessions() {
 
 #[test]
 fn machine_add_reports_strict_host_key_failure() {
-    let result = setup_with_strict_host_key_failure("new", "", false, true);
+    let result = setup_with_strict_host_key_failure("new", "", true);
     assert!(!result.success, "{}", result.output);
     assert_eq!(result.prompts, 0, "{}", result.output);
     assert!(result.actions.is_empty(), "{}", result.output);
@@ -492,7 +482,7 @@ fn machine_add_reports_strict_host_key_failure() {
 #[test]
 #[ignore = "C: remote install is off, see KNOWN.md"]
 fn machine_setup_old_install_requires_one_explicit_stop_approval() {
-    let result = setup("old", "y\n", false);
+    let result = setup("old", "y\n");
     assert_eq!(result.prompts, 1, "{}", result.output);
     assert!(
         result
@@ -510,7 +500,7 @@ fn machine_setup_old_install_requires_one_explicit_stop_approval() {
 
 #[test]
 fn machine_setup_old_install_enter_cancels_without_remote_changes() {
-    let result = setup("old", "\n", false);
+    let result = setup("old", "\n");
     assert!(result.actions.is_empty(), "{}", result.output);
     assert!(
         result.output.contains("machine was not saved"),
@@ -521,7 +511,7 @@ fn machine_setup_old_install_enter_cancels_without_remote_changes() {
 
 #[test]
 fn machine_setup_new_install_old_server_enter_does_not_stop_or_handoff() {
-    let result = setup("new", "\n", false);
+    let result = setup("new", "\n");
     assert!(result.actions.is_empty(), "{}", result.output);
     assert!(
         result
@@ -534,20 +524,7 @@ fn machine_setup_new_install_old_server_enter_does_not_stop_or_handoff() {
 
 #[test]
 fn machine_setup_new_install_old_server_approval_stops_then_starts_without_installing() {
-    let result = setup("new", "y\n", false);
+    let result = setup("new", "y\n");
     assert_eq!(result.prompts, 1, "{}", result.output);
     assert_eq!(result.actions, "stop\nstart\n", "{}", result.output);
-}
-
-#[test]
-fn machine_setup_explicit_remote_handoff_remains_available_but_restart_fallback_defaults_to_no() {
-    let result = setup("new", "\n", true);
-    assert_eq!(result.actions, "handoff\n", "{}", result.output);
-    assert!(
-        result
-            .output
-            .contains("This stops active remote pane processes"),
-        "{}",
-        result.output
-    );
 }

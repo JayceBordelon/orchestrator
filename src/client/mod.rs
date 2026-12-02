@@ -122,7 +122,6 @@ use frame_output::{
     contains_kitty_graphics_bytes, record_received_kitty_graphics,
     write_encoded_frame_with_graphics,
 };
-pub(crate) use handshake::probe_endpoint_negotiation;
 use handshake::{
     client_shell_keybinding_source, do_handshake, is_remote_client_process,
     HandshakePixelCapabilities,

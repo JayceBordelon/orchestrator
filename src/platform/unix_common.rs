@@ -557,33 +557,6 @@ pub(crate) fn remote_bridge_endpoint_path(readable_name: &str, short_name: &str)
     PathBuf::from("/tmp").join(short_name)
 }
 
-pub(crate) fn remote_reattach_program(program: &str) -> String {
-    shell_quote(if program.is_empty() {
-        crate::fork_identity::COMMAND_NAME
-    } else {
-        program
-    })
-}
-
-pub(crate) fn remote_reattach_argument(value: &str) -> String {
-    shell_quote(value)
-}
-
-fn shell_quote(value: &str) -> String {
-    if !value.is_empty()
-        && value.chars().all(|ch| {
-            ch.is_ascii_alphanumeric()
-                || matches!(
-                    ch,
-                    '@' | '%' | '_' | '+' | '=' | ':' | ',' | '.' | '/' | '-'
-                )
-        })
-    {
-        return value.to_string();
-    }
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
-
 fn fits_unix_socket_path(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
 

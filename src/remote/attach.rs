@@ -1,9 +1,9 @@
-//! Remote thin-client launcher over SSH command stdio.
+//! SSH plumbing for saved machines: preparing the remote install and server,
+//! and the bridges over SSH command stdio.
 
 #[cfg(unix)]
 use super::process::wait_with_output_limit;
 use super::{
-    args::*,
     process::{wait_with_output_timeout, CancellablePipe, OwnedSshChild, PipeControl},
     restart_policy::*,
     shell_quote,
@@ -48,61 +48,6 @@ const PREVIEW_UPDATE_MANIFEST_URL: &str = "https://orchestrator.invalid/preview.
 const REMOTE_BINARY_ENV_VAR: &str = "ORCHESTRATOR_RT_REMOTE_BINARY";
 const REMOTE_OUTPUT_READY_MARKER: &str = "orchestrator-remote-output-ready:1";
 const SSH_CONTROL_SOCKET_NAME: &str = "ctl";
-pub(crate) fn run_remote(remote: RemoteLaunch) -> io::Result<()> {
-    let session_name = crate::session::active_name()
-        .unwrap_or_else(|| crate::session::DEFAULT_SESSION_NAME.to_string());
-    let local_socket = local_forward_socket_path(&remote.target, &session_name);
-    let program = std::env::args()
-        .next()
-        .unwrap_or_else(|| crate::fork_identity::COMMAND_NAME.to_string());
-    let reattach_command = reattach_command(
-        &program,
-        &remote.target,
-        &session_name,
-        remote.keybindings,
-        remote.live_handoff,
-    );
-    let manage_ssh_config = crate::config::Config::load()
-        .config
-        .remote
-        .manage_ssh_config;
-    let require_surface_interest = crate::remote::endpoint::EndpointCatalog::load()
-        .map(|catalog| catalog.contains_enabled_target_session(&remote.target, &session_name))
-        .unwrap_or(false);
-    let remote_ssh = RemoteSsh::new(
-        remote.target.clone(),
-        manage_ssh_config,
-        session_name.clone(),
-    );
-    let prepared_remote =
-        prepare_remote_orchestrator(&remote_ssh, remote.live_handoff, require_surface_interest)?;
-    ensure_remote_server_ready(
-        &remote_ssh,
-        &prepared_remote.remote_orchestrator,
-        prepared_remote.stop_after_install_approved,
-        remote.live_handoff,
-        require_surface_interest,
-    )?;
-
-    let _bridge = SshStdioBridge::start(
-        remote.target.clone(),
-        prepared_remote.remote_orchestrator,
-        local_socket.clone(),
-        session_name.clone(),
-        remote_ssh.options(),
-        false,
-        Arc::new(AtomicBool::new(false)),
-    )?;
-
-    run_client_process(
-        &local_socket,
-        &reattach_command,
-        remote.keybindings,
-        &remote.target,
-        &session_name,
-    )
-}
-
 pub(crate) fn check_saved_ssh(target: &str, session: &str) -> io::Result<()> {
     super::validate_remote_target(target)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
@@ -112,7 +57,7 @@ pub(crate) fn check_saved_ssh(target: &str, session: &str) -> io::Result<()> {
     ssh.session_name = session.to_owned();
     let check = || {
         let remote = find_installed_remote_orchestrator(&ssh)?;
-        match remote_server_status(&ssh, &remote, false)? {
+        match remote_server_status(&ssh, &remote)? {
             RemoteServerStatus::Running {
                 endpoint_protocol_generation,
                 surface_interest,
@@ -237,6 +182,12 @@ impl SavedSshSetup {
 
         // The bridge already owns daemon startup. EOF closes only this temporary attachment,
         // leaving the named server running even when no local TUI is open yet.
+        // Saved machines connect without prompts and with strict host-key checking.
+        // Prove that this transport works before anything else is started for it.
+        let mut saved_ssh = RemoteSsh::new_noninteractive(ssh.target().to_owned());
+        saved_ssh.session_name = session_name.to_owned();
+        remote_server_status(&saved_ssh, &prepared.remote_orchestrator)?;
+
         let command = prepared
             .remote_orchestrator
             .executable
@@ -245,7 +196,7 @@ impl SavedSshSetup {
         if !output.status.success() {
             return Err(command_failed("remote server startup failed", &output));
         }
-        match remote_server_status(&ssh, &prepared.remote_orchestrator, true)? {
+        match remote_server_status(&ssh, &prepared.remote_orchestrator)? {
             RemoteServerStatus::Running {
                 endpoint_protocol_generation,
                 surface_interest,
@@ -1212,23 +1163,6 @@ impl InstallSource {
     }
 }
 
-pub(super) fn prepare_remote_orchestrator(
-    ssh: &RemoteSsh,
-    live_handoff_enabled: bool,
-    require_surface_interest: bool,
-) -> io::Result<PreparedRemoteOrchestrator> {
-    let platform = detect_remote_platform(ssh)?.into_setup_platform();
-    let remote_orchestrator = RemoteOrchestrator::for_platform(platform);
-    let candidates = remote_binary_candidates(ssh, &remote_orchestrator)?;
-    prepare_discovered_remote_orchestrator(
-        ssh,
-        remote_orchestrator,
-        &candidates,
-        live_handoff_enabled,
-        require_surface_interest,
-    )
-}
-
 fn prepare_discovered_remote_orchestrator(
     ssh: &RemoteSsh,
     remote_orchestrator: RemoteOrchestrator,
@@ -1687,23 +1621,7 @@ enum RemoteServerStatus {
     NotRunning,
 }
 
-impl RemoteServerStatus {
-    fn with_endpoint_negotiation(
-        mut self,
-        negotiation: &crate::client::endpoint::EndpointNegotiation,
-    ) -> Self {
-        if let Self::Running {
-            surface_interest,
-            health_check,
-            ..
-        } = &mut self
-        {
-            *surface_interest = negotiation.supports_surface_interest();
-            *health_check = negotiation.supports_health_check();
-        }
-        self
-    }
-}
+impl RemoteServerStatus {}
 
 fn ensure_remote_server_ready(
     ssh: &RemoteSsh,
@@ -1712,7 +1630,7 @@ fn ensure_remote_server_ready(
     live_handoff_enabled: bool,
     require_surface_interest: bool,
 ) -> io::Result<()> {
-    let status = remote_server_status(ssh, remote_orchestrator, require_surface_interest)?;
+    let status = remote_server_status(ssh, remote_orchestrator)?;
     let RemoteServerStatus::Running {
         version,
         endpoint_protocol_generation,
@@ -1763,7 +1681,7 @@ fn confirm_remote_install_with_running_server(
     require_surface_interest: bool,
 ) -> io::Result<bool> {
     let target = ssh.destination();
-    let status = match remote_server_status(ssh, remote_orchestrator, require_surface_interest) {
+    let status = match remote_server_status(ssh, remote_orchestrator) {
         Ok(status) => status,
         Err(err) => {
             if !io::stdin().is_terminal() {
@@ -1874,7 +1792,6 @@ fn confirm_remote_install_with_running_server(
 fn remote_server_status(
     ssh: &RemoteSsh,
     remote_orchestrator: &RemoteOrchestrator,
-    require_surface_interest: bool,
 ) -> io::Result<RemoteServerStatus> {
     let command = remote_orchestrator
         .executable
@@ -1886,48 +1803,7 @@ fn remote_server_status(
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let status = parse_remote_server_status_json(stdout.trim())?;
-    if require_surface_interest
-        && matches!(
-            status,
-            RemoteServerStatus::Running {
-                endpoint_protocol_generation: Some(
-                    crate::protocol::endpoint::ENDPOINT_PROTOCOL_GENERATION
-                ),
-                surface_interest: true,
-                health_check: true,
-                ..
-            }
-        )
-    {
-        // Older status helpers omit newer capabilities. Ask the live endpoint rather than
-        // assuming that the installed binary and the running daemon support the same features.
-        let negotiation = probe_remote_endpoint(ssh, remote_orchestrator)?;
-        return Ok(status.with_endpoint_negotiation(&negotiation));
-    }
     Ok(status)
-}
-
-fn probe_remote_endpoint(
-    ssh: &RemoteSsh,
-    remote_orchestrator: &RemoteOrchestrator,
-) -> io::Result<crate::client::endpoint::EndpointNegotiation> {
-    let path = local_forward_socket_path(ssh.target(), &ssh.session_name);
-    let bridge = SshStdioBridge::start(
-        ssh.target.clone(),
-        remote_orchestrator.clone(),
-        path.clone(),
-        ssh.session_name.clone(),
-        ssh.options(),
-        true,
-        Arc::new(AtomicBool::new(false)),
-    )?;
-    let mut stream = crate::ipc::connect_local_stream(&path)?;
-    // Use the saved client's noninteractive path. This metadata-only attachment never
-    // acquires a surface or sends pane input.
-    match crate::client::probe_endpoint_negotiation(&mut stream) {
-        Ok(negotiation) => Ok(negotiation),
-        Err(probe_error) => Err(bridge.reported_failure().unwrap_or(probe_error)),
-    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -2164,8 +2040,7 @@ fn wait_for_remote_server_shutdown(
 ) -> io::Result<()> {
     let deadline = Instant::now() + REMOTE_SERVER_SHUTDOWN_CONFIRM_TIMEOUT;
     loop {
-        if remote_server_status(ssh, remote_orchestrator, false)? == RemoteServerStatus::NotRunning
-        {
+        if remote_server_status(ssh, remote_orchestrator)? == RemoteServerStatus::NotRunning {
             return Ok(());
         }
         if Instant::now() >= deadline {
@@ -2456,30 +2331,6 @@ pub(super) fn cached_remote_api_command(
         )),
     );
     posix_base64_command(&script)
-}
-
-fn reattach_command(
-    program: &str,
-    target: &str,
-    session_name: &str,
-    keybindings: RemoteKeybindings,
-    live_handoff: bool,
-) -> String {
-    let program = crate::platform::remote_reattach_program(program);
-    let target = crate::platform::remote_reattach_argument(target);
-    let mut command = format!("{program} --remote {target}");
-    if keybindings != RemoteKeybindings::Local {
-        command.push_str(" --remote-keybindings ");
-        command.push_str(keybindings.as_str());
-    }
-    if live_handoff {
-        command.push_str(" --handoff");
-    }
-    if session_name != crate::session::DEFAULT_SESSION_NAME {
-        command.push_str(" --session ");
-        command.push_str(&crate::platform::remote_reattach_argument(session_name));
-    }
-    command
 }
 
 fn command_failed(context: &str, output: &Output) -> io::Error {
@@ -3056,103 +2907,11 @@ fn copy_local_stream_to_writer<W: io::Write>(
     Ok(total)
 }
 
-fn run_client_process(
-    local_socket: &Path,
-    reattach_command: &str,
-    keybindings: RemoteKeybindings,
-    target: &str,
-    session: &str,
-) -> io::Result<()> {
-    let exe = std::env::current_exe()?;
-    let mut command = Command::new(exe);
-    command.arg("client");
-    configure_remote_client_environment(
-        &mut command,
-        local_socket,
-        reattach_command,
-        keybindings,
-        target,
-        session,
-    )?;
-    let status = command
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()?;
-
-    if status.success() {
-        Ok(())
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::Interrupted,
-            format!("remote client exited with {status}"),
-        ))
-    }
-}
-
-fn configure_remote_client_environment(
-    command: &mut Command,
-    local_socket: &Path,
-    reattach_command: &str,
-    keybindings: RemoteKeybindings,
-    target: &str,
-    session: &str,
-) -> io::Result<()> {
-    let preference_identity =
-        serde_json::to_string(&(target, session)).map_err(io::Error::other)?;
-    command
-        .env(
-            crate::server::socket_paths::CLIENT_SOCKET_PATH_ENV_VAR,
-            local_socket,
-        )
-        .env(REMOTE_PREFERENCES_ENV_VAR, preference_identity)
-        .env(REATTACH_COMMAND_ENV_VAR, reattach_command)
-        .env(REMOTE_KEYBINDINGS_ENV_VAR, keybindings.as_str())
-        .env_remove(crate::api::SOCKET_PATH_ENV_VAR);
-    Ok(())
-}
-
-fn local_forward_socket_path(target: &str, session_name: &str) -> PathBuf {
-    let pid = std::process::id();
-    let target_clean = sanitize_path_component(target);
-    let session_clean = sanitize_path_component(session_name);
-    let readable_name = format!("orch-remote-{pid}-{target_clean}-{session_clean}.sock");
-    let target_prefix: String = target_clean.chars().take(8).collect();
-    let hash = short_socket_hash(target, session_name);
-    let short_name = format!("orch-r-{pid}-{target_prefix}-{hash}.sock");
-    crate::platform::remote_bridge_endpoint_path(&readable_name, &short_name)
-}
-
 #[cfg(all(test, unix))]
 fn fits_unix_socket_path(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
 
     path.as_os_str().as_bytes().len() <= 103
-}
-
-fn short_socket_hash(target: &str, session: &str) -> String {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-    let mut hasher = DefaultHasher::new();
-    target.hash(&mut hasher);
-    0u8.hash(&mut hasher);
-    session.hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
-}
-
-fn sanitize_path_component(input: &str) -> String {
-    let sanitized: String = input
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
-                ch
-            } else {
-                '-'
-            }
-        })
-        .collect();
-
-    sanitized.trim_matches('-').chars().take(32).collect()
 }
 
 #[cfg(test)]
@@ -3280,46 +3039,6 @@ mod tests {
         assert!(String::from_utf8_lossy(&output).contains("final child output"));
     }
 
-    #[test]
-    fn remote_client_preferences_cross_process_handoff() {
-        let root = std::env::temp_dir().join(format!(
-            "orchestrator-preference-handoff-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        for bridge in ["bridge-100.sock", "bridge-200.sock"] {
-            let mut command = Command::new(std::env::current_exe().unwrap());
-            command.args(["--exact", "client::shell::tests::keybindings_settings::remote_client_preferences_process_child", "--nocapture"]);
-            command
-                .env("ORCHESTRATOR_RT_TEST_PREFERENCES_CHILD", "1")
-                .env("XDG_STATE_HOME", &root);
-            // A stale inherited identity must be replaced by this launch's identity.
-            command.env(REMOTE_PREFERENCES_ENV_VAR, r#"["wrong", "session"]"#);
-            configure_remote_client_environment(
-                &mut command,
-                &root.join(bridge),
-                "orchestrator --remote dev",
-                RemoteKeybindings::Local,
-                "dev",
-                "agents",
-            )
-            .unwrap();
-            let output = command.output().unwrap();
-            assert!(
-                output.status.success(),
-                "child failed: {}\n{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert!(
-                String::from_utf8_lossy(&output.stdout).contains("1 passed"),
-                "child test did not run: {}",
-                String::from_utf8_lossy(&output.stdout)
-            );
-        }
-        fs::remove_dir_all(root).unwrap();
-    }
-
     #[cfg(unix)]
     thread_local! {
         pub(super) static UPLOAD_READ_ATTEMPTS: std::cell::RefCell<Option<Arc<std::sync::atomic::AtomicUsize>>> = const { std::cell::RefCell::new(None) };
@@ -3327,7 +3046,8 @@ mod tests {
 
     #[cfg(unix)]
     fn upload_test_streams(name: &str) -> (crate::ipc::LocalStream, crate::ipc::LocalStream) {
-        let socket = local_forward_socket_path(name, "upload-test");
+        let socket =
+            std::env::temp_dir().join(format!("orch-up-{}-{name}.sock", std::process::id()));
         let listener = crate::ipc::bind_private_local_listener(&socket).unwrap();
         let client = crate::ipc::connect_local_stream(&socket).unwrap();
         let server = listener.accept().unwrap();
@@ -3496,31 +3216,6 @@ mod tests {
 
         drop(bridge);
         let _ = std::fs::remove_file(socket);
-    }
-
-    #[test]
-    fn bridge_drop_while_waiting_for_client_is_bounded() {
-        let socket = local_forward_socket_path("drop-test", "default");
-        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
-            os: "linux",
-            arch: "x86_64",
-        });
-        let bridge = SshStdioBridge::start(
-            "example".to_string(),
-            remote_orchestrator,
-            socket.clone(),
-            "default".to_string(),
-            None,
-            false,
-            Arc::new(AtomicBool::new(false)),
-        )
-        .expect("start bridge listener");
-        let started = Instant::now();
-
-        drop(bridge);
-
-        assert!(started.elapsed() < Duration::from_secs(1));
-        assert!(!socket.exists());
     }
 
     #[cfg(unix)]
@@ -3736,53 +3431,6 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn endpoint_probe_preserves_setup_ssh_options() {
-        let managed_config = write_managed_ssh_config("example").expect("write managed config");
-        let marker = managed_config
-            .options
-            .config_path
-            .with_file_name("probe-ran");
-        fs::write(
-            &managed_config.options.config_path,
-            format!(
-                "Host *\n  ProxyCommand /bin/sh -c {}\n",
-                shell_quote(&format!(
-                    ": > {}; exit 1",
-                    shell_quote(&marker.to_string_lossy())
-                ))
-            ),
-        )
-        .expect("write isolated probe config");
-        let ssh = RemoteSsh {
-            target: "build-probe.invalid".into(),
-            session_name: "probe-options".into(),
-            managed_config: Some(managed_config),
-            noninteractive: false,
-            cancelled: Arc::new(AtomicBool::new(false)),
-        };
-        let remote = RemoteOrchestrator::for_platform(RemotePlatform {
-            os: "linux",
-            arch: "x86_64",
-        });
-
-        let error = probe_remote_endpoint(&ssh, &remote).expect_err("proxy refuses connection");
-
-        assert!(
-            marker.exists(),
-            "endpoint probe discarded the authenticated setup's SSH options: {error}"
-        );
-        fs::remove_file(&marker).unwrap();
-        let output = ssh
-            .framed_user_shell_output("unused")
-            .expect("probe teardown must leave setup commands usable");
-        assert!(!output.status.success());
-        assert!(
-            marker.exists(),
-            "setup must still reach SSH after probe teardown"
-        );
-    }
-
-    #[test]
     fn noninteractive_ssh_stderr_capture_is_bounded() {
         let stderr = vec![b'x'; NONINTERACTIVE_SSH_STDERR_LIMIT + 4096];
         let captured = capture_ssh_stderr(stderr.as_slice()).expect("capture stderr");
@@ -3947,166 +3595,6 @@ mod tests {
             remote_install_commit_script("/home/a b/orchestrator.tmp.42", "/home/a b/orchestrator"),
             "set -eu\nchmod 755 '/home/a b/orchestrator.tmp.42'\nmv '/home/a b/orchestrator.tmp.42' '/home/a b/orchestrator'\n"
         );
-    }
-
-    #[test]
-    fn extract_remote_args_removes_space_form() {
-        let args = vec![
-            "orchestrator".into(),
-            "--remote".into(),
-            "dev".into(),
-            "--help".into(),
-        ];
-        let (cleaned, remote) = extract_remote_args(&args).unwrap();
-        assert_eq!(cleaned, vec!["orchestrator", "--help"]);
-        let remote = remote.unwrap();
-        assert_eq!(remote.target, "dev");
-        assert_eq!(remote.keybindings, RemoteKeybindings::Local);
-    }
-
-    #[test]
-    fn extract_remote_args_removes_equals_form() {
-        let args = vec!["orchestrator".into(), "--remote=user@host".into()];
-        let (cleaned, remote) = extract_remote_args(&args).unwrap();
-        assert_eq!(cleaned, vec!["orchestrator"]);
-        let remote = remote.unwrap();
-        assert_eq!(remote.target, "user@host");
-        assert_eq!(remote.keybindings, RemoteKeybindings::Local);
-    }
-
-    #[test]
-    fn extract_remote_args_accepts_remote_keybindings_server() {
-        let args = vec![
-            "orchestrator".into(),
-            "--remote".into(),
-            "dev".into(),
-            "--remote-keybindings=server".into(),
-        ];
-        let (cleaned, remote) = extract_remote_args(&args).unwrap();
-        assert_eq!(cleaned, vec!["orchestrator"]);
-        let remote = remote.unwrap();
-        assert_eq!(remote.target, "dev");
-        assert_eq!(remote.keybindings, RemoteKeybindings::Server);
-    }
-
-    #[test]
-    fn extract_remote_args_accepts_remote_keybindings_space_form() {
-        let args = vec![
-            "orchestrator".into(),
-            "--remote=dev".into(),
-            "--remote-keybindings".into(),
-            "server".into(),
-        ];
-        let (cleaned, remote) = extract_remote_args(&args).unwrap();
-        assert_eq!(cleaned, vec!["orchestrator"]);
-        assert_eq!(remote.unwrap().keybindings, RemoteKeybindings::Server);
-    }
-
-    #[test]
-    fn extract_remote_args_accepts_explicit_handoff() {
-        let args = vec![
-            "orchestrator".into(),
-            "--remote=dev".into(),
-            "--handoff".into(),
-        ];
-
-        let (cleaned, remote) = extract_remote_args(&args).unwrap();
-
-        assert_eq!(cleaned, vec!["orchestrator"]);
-        let remote = remote.unwrap();
-        assert_eq!(remote.target, "dev");
-        assert!(remote.live_handoff);
-    }
-
-    #[test]
-    fn extract_remote_args_preserves_child_remote_options_after_separator() {
-        let args = vec![
-            "orchestrator".into(),
-            "agent".into(),
-            "start".into(),
-            "repro".into(),
-            "--".into(),
-            "child".into(),
-            "--remote".into(),
-            "dev".into(),
-            "--remote-keybindings=server".into(),
-            "--handoff".into(),
-        ];
-
-        let (cleaned, remote) = extract_remote_args(&args).unwrap();
-
-        assert_eq!(cleaned, args);
-        assert!(remote.is_none());
-    }
-
-    #[test]
-    fn extract_remote_args_preserves_handoff_without_remote() {
-        let args = vec!["orchestrator".into(), "update".into(), "--handoff".into()];
-
-        let (cleaned, remote) = extract_remote_args(&args).unwrap();
-
-        assert_eq!(cleaned, args);
-        assert!(remote.is_none());
-    }
-
-    #[test]
-    fn extract_remote_args_rejects_remote_keybindings_without_remote() {
-        let args = vec!["orchestrator".into(), "--remote-keybindings=server".into()];
-        let err = extract_remote_args(&args).unwrap_err();
-        assert_eq!(err, "--remote-keybindings requires --remote");
-    }
-
-    #[test]
-    fn extract_remote_args_rejects_duplicate_remote_keybindings() {
-        let args = vec![
-            "orchestrator".into(),
-            "--remote=dev".into(),
-            "--remote-keybindings=local".into(),
-            "--remote-keybindings=server".into(),
-        ];
-        let err = extract_remote_args(&args).unwrap_err();
-        assert_eq!(err, "--remote-keybindings can only be specified once");
-    }
-
-    #[test]
-    fn extract_remote_args_requires_value() {
-        let args = vec!["orchestrator".into(), "--remote".into()];
-        let err = extract_remote_args(&args).unwrap_err();
-        assert_eq!(err, "missing value for --remote");
-    }
-
-    #[test]
-    fn extract_remote_args_rejects_empty_value() {
-        let args = vec!["orchestrator".into(), "--remote=".into()];
-        let err = extract_remote_args(&args).unwrap_err();
-        assert_eq!(err, "missing value for --remote");
-    }
-
-    #[test]
-    fn extract_remote_args_rejects_duplicate_values() {
-        let args = vec![
-            "orchestrator".into(),
-            "--remote=dev".into(),
-            "--remote=prod".into(),
-        ];
-        let err = extract_remote_args(&args).unwrap_err();
-        assert_eq!(err, "--remote can only be specified once");
-    }
-
-    #[test]
-    fn extract_remote_args_rejects_option_like_target() {
-        let args = vec![
-            "orchestrator".into(),
-            "--remote".into(),
-            "-oProxyCommand=x".into(),
-        ];
-        let err = extract_remote_args(&args).unwrap_err();
-        assert_eq!(err, "--remote target must not start with '-'");
-    }
-
-    #[test]
-    fn sanitize_path_component_removes_shell_sensitive_chars() {
-        assert_eq!(sanitize_path_component("user@host:22"), "user-host-22");
     }
 
     #[test]
@@ -4303,50 +3791,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn reattach_command_includes_remote_and_session() {
-        assert_eq!(
-            reattach_command(
-                "target/release/orchestrator",
-                "user@host",
-                "work",
-                RemoteKeybindings::Local,
-                false,
-            ),
-            "target/release/orchestrator --remote user@host --session work"
-        );
-        assert_eq!(
-            reattach_command(
-                "orchestrator",
-                "host name",
-                crate::session::DEFAULT_SESSION_NAME,
-                RemoteKeybindings::Local,
-                false,
-            ),
-            "orchestrator --remote 'host name'"
-        );
-        assert_eq!(
-            reattach_command(
-                "orchestrator",
-                "host",
-                crate::session::DEFAULT_SESSION_NAME,
-                RemoteKeybindings::Server,
-                false,
-            ),
-            "orchestrator --remote host --remote-keybindings server"
-        );
-        assert_eq!(
-            reattach_command(
-                "orchestrator",
-                "host",
-                crate::session::DEFAULT_SESSION_NAME,
-                RemoteKeybindings::Local,
-                true,
-            ),
-            "orchestrator --remote host --handoff"
-        );
-    }
-
     #[test]
     fn remote_bridge_idle_timeout_requires_explicit_support_and_opt_in() {
         let legacy = parse_client_status_json(r#"{"endpoint_protocol_generation":1}"#).unwrap();
@@ -4602,68 +4046,6 @@ mod tests {
         assert!(
             parse_client_status_json(r#"{"endpoint_protocol_generation":"unknown"}"#).is_none()
         );
-    }
-
-    #[test]
-    fn saved_machine_setup_handoffs_old_server_missing_presentation_fence() {
-        let linux = RemotePlatform {
-            os: "linux",
-            arch: "x86_64",
-        };
-        // Captured from Rohan after installing a new binary while the old daemon stayed alive.
-        let installed = parse_client_status_json(
-            r#"{"version":"0.8.2","protocol":22,"endpoint_protocol_generation":1,"endpoint_capabilities":["surface_interest","presentation_effects_fence","health_check"]}"#,
-        )
-        .unwrap();
-        let running_binary = parse_client_status_json(
-            r#"{"version":"0.8.2","protocol":22,"endpoint_protocol_generation":1,"endpoint_capabilities":["surface_interest","health_check"]}"#,
-        )
-        .unwrap();
-        assert!(installed.supports_endpoint_requirement(&linux, true));
-        assert!(!running_binary.supports_endpoint_requirement(&linux, true));
-        for (live_capabilities, expected) in [
-            (
-                running_binary.endpoint_capabilities,
-                RemoteInstallRunningServerPlan::LiveHandoff,
-            ),
-            (
-                installed.endpoint_capabilities,
-                RemoteInstallRunningServerPlan::KeepRunning,
-            ),
-        ] {
-            let live_negotiation = crate::client::endpoint::EndpointNegotiation::new(
-                vec!["client_shell.surface.set".into()],
-                live_capabilities,
-            );
-            let RemoteServerStatus::Running {
-                endpoint_protocol_generation,
-                surface_interest,
-                health_check,
-                live_handoff,
-                detached_server_daemon,
-                ..
-            } = parse_remote_server_status_json(
-                r#"{"status":"running","running":true,"version":"0.8.2","protocol":22,"capabilities":{"live_handoff":true,"detached_server_daemon":true,"endpoint_protocol_generation":1,"surface_interest":true,"health_check":true}}"#,
-            )
-            .unwrap()
-            .with_endpoint_negotiation(&live_negotiation) else {
-                panic!("captured server must be running");
-            };
-
-            assert_eq!(
-                remote_install_running_server_plan(
-                    endpoint_protocol_generation,
-                    detached_server_daemon,
-                    surface_interest,
-                    health_check,
-                    live_handoff,
-                    true,
-                    true,
-                ),
-                expected,
-                "setup must follow the running server's negotiated capabilities",
-            );
-        }
     }
 
     #[test]
@@ -4945,53 +4327,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn socket_path_byte_len(path: &Path) -> usize {
-        use std::os::unix::ffi::OsStrExt;
-        path.as_os_str().as_bytes().len()
-    }
-
     #[cfg(unix)]
-    #[test]
-    fn local_forward_socket_path_uses_readable_name_when_it_fits() {
-        let _guard = remote_env_lock().lock().unwrap();
-        // Short target + session leave plenty of room — keep the human-
-        // readable form so the socket path stays grep-friendly.
-        let path = local_forward_socket_path("dev", "default");
-        let filename = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_string();
-        assert!(
-            filename.starts_with("orch-remote-"),
-            "expected readable name, got {filename}"
-        );
-        assert!(filename.contains("-dev-default."), "got {filename}");
-        assert!(
-            fits_unix_socket_path(&path),
-            "socket path too long: {} ({} bytes)",
-            path.display(),
-            socket_path_byte_len(&path)
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn local_forward_socket_path_fits_in_sun_path() {
-        let _guard = remote_env_lock().lock().unwrap();
-        // Worst case for the readable form: macOS-style 49-char TMPDIR +
-        // max-length sanitized components. Should fall back to the hashed
-        // short name, which fits under TMPDIR.
-        let target = "longish-host.example.com";
-        let session = "a-fairly-long-session-name-here";
-        let path = local_forward_socket_path(target, session);
-        assert!(
-            fits_unix_socket_path(&path),
-            "socket path too long for sun_path: {} ({} bytes)",
-            path.display(),
-            socket_path_byte_len(&path)
-        );
-    }
 
     /// The link to a remote runtime goes away under an open connection: that connection
     /// ends at once, the reason is said in words, nothing but the bridge's own socket is
@@ -5110,39 +4446,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn local_forward_socket_path_falls_back_to_tmp_when_dir_is_long() {
-        let _guard = remote_env_lock().lock().unwrap();
-        // Force a TMPDIR long enough that even the hashed short name cannot
-        // fit inside it. The fallback should drop to /tmp.
-        let prior = std::env::var_os("TMPDIR");
-        let long_dir = std::env::temp_dir().join("a".repeat(80));
-        let _ = fs::create_dir_all(&long_dir);
-        std::env::set_var("TMPDIR", &long_dir);
-
-        let path = local_forward_socket_path("longish-host.example.com", "default");
-        let fits = fits_unix_socket_path(&path);
-        let parent = path.parent().map(Path::to_path_buf);
-        let filename = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_string();
-
-        match prior {
-            Some(v) => std::env::set_var("TMPDIR", v),
-            None => std::env::remove_var("TMPDIR"),
-        }
-        let _ = fs::remove_dir_all(&long_dir);
-
-        assert!(fits, "fallback path still overflows: {}", path.display());
-        assert_eq!(parent.as_deref(), Some(Path::new("/tmp")));
-        assert!(
-            filename.starts_with("orch-r-"),
-            "expected hashed fallback, got {filename}"
-        );
-    }
-
     #[test]
     fn install_source_cleanup_removes_temporary_directory() {
         let dir = std::env::temp_dir().join(format!(

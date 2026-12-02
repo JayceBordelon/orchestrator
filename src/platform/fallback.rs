@@ -101,14 +101,6 @@ pub(crate) fn remote_bridge_endpoint_path(readable_name: &str, _short_name: &str
     std::env::temp_dir().join(readable_name)
 }
 
-pub(crate) fn remote_reattach_program(program: &str) -> String {
-    shell_quote(program)
-}
-
-pub(crate) fn remote_reattach_argument(value: &str) -> String {
-    shell_quote(value)
-}
-
 fn shell_quote(value: &str) -> String {
     if !value.is_empty()
         && value.chars().all(|ch| {

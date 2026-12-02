@@ -236,10 +236,7 @@ fn parse_machine_prefix(args: &[String]) -> Result<Option<(String, Vec<String>)>
             machine = Some(value);
         } else if arg.starts_with('-') && arg != "--" {
             other_prefix = true;
-            if matches!(
-                arg.as_str(),
-                "--session" | "--remote" | "--remote-keybindings"
-            ) {
+            if matches!(arg.as_str(), "--session") {
                 index += 1;
             }
         } else {
@@ -397,15 +394,6 @@ mod tests {
             args(&[
                 "orchestrator",
                 "--session",
-                "other",
-                "--machine",
-                "mac",
-                "agent",
-                "list",
-            ]),
-            args(&[
-                "orchestrator",
-                "--remote",
                 "other",
                 "--machine",
                 "mac",
