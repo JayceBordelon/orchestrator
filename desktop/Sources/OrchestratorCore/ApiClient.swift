@@ -80,14 +80,18 @@ public final class ApiClient: @unchecked Sendable {
         return try JSONDecoder().decode(Reply.self, from: await call("session.snapshot")).snapshot
     }
 
-    /// Who opened whose task: agent to parent. None where the server has no task book.
-    public func parents() async -> [String: String] {
-        struct Task: Decodable { var agent: String; var parent: String? }
+    /// Who opened whose task, by the pane of the task (138). None where the server has
+    /// no task book.
+    public func parents() async -> [String: TaskParent] {
+        struct Task: Decodable {
+            var agent: String
+            var parent: String?
+            var paneID: String?
+            enum CodingKeys: String, CodingKey { case agent, parent, paneID = "pane_id" }
+        }
         struct Reply: Decodable { var tasks: [Task] }
         guard let data = try? await call("task.list"), let reply = try? JSONDecoder().decode(Reply.self, from: data) else { return [:] }
-        var parents: [String: String] = [:]
-        for task in reply.tasks { if let parent = task.parent { parents[task.agent] = parent } }
-        return parents
+        return TaskParent.of(reply.tasks.map { ($0.agent, $0.parent, $0.paneID) })
     }
 
     /// Nil when the server is older than the journal.

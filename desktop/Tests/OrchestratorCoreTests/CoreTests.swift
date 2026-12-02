@@ -286,13 +286,18 @@ final class RowTests: XCTestCase {
         let journal = [JournalEntry(seq: 1, atMs: 0, kind: .spawned, paneID: "w1:p5", parentPaneID: "w1:p4")]
         let rows = RowBuilder.rows(
             snapshot: snapshot, journal: journal, screens: [:], places: [:], firstSeen: [:], now: Date(),
-            parents: ["kid": "docs", "loop": "loop", "tests": "nobody-here"])
+            parents: TaskParent.of([("kid", "docs", "w1:p4"), ("docs", nil, "w1:p2"), ("loop", "loop", "w1:p6"), ("tests", "nobody-here", "w1:p3"), ("old", "docs", nil)]))
         let by = Dictionary(uniqueKeysWithValues: rows.map { ($0.name, $0) })
         XCTAssertEqual(by["kid"]?.parent, "w1:p2")
         XCTAssertEqual(by["kid"]?.parentName, "docs")
         XCTAssertEqual(by["grandkid"]?.parentName, "kid")
         XCTAssertNil(by["loop"]?.parent, "nobody is its own")
         XCTAssertNil(by["tests"]?.parent, "a parent that is no row is the orchestrator")
+        // A new agent of an old name does not get the parent of the one before (138).
+        let again = RowBuilder.rows(
+            snapshot: snapshot, journal: [], screens: [:], places: [:], firstSeen: [:], now: Date(),
+            parents: TaskParent.of([("kid", "docs", "w1:p9")]))
+        XCTAssertNil(again.first { $0.name == "kid" }?.parent)
         var order = RowOrder()
         // tests asks, so it comes first, and each child right after its parent.
         XCTAssertEqual(order.update(rows, frozen: false).map(\.name), ["tests", "docs", "kid", "grandkid", "loop"])

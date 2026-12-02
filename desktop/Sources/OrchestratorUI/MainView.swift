@@ -162,7 +162,7 @@ struct PhaseView: View {
                 let long = store.unknownSince.map { time.date.timeIntervalSince($0) >= store.beforeStart } ?? false
                 card(
                     waits ? "The server is not answering yet" : "The server can not be reached",
-                    long ? words + " If you know that no server runs, it can be started. It is not started while anything has its place." : words,
+                    long ? words + " The server can be asked to start. It looks for itself and does not start while anything may have its place." : words,
                     "Try again", logs: true, start: long)
             }
         case let .versionMismatch(server):

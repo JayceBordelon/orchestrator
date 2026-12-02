@@ -272,6 +272,17 @@ final class InputTests: XCTestCase {
         XCTAssertEqual(host.screen.hiddenRows, [], "a selection shows the rows as they came")
     }
 
+    /// 139. A wide character that did not fit at the end of a row leaves no space in the line.
+    func testAWideCharacterAtTheWrapLeavesNoSpace() {
+        for wide in ["日本", "👍🏽"] {
+            let host = said(isMaster: true)
+            let columns = host.screen.getTerminal().cols
+            let filler = String(repeating: "a", count: columns - 3)
+            host.show(Data("\u{1b}[48;2;55;55;55m\u{276F} \(filler)\(wide) end\u{1b}[K\u{1b}[0m\r\n\u{23FA} ok".utf8))
+            XCTAssertEqual(host.saidTexts, ["\(filler)\(wide) end"], wide)
+        }
+    }
+
     /// A picture becomes a private file the message names, text stays text, and
     /// nothing is sent by it.
     func testAPastedPictureIsNamedInTheMessage() throws {

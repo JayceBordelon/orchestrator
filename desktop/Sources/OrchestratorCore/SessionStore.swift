@@ -103,7 +103,7 @@ public final class SessionStore: ObservableObject {
     private var serverIdentity: ServerIdentity?
     private var startAttempted = false
     /// Who opened whose task, and at which step of the journal that was read.
-    private var parents: [String: String] = [:]
+    private var parents: [String: TaskParent] = [:]
     private var parentsAt: UInt64?
     private var startingSince = Date()
     /// Who has the socket. For tests.
