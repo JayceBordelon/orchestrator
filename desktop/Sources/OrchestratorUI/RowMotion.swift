@@ -212,19 +212,40 @@ struct RowMotion {
         return !isAtRest
     }
 
-    func places(inner: CGFloat, full: CGFloat) -> [Place] {
-        // A gap is between two, so it opens with the later one and only as far as
-        // there is something before it.
+    /// A gap is between two, so it opens with the later one and only as far as
+    /// there is something before it.
+    private var gaps: [CGFloat] {
         var sum = 0.0
-        let gaps = items.map { item -> CGFloat in
+        return items.map { item -> CGFloat in
             defer { sum += max(item.presence.value, 0) }
             return CGFloat(gap.value * max(item.presence.value, 0) * min(1, sum))
         }
-        // Those that join push before the shared width has followed, so a row
-        // that does not scroll yields to the room there is.
+    }
+
+    /// The width of a card that is all there. Those that join push before the
+    /// shared width has followed, so a row that does not scroll yields to the room
+    /// there is.
+    private func unit(inner: CGFloat, gaps: [CGFloat]) -> CGFloat {
         let presence = items.reduce(0) { $0 + CGFloat($1.presence.value) }
         let free = (inner - gaps.dropFirst().reduce(0, +)) / max(presence, 0.001)
-        let unit = max(min(CGFloat(width.value), free), min(CGFloat(width.value), CGFloat(least.value)))
+        return max(min(CGFloat(width.value), free), min(CGFloat(width.value), CGFloat(least.value)))
+    }
+
+    /// The narrowest a card that is all there gets from now until the row rests,
+    /// so its text can be laid out for that at once and is never cut (B63).
+    func narrowestAhead(inner: CGFloat) -> CGFloat {
+        var ahead = self
+        var least = unit(inner: inner, gaps: gaps)
+        for _ in 0..<600 where !ahead.isAtRest {
+            _ = ahead.advance(1.0 / 60)
+            least = min(least, ahead.unit(inner: inner, gaps: ahead.gaps))
+        }
+        return least
+    }
+
+    func places(inner: CGFloat, full: CGFloat) -> [Place] {
+        let gaps = gaps
+        let unit = unit(inner: inner, gaps: gaps)
         let parts = items.map { (item: $0, width: unit * CGFloat(max($0.presence.value, 0))) }
         let total = parts.reduce(0) { $0 + $1.width } + gaps.dropFirst().reduce(0, +)
         let room = max(total - inner, 0)

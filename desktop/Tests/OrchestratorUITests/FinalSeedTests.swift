@@ -36,4 +36,9 @@ final class FinalSeedTests: XCTestCase {
     func testB61CardsWhereTheyFit() throws {
         try check([2146, 3411, 4520, 8097, 9681], ["ten do not fit in one row"])
     }
+
+    /// B63. Text is laid out for the width a card has while it moves.
+    func testB63TextIsNotCutWhileAWidthMoves() throws {
+        try check([7212], ["text cut while a card's width moves"])
+    }
 }

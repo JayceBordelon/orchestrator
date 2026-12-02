@@ -293,7 +293,8 @@ final class StageView: NSView {
         let room = Stage.cardWidth(count: there, inner: inner, least: cardWidth)
         let isThere = motion.isAtRest && abs(CGFloat(motion.width.value) - cardWidth) < 0.5
         let isMoving = canMove && textWidth > 0 && !isThere
-        let wanted = isMoving ? min(cardWidth, room, textWidth) : cardWidth
+        // On the way a card may get narrower than both, while others push in.
+        let wanted = isMoving ? min(cardWidth, room, textWidth, motion.narrowestAhead(inner: inner)) : cardWidth
         guard wanted != textWidth else { return }
         textWidth = wanted
         rows.forEach(show)
@@ -451,6 +452,8 @@ final class StageView: NSView {
             order.map(\.id), inner: inner, height: full, least: found.scrolls ? found.cardWidth : Stage.narrowest, animated: canMove,
             width: isSeen ? found.cardWidth : nil,
             room: Stage.Room(edge: found.edge, chrome: found.chrome, over: found.over, under: found.under, gap: found.gap), isSeen: isSeen)
+        // Now that the row knows where it goes, for the narrowest on the way.
+        layText()
         for row in rows where looks[row.id] == nil || !canMove { looks[row.id] = wantedLook(row) }
         if !canMove { barLook = wantedBar }
         showStrip(found)
