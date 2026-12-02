@@ -507,6 +507,57 @@ enum Oracles {
         return out
     }
 
+    /// Every line laid out is drawn: the lowest ink of a card's texts stands in the
+    /// last line its shares give it. A short last line ('4,', '5.') that is not drawn
+    /// leaves the ink a whole line short, which the reader can not tell from a line
+    /// it did not read. The shares are counted here as the card counts them.
+    static func lastLine(_ rig: BreakerRig) -> [Violation] {
+        for card in rig.cards where card.card.form == .cards && abs(card.host.frame.width - card.card.width) < 0.5 && abs(card.frame.width - card.card.width) < 0.5 {
+            guard (card.host.superview?.alphaValue ?? 0) > 0.9, card.host.superview?.isHidden == false, let pixels = rig.ink(card.host, 1) else { continue }
+            let row = card.card.row, scale = card.card.scale, inset = AgentCard.inset(card.card.width, scale)
+            let room = card.card.width - inset.leading - inset.trailing
+            let all = named(card.card)
+            let line = Lines.lineHeight(.body) * scale, small = Lines.lineHeight(.small) * scale
+            func count(_ part: Part) -> Int {
+                guard let (text, style) = all[part], !text.isEmpty else { return 0 }
+                return Lines.layout(text, style: style, scale: scale, room: room).lines.count
+            }
+            let state = count(.state)
+            var tall: CGFloat?, made = count(.made), note = count(.note), task = count(.task)
+            if let height = card.card.height {
+                var left = height - inset.top - inset.bottom + 1 - CGFloat(state) * line
+                tall = max(min(left, 3 * line), line)
+                let drawn = Lines.layout(row.shownName, style: .title, scale: scale, room: room, tall: tall)
+                left -= CGFloat(drawn.lines.count) * Lines.drawnHeight(drawn, .title, scale, tall)
+                made = left >= CGFloat(made) * small ? made : 0
+                left -= CGFloat(made) * small
+                note = max(0, min(note, Int(left / small)))
+                left -= CGFloat(note) * small + 2
+                task = max(0, min(task, Int(left / line)))
+            }
+            // Within its share a text may end at a whole clause, as Lines draws it.
+            func drawn(_ part: Part, _ share: Int) -> Int {
+                guard share > 0, let (text, style) = all[part] else { return 0 }
+                return Lines.layout(text, style: style, scale: scale, room: room, most: card.card.height == nil ? .max : share).lines.count
+            }
+            note = drawn(.note, note); task = drawn(.task, task)
+            let name = Lines.layout(row.shownName, style: .title, scale: scale, room: room, tall: tall)
+            let lines = [CGFloat(name.lines.count) * Lines.drawnHeight(name, .title, scale, tall), CGFloat(state) * line, CGFloat(made) * small, task > 0 ? CGFloat(task) * line + 2 : 0, CGFloat(note) * small]
+            let bottom = inset.top + lines.reduce(0, +)
+            let last = note > 0 ? small : task > 0 ? line : made > 0 ? small : state > 0 ? line : Lines.lineHeight(.title) * scale
+            // The line of its progress stands in the last points and is no text.
+            var lowest: CGFloat = 0, y = Int(card.host.bounds.height) - 12
+            while y > 0 {
+                if pixels.hasInk(CGRect(x: 8, y: CGFloat(y), width: card.host.bounds.width - 16, height: 1)) { lowest = CGFloat(y); break }
+                y -= 1
+            }
+            if lowest > 0, lowest < bottom - 0.75 * last {
+                return [Violation(kind: "a card's last line is not drawn", detail: "\(card.id) \(row.name.prefix(30)): ink ends at \(Int(lowest)), its texts at \(Int(bottom)), lines \(name.lines.count) \(state) \(made) \(task) \(note), host \(Int(card.host.bounds.height)) high, card \(card.card.height.map { "\(Int($0))" } ?? "natural"), \(Int(card.card.width)) wide, scale \(scale)")]
+            }
+        }
+        return []
+    }
+
     /// Where no card says it, the strip or the bar does: who asks, and what.
     static func askedElsewhere(_ rig: BreakerRig) -> [Violation] {
         guard let layout = rig.stage.settings.layout, let asking = rig.model.store.rows.first(where: { $0.state == .needsYou }) else { return [] }

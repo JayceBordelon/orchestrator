@@ -132,6 +132,7 @@ final class BreakerFuzzTests: XCTestCase {
         if report(Oracles.words(rig)) { return out }
         if report(Oracles.inSight(rig)) { return out }
         if report(Oracles.shortened(rig)) { return out }
+        if report(Oracles.lastLine(rig)) { return out }
         if report(Oracles.askedElsewhere(rig)) { return out }
         if report(Oracles.form(rig)) { return out }
         if rig.cards.count <= 12 || item.seed % 10 == 0 || only?.hasPrefix("read:") == true, report(BreakerReader.check(rig)) { return out }
