@@ -306,15 +306,15 @@ enum BreakerReader {
             let first = clauses(inner).first ?? inner
             let words = first.split(separator: " ")
             ends += (1..<max(words.count, 2)).map { words.prefix($0).joined(separator: " ") }
-            // A word wider than the card may be cut at the end of its last line,
-            // after one of its separators (B44), once that line is full (B57).
+            // A word wider than the card may be cut at the end of its last line (B44),
+            // once that line is full (B57): at any letter, so the cut is judged by room.
             var said = ""
             for word in note.split(separator: " ", omittingEmptySubsequences: false) {
                 if isFull, width(String(word), 11, bold: false) > room {
                     var part = ""
                     for character in word {
                         part.append(character)
-                        if "/-_.".contains(character) { ends.append(said + part); cuts.insert(said + part) }
+                        ends.append(said + part); cuts.insert(said + part)
                     }
                 }
                 said += word + " "
@@ -339,6 +339,8 @@ enum BreakerReader {
             out.append(Violation(kind: "read: a long word is cut with room left on its line", detail: "'\(last)' then '\(next)' of '\(note)'"))
             return out
         }
+        // Cut where its last line is full, as it may be.
+        if lastCut != nil, there != note { return out }
         if there != note {
             let after = core(String(note.dropFirst(there.count)))
             if after.count > 5, core(all).contains(core(there).suffix(8) + after.prefix(4)) {

@@ -275,6 +275,10 @@ final class BreakerPlantTests: XCTestCase {
         XCTAssertEqual(kinds(cut, note: path, name: "docs", full: true, room: filled).filter { $0.contains("cut") || $0.contains("clause") }, [])
         XCTAssertTrue(kinds(cut, note: path, name: "docs", full: true, room: roomy).contains("read: a long word is cut with room left on its line"))
         print("plant: read: a long word is cut with room left on its line\tfound")
+        // Cut at a letter where its last line is full, it is right on a full card only.
+        let atLetter = ["docs", "working", "Reading", "/Users/", "someone/", "Library/Appl"], full = BreakerReader.width("Library/Appl", 14, bold: false) + 2
+        XCTAssertEqual(kinds(atLetter, note: path, name: "docs", full: true, room: full).filter { $0.contains("cut") || $0.contains("clause") }, [])
+        XCTAssertTrue(kinds(atLetter, note: path, name: "docs", full: false, room: full).contains("read: a note goes on and stops inside a clause"))
         // A note gives way to whose agent it is on a full card, not on one with room.
         let made = ["claude", "working", "agent of", "investigate-", "intermittent-", "websocket-"]
         XCTAssertFalse(kinds(made, note: "x. Not moved for 15 min.", name: "claude", full: true, made: "agent of investigate-intermittent-websocket").contains("read: a note is neither whole nor whole clauses"))
