@@ -108,8 +108,10 @@ public final class StrandField {
 
     /// Moves on to `now`. False when nothing moves any more.
     func advance(_ now: Double) -> Bool {
-        let passed = min(max(now - last, 0), 1.0 / 20)
-        let step = passed == 0 ? 1.0 / 120 : passed
+        // A second call at the same moment moves nothing: a wake between two
+        // frames is no frame of its own, or what moves would go twice as far in
+        // one (B62).
+        let step = min(max(now - last, 0), 1.0 / 20)
         last = now
         let stageMoves = moveStage(step)
         let colorsMove = blend(step)

@@ -37,6 +37,11 @@ final class FinalSeedTests: XCTestCase {
         try check([2146, 3411, 4520, 8097, 9681], ["ten do not fit in one row"])
     }
 
+    /// B62. A card moves at most 7 pt in a frame.
+    func testB62ACardDoesNotJump() throws {
+        try check([1854, 2596, 2863, 4380, 8107, 8465], ["card jumps over 7 pt"])
+    }
+
     /// B63. Text is laid out for the width a card has while it moves.
     func testB63TextIsNotCutWhileAWidthMoves() throws {
         try check([7212], ["text cut while a card's width moves"])
