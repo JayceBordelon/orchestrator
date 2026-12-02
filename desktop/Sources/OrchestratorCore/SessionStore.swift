@@ -102,6 +102,7 @@ public final class SessionStore: ObservableObject {
     private var timer: Task<Void, Never>?
     private var serverIdentity: ServerIdentity?
     private var startAttempted = false
+    private var toldLive = false
     /// Who opened whose task, and at which step of the journal that was read.
     private var parents: [String: TaskParent] = [:]
     private var parentsAt: UInt64?
@@ -281,6 +282,11 @@ public final class SessionStore: ObservableObject {
         if case .versionMismatch = phase {} else if phase != .live { phase = .live }
         follow(snapshot.panes.map(\.paneID))
         rebuild()
+        if !toldLive {
+            toldLive = true
+            // For the measure of a cold open.
+            Log.shared.info("live with \(rows.count) agents")
+        }
     }
 
     /// A runtime that was switched to another name answers in another place. Only
