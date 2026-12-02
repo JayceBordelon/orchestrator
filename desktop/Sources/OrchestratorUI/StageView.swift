@@ -524,20 +524,34 @@ final class StageView: NSView {
             bottom: layout.padding * 17 / 44, font: layout.fontSize)
     }
 
+    /// The text the field had when its height was last told.
+    private var draftOfField = ""
+
     private func setBarHeight(_ height: CGFloat, field: CGFloat) {
         guard abs(height - field - CGFloat(above.target)) > 0.2 || abs(field - fieldHeight) > 0.2 else { return }
+        let typed = model.draft != draftOfField
+        draftOfField = model.draft
+        let shown = fieldHeight + CGFloat(above.value)
+        let fieldMoved = abs(field - fieldHeight) > 0.2
         fieldHeight = field
         above.target = Double(max(height - field, 0))
         if !canMove || bounds.width <= 1 {
             above.value = above.target
             above.speed = 0
-        }
-        // The field has its height at once, so what is over it has no more than that
-        // leaves, at once too. It is drawn for that room already.
-        let room = Double(max((layoutNow?.barMost ?? .infinity) - field, 0))
-        if above.value > room {
-            above.value = room
-            above.speed = min(above.speed, 0)
+        } else if fieldMoved, !typed {
+            // The field got another height without a word typed: the room for the
+            // bar changed. The bar keeps its height and eases into the new one, what
+            // stands over the field makes up the difference (B59).
+            above.value = Double(shown - field)
+        } else {
+            // A word typed or pasted gives the field its height at once, so what is
+            // over it has no more than that leaves, at once too. It is drawn for that
+            // room already.
+            let room = Double(max((layoutNow?.barMost ?? .infinity) - field, 0))
+            if above.value > room {
+                above.value = room
+                above.speed = min(above.speed, 0)
+            }
         }
         needsLayout = true
     }

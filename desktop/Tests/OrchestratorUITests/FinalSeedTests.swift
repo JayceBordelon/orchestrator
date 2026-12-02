@@ -1,0 +1,29 @@
+import XCTest
+
+@testable import OrchestratorCore
+@testable import OrchestratorUI
+
+/// The app faults that breaker's final run of 10,000 seeds found on b75a5c91, each
+/// bug by its seeds and only by its own rule. Breaker's rules in full run on them in
+/// `BreakerBugTests.testTheSeedsThatFoundSomething`.
+@MainActor
+final class FinalSeedTests: XCTestCase {
+    private func check(_ seeds: [UInt64], _ kinds: [String], file: StaticString = #filePath, line: UInt = #line) throws {
+        for seed in seeds {
+            try autoreleasepool {
+                let found = try BreakerFuzzTests.run(BreakerCase(seed: seed)).filter { fault in kinds.contains { fault.kind.hasPrefix($0) } }
+                XCTAssertEqual(found.map { "\($0.kind): \($0.detail.prefix(160))" }, [], "seed \(seed)", file: file, line: line)
+            }
+        }
+    }
+
+    /// B58. Said after a wrapped row that starts with an option of a command.
+    func testB58TheNoteIsWhatWasSaidLast() throws {
+        try check([1715, 1803, 1839, 1852, 1857, 1858, 1862, 1865], ["note is not what was said last"])
+    }
+
+    /// B59. The foot of the pane after an ask and after a join.
+    func testB59TheFootOfThePaneDoesNotJump() throws {
+        try check([1804, 6685], ["the foot of the pane jumps"])
+    }
+}
