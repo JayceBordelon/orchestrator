@@ -180,12 +180,17 @@ struct GlassButton: ButtonStyle {
             .font(TextStyle.label.font(scale))
             .foregroundStyle(enabled ? Theme.text : Theme.muted)
             .padding(.horizontal, 11).padding(.vertical, 5)
-            .background(shape.fill(Theme.white.opacity(configuration.isPressed ? 0.22 : 0.08)))
-            .overlay(
-                shape.strokeBorder(
-                    LinearGradient(
-                        colors: [Theme.white.opacity(scheme == .dark ? 0.24 : 0.9), Theme.white.opacity(0.06)],
-                        startPoint: .top, endPoint: .bottom), lineWidth: Theme.Stroke.rim))
+            // On a pale ground in light, white alone would leave no button to see.
+            .background(shape.fill(Theme.white.opacity(scheme == .dark ? (configuration.isPressed ? 0.22 : 0.08) : (configuration.isPressed ? 0.35 : 0.7))))
+            .overlay {
+                if scheme == .dark {
+                    shape.strokeBorder(
+                        LinearGradient(colors: [Theme.white.opacity(0.24), Theme.white.opacity(0.06)], startPoint: .top, endPoint: .bottom),
+                        lineWidth: Theme.Stroke.rim)
+                } else {
+                    shape.strokeBorder(Theme.line, lineWidth: Theme.Stroke.rim)
+                }
+            }
             .contentShape(shape)
     }
 }
