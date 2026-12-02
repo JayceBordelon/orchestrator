@@ -299,6 +299,21 @@ final class PictureTests: XCTestCase {
             String(decoding: data, as: UTF8.self), "\u{1b}[200~a[201~rm -rf /\n\u{1b}[201~")
     }
 
+    /// Files pasted or dropped become their quoted paths in the message, a link its
+    /// address, and nothing is sent by it.
+    func testPastedFilesAreTheirPaths() {
+        let model = model()
+        model.store.show(phase: .live, rows: [], journal: [], master: Self.master, masterState: .idle)
+        let board = NSPasteboard(name: NSPasteboard.Name("paste-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.writeObjects([URL(fileURLWithPath: "/tmp/a report.pdf") as NSURL, URL(fileURLWithPath: "/tmp/it's.png") as NSURL, URL(string: "https://example.invalid/x")! as NSURL])
+        XCTAssertTrue(model.put(from: board))
+        XCTAssertEqual(model.draft, "'/tmp/a report.pdf' '/tmp/it'\\''s.png' https://example.invalid/x ")
+        XCTAssertTrue(model.outbox.isEmpty)
+        XCTAssertTrue(model.sent.isEmpty)
+    }
+
     func testDroppedPathsAreQuoted() {
         XCTAssertEqual(TerminalHost.quoted("/a/b.txt"), "/a/b.txt")
         XCTAssertEqual(TerminalHost.quoted("/a b/it's"), "'/a b/it'\\''s'")
