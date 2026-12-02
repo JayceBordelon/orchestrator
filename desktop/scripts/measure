@@ -31,6 +31,7 @@ ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 begin=$(ms)
 "$run" env "$app/Contents/MacOS/orchestrator-desktop" >/dev/null 2>&1 & pid=$!
 for _ in $(seq 400); do grep -q "live with" "$log" 2>/dev/null && break; sleep 0.02; done
+grep -q "live with" "$log" 2>/dev/null || { echo "FAULT the app never showed its runtime"; exit 1; }
 echo "cold open: $(( $(ms) - begin )) ms to the first picture, $(grep -o 'live with [0-9]* agents' "$log" | head -1)"
 cpu() { ps -o cputime= -p $pid | awk -F'[:.]' '{ s = 0; for (i = 1; i < NF; i++) s = s * 60 + $i; print s + ("0." $NF) }'; }
 mem() { footprint -p $pid 2>/dev/null | awk '/phys_footprint:/{print $2" "$3; exit}'; }

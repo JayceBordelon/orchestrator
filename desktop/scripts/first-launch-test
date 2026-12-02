@@ -9,7 +9,9 @@ export DEV_HOME=/tmp/orch-first DEV_BINARY=${DEV_BINARY:-$root/target/gate/relea
 run="$root/desktop/scripts/dev-runtime" pid=0
 [ ! -e "$DEV_HOME" ] || { echo "refused: $DEV_HOME exists" >&2; exit 1; }
 server_pid() {
-    for found in $(pgrep -f "orchestrator server"); do
+    # Only the app's own runtime is looked into, by its path, never another's environment.
+    for found in $(pgrep -f "Helpers/orchestrator server"); do
+        case "$(ps -o command= -p "$found" 2>/dev/null)" in "$app"/*|/private"$app"/*|"${app#/private}"/*) ;; *) continue ;; esac
         ps -Eww -o command= -p "$found" 2>/dev/null | grep -q "HOME=$DEV_HOME " && { echo "$found"; return; }
     done
 }

@@ -23,6 +23,8 @@ say() { echo "$(date '+%F %T') $*" >> "$log"; }
 server_pid() {
     for found in $(pgrep -f "build server|Helpers/orchestrator|orchestrator server"); do
         [ "$found" -gt 1 ] || continue
+        # Only a runtime of this run's binaries is looked into, never another's environment.
+        case "$(ps -o command= -p "$found" 2>/dev/null)" in "$root"/target/*|"$app"/*|/private"$app"/*|"${app#/private}"/*) ;; *) continue ;; esac
         ps -Eww -o command= -p "$found" 2>/dev/null | grep -q "HOME=$DEV_HOME " && { echo "$found"; return; }
     done
 }

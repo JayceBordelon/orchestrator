@@ -177,7 +177,12 @@ final class PictureTests: XCTestCase {
     func picture(
         _ name: String, size: NSSize = NSSize(width: 1440, height: 880), _ make: () -> AppModel
     ) throws {
+        // For the atlas, two more sizes where the pictures are kept.
+        let atlas = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] != nil && size == NSSize(width: 1440, height: 880)
+        let sizes = atlas ? [(size, ""), (NSSize(width: 1180, height: 760), "-1180"), (NSSize(width: 900, height: 600), "-900")] : [(size, "")]
+        for (size, wide) in sizes {
         for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            let suffix = suffix + wide
             let model = make()
             let parts = try MockupGateTests.Composite(model, size: size, dark: appearance == .darkAqua)
             XCTAssertFalse(parts.stage.shownPanes.isEmpty, name)
@@ -192,6 +197,7 @@ final class PictureTests: XCTestCase {
                 try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
                 try MockupGateTests.write(image, "\(directory)/\(name)-\(suffix).png")
             }
+        }
         }
     }
 
