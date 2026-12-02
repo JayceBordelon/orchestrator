@@ -28,6 +28,11 @@ enum Oracles {
             if abs(end.midX - card.frame.midX) > 0.01 || abs(end.maxY - card.frame.maxY) > 0.01 {
                 out.append(Violation(kind: "strand off its card", detail: "\(card.id) \(end) \(card.frame)"))
             }
+            // And the line that is drawn to it ends at its foot, in its middle.
+            if let foot = rig.model.strands.space.path(to: end).last, card.frame.midX > found.row.minX, card.frame.midX < found.row.maxX,
+                abs(foot.x - card.frame.midX) > 0.5 || abs(foot.y - card.frame.maxY) > 0.5 {
+                out.append(Violation(kind: "strand drawn off its card", detail: "\(card.id) ends at \(foot), card \(card.frame)"))
+            }
         }
         return out + movingText(cards, rig)
     }
