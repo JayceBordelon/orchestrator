@@ -172,6 +172,13 @@ final class BreakerPlantTests: XCTestCase {
         rig.model.store.show(phase: .live, rows: truth, journal: gone.journal, master: PictureTests.master, masterState: .idle)
         XCTAssertEqual(rig.model.store.rows.map(\.state).sorted(), [.failed, .ended])
         XCTAssertFalse(Oracles.notes(rig, gone).map(\.kind).contains("a gone agent shows the wrong state"))
+        // Finished after that, by the journal: done, both.
+        var after = gone
+        after.apply(.finish(0))
+        after.apply(.finish(1))
+        rig.model.store.show(phase: .live, rows: after.rows(), journal: after.journal, master: PictureTests.master, masterState: .idle)
+        XCTAssertEqual(rig.model.store.rows.map(\.state), [.done, .done])
+        XCTAssertFalse(Oracles.notes(rig, after).map(\.kind).contains("a gone agent shows the wrong state"))
         for (name, wrong) in [("tests", RowState.done), ("docs", .done), ("docs", .failed)] {
             var rows = truth
             rows[rows.firstIndex { $0.name == name }!].state = wrong

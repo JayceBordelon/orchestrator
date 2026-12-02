@@ -241,7 +241,8 @@ struct BreakerWorld {
         case let .say(index, text): _ = change(index) { $0.blocks.append(.said(text)) }
         case let .tool(index, call): _ = change(index) { $0.blocks.append(.tool(call)) }
         case let .finish(index):
-            if let agent = change(index, { $0.state = .done; $0.completed = 7 }) { note(.finished, agent) }
+            // Finished is in the journal, so one that is gone is done after that.
+            if let agent = change(index, { $0.state = .done; $0.completed = 7; $0.endedEarly = false; $0.goneWhile = $0.isGone ? .done : nil }) { note(.finished, agent) }
         case let .idle(index): _ = change(index) { $0.state = .idle; $0.completed = nil }
         case let .fail(index):
             // What it did by the journal, which is what the app reads: a flip is seen only.

@@ -98,7 +98,7 @@ enum Oracles {
         if row.state == .working { note = BreakerReader.working(row) }
         // The smaller forms leave the note, and then the state.
         switch card.form {
-        case .cards: return [(row.name, .title), (BreakerReader.stateWords(row), .body), (showsTask ? row.task : "", .body), (note, .small)]
+        case .cards: return [(row.name, .title), (BreakerReader.stateWords(row), .body), (AgentCardText.made(row), .small), (showsTask ? row.task : "", .body), (note, .small)]
         case .small: return [(row.name, .title), (BreakerReader.stateWords(row), .body)]
         default: return [(row.name, .title)]
         }
