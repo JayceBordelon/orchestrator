@@ -83,12 +83,17 @@ swap_in() {
     trap - EXIT
     rm -rf "$previous.old" "$fresh"
 }
+restart_dock() {
+    # killall alone leaves the Dock (and the wallpaper it draws) gone on macOS 26,
+    # where launchd does not start the job again. Kickstart restarts it for sure.
+    launchctl kickstart -k "gui/$(id -u)/com.apple.Dock.agent" 2>/dev/null || killall Dock
+}
 dock_has() { defaults read com.apple.dock persistent-apps 2>/dev/null | grep -q "file://$target/"; }
 add_to_dock() {
     if dock_has; then return; fi
     defaults write com.apple.dock persistent-apps -array-add \
         "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>file://$target/</string><key>_CFURLStringType</key><integer>15</integer></dict></dict></dict>"
-    killall Dock
+    restart_dock
 }
 remove_from_dock() {
     dock_has || return 0
@@ -104,7 +109,7 @@ remove_from_dock() {
     done
     defaults import com.apple.dock "$list"
     rm -f "$list"
-    killall Dock
+    restart_dock
 }
 make_alias() {
     local link="$alias_dir/Orchestrator"
