@@ -459,6 +459,16 @@ final class ReviewTests: XCTestCase {
         XCTAssertEqual(gone, .unreachable("A runtime is there but its API socket /a/b.sock is gone. It is process 7, its log is /a/b.log. Nothing was ended. `orchestrator attach` still shows it."))
         guard case let .unreachable(ends) = try await outcome("echo 'orchestrator: a runtime is there but its API is silent. Run orchestrator runtime teardown' >&2; exit 1") else { return XCTFail("started") }
         XCTAssertFalse(ends.contains("teardown"), ends)
+        // 136: a start that does not end is waited for so long, and said.
+        let hangBegan = Date()
+        let file = folder.appendingPathComponent("hangs")
+        try Data("#!/bin/sh\nsleep 30\n".utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        let hangs = ServerLauncher(binary: file)
+        hangs.limit = 1
+        let hung = await hangs.start(location: RuntimeLocation(directory: folder))
+        XCTAssertEqual(hung, .waiting("The start did not end in 1 seconds. Nothing was ended. Waiting."))
+        XCTAssertLessThan(Date().timeIntervalSince(hangBegan), 10)
         guard case let .failed(nothing) = try await outcome("exit 1") else { return XCTFail("started") }
         XCTAssertTrue(nothing.contains("logs"), nothing)
         guard case let .failed(long) = try await outcome("printf 'word %.0s' $(seq 900) >&2; exit 1") else { return XCTFail("started") }
@@ -675,9 +685,10 @@ final class ReviewTests: XCTestCase {
         defer { taker.terminate() }
         _ = ready.fileHandleForReading.readData(ofLength: 2)
         let silent = await ServerLauncher(binary: URL(fileURLWithPath: path), environment: home).start(location: location)
-        guard case let .unreachable(said) = silent else { return XCTFail("\(silent)") }
+        guard case let .waiting(said) = silent else { return XCTFail("\(silent)") }
         XCTAssertFalse(said.contains("Custom {"), said)
         XCTAssertTrue(taker.isRunning)
+        XCTAssertTrue(said.contains("does not answer yet"), said)
         print("real runtime, one that takes and does not answer:", said)
         print("real runtime:", words, "|", told)
     }

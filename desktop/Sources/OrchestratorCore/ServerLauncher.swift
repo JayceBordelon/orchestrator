@@ -17,6 +17,8 @@ public final class ServerLauncher: @unchecked Sendable {
 
     /// For tests: the whole environment of the server, with a home of their own.
     private let environment: [String: String]?
+    /// How long a start may take. One that is still busy after it is left to run, and said (136).
+    var limit: TimeInterval = 40
 
     public init(binary: URL?, environment: [String: String]? = nil) {
         self.binary = binary
@@ -37,7 +39,7 @@ public final class ServerLauncher: @unchecked Sendable {
         guard let binary else { return .failed("The app has no server inside it.") }
         return await withCheckedContinuation { continuation in
             queue.async {
-                continuation.resume(returning: Self.startBlocking(binary, location: location, environment: self.environment))
+                continuation.resume(returning: Self.startBlocking(binary, location: location, environment: self.environment, limit: self.limit))
             }
         }
     }
@@ -112,7 +114,7 @@ public final class ServerLauncher: @unchecked Sendable {
         ["a runtime is there", "does not say whether", "does not answer like"].contains { said.contains($0) }
     }
 
-    private static func startBlocking(_ binary: URL, location: RuntimeLocation, environment given: [String: String]?) -> Outcome {
+    private static func startBlocking(_ binary: URL, location: RuntimeLocation, environment given: [String: String]?, limit: TimeInterval) -> Outcome {
         var environment = given ?? loginEnvironment(base: ProcessInfo.processInfo.environment)
         environment["ORCHESTRATOR_RT_SOCKET_PATH"] = location.apiSocket
         let process = Process()
@@ -129,7 +131,18 @@ public final class ServerLauncher: @unchecked Sendable {
         } catch {
             return .failed(error.localizedDescription)
         }
-        let text = Masked.text(String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self))
+        // Its output is read beside, so a start that does not end can be left.
+        let done = DispatchSemaphore(value: 0)
+        let read = Box()
+        DispatchQueue.global().async {
+            read.text = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            done.signal()
+        }
+        guard done.wait(timeout: .now() + limit) == .success else {
+            Log.shared.error("server start: no end after \(Int(limit)) s, left running as process \(process.processIdentifier)")
+            return .waiting("The start did not end in \(Int(limit)) seconds. Nothing was ended. Waiting.")
+        }
+        let text = Masked.text(read.text)
         process.waitUntilExit()
         // One short line, so it fits the pipe. A server that was started keeps no end of it.
         let said = String(decoding: answer.fileHandleForReading.availableData, as: UTF8.self)
@@ -189,3 +202,5 @@ public final class ServerLauncher: @unchecked Sendable {
         return found.filter { !isOurs($0.key) }
     }
 }
+
+private final class Box: @unchecked Sendable { var text = "" }
