@@ -29,6 +29,7 @@ public struct MessageFile: Sendable {
     /// Beside its runtime in a test run, else in the app's support folder.
     public static func directory(testRun: String?) -> URL {
         if let testRun { return URL(fileURLWithPath: testRun).appendingPathComponent("desktop-state") }
+        if let unitTestDirectory { return unitTestDirectory.appendingPathComponent("desktop-state") }
         return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/\(Identity.bundleID)")
     }

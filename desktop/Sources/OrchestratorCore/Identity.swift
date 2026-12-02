@@ -12,6 +12,11 @@ public enum Identity {
 /// The runtime a test bundle is bound to, from its Info.plist.
 public let bundledTestDirectory = Bundle.main.object(forInfoDictionaryKey: "OrchestratorTestRuntime") as? String
 
+/// Where a unit test keeps what the app would write into the person's Library. A test
+/// runs in the person's own home, so without this its log landed in theirs (Dec 2).
+public let unitTestDirectory: URL? = NSClassFromString("XCTestCase") == nil ? nil
+    : FileManager.default.temporaryDirectory.appendingPathComponent("orchestrator-unit-\(ProcessInfo.processInfo.processIdentifier)")
+
 /// A copy made to be looked at first: it never starts a runtime.
 public let isPreview = Bundle.main.object(forInfoDictionaryKey: "OrchestratorPreview") as? Bool == true
 

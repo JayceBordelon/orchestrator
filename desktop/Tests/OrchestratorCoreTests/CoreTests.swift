@@ -455,3 +455,13 @@ final class LauncherTests: XCTestCase {
         XCTAssertEqual(Set(files), ["desktop.log", "desktop.1.log", "desktop.2.log"])
     }
 }
+
+/// A unit test runs in the person's own home, and what the app writes stays out of
+/// their Library. The log of the UI tests landed in it before (Dec 2).
+final class HomeTests: XCTestCase {
+    func testATestWritesNothingIntoThePersonsLibrary() {
+        let library = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library").path
+        XCTAssertFalse(Log.shared.directory.path.hasPrefix(library), Log.shared.directory.path)
+        XCTAssertFalse(MessageFile.directory(testRun: nil).path.hasPrefix(library), MessageFile.directory(testRun: nil).path)
+    }
+}

@@ -8,6 +8,7 @@ public final class Log: @unchecked Sendable {
         if let directory = bundledTestDirectory ?? ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_DESKTOP_DIR"] {
             return Log(directory: URL(fileURLWithPath: directory).appendingPathComponent("desktop-logs"))
         }
+        if let unitTestDirectory { return Log(directory: unitTestDirectory.appendingPathComponent("desktop-logs")) }
         return Log(
             directory: FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Logs/\(Identity.bundleID)"))
