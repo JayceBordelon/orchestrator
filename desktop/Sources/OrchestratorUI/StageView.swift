@@ -282,6 +282,28 @@ final class StageView: NSView {
         measure()
     }
 
+    /// The height texts are laid out for. A row that grows gets each line when it
+    /// has room for it, one that gets lower loses them at once, so no line is ever
+    /// drawn under a card's border (B66).
+    private var textHeight: CGFloat = 0
+
+    /// The height the cards are laid out for now, natural before the row has one.
+    private var laidHeight: CGFloat? { textHeight > 0 ? textHeight : full > 0 ? full : nil }
+
+    private func layHeight() {
+        guard full > 0 else { return }
+        let drawn = CGFloat(motion.height.value)
+        // By 7 pt, so a card is made anew a few times on its way, not on every frame.
+        let step = 7 * max(settings.scale, 1)
+        let wanted = canMove && drawn < full - 0.5 ? max((drawn / step).rounded(.down) * step, step) : full
+        guard wanted != textHeight else { return }
+        textHeight = wanted
+        rows.forEach(show)
+        for id in motion.items.map(\.id) where !rows.contains(where: { $0.id == id }) {
+            if let row = cards[id]?.host.rootView.content.row { show(row) }
+        }
+    }
+
     /// The width texts are laid out for. A card that gets wider gets its text
     /// for that when it is, and one that gets narrower at once, so no letter is
     /// ever outside its card.
@@ -377,7 +399,7 @@ final class StageView: NSView {
     private func show(_ row: AgentRow) {
         shows += 1
         let card = AgentCard(model: model, row: row, now: settings.now, width: textWidth > 0 ? textWidth : cardWidth, scale: settings.scale,
-            height: full > 0 ? full : nil, form: form)
+            height: laidHeight, form: form)
         let staged = Staged(settings: settings, name: row.id, content: card)
         if let host = cards[row.id] {
             host.set(staged, crosses: canMove && host.host.rootView.content.row != row)
@@ -607,6 +629,7 @@ final class StageView: NSView {
             cards[id] = nil
             looks[id] = nil
         }
+        layHeight()
         let stage = stage
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -619,7 +642,7 @@ final class StageView: NSView {
             ends[place.id] = end
             var seen = place
             seen.opacity *= shown(end, in: row)
-            cards[place.id]?.show(seen, content: NSSize(width: textWidth, height: max(full, 1)), in: row.width)
+            cards[place.id]?.show(seen, content: NSSize(width: textWidth, height: max(laidHeight ?? full, 1)), in: row.width)
         }
         placeCounts(row, ends)
         placePane(room)
