@@ -106,6 +106,13 @@ final class BreakerPlantTests: XCTestCase {
                 self.label("then the red", inset.leading, CGFloat(note.upperBound + 6), in: host, color: NSColor(white: 0.75, alpha: 1), size: 14)
             },
             Plant(rule: "a card has no room for its note") { self.madeCard($0, 1, height: 60) },
+            // At rest, a card laid out for the height it has (as B66 lays out one on its
+            // way) and too low for its note is still found.
+            Plant(rule: "a card has no room for its note") { rig in
+                self.madeCard(rig, 1, height: 60)
+                rig.cards[1].host.superview!.frame.size.height = 60
+                rig.cards[1].host.frame.size.height = 60
+            },
             // A short last line ('4,') that is not drawn: the reader can not see it is
             // gone, the ink that ends a line short does.
             Plant(rule: "a card's line is drawn outside its card") { rig in
@@ -353,6 +360,25 @@ final class BreakerPlantTests: XCTestCase {
             print("plant: \(rule)\t\(found.contains(rule) ? "found" : "NOT FOUND, others: \(found)")")
             XCTAssertTrue(found.contains(rule), "\(rule): \(found)")
         }
+    }
+
+    /// While the row opens, only a card laid out for the height it has now may wait for
+    /// its note. One laid out for another height is found on the way too.
+    func testANoteWaitsOnlyForTheCardsOwnHeight() throws {
+        let rig = try BreakerRig(size: CGSize(width: 1440, height: 900), scale: 1, dark: true, moves: true, screen: BreakerSceneTests.wide)
+        defer { rig.close() }
+        var world = BreakerWorld()
+        for (name, prompt) in BreakerSceneTests.day { world.apply(.join(name, prompt)) }
+        world.apply(.say(0, "Started."))
+        rig.model.store.show(phase: .live, rows: world.rows(), journal: world.journal, master: PictureTests.master, masterState: .working)
+        rig.turn(4)
+        for _ in 0..<24 { _ = rig.frame() }
+        rig.turn(4)
+        try XCTSkipUnless(rig.stage.rowWaitsFor == "motion", "the row is at rest after 24 frames")
+        let card = try XCTUnwrap(rig.cards.indices.first { rig.cards[$0].card.form == .cards })
+        XCTAssertGreaterThan(abs(rig.cards[card].frame.height - 60), 1)
+        madeCard(rig, card, height: 60)
+        XCTAssertTrue(Oracles.shortened(rig).contains { $0.kind == "a card has no room for its note" }, "\(rig.cards[card].frame)")
     }
 
     /// The picture behind it all.
