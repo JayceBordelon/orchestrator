@@ -14,12 +14,8 @@ launchd	src/platform/macos/launchd_spawn.rs	1	the name of before is still accept
 old product	.github/workflows/ci.yml	3	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
 old product	CLAUDE.md	5	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
 old product	README.md	2	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
-old product	distribution/install.ps1	2	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
 old product	docs/api/orchestrator-api.schema.json	2	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
-old product	scripts/package_windows_conpty.py	1	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
-old product	scripts/test_package_windows_conpty.py	1	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
 old product	scripts/test_vendor_portable_pty.py	1	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
-old product	scripts/windows_install_conpty_package_test.ps1	1	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
 old product	src/api/schema/panes.rs	1	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
 old product	src/cli/pane.rs	2	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
 old product	src/fork_identity.rs	10	herdr: upstream's name in the vendored ConPTY loader, the frozen endpoint wire, the licence and the older migration
@@ -38,21 +34,13 @@ product name	crates/ghostty-vt/build.rs	4	making software: the verb, a tool's fi
 product name	crates/ghostty-vt/src/bindings.rs	3	making software: the verb, a tool's file or a variable
 product name	crates/ghostty-vt/src/lib.rs	1	making software: the verb, a tool's file or a variable
 product name	distribution/agent-detection/grok.toml	1	another program: grok-build, letta's build.js, and the tag pi reports from before
-product name	distribution/install.ps1	1	making software: the verb, a tool's file or a variable
 product name	docs/api/orchestrator-api.schema.json	1	a plugin's build step, which makes software
 product name	justfile	2	making software: the verb, a tool's file or a variable
 product name	nix/package.nix	2	the name of before is still accepted here
 product name	scripts/build_vendored_libghostty_vt.sh	1	making software: the verb, a tool's file or a variable
-product name	scripts/package_windows_conpty.py	2	making software: the verb, a tool's file or a variable
 product name	scripts/seed_navigator_demo.sh	1	making software: the verb, a tool's file or a variable
-product name	scripts/test_package_windows_conpty.py	10	making software: the verb, a tool's file or a variable
 product name	scripts/test_vendor_libghostty_vt.py	2	making software: the verb, a tool's file or a variable
 product name	scripts/vendor_libghostty_vt.py	1	making software: the verb, a tool's file or a variable
-product name	scripts/windows_check.ps1	2	making software: the verb, a tool's file or a variable
-product name	scripts/windows_conpty_enhanced_input_probe.ps1	1	making software: the verb, a tool's file or a variable
-product name	scripts/windows_cross.py	1	making software: the verb, a tool's file or a variable
-product name	scripts/windows_input/report.py	1	making software: the verb, a tool's file or a variable
-product name	scripts/windows_install_conpty_package_test.ps1	7	making software: the verb, a tool's file or a variable
 product name	skills/rules/agent.md	1	making software: a build or test run
 product name	src/api/schema/panes.rs	1	the name of before is still accepted here
 product name	src/api/schema/plugins.rs	1	a plugin's build step, which makes software
@@ -101,7 +89,6 @@ product name	src/platform/linux.rs	2	sample data of a test: a folder, host, labe
 product name	src/platform/macos.rs	2	sample data of a test: a folder, host, label or user called build
 product name	src/platform/macos/bootstrap.rs	3	sample data of a test: a folder, host, label or user called build
 product name	src/platform/macos/launchd_spawn.rs	1	the name of before is still accepted here
-product name	src/platform/windows.rs	3	sample data of a test: a folder, host, label or user called build
 product name	src/remote/attach.rs	32	remote hosts of before: the bridge marker on the wire, the command's old name, and sample paths
 product name	src/remote/saved.rs	2	sample data of a test: a folder, host, label or user called build
 product name	src/server/headless/tests/mod.rs	6	sample data of a test: a folder, host, label or user called build
@@ -130,13 +117,9 @@ source tag	src/detect/manifests/pi.toml	1	another program: grok-build, letta's b
 source tag	src/old_name.rs	2	the compatibility layer, remove after the first month
 source tag	src/persist/snapshot.rs	1	a saved file of before, still read
 swift module	src/protocol/wire.rs	1	a fixture of the desktop app, follows with the Swift module
-thread name	scripts/package_windows_conpty.py	1	making software: the verb, a tool's file or a variable
-thread name	scripts/windows_install_conpty_package_test.ps1	1	making software: the verb, a tool's file or a variable
 thread name	src/integration/config_file/tests.rs	1	sample data of a test: a folder, host, label or user called build
-thread name	src/integration/opencode_config.rs	1	sample data of a test: a folder, host, label or user called build
 thread name	src/integration/rename_tests.rs	4	proves that what stands from before is recognized and replaced
 thread name	src/integration/tests.rs	1	the name of before is still accepted here
 thread name	src/old_name.rs	3	the compatibility layer, remove after the first month
-thread name	src/platform/windows.rs	2	sample data of a test: a folder, host, label or user called build
 thread name	tests/cli/plugins.rs	2	a plugin's build step, which makes software
 thread name	tests/machine_api.rs	1	remote hosts of before: the bridge marker on the wire, the command's old name, and sample paths

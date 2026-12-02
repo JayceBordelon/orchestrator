@@ -518,11 +518,6 @@ fn readable(answers: &std::process::ChildStdout) -> bool {
     unsafe { libc::poll(&mut poll, 1, 0) == 1 }
 }
 
-#[cfg(not(unix))]
-fn readable(_answers: &std::process::ChildStdout) -> bool {
-    false
-}
-
 /// The one guard that this runtime started by itself, as the kernel names it.
 static SPAWNED: Mutex<Option<(u32, u64)>> = Mutex::new(None);
 
@@ -662,11 +657,6 @@ pub(crate) fn run() -> i32 {
     }
     // One that never was a runtime's guard touches nothing.
     i32::from(known && lid.set(false).is_err())
-}
-
-#[cfg(not(unix))]
-pub(crate) fn run() -> i32 {
-    1
 }
 
 #[cfg(test)]

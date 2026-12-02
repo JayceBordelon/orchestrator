@@ -5,22 +5,22 @@
 //! players — no Rust audio dependencies.
 
 use std::io::Write;
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 use std::io::{Read, Result as IoResult};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 use std::time::{Duration, Instant};
 
 use tracing::warn;
 
 const DISABLE_SOUND_ENV: &str = "ORCHESTRATOR_RT_DISABLE_SOUND";
-#[cfg(any(windows, test))]
+#[cfg(test)]
 const WINDOWS_SOUND_PATH_ENV: &str = "ORCHESTRATOR_RT_SOUND_PATH";
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 const AUDIO_PLAYER_TIMEOUT: Duration = Duration::from_secs(15);
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 const AUDIO_PLAYER_POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 static SOUND_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -113,11 +113,6 @@ fn temp_sound_path() -> PathBuf {
     ))
 }
 
-#[cfg(windows)]
-fn run_player(path: &Path) -> Result<Output, String> {
-    run_windows_player(path)
-}
-
 #[cfg(target_os = "macos")]
 fn run_player(path: &Path) -> Result<Output, String> {
     Command::new("afplay")
@@ -126,12 +121,12 @@ fn run_player(path: &Path) -> Result<Output, String> {
         .map_err(|e| format!("no audio player available: {e}"))
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 fn run_player(path: &Path) -> Result<Output, String> {
     run_linux_player(path)
 }
 
-#[cfg(any(windows, test))]
+#[cfg(test)]
 fn windows_media_player_script() -> &'static str {
     r#"
 $ErrorActionPreference = 'Stop'
@@ -180,7 +175,7 @@ fn windows_media_player_script_with_timeout(timeout_seconds: u64) -> String {
     )
 }
 
-#[cfg(any(windows, test))]
+#[cfg(test)]
 fn windows_player_command(path: &Path, script: &str) -> Command {
     let mut command = crate::noninteractive_process::command("powershell.exe");
     command
@@ -197,21 +192,14 @@ fn windows_player_command(path: &Path, script: &str) -> Command {
     command
 }
 
-#[cfg(windows)]
-fn run_windows_player(path: &Path) -> Result<Output, String> {
-    windows_player_command(path, windows_media_player_script())
-        .output()
-        .map_err(|e| format!("Windows MediaPlayer playback failed: {e}"))
-}
-
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 #[derive(Debug, Clone, Copy)]
 struct AudioPlayer {
     program: &'static str,
     args: &'static [&'static str],
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 impl AudioPlayer {
     fn output(self, path: &Path) -> std::io::Result<Output> {
         self.output_with_timeout(path, AUDIO_PLAYER_TIMEOUT)
@@ -272,7 +260,7 @@ impl AudioPlayer {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 fn read_output<R>(mut reader: R) -> std::thread::JoinHandle<IoResult<Vec<u8>>>
 where
     R: Read + Send + 'static,
@@ -284,7 +272,7 @@ where
     })
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 fn finish_output(
     stdout_reader: std::thread::JoinHandle<IoResult<Vec<u8>>>,
     stderr_reader: std::thread::JoinHandle<IoResult<Vec<u8>>>,
@@ -298,7 +286,7 @@ fn finish_output(
     Ok((stdout, stderr))
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 fn terminate_and_reap(child: &mut std::process::Child) -> std::io::Result<()> {
     if let Err(kill_err) = child.kill() {
         if child.try_wait()?.is_none() {
@@ -308,7 +296,7 @@ fn terminate_and_reap(child: &mut std::process::Child) -> std::io::Result<()> {
     child.wait().map(|_| ())
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 fn linux_audio_players() -> &'static [AudioPlayer] {
     // Do not add bare aplay here. It does not decode MP3 and plays MP3 bytes as raw PCM.
     &[
@@ -335,7 +323,7 @@ fn linux_audio_players() -> &'static [AudioPlayer] {
     ]
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 fn run_linux_player(path: &Path) -> Result<Output, String> {
     let mut errors = Vec::new();
 
@@ -353,7 +341,7 @@ fn run_linux_player(path: &Path) -> Result<Output, String> {
     ))
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 fn player_error(player: AudioPlayer, output: &Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stderr = stderr.trim();
@@ -374,7 +362,7 @@ mod tests {
         assert_ne!(temp_sound_path(), temp_sound_path());
     }
 
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn linux_audio_players_are_mp3_capable() {
         let programs: Vec<&str> = linux_audio_players()
@@ -386,7 +374,7 @@ mod tests {
         assert!(!programs.contains(&"aplay"));
     }
 
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn linux_audio_player_does_not_wait_forever() {
         let pid_path = temp_sound_path().with_extension("pid");
@@ -416,7 +404,7 @@ mod tests {
         );
     }
 
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn linux_audio_player_preserves_completed_output() {
         let player = AudioPlayer {
@@ -460,26 +448,5 @@ mod tests {
         assert!(windows_media_player_script_with_timeout(2).contains("FromSeconds(2)"));
         assert_eq!(env_path, Some(path.as_os_str()));
         assert!(!command.get_args().any(|arg| arg == path.as_os_str()));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_media_player_reports_invalid_media() {
-        let _lock = crate::integration::integration_env_lock();
-        let path = temp_sound_path();
-        std::fs::write(&path, b"not an mp3").unwrap();
-        let script = windows_media_player_script_with_timeout(2);
-        // Whether the host media stack raises MediaFailed before the playback
-        // timeout is environment-dependent, so use a short test-only timer and
-        // accept either terminal error instead of the production 15 second wait.
-        let output = windows_player_command(&path, &script).output().unwrap();
-        let _ = std::fs::remove_file(path);
-
-        assert!(!output.status.success());
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            stderr.contains("sound media failed") || stderr.contains("sound playback timed out"),
-            "stderr should report why playback stopped: {stderr}"
-        );
     }
 }

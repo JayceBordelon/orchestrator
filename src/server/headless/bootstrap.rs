@@ -70,10 +70,6 @@ pub fn run_server() -> io::Result<()> {
     }
 
     let loaded_config = config::Config::load();
-    #[cfg(windows)]
-    if loaded_config.config.server.allow_unelevated_clients {
-        crate::platform::allow_unelevated_clients();
-    }
     let (api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
     let event_hub = api::EventHub::default();
     let server_stop = crate::server::shutdown::ServerStop::default();
@@ -192,11 +188,6 @@ fn take_startup_command() -> Option<Vec<String>> {
         .filter(|argv| !argv.is_empty())
 }
 
-#[cfg(not(unix))]
-fn take_startup_command() -> Option<Vec<String>> {
-    None
-}
-
 fn take_startup_cwd() -> Option<PathBuf> {
     let cwd = std::env::var_os(crate::server::autodetect::STARTUP_CWD_ENV_VAR)?;
     std::env::remove_var(crate::server::autodetect::STARTUP_CWD_ENV_VAR);
@@ -288,11 +279,6 @@ fn run_handoff_import_server(socket_path: &Path, token: &str) -> io::Result<()> 
     rt.shutdown_timeout(Duration::from_millis(100));
     crate::logging::shutdown("server");
     result
-}
-
-#[cfg(not(unix))]
-fn run_handoff_import_server(_socket_path: &Path, _token: &str) -> io::Result<()> {
-    Err(io::Error::other("live handoff is only supported on Unix"))
 }
 
 fn print_ready_message(api_socket: &Path, client_socket: &Path) {

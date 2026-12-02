@@ -60,7 +60,6 @@ pub(crate) use shell::{ClientShellConfig, ClientShellState};
 pub use startup::{run_client, run_terminal_attach};
 pub use terminal_sessions::{run_terminal_session_control, run_terminal_session_observe};
 
-#[cfg(not(windows))]
 use terminal_geometry::query_host_terminal_appearance;
 #[cfg(test)]
 use terminal_geometry::{
@@ -99,8 +98,6 @@ fn refresh_host_keyboard_protocol(
     }
 }
 
-#[cfg(windows)]
-use terminal_setup::is_ssh_session;
 #[cfg(test)]
 use terminal_setup::{
     should_enable_host_color_scheme_reports, windows_virtual_terminal_input_mode,
@@ -116,8 +113,6 @@ use attach::{write_attach_semantic_action, AttachInputAction};
 use clipboard_images::{
     client_remote_image_paste_key, endpoint_accepts_local_images, write_remote_image_to_server,
 };
-#[cfg(windows)]
-use clipboard_images::{read_image_file_from_client_events, should_bridge_clipboard_image_events};
 #[cfg(unix)]
 use clipboard_images::{read_image_file_from_terminal_drop, should_bridge_clipboard_image_paste};
 pub use errors::ClientError;
@@ -183,7 +178,6 @@ fn run_client_with_mode(
     // Windows may not have virtual terminal processing enabled until the rendered
     // client initializes the terminal, so defer the host mouse reset to
     // `setup_terminal_with_capabilities` instead of emitting raw escapes early.
-    #[cfg(not(windows))]
     crate::terminal_modes::clear_host_mouse_reporting(&mut io::stdout())?;
     let client_rendered_shell = attach_request.is_none();
     let socket_path = client_socket_path();
@@ -447,8 +441,6 @@ async fn run_client_loop(
     attach_escape: Option<AttachEscapeState>,
     _terminal_guard: &TerminalGuard,
 ) -> Result<(), ClientError> {
-    #[cfg(windows)]
-    let _ = config.mouse_scroll_lines;
     let draw_host_cursor = attach_escape.is_none() && should_draw_host_cursor(config.host_cursor);
     let is_remote_client = is_remote_client_process();
     let local_unavailable = initial.is_none();
@@ -536,8 +528,6 @@ async fn run_client_loop(
     let (supervisor_tx, mut supervisor_rx) =
         tokio::sync::mpsc::channel::<endpoint::EndpointSupervisorEvent>(64);
     // Keep Windows console draining independent of server-frame backpressure.
-    #[cfg(windows)]
-    let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::channel::<ClientLoopEvent>(256);
     #[cfg(unix)]
     let stdin_tx = event_tx.clone();
 
@@ -679,8 +669,6 @@ async fn run_client_loop(
     let mut power_monitor = crate::platform::HostPowerMonitor::start(
         state.shell.is_some() && !is_remote_client && state.attach_escape.is_none(),
     );
-    #[cfg(windows)]
-    let mut stdin_open = true;
     while !should_quit.load(Ordering::Acquire) {
         if pending_activation.is_none() {
             if let Some(reload) = pending_catalog.take() {
@@ -808,24 +796,6 @@ async fn run_client_loop(
             });
         let timer_deadline = client_timer.deadline(std::time::Instant::now(), timer_delay);
         let immediate_event = scheduled_activation.take();
-        #[cfg(windows)]
-        let event = if let Some(event) = immediate_event {
-            event
-        } else {
-            tokio::select! {
-                ev = power_monitor.recv() => ClientLoopEvent::HostPower(ev),
-                _ = tokio::time::sleep_until(timer_deadline.into()) => ClientLoopEvent::Timer,
-                ev = stdin_rx.recv(), if stdin_open => match ev {
-                    Some(event) => event,
-                    None => {
-                        stdin_open = false;
-                        ClientLoopEvent::Timer
-                    }
-                },
-                ev = event_rx.recv() => ev.unwrap_or(ClientLoopEvent::Timer),
-                ev = supervisor_rx.recv() => ev.map(ClientLoopEvent::EndpointSupervisor).unwrap_or(ClientLoopEvent::Timer),
-            }
-        };
         #[cfg(unix)]
         let event = if let Some(event) = immediate_event {
             event
@@ -1166,112 +1136,6 @@ async fn run_client_loop(
                         if let Err(err) = write_to_server(&mut write_stream, &message) {
                             return Err(ClientError::ConnectionLost(err));
                         }
-                    }
-                }
-            }
-            #[cfg(windows)]
-            ClientLoopEvent::StdinEvents(events) => {
-                let image_bridge_active = endpoint_accepts_local_images(
-                    is_remote_client,
-                    write_stream.active_id(),
-                    write_stream.active_surface_available(),
-                );
-                if state.shell.is_some() {
-                    if events.iter().any(|event| {
-                        matches!(event, crate::protocol::ClientInputEvent::FocusGained)
-                    }) {
-                        refresh_host_mouse_capture(
-                            state.mouse_capture_active,
-                            host_sgr_pixels_active.load(Ordering::Acquire),
-                        );
-                        refresh_host_keyboard_protocol(
-                            _terminal_guard,
-                            state.keyboard_report_all_active,
-                            false,
-                        );
-                    }
-                    let image_target = state
-                        .shell
-                        .as_ref()
-                        .and_then(|shell| shell.clipboard_image_target());
-                    if let Some(target) = image_target.clone() {
-                        if should_bridge_clipboard_image_events(
-                            &events,
-                            image_bridge_active,
-                            state.remote_image_paste_key,
-                        ) {
-                            if let Some(image) = crate::platform::read_clipboard_image() {
-                                write_remote_image_to_server(
-                                    &mut write_stream,
-                                    target,
-                                    image,
-                                    "clipboard paste",
-                                )?;
-                                continue;
-                            }
-                            info!(
-                                "clipboard image paste trigger received, but local clipboard has no image"
-                            );
-                        }
-                        if let Some(image) =
-                            read_image_file_from_client_events(&events, image_bridge_active)
-                        {
-                            write_remote_image_to_server(
-                                &mut write_stream,
-                                target,
-                                image,
-                                "file drop",
-                            )?;
-                            continue;
-                        }
-                    }
-                    let (outcome, frame) = {
-                        let shell = state.shell.as_mut().expect("checked shell mode");
-                        let outcome = shell.handle_client_events(&events);
-                        let frame = outcome
-                            .repaint
-                            .then(|| shell.compose(state.reported_size.0, state.reported_size.1))
-                            .flatten();
-                        (outcome, frame)
-                    };
-                    if finish_client_shell_input(
-                        &mut state,
-                        outcome,
-                        frame,
-                        &mut write_stream,
-                        &mut pending_activation,
-                        &mut endpoint_commands,
-                        &mut prefix_input_source,
-                        &mut scheduled_activation,
-                    )? {
-                        return Ok(());
-                    }
-                    continue;
-                }
-                // Direct terminal attach is Unix-only; every Windows client uses ClientShell.
-            }
-            #[cfg(windows)]
-            ClientLoopEvent::NotificationActivated(target) => {
-                if let Some(shell) = state.shell.as_mut() {
-                    let outcome = shell.activate_system_notification(target);
-                    if !outcome.actions.is_empty() {
-                        crate::platform::foreground_desktop_notification_host();
-                    }
-                    let frame = outcome
-                        .repaint
-                        .then(|| shell.compose(state.reported_size.0, state.reported_size.1))
-                        .flatten();
-                    if finish_client_shell_input(
-                        &mut state,
-                        outcome,
-                        frame,
-                        &mut write_stream,
-                        &mut pending_activation,
-                        &mut endpoint_commands,
-                        &mut prefix_input_source,
-                        &mut scheduled_activation,
-                    )? {
-                        return Ok(());
                     }
                 }
             }
@@ -1788,16 +1652,6 @@ async fn run_client_loop(
                                 write_stream.send_to(&endpoint_id, &result);
                             }
                         }
-                        #[cfg(not(unix))]
-                        let _ = (
-                            path,
-                            expected_len,
-                            image_id,
-                            transfer_id,
-                            leading,
-                            control,
-                            surface_asset,
-                        );
                     }
                     ServerMessage::GraphicsTransmissionRetired { .. } => {
                         unreachable!("retirements are handled before presentation gating")
@@ -1849,12 +1703,7 @@ async fn run_client_loop(
                                     .flatten();
                                 (effects, frame)
                             };
-                            handle_shell_notification_effects(
-                                effects,
-                                &state.sound_config,
-                                #[cfg(windows)]
-                                &event_tx,
-                            );
+                            handle_shell_notification_effects(effects, &state.sound_config);
                             if let Some(frame) = frame {
                                 state.present_frame(frame);
                             }
@@ -2062,20 +1911,8 @@ async fn run_client_loop(
                         );
                         let mouse_mode_changed = enabled != state.mouse_capture_active
                             || next_sgr_pixels != host_sgr_pixels_active.load(Ordering::Acquire);
-                        #[cfg(windows)]
-                        if enabled && is_ssh_session() {
-                            _terminal_guard
-                                .recover_windows_virtual_terminal_input()
-                                .map_err(ClientError::ConnectionFailed)?;
-                        }
                         if mouse_mode_changed {
                             set_mouse_capture(enabled, next_sgr_pixels)
-                                .map_err(ClientError::ConnectionFailed)?;
-                        }
-                        #[cfg(windows)]
-                        if enabled && !is_ssh_session() {
-                            _terminal_guard
-                                .recover_windows_virtual_terminal_input()
                                 .map_err(ClientError::ConnectionFailed)?;
                         }
                         state.mouse_capture_active = enabled;
@@ -2369,12 +2206,7 @@ async fn run_client_loop(
                             .flatten();
                         (effects, outcome, frame)
                     };
-                    handle_shell_notification_effects(
-                        effects,
-                        &state.sound_config,
-                        #[cfg(windows)]
-                        &event_tx,
-                    );
+                    handle_shell_notification_effects(effects, &state.sound_config);
                     if finish_client_shell_input(
                         &mut state,
                         outcome,

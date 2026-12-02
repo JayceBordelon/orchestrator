@@ -156,13 +156,7 @@ pub fn interactive_agent_executable(agent: Agent) -> &'static str {
         Agent::Claude => "claude",
         Agent::Codex => "codex",
         Agent::Gemini => "gemini",
-        Agent::Cursor => {
-            if cfg!(windows) {
-                "cursor-agent.cmd"
-            } else {
-                "cursor-agent"
-            }
-        }
+        Agent::Cursor => "cursor-agent",
         Agent::Devin => "devin",
         Agent::Antigravity => "agy",
         Agent::Cline => "cline",
@@ -430,8 +424,6 @@ fn wrapped_agent_name_from_runtime_argv(runtime: &str, argv: Option<&[String]>) 
         name if is_python_runtime(name) => hermes_installer_agent_name(argv)
             .or_else(|| script_arg_agent_name(argv, &["-c"], &["-m"])),
         "sh" | "bash" | "zsh" | "fish" => script_arg_agent_name(argv, &["-c"], &[]),
-        "cmd" => windows_cmd_arg_agent_name(argv),
-        "powershell" | "pwsh" => powershell_arg_agent_name(argv),
         "tmux" => None,
         _ => None,
     }
@@ -538,83 +530,6 @@ fn path_parent_and_basename(path: &str) -> Option<(&str, &str)> {
     let parent = path[..split].trim_end_matches(['/', '\\']);
     let basename = &path[split + 1..];
     (!parent.is_empty() && !basename.is_empty()).then_some((parent, basename))
-}
-
-fn windows_cmd_arg_agent_name(argv: &[String]) -> Option<String> {
-    let mut args = argv.iter().skip(1);
-    while let Some(arg) = args.next() {
-        let flag = arg.trim_matches('"').to_lowercase();
-        match flag.as_str() {
-            "/c" | "/k" => {
-                return args
-                    .next()
-                    .and_then(|command| command_text_agent_name(command))
-            }
-            "/d" | "/s" | "/q" | "/a" | "/u" | "/e:on" | "/e:off" | "/f:on" | "/f:off"
-            | "/v:on" | "/v:off" => continue,
-            _ => {}
-        }
-    }
-    None
-}
-
-fn powershell_arg_agent_name(argv: &[String]) -> Option<String> {
-    let mut args = argv.iter().skip(1);
-    while let Some(arg) = args.next() {
-        let flag = arg.trim_matches('"').to_lowercase();
-        match flag.as_str() {
-            "-file" | "-f" | "/file" => {
-                return args
-                    .next()
-                    .and_then(|path| agent_name_from_path_token(path));
-            }
-            "-command" | "-c" | "/command" | "/c" => {
-                return args
-                    .next()
-                    .and_then(|command| command_text_agent_name(command));
-            }
-            "-encodedcommand" | "-enc" | "/encodedcommand" | "/enc" => return None,
-            "-configurationname" | "-executionpolicy" | "-outputformat" | "-psconsolefile"
-            | "-version" | "-windowstyle" | "-workingdirectory" => {
-                let _ = args.next();
-            }
-            _ if flag.starts_with('-') || flag.starts_with('/') => {}
-            _ => return agent_name_from_path_token(arg),
-        }
-    }
-    None
-}
-
-fn command_text_agent_name(command: &str) -> Option<String> {
-    let mut rest = command;
-    while let Some((token, next)) = command_text_token(rest) {
-        let token = token.trim();
-        if token.eq_ignore_ascii_case("&")
-            || token.eq_ignore_ascii_case(".")
-            || token.eq_ignore_ascii_case("call")
-        {
-            rest = next;
-            continue;
-        }
-        return agent_name_from_path_token(token);
-    }
-    None
-}
-
-fn command_text_token(input: &str) -> Option<(&str, &str)> {
-    let input = input.trim_start();
-    let first = input.chars().next()?;
-    if first == '"' || first == '\'' {
-        let start = first.len_utf8();
-        if let Some(end) = input[start..].find(first) {
-            let end = start + end;
-            return Some((&input[start..end], &input[end + first.len_utf8()..]));
-        }
-        return Some((&input[start..], ""));
-    }
-
-    let end = input.find(char::is_whitespace).unwrap_or(input.len());
-    Some((&input[..end], &input[end..]))
 }
 
 fn script_arg_agent_name(
@@ -1083,14 +998,7 @@ mod tests {
             (Agent::Claude, "claude"),
             (Agent::Codex, "codex"),
             (Agent::Gemini, "gemini"),
-            (
-                Agent::Cursor,
-                if cfg!(windows) {
-                    "cursor-agent.cmd"
-                } else {
-                    "cursor-agent"
-                },
-            ),
+            (Agent::Cursor, "cursor-agent"),
             (Agent::Devin, "devin"),
             (Agent::Antigravity, "agy"),
             (Agent::Cline, "cline"),
@@ -1359,62 +1267,6 @@ mod tests {
             )],
         };
         assert_eq!(identify_agent_in_job(&source_checkout), None);
-    }
-
-    #[test]
-    fn identify_agent_in_job_detects_windows_cursor_install() {
-        let job = crate::platform::ForegroundJob {
-            process_group_id: 123,
-            processes: vec![foreground_process(
-                123,
-                "node.exe",
-                &[
-                    r"C:\Users\user\AppData\Local\cursor-agent\versions\2026.08.11-e8db854\node.exe",
-                    r"C:\Users\user\AppData\Local\cursor-agent\versions\2026.08.11-e8db854\index.js",
-                ],
-            )],
-        };
-
-        assert_eq!(
-            identify_agent_in_job(&job),
-            Some((Agent::Cursor, "cursor".to_string()))
-        );
-    }
-
-    #[test]
-    fn identify_agent_in_job_ignores_invalid_windows_cursor_install_paths() {
-        for script in [
-            r"C:\Users\user\AppData\Local\cursor-agent\versions\2026.08.11-e8db854\scripts\postinstall.js",
-            r"C:\Users\user\AppData\Local\cursor-agent\versions\2026.08.11-e8db854\index",
-            r"C:\Users\user\AppData\Local\cursor-agent\versions\2026.08.11-e8db854\index.exe",
-        ] {
-            let job = crate::platform::ForegroundJob {
-                process_group_id: 123,
-                processes: vec![foreground_process(
-                    123,
-                    "node.exe",
-                    &[
-                        r"C:\Users\user\AppData\Local\cursor-agent\versions\2026.08.11-e8db854\node.exe",
-                        script,
-                    ],
-                )],
-            };
-
-            assert_eq!(identify_agent_in_job(&job), None, "script: {script}");
-        }
-
-        let lookalike = crate::platform::ForegroundJob {
-            process_group_id: 123,
-            processes: vec![foreground_process(
-                123,
-                "node.exe",
-                &[
-                    r"C:\Program Files\nodejs\node.exe",
-                    r"C:\workspace\cursor-agent\versions\test\index.js",
-                ],
-            )],
-        };
-        assert_eq!(identify_agent_in_job(&lookalike), None);
     }
 
     #[test]
@@ -1825,72 +1677,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn identify_agent_in_job_detects_windows_cmd_wrapped_codex() {
-        let job = crate::platform::ForegroundJob {
-            process_group_id: 123,
-            processes: vec![foreground_process(
-                1,
-                "cmd.exe",
-                &[
-                    "cmd.exe",
-                    "/D",
-                    "/S",
-                    "/C",
-                    "C:\\Users\\build\\AppData\\Roaming\\npm\\codex.cmd --model gpt-5",
-                ],
-            )],
-        };
-
-        assert_eq!(
-            identify_agent_in_job(&job),
-            Some((Agent::Codex, "codex".to_string()))
-        );
-    }
-
-    #[test]
-    fn identify_agent_in_job_detects_powershell_file_wrapped_claude() {
-        let job = crate::platform::ForegroundJob {
-            process_group_id: 123,
-            processes: vec![foreground_process(
-                1,
-                "powershell.exe",
-                &[
-                    "powershell.exe",
-                    "-NoProfile",
-                    "-File",
-                    "C:\\Users\\build\\Documents\\PowerShell\\Scripts\\claude.ps1",
-                ],
-            )],
-        };
-
-        assert_eq!(
-            identify_agent_in_job(&job),
-            Some((Agent::Claude, "claude".to_string()))
-        );
-    }
-
     // A plain shell pane launched with Orchestrator's injected prompt integration
     // must still classify as a shell, not an agent, even though its argv now
     // carries a -Command payload.
-    #[test]
-    fn identify_agent_in_job_ignores_orchestrator_powershell_shell_integration_argv() {
-        let job = crate::platform::ForegroundJob {
-            process_group_id: 123,
-            processes: vec![foreground_process(
-                1,
-                "powershell.exe",
-                &[
-                    "powershell.exe",
-                    "-NoExit",
-                    "-Command",
-                    crate::pane::WINDOWS_POWERSHELL_SHELL_INTEGRATION_COMMAND,
-                ],
-            )],
-        };
-
-        assert_eq!(identify_agent_in_job(&job), None);
-    }
 
     #[test]
     fn identify_agent_in_job_detects_opencode2_as_opencode() {

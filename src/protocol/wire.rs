@@ -124,7 +124,7 @@ pub struct ClientMouseGeometry {
     pub height_px: u32,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClientInputEvent {
     Key {
@@ -181,7 +181,7 @@ pub enum ClientPaneInputEvent {
     Paste(String),
 }
 
-#[cfg(any(windows, test))]
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClientKeySource {
     Synthesized,
@@ -360,13 +360,13 @@ impl ClientPaneInputEvent {
                 if let Some(shifted_codepoint) = shifted_codepoint {
                     key = key.with_shifted_codepoint(*shifted_codepoint);
                 }
-                #[cfg(any(windows, test))]
+                #[cfg(test)]
                 if attach_windows_source {
                     if let Some(record) = windows_record {
                         key = key.with_windows_record(*record);
                     }
                 }
-                #[cfg(not(any(windows, test)))]
+                #[cfg(not(test))]
                 let _ = (attach_windows_source, windows_record);
                 crate::raw_input::RawInputEvent::Key(key)
             }
@@ -395,7 +395,7 @@ impl ClientPaneInputEvent {
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(test)]
 impl ClientInputEvent {
     pub(crate) fn to_raw_input_event(&self) -> crate::raw_input::RawInputEvent {
         match self {

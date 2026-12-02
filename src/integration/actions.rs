@@ -46,11 +46,7 @@ pub(crate) fn uninstall_target(
     target: crate::api::schema::IntegrationTarget,
 ) -> io::Result<Vec<String>> {
     if !integration_target_supported(target) {
-        crate::logging::integration_action(
-            "uninstall",
-            integration_target_label(target),
-            "error",
-        );
+        crate::logging::integration_action("uninstall", integration_target_label(target), "error");
         return Err(unsupported(target));
     }
     let result = uninstall_claude()?;

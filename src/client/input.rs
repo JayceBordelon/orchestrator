@@ -23,7 +23,7 @@ use tokio::sync::mpsc;
 
 use super::ClientLoopEvent;
 
-#[cfg(any(windows, test))]
+#[cfg(test)]
 pub(super) mod windows_vti;
 
 // ---------------------------------------------------------------------------
@@ -48,18 +48,6 @@ pub fn stdin_reader_loop(
     #[cfg(unix)] direct_response: Arc<std::sync::Mutex<super::direct_graphics::ResponseMatcher>>,
     #[cfg(unix)] direct_response_active: Arc<AtomicBool>,
 ) {
-    #[cfg(windows)]
-    {
-        let _ = (
-            host_theme_query_pending,
-            host_cell_size_query_sent,
-            host_mouse_capture_active,
-            host_sgr_pixels_active,
-        );
-        let _ = (host_escape_disambiguation_active, initial_host_input);
-        windows_stdin_reader_loop(event_tx, should_quit, host_color_query_sent);
-    }
-
     #[cfg(unix)]
     unix_stdin_reader_loop(
         event_tx,
@@ -369,29 +357,7 @@ fn flush_unix_palette_input(
         .is_ok()
 }
 
-#[cfg(windows)]
-fn windows_stdin_reader_loop(
-    event_tx: mpsc::Sender<ClientLoopEvent>,
-    should_quit: &Arc<AtomicBool>,
-    host_color_query_sent: bool,
-) {
-    match windows_vti::console_input_handle() {
-        Ok(handle) => {
-            windows_vti::trace_input_transport("reader=windows-console");
-            windows_vti::raw_console_reader_loop(
-                handle,
-                event_tx,
-                should_quit,
-                host_color_query_sent,
-            );
-        }
-        Err(err) => {
-            tracing::error!(%err, "no Windows console input available; keyboard input is disabled");
-        }
-    }
-}
-
-#[cfg(any(windows, test))]
+#[cfg(test)]
 fn windows_client_input_event_from_raw(
     event: crate::raw_input::RawInputEvent,
 ) -> Option<crate::protocol::ClientInputEvent> {

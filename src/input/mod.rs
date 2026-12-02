@@ -14,7 +14,6 @@ pub(crate) use keybindings::{
     KeybindMatch,
 };
 pub(crate) use lease::{InputLease, InputLeaseKey, InputLeaseTable, RepeatPlan};
-#[cfg(not(windows))]
 pub use model::ime_compatible_keyboard_enhancement_flags;
 pub use model::WindowsKeyRecord;
 pub use model::{

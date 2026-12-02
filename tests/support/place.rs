@@ -12,8 +12,6 @@ use std::path::{Path, PathBuf};
 pub fn new(prefix: &str) -> PathBuf {
     #[cfg(unix)]
     let parent = PathBuf::from("/tmp");
-    #[cfg(not(unix))]
-    let parent = std::env::temp_dir();
     new_in(&parent, prefix)
 }
 

@@ -18,16 +18,9 @@ pub(crate) fn apply_pane_base_env(cmd: &mut CommandBuilder) {
     }
 }
 
-
-
 pub(crate) fn claude_dir() -> io::Result<PathBuf> {
     config_dir_from_env_or_home(CLAUDE_CONFIG_DIR_ENV_VAR, &[".claude"])
 }
-
-
-
-
-
 
 pub(crate) fn config_dir_from_env_or_home(
     env_var: &str,
@@ -64,37 +57,9 @@ pub(crate) fn expand_tilde_path(path: PathBuf) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 pub(crate) fn home_dir() -> io::Result<PathBuf> {
     if let Some(home) = std::env::var_os("HOME").filter(|value| !value.is_empty()) {
         return Ok(PathBuf::from(home));
-    }
-
-    #[cfg(windows)]
-    {
-        if let Some(profile) = std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()) {
-            return Ok(PathBuf::from(profile));
-        }
-        if let (Some(drive), Some(path)) = (
-            std::env::var_os("HOMEDRIVE").filter(|value| !value.is_empty()),
-            std::env::var_os("HOMEPATH").filter(|value| !value.is_empty()),
-        ) {
-            let mut home = PathBuf::from(drive);
-            home.push(path);
-            return Ok(home);
-        }
     }
 
     Err(io::Error::other(
@@ -105,30 +70,16 @@ pub(crate) fn home_dir() -> io::Result<PathBuf> {
 #[cfg(test)]
 pub(crate) struct IntegrationEnvLock {
     _guard: MutexGuard<'static, ()>,
-    #[cfg(windows)]
-    appdata: Option<std::ffi::OsString>,
 }
 
 #[cfg(test)]
 impl Drop for IntegrationEnvLock {
-    fn drop(&mut self) {
-        #[cfg(windows)]
-        if let Some(appdata) = self.appdata.take() {
-            std::env::set_var("APPDATA", appdata);
-        } else {
-            std::env::remove_var("APPDATA");
-        }
-    }
+    fn drop(&mut self) {}
 }
 
 #[cfg(test)]
 pub(crate) fn integration_env_lock() -> IntegrationEnvLock {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     let guard = LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
-    IntegrationEnvLock {
-        _guard: guard,
-        #[cfg(windows)]
-        appdata: std::env::var_os("APPDATA"),
-    }
+    IntegrationEnvLock { _guard: guard }
 }
-

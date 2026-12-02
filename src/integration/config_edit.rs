@@ -4,8 +4,6 @@ use std::path::Path;
 use serde_json::{json, Map, Value};
 
 use super::command::{hook_command, legacy_bash_hook_command};
-#[cfg(windows)]
-use super::file_ops::legacy_bash_hook_path;
 
 pub(crate) fn ensure_hooks_object<'a>(
     settings: &'a mut Value,
@@ -108,30 +106,13 @@ pub(crate) fn ensure_command_hook(
 // Keep the helpers separate so install/uninstall preserves unrelated hooks in
 // each agent's native format instead of normalizing user configuration.
 
-
-
-
-
-
-
 // Cursor hooks.json uses the minimal shape `{ "command": "..." }` documented at
 // https://cursor.com/docs/hooks. Keep this separate from the nested codex and
 // flat copilot helpers so install/uninstall does not rewrite unrelated hooks.
 
-
-
-
 pub(crate) fn hook_command_variants(hook_path: &Path, action: Option<&str>) -> Vec<String> {
     let mut commands = vec![hook_command(hook_path, action)];
     push_unique_command(&mut commands, legacy_bash_hook_command(hook_path, action));
-
-    #[cfg(windows)]
-    {
-        push_unique_command(
-            &mut commands,
-            legacy_bash_hook_command(&legacy_bash_hook_path(hook_path), action),
-        );
-    }
 
     commands
 }
@@ -146,32 +127,3 @@ pub(crate) fn is_matching_command_hook(hook: &Value, command: &str) -> bool {
     hook.get("type").and_then(Value::as_str) == Some("command")
         && hook.get("command").and_then(Value::as_str) == Some(command)
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

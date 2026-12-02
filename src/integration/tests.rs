@@ -2,8 +2,6 @@ use super::command::*;
 use super::env::*;
 use super::registry::*;
 use super::targets::*;
-#[cfg(windows)]
-use super::test_support::symlink_file;
 use super::types::*;
 use super::*;
 
@@ -36,23 +34,11 @@ fn windows_powershell_encoded_hook_command_preserves_script_invocation() {
     );
 }
 
-
-
-
-
-
-
-
 fn clear_integration_path_env() {
     std::env::remove_var(CLAUDE_CONFIG_DIR_ENV_VAR);
     std::env::remove_var("XDG_CONFIG_HOME");
     std::env::remove_var("XDG_STATE_HOME");
-    #[cfg(windows)]
-    std::env::remove_var("APPDATA");
 }
-
-
-
 
 pub(super) fn unique_base() -> PathBuf {
     clear_integration_path_env();
@@ -68,93 +54,6 @@ fn unique_base_without_clearing_env() -> PathBuf {
             .unwrap()
             .as_nanos()
     ))
-}
-
-#[cfg(windows)]
-#[test]
-fn home_dir_uses_userprofile_when_home_is_missing() {
-    let _lock = integration_env_lock();
-    let base = unique_base();
-    let previous_home = std::env::var_os("HOME");
-    let previous_userprofile = std::env::var_os("USERPROFILE");
-    std::env::remove_var("HOME");
-    std::env::set_var("USERPROFILE", &base);
-
-    assert_eq!(home_dir().unwrap(), base);
-
-    if let Some(home) = previous_home {
-        std::env::set_var("HOME", home);
-    }
-    if let Some(userprofile) = previous_userprofile {
-        std::env::set_var("USERPROFILE", userprofile);
-    } else {
-        std::env::remove_var("USERPROFILE");
-    }
-}
-
-
-#[cfg(windows)]
-#[test]
-fn windows_supports_portable_integrations() {
-    use crate::api::schema::IntegrationTarget;
-
-    assert!(integration_target_supported(IntegrationTarget::Hermes));
-    assert!(integration_target_supported(IntegrationTarget::Cursor));
-    assert!(integration_target_supported(IntegrationTarget::Devin));
-    assert!(integration_target_supported(IntegrationTarget::Mastracode));
-    assert!(integration_target_supported(IntegrationTarget::Grok));
-
-    assert!(integration_target_supported(IntegrationTarget::Pi));
-    assert!(integration_target_supported(IntegrationTarget::Omp));
-    assert!(integration_target_supported(IntegrationTarget::Claude));
-    assert!(integration_target_supported(IntegrationTarget::Codex));
-    assert!(integration_target_supported(IntegrationTarget::Copilot));
-    assert!(integration_target_supported(IntegrationTarget::Opencode));
-    assert!(integration_target_supported(IntegrationTarget::Kilo));
-    assert!(integration_target_supported(IntegrationTarget::Droid));
-    assert!(integration_target_supported(IntegrationTarget::Kimi));
-    assert!(integration_target_supported(IntegrationTarget::Qodercli));
-    assert!(integration_target_supported(IntegrationTarget::Qwen));
-}
-
-#[cfg(windows)]
-#[test]
-fn windows_availability_includes_native_integrations() {
-    use crate::api::schema::IntegrationTarget;
-
-    let _lock = integration_env_lock();
-    let base = unique_base();
-    let bin = base.join("bin");
-    fs::create_dir_all(&bin).unwrap();
-    let original_path = std::env::var_os("PATH");
-    std::env::set_var("PATH", &bin);
-
-    fs::write(bin.join("pi.cmd"), "@echo off\r\n").unwrap();
-    fs::write(bin.join("omp.cmd"), "@echo off\r\n").unwrap();
-    fs::write(bin.join("opencode.cmd"), "@echo off\r\n").unwrap();
-    fs::write(bin.join("kilo.cmd"), "@echo off\r\n").unwrap();
-    fs::write(bin.join("hermes.exe"), "").unwrap();
-    fs::write(bin.join("cursor-agent.cmd"), "@echo off\r\n").unwrap();
-    fs::write(bin.join("devin.cmd"), "@echo off\r\n").unwrap();
-    fs::write(bin.join("mastracode.cmd"), "@echo off\r\n").unwrap();
-    fs::write(bin.join("grok.cmd"), "@echo off\r\n").unwrap();
-
-    assert!(integration_target_available(IntegrationTarget::Pi));
-    assert!(integration_target_available(IntegrationTarget::Omp));
-    assert!(integration_target_available(IntegrationTarget::Opencode));
-    assert!(integration_target_available(IntegrationTarget::Kilo));
-    assert!(integration_target_available(IntegrationTarget::Hermes));
-    assert!(integration_target_available(IntegrationTarget::Cursor));
-    assert!(integration_target_available(IntegrationTarget::Devin));
-    assert!(integration_target_available(IntegrationTarget::Mastracode));
-    assert!(integration_target_available(IntegrationTarget::Grok));
-
-    if let Some(path) = original_path {
-        std::env::set_var("PATH", path);
-    } else {
-        std::env::remove_var("PATH");
-    }
-    let _ = fs::remove_dir_all(base);
 }
 
 #[test]
@@ -186,36 +85,6 @@ fn command_available_requires_executable_file_on_path() {
 }
 
 #[test]
-#[cfg(windows)]
-fn command_available_finds_windows_command_shims_on_path() {
-    let _lock = integration_env_lock();
-    let base = unique_base();
-    let bin = base.join("bin");
-    fs::create_dir_all(&bin).unwrap();
-    let original_path = std::env::var_os("PATH");
-    std::env::set_var("PATH", &bin);
-
-    fs::write(bin.join("claude.cmd"), "@echo off\r\n").unwrap();
-    assert!(command_available("claude"));
-
-    fs::write(bin.join("codex.exe"), "").unwrap();
-    assert!(command_available("codex"));
-
-    assert!(!command_available("missing-agent"));
-
-    if let Some(path) = original_path {
-        std::env::set_var("PATH", path);
-    } else {
-        std::env::remove_var("PATH");
-    }
-    let _ = fs::remove_dir_all(base);
-}
-
-
-
-
-
-#[test]
 fn integration_recommendation_installs_available_or_outdated_targets() {
     let mut recommendation = IntegrationRecommendation {
         target: crate::api::schema::IntegrationTarget::Claude,
@@ -238,19 +107,6 @@ fn integration_recommendation_installs_available_or_outdated_targets() {
     recommendation.state = IntegrationStatusKind::Current;
     assert!(!recommendation.needs_install());
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 #[test]
 fn outdated_integrations_treat_missing_version_marker_as_legacy() {
@@ -278,8 +134,6 @@ fn outdated_integrations_treat_missing_version_marker_as_legacy() {
     let _ = fs::remove_dir_all(base);
 }
 
-
-
 #[test]
 fn outdated_integrations_accept_current_version_marker() {
     let _lock = integration_env_lock();
@@ -295,7 +149,6 @@ fn outdated_integrations_accept_current_version_marker() {
     std::env::remove_var("HOME");
     let _ = fs::remove_dir_all(base);
 }
-
 
 #[test]
 fn install_claude_writes_hook_and_updates_settings() {
@@ -394,7 +247,6 @@ fn install_claude_is_idempotent_for_hook_entries() {
     std::env::remove_var("HOME");
     let _ = fs::remove_dir_all(base);
 }
-
 
 #[test]
 fn install_claude_removes_deprecated_completion_hooks_and_preserves_user_hooks() {
@@ -543,100 +395,6 @@ fn claude_v2_integration_status_is_outdated() {
 }
 
 #[test]
-fn windows_hooks_decode_stdin_as_utf8() {
-    // Windows PowerShell decodes `[Console]::In` with the console input code
-    // page, which corrupts UTF-8 hook payloads on non-UTF-8 locales such as
-    // Korean Windows (CP949) and makes the hook silently drop the session.
-    // Every bundled PowerShell hook must read the raw stdin stream as UTF-8.
-    // See #5253.
-    for (name, asset) in [(
-        "claude",
-        include_str!("assets/claude/orchestrator-agent-state.ps1"),
-    )] {
-        assert!(
-            !asset.contains("[Console]::In.ReadToEnd()"),
-            "{name} hook must not decode stdin with the console input code page"
-        );
-        assert!(
-            asset.contains("[Console]::OpenStandardInput()")
-                && asset.contains("[System.Text.Encoding]::UTF8"),
-            "{name} hook must decode raw stdin as UTF-8"
-        );
-    }
-}
-
-#[cfg(windows)]
-#[test]
-fn claude_windows_hook_reports_utf8_session_path() {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-
-    let _lock = integration_env_lock();
-    let base = unique_base();
-    let home = base.join("home");
-    fs::create_dir_all(home.join(".claude")).unwrap();
-    let previous_home = std::env::var_os("HOME");
-    std::env::set_var("HOME", &home);
-    let installed = install_claude().unwrap();
-
-    let capture = base.join("args.txt");
-    let fake_orchestrator = base.join("build-capture.ps1");
-    fs::write(
-        &fake_orchestrator,
-        "$capture = $env:ORCHESTRATOR_RT_TEST_CAPTURE\n[System.IO.File]::WriteAllText($capture, ($args -join \"`n\"), [System.Text.UTF8Encoding]::new($false))\n",
-    )
-    .unwrap();
-
-    // A Korean profile path: decoded with a non-UTF-8 console input code page
-    // (CP949 on Korean Windows) it garbles the JSON and the hook exits silently.
-    let transcript = "C:\\Users\\\u{d55c}\u{ae00}\\transcript.jsonl";
-    let payload = format!(
-        r#"{{"hook_event_name":"SessionStart","session_id":"claude-session","transcript_path":{}}}"#,
-        serde_json::to_string(transcript).unwrap()
-    );
-
-    let mut child = Command::new("powershell")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-        .arg(&installed.hook_path)
-        .arg("session")
-        .env("ORCHESTRATOR_RT_ENV", "1")
-        .env("ORCHESTRATOR_RT_PANE_ID", "w1:p2")
-        .env("ORCHESTRATOR_RT_BIN_PATH", &fake_orchestrator)
-        .env("ORCHESTRATOR_RT_TEST_CAPTURE", &capture)
-        .env_remove("CURSOR_VERSION")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(payload.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "hook failed: stderr={}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-
-    let args = fs::read_to_string(&capture).unwrap();
-    assert!(args.contains("report-agent-session"), "captured: {args}");
-    assert!(args.contains("--agent-session-id"), "captured: {args}");
-    assert!(args.contains("claude-session"), "captured: {args}");
-    assert!(args.contains(transcript), "captured: {args}");
-
-    if let Some(home) = previous_home {
-        std::env::set_var("HOME", home);
-    } else {
-        std::env::remove_var("HOME");
-    }
-    let _ = fs::remove_dir_all(base);
-}
-
-#[test]
 fn uninstall_claude_removes_orchestrator_hooks_and_preserves_others() {
     let _lock = integration_env_lock();
     let base = unique_base();
@@ -739,39 +497,11 @@ fn install_claude_errors_when_claude_dir_missing() {
     let _ = fs::remove_dir_all(base);
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 #[test]
 fn bundled_integration_asset_versions_match_expected_versions() {
-    for (name, asset, expected_version) in [("claude", CLAUDE_HOOK_ASSET, CLAUDE_INTEGRATION_VERSION)] {
+    for (name, asset, expected_version) in
+        [("claude", CLAUDE_HOOK_ASSET, CLAUDE_INTEGRATION_VERSION)]
+    {
         assert_eq!(
             parse_integration_version(asset),
             Some(expected_version),
@@ -779,52 +509,3 @@ fn bundled_integration_asset_versions_match_expected_versions() {
         );
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -323,26 +323,6 @@ impl App {
         }
 
         // After the in-flight check: a running removal makes the checkout look dirty.
-        #[cfg(windows)]
-        {
-            if !params.force
-                && crate::worktree::checkout_has_dirty_files(
-                    &space.checkout_path,
-                    params.trust_repository,
-                )
-                .unwrap_or(false)
-            {
-                Self::send_api_response(
-                    respond_to,
-                    encode_error(
-                        id,
-                        "dirty_worktree_requires_force",
-                        crate::worktree::worktree_dirty_remove_message(&space.checkout_path),
-                    ),
-                );
-                return;
-            }
-        }
 
         let shutdown_panes =
             if Self::should_shutdown_workspace_terminal_runtimes_for_worktree_remove(params.force) {

@@ -47,9 +47,6 @@ const STABLE_UPDATE_MANIFEST_URL: &str = "https://orchestrator.invalid/latest.js
 const PREVIEW_UPDATE_MANIFEST_URL: &str = "https://orchestrator.invalid/preview.json";
 const REMOTE_BINARY_ENV_VAR: &str = "ORCHESTRATOR_RT_REMOTE_BINARY";
 const REMOTE_OUTPUT_READY_MARKER: &str = "orchestrator-remote-output-ready:1";
-const WINDOWS_REMOTE_PATH_MARKER: &str = "orchestrator-remote-path:1:";
-const WINDOWS_REMOTE_INSTALL_DIR_MARKER: &str = "orchestrator-remote-install-dir:1:";
-const WINDOWS_REMOTE_INSTALL_RESULT_MARKER: &str = "orchestrator-remote-install-result:1:";
 const SSH_CONTROL_SOCKET_NAME: &str = "ctl";
 pub(crate) fn run_remote(remote: RemoteLaunch) -> io::Result<()> {
     let session_name = crate::session::active_name()
@@ -331,8 +328,6 @@ impl RemotePlatform {
             "linux"
         } else if cfg!(target_os = "macos") {
             "macos"
-        } else if cfg!(target_os = "windows") {
-            "windows"
         } else {
             "unknown"
         };
@@ -351,22 +346,17 @@ impl RemotePlatform {
     fn asset_key(&self) -> String {
         format!("{}-{}", self.os, self.arch)
     }
-
-    fn is_windows(&self) -> bool {
-        self.os == "windows"
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RemoteExecutable {
     PosixShellPath(String),
-    WindowsPath(String),
 }
 
 impl RemoteExecutable {
     fn display(&self) -> &str {
         match self {
-            Self::PosixShellPath(path) | Self::WindowsPath(path) => path,
+            Self::PosixShellPath(path) => path,
         }
     }
 
@@ -380,9 +370,6 @@ impl RemoteExecutable {
                 }
                 command
             }
-            Self::WindowsPath(path) => windows_powershell_script_command(
-                &windows_powershell_application_script(path, args),
-            ),
         }
     }
 
@@ -402,10 +389,6 @@ impl RemoteExecutable {
     fn exists_command(&self) -> String {
         match self {
             Self::PosixShellPath(path) => format!("test -x {path}"),
-            Self::WindowsPath(path) => windows_powershell_script_command(&format!(
-                "if ($null -ne (Get-Command {} -CommandType Application -ErrorAction SilentlyContinue)) {{ exit 0 }}; exit 1",
-                crate::platform::quote_powershell_arg(path)
-            )),
         }
     }
 
@@ -415,7 +398,6 @@ impl RemoteExecutable {
                 "test -x {path} && {}",
                 self.command(&["status", "client", "--json"])
             ),
-            Self::WindowsPath(_) => self.command(&["status", "client", "--json"]),
         }
     }
 
@@ -434,9 +416,6 @@ impl RemoteExecutable {
             Self::PosixShellPath(_) => {
                 posix_remote_output_command(&format!("exec {}", self.command(&args)))
             }
-            Self::WindowsPath(path) => {
-                windows_powershell_streaming_application_command(path, &args)
-            }
         }
     }
 
@@ -444,9 +423,6 @@ impl RemoteExecutable {
         let args = Self::session_args(session_name, &["remote-client-bridge"]);
         match self {
             Self::PosixShellPath(_) => format!("exec {} </dev/null", self.command(&args)),
-            Self::WindowsPath(path) => {
-                windows_powershell_streaming_application_command(path, &args)
-            }
         }
     }
 
@@ -458,19 +434,6 @@ impl RemoteExecutable {
                 self.session_command(session_name, &["server", "live-handoff"]),
                 shell_quote(&protocol),
                 shell_quote(version),
-            ),
-            Self::WindowsPath(path) => self.session_command(
-                session_name,
-                &[
-                    "server",
-                    "live-handoff",
-                    "--import-exe",
-                    path,
-                    "--expected-protocol",
-                    &protocol,
-                    "--expected-version",
-                    version,
-                ],
             ),
         }
     }
@@ -496,16 +459,9 @@ impl RemoteOrchestrator {
     }
 
     fn for_platform(platform: RemotePlatform) -> Self {
-        let (install_suffix, executable) = if platform.is_windows() {
-            (
-                String::new(),
-                RemoteExecutable::WindowsPath("orchestrator.exe".to_string()),
-            )
-        } else {
-            let install_suffix = ".local/bin/orchestrator".to_string();
-            let shell_path = format!("\"$HOME/{install_suffix}\"");
-            (install_suffix, RemoteExecutable::PosixShellPath(shell_path))
-        };
+        let install_suffix = ".local/bin/orchestrator".to_string();
+        let shell_path = format!("\"$HOME/{install_suffix}\"");
+        let executable = RemoteExecutable::PosixShellPath(shell_path);
         Self {
             install_suffix,
             executable,
@@ -520,41 +476,6 @@ impl RemoteOrchestrator {
         self.resolved_executable = Some(path.to_owned());
         self
     }
-
-    fn with_windows_path(mut self, path: String) -> Self {
-        self.resolved_executable = Some(path.clone());
-        self.executable = RemoteExecutable::WindowsPath(path);
-        self
-    }
-}
-
-fn windows_powershell_application_script(path: &str, args: &[&str]) -> String {
-    let mut script = format!("& {}", crate::platform::quote_powershell_arg(path));
-    for arg in args {
-        script.push(' ');
-        script.push_str(&crate::platform::quote_powershell_arg(arg));
-    }
-    script.push_str("; exit $LASTEXITCODE");
-    script
-}
-
-fn windows_powershell_streaming_application_command(path: &str, args: &[&str]) -> String {
-    windows_powershell_script_command(&windows_powershell_streaming_application_script(path, args))
-}
-
-fn windows_powershell_streaming_application_script(path: &str, args: &[&str]) -> String {
-    let command_line = args
-        .iter()
-        .map(|arg| crate::platform::quote_windows_command_line_arg(arg))
-        .collect::<Vec<_>>()
-        .join(" ");
-    // Start-Process -Wait waits for descendants, including a cold-started server.
-    // Retain the handle so Windows PowerShell 5.1 keeps the application's exit code.
-    format!(
-        "$process = Start-Process -FilePath {} -ArgumentList {} -NoNewWindow -PassThru -ErrorAction Stop; $null = $process.Handle; $process.WaitForExit(); exit $process.ExitCode",
-        crate::platform::quote_powershell_arg(path),
-        crate::platform::quote_powershell_arg(&command_line),
-    )
 }
 
 fn posix_remote_output_command(command: &str) -> String {
@@ -574,26 +495,6 @@ fn posix_base64_command(script: &str) -> String {
     format!(
         "/bin/sh -c 'exec 3<&0; echo {encoded} | (base64 --decode 2>/dev/null || base64 -d 2>/dev/null || base64 -D 2>/dev/null) | /bin/sh -s'"
     )
-}
-
-fn windows_powershell_script_command(script: &str) -> String {
-    let encoded = windows_powershell_encoded_script(script);
-    format!("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand {encoded}")
-}
-
-fn windows_powershell_encoded_script(script: &str) -> String {
-    // `$ProgressPreference = 'SilentlyContinue'` stops PowerShell from
-    // serializing progress records (for example module auto-loading's
-    // "Preparing modules for first use.") into the stderr CLIXML stream that
-    // Orchestrator forwards to the terminal.
-    let script = format!(
-        "[Console]::Out.WriteLine(); [Console]::Out.WriteLine('{REMOTE_OUTPUT_READY_MARKER}'); [Console]::Out.Flush(); $ProgressPreference = 'SilentlyContinue'; {script}"
-    );
-    let utf16 = script
-        .encode_utf16()
-        .flat_map(u16::to_le_bytes)
-        .collect::<Vec<_>>();
-    base64::engine::general_purpose::STANDARD.encode(utf16)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -871,11 +772,6 @@ impl RemoteSsh {
         self.managed_config.as_ref().map(|config| &config.options)
     }
 
-    #[cfg(not(unix))]
-    pub(super) fn prepare_shared_transport(&self) -> io::Result<bool> {
-        Ok(false)
-    }
-
     #[cfg(unix)]
     // True permits one new connection after retirement, disappearance, or
     // another helper's replacement. It does not prove the old TCP link died.
@@ -1028,12 +924,6 @@ impl RemoteSsh {
         command
     }
 
-    fn scp_command(&self) -> Command {
-        let mut command = Command::new("scp");
-        apply_managed_scp_options(&mut command, self.options());
-        command
-    }
-
     fn sh_output(&self, script: &str) -> io::Result<Output> {
         if self.cancelled.load(Ordering::Acquire) {
             return Err(super::process::cancelled());
@@ -1093,11 +983,8 @@ impl RemoteSsh {
     }
 
     fn shell_output(&self, platform: &RemotePlatform, remote_command: &str) -> io::Result<Output> {
-        if platform.is_windows() {
-            self.framed_user_shell_output(remote_command)
-        } else {
-            self.sh_output(remote_command)
-        }
+        let _ = platform;
+        self.sh_output(remote_command)
     }
 
     fn install_build(
@@ -1146,86 +1033,6 @@ impl RemoteSsh {
                 "remote install exited with {status}"
             )))
         }
-    }
-
-    fn copy_windows_file(&self, source_path: &Path, remote_path: &str) -> io::Result<()> {
-        let status = self
-            .scp_command()
-            .arg(source_path)
-            .arg(windows_scp_target(&self.target, remote_path))
-            .status()
-            .map_err(|err| io::Error::new(err.kind(), format!("failed to start scp: {err}")))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(io::Error::other(format!("scp exited with {status}")))
-        }
-    }
-
-    fn install_windows_orchestrator(
-        &self,
-        remote_orchestrator: &RemoteOrchestrator,
-        source_path: &Path,
-        identity: &str,
-        sha256: &str,
-    ) -> io::Result<RemoteOrchestrator> {
-        let installer_dir = private_download_dir("windows-installer")?;
-        let local_installer_path = installer_dir.join("install.ps1");
-        if let Err(err) = fs::write(&local_installer_path, crate::update::WINDOWS_INSTALLER) {
-            let _ = fs::remove_dir_all(&installer_dir);
-            return Err(err);
-        }
-
-        let result = (|| {
-            let output = self.framed_user_shell_output(&windows_remote_install_prepare_command())?;
-            if !output.status.success() {
-                return Err(command_failed("remote install preparation failed", &output));
-            }
-            let remote_dir = parse_windows_remote_path(
-                &String::from_utf8_lossy(&output.stdout),
-                WINDOWS_REMOTE_INSTALL_DIR_MARKER,
-            )?;
-            let install_result = (|| {
-                self.copy_windows_file(
-                    &local_installer_path,
-                    &format!(r"{remote_dir}\install.ps1"),
-                )?;
-                self.copy_windows_file(
-                    source_path,
-                    &format!(r"{remote_dir}\orchestrator-windows-x86_64.zip"),
-                )?;
-
-                let output = self.framed_user_shell_output(&windows_remote_install_command(
-                    &remote_dir,
-                    identity,
-                    sha256,
-                ))?;
-                if !output.status.success() {
-                    return Err(command_failed("remote Windows install failed", &output));
-                }
-                parse_windows_remote_path(
-                    &String::from_utf8_lossy(&output.stdout),
-                    WINDOWS_REMOTE_INSTALL_RESULT_MARKER,
-                )
-                .map(|path| remote_orchestrator.clone().with_windows_path(path))
-            })();
-
-            let cleanup =
-                self.framed_user_shell_output(&windows_remote_install_cleanup_command(&remote_dir));
-            match install_result {
-                Err(err) => Err(err),
-                Ok(installed) => {
-                    let output = cleanup?;
-                    if output.status.success() {
-                        Ok(installed)
-                    } else {
-                        Err(command_failed("remote install cleanup failed", &output))
-                    }
-                }
-            }
-        })();
-        let _ = fs::remove_dir_all(installer_dir);
-        result
     }
 }
 
@@ -1343,73 +1150,6 @@ fn remote_install_commit_script(tmp_path: &str, dest_path: &str) -> String {
     )
 }
 
-fn windows_remote_install_prepare_command() -> String {
-    windows_powershell_script_command(&format!(
-        "$remoteInstallDir = Join-Path ([System.IO.Path]::GetTempPath()) ('build-remote-' + [System.Guid]::NewGuid().ToString('N')); [System.IO.Directory]::CreateDirectory($remoteInstallDir) | Out-Null; $encodedInstallDir = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($remoteInstallDir)); [Console]::Out.WriteLine('{WINDOWS_REMOTE_INSTALL_DIR_MARKER}' + $encodedInstallDir); exit 0"
-    ))
-}
-
-fn windows_scp_target(target: &str, remote_path: &str) -> String {
-    let remote_path = remote_path.replace('\\', "/");
-    match target.strip_prefix("ssh://") {
-        Some(authority) => {
-            let mut encoded = String::new();
-            for byte in remote_path.bytes() {
-                if byte.is_ascii_alphanumeric() || b"-_.~/:".contains(&byte) {
-                    encoded.push(char::from(byte));
-                } else {
-                    encoded.push_str(&format!("%{byte:02X}"));
-                }
-            }
-            format!("scp://{authority}/{encoded}")
-        }
-        None => format!("{target}:{remote_path}"),
-    }
-}
-
-fn windows_remote_install_command(remote_dir: &str, identity: &str, sha256: &str) -> String {
-    let installer = crate::platform::quote_powershell_arg(&format!(r"{remote_dir}\install.ps1"));
-    let package = crate::platform::quote_powershell_arg(&format!(
-        r"{remote_dir}\orchestrator-windows-x86_64.zip"
-    ));
-    windows_powershell_script_command(&format!(
-        r#"$buildInstaller = {installer}; $buildPackage = {package}; & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $buildInstaller -Channel {channel} -LocalPackagePath $buildPackage -LocalPackageFormat zip -LocalPackageIdentity {identity} -LocalPackageSha256 {sha256}; if ($LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}; $buildHome = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_HOME)) {{ Join-Path $env:USERPROFILE '.build' }} else {{ $env:ORCHESTRATOR_RT_HOME }}; $activeJunction = Join-Path $buildHome 'packages\standalone\current'; $activeTarget = [string](Get-Item -LiteralPath $activeJunction -Force -ErrorAction Stop).Target; if ([string]::IsNullOrWhiteSpace($activeTarget)) {{ throw 'Orchestrator installer did not activate a concrete release.' }}; $installedBuild = Join-Path $activeTarget 'orchestrator.exe'; if (-not (Test-Path -LiteralPath $installedBuild -PathType Leaf)) {{ throw 'Orchestrator installer result does not contain orchestrator.exe.' }}; $encodedResult = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes([System.IO.Path]::GetFullPath($installedBuild))); [Console]::Out.WriteLine('{WINDOWS_REMOTE_INSTALL_RESULT_MARKER}' + $encodedResult); exit 0"#,
-        channel = crate::platform::quote_powershell_arg(current_channel()),
-        identity = crate::platform::quote_powershell_arg(identity),
-        sha256 = crate::platform::quote_powershell_arg(sha256),
-    ))
-}
-
-fn windows_remote_install_cleanup_command(remote_dir: &str) -> String {
-    windows_powershell_script_command(&format!(
-        "Remove-Item -LiteralPath {} -Recurse -Force -ErrorAction Stop; exit 0",
-        crate::platform::quote_powershell_arg(remote_dir)
-    ))
-}
-
-fn parse_windows_remote_path(stdout: &str, marker: &str) -> io::Result<String> {
-    let encoded = stdout
-        .lines()
-        .rev()
-        .find_map(|line| line.trim().strip_prefix(marker))
-        .ok_or_else(|| io::Error::other(format!("remote command did not return {marker}")))?;
-    decode_windows_remote_path(encoded)
-}
-
-fn decode_windows_remote_path(encoded: &str) -> io::Result<String> {
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .map_err(|err| {
-            io::Error::other(format!("remote path result is not valid base64: {err}"))
-        })?;
-    let path = String::from_utf8(bytes)
-        .map_err(|err| io::Error::other(format!("remote path result is not valid UTF-8: {err}")))?;
-    if path.is_empty() {
-        return Err(io::Error::other("remote path result is empty"));
-    }
-    Ok(path)
-}
-
 fn apply_noninteractive_ssh_options(command: &mut Command) {
     command
         .arg("-o")
@@ -1443,27 +1183,6 @@ fn apply_managed_ssh_options(command: &mut Command, options: Option<&ManagedSshO
         command
             .arg("-S")
             .arg(control_path)
-            .arg("-o")
-            .arg("ControlMaster=auto")
-            .arg("-o")
-            .arg("ControlPersist=600");
-    }
-}
-
-fn apply_managed_scp_options(command: &mut Command, options: Option<&ManagedSshOptions>) {
-    command.arg("-C");
-    let Some(options) = options else {
-        return;
-    };
-
-    command.arg("-F").arg(&options.config_path);
-    if let Some(control_path) = &options.control_path {
-        command
-            .arg("-o")
-            .arg(format!(
-                "ControlPath={}",
-                ssh_config_quote(&control_path.to_string_lossy())
-            ))
             .arg("-o")
             .arg("ControlMaster=auto")
             .arg("-o")
@@ -1517,15 +1236,6 @@ fn prepare_discovered_remote_orchestrator(
     live_handoff_enabled: bool,
     require_surface_interest: bool,
 ) -> io::Result<PreparedRemoteOrchestrator> {
-    if remote_orchestrator.platform.is_windows() {
-        return prepare_windows_remote_orchestrator(
-            ssh,
-            remote_orchestrator,
-            candidates,
-            live_handoff_enabled,
-            require_surface_interest,
-        );
-    }
     let override_binary = remote_binary_override_path()?;
 
     if override_binary.is_none() {
@@ -1618,270 +1328,55 @@ pub(super) fn find_installed_remote_orchestrator(
     ))
 }
 
-fn prepare_windows_remote_orchestrator(
-    ssh: &RemoteSsh,
-    remote_orchestrator: RemoteOrchestrator,
-    candidates: &[RemoteOrchestrator],
-    live_handoff_enabled: bool,
-    require_surface_interest: bool,
-) -> io::Result<PreparedRemoteOrchestrator> {
-    let override_package = remote_binary_override_path()?;
-    let custom_package = override_package.is_some();
-    if !custom_package {
-        for candidate in candidates {
-            if remote_binary_supports_endpoint_requirement(
-                ssh,
-                candidate,
-                require_surface_interest,
-            )? {
-                return Ok(PreparedRemoteOrchestrator {
-                    remote_orchestrator: candidate.clone(),
-                    stop_after_install_approved: false,
-                });
-            }
-        }
-    }
-
-    let stop_after_install_approved = if let Some(candidate) = candidates.first() {
-        confirm_remote_install_with_running_server(
-            ssh,
-            candidate,
-            live_handoff_enabled,
-            require_surface_interest,
-        )?
-    } else {
-        false
-    };
-    if !stop_after_install_approved {
-        confirm_remote_install(
-            &ssh.destination(),
-            &remote_orchestrator,
-            &install_source_description(&remote_orchestrator.platform, override_package.as_deref()),
-        )?;
-    }
-    // Windows needs the complete package, including its app-local ConPTY runtime.
-    let source = match override_package {
-        Some(path) => InstallSource::persistent(path),
-        None => download_release_asset(&remote_orchestrator.platform)?,
-    };
-    let install_result = (|| {
-        let sha256 = crate::checksum::file_sha256(&source.path)?;
-        ssh.install_windows_orchestrator(
-            &remote_orchestrator,
-            &source.path,
-            &windows_package_identity(custom_package, &sha256),
-            &sha256,
-        )
-    })();
-    source.cleanup();
-    let remote_orchestrator = install_result?;
-    if !remote_binary_supports_endpoint_requirement(
-        ssh,
-        &remote_orchestrator,
-        require_surface_interest,
-    )? {
-        return Err(io::Error::other(format!(
-            "installed remote Orchestrator at {}, but it does not support the required remote hosting capabilities",
-            remote_orchestrator.executable.display()
-        )));
-    }
-    Ok(PreparedRemoteOrchestrator {
-        remote_orchestrator,
-        stop_after_install_approved,
-    })
-}
-
 pub(super) fn discover_remote_api_metadata(
     ssh: &RemoteSsh,
     session: &str,
 ) -> io::Result<crate::client::endpoint::SshMachineMetadata> {
     let platform = detect_remote_platform(ssh)?.platform;
-    if !platform.is_windows() {
-        // Deliver the discovery script on stdin (`/bin/sh -s`). OpenSSH for
-        // Windows hands the SSH command argument to the login shell wrapped in
-        // double quotes, which would expand the `$` and `$(...)` this script
-        // needs before the intended `/bin/sh` parses it. Stdin is not
-        // re-expanded, so a WSL-backed Windows host is discovered correctly.
-        let output = ssh.sh_output(&posix_remote_api_discovery_script(&platform, session))?;
-        if !output.status.success() {
-            return Err(command_failed("remote binary discovery failed", &output));
-        }
-        let metadata = crate::client::endpoint::SshMachineMetadata {
-            os: platform.os.to_owned(),
-            executable: String::from_utf8_lossy(&output.stdout).trim().to_owned(),
-        };
-        if !metadata.is_valid() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "invalid remote Orchestrator executable path",
-            ));
-        }
-        return Ok(metadata);
+    // Delivered on stdin (`/bin/sh -s`) so the login shell does not expand it.
+    let output = ssh.sh_output(&posix_remote_api_discovery_script(&platform, session))?;
+    if !output.status.success() {
+        return Err(command_failed("remote binary discovery failed", &output));
     }
-    let remote_orchestrator = RemoteOrchestrator::for_platform(platform);
-    let candidates = remote_binary_candidates(ssh, &remote_orchestrator)?;
-    for candidate in candidates {
-        let probe =
-            ssh.framed_user_shell_output(&remote_api_bridge_command(&candidate, session, true))?;
-        if probe.status.code() == Some(255) {
-            return Err(command_failed("remote SSH connection failed", &probe));
-        }
-        if probe.status.success()
-            && String::from_utf8_lossy(&probe.stdout).trim() == "build-api-bridge-v1"
-        {
-            return Ok(crate::client::endpoint::SshMachineMetadata {
-                os: "windows".into(),
-                executable: candidate.executable.display().to_owned(),
-            });
-        }
+    let metadata = crate::client::endpoint::SshMachineMetadata {
+        os: platform.os.to_owned(),
+        executable: String::from_utf8_lossy(&output.stdout).trim().to_owned(),
+    };
+    if !metadata.is_valid() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid remote Orchestrator executable path",
+        ));
     }
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "remote Orchestrator does not support machine API forwarding; update Orchestrator on this machine",
-    ))
+    Ok(metadata)
 }
 
 fn detect_remote_platform(ssh: &RemoteSsh) -> io::Result<DetectedRemotePlatform> {
-    // Interactive setup forwards SSH stderr to the terminal, so a Windows host
-    // whose default shell is PowerShell would print a raw
-    // `CommandNotFoundException` for the POSIX `/bin/sh` probe below. Probe for
-    // Windows first there so such hosts never receive a `/bin/sh` command.
-    // Background bridges capture stderr instead, so they keep the POSIX-first
-    // probe to avoid an extra round trip on Unix hosts.
-    if !ssh.noninteractive {
-        if let Some(platform) = detect_windows_remote_platform(ssh, true)? {
-            return Ok(platform);
-        }
-    }
-
     let output = ssh.sh_output("uname -s\nuname -m\n")?;
-    let mut windows_uname_hint = false;
-    let posix_error = if output.status.success() {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let mut lines = stdout.lines();
-        let os = lines.next().unwrap_or_default();
-        let arch = lines.next().unwrap_or_default();
-        if let Some(platform) = RemotePlatform::from_uname(os, arch) {
-            return Ok(DetectedRemotePlatform {
-                platform,
-                setup_note: None,
-            });
-        }
-        windows_uname_hint = looks_like_windows_uname(os);
-        io::Error::other(format!(
-            "unsupported remote platform: {} {}",
-            os.trim(),
-            arch.trim()
-        ))
-    } else {
-        command_failed("remote platform detection failed", &output)
-    };
-
-    // A POSIX-compatible shell on Windows (MINGW/MSYS/Cygwin) reports a Windows
-    // `uname`; retry the direct probe for hosts the first attempt could not
-    // confirm so the hint is not lost.
-    if should_try_windows_probe(
-        output.status.success(),
-        output.status.code(),
-        windows_uname_hint,
-        ssh.noninteractive,
-    ) {
-        if let Some(platform) = detect_windows_remote_platform(ssh, !windows_uname_hint)? {
-            return Ok(platform);
-        }
-    }
-    Err(posix_error)
-}
-
-fn detect_windows_remote_platform(
-    ssh: &RemoteSsh,
-    native_shell_only: bool,
-) -> io::Result<Option<DetectedRemotePlatform>> {
-    // Capture a Unix login shell's expected "command not found" in stdout;
-    // an ordinary failed probe is discarded without printing that diagnostic.
-    let command = format!("{} 2>&1", windows_platform_probe_command(native_shell_only));
-    // Propagate cancellation, spawn failures, and SSH transport failures (exit
-    // 255) rather than retrying them against the POSIX probe, which would repeat
-    // an authentication failure. An ordinary command failure means "not Windows".
-    let output = ssh.framed_user_shell_output(&command)?;
-    if output.status.code() == Some(255) {
+    if !output.status.success() {
         return Err(command_failed("remote platform detection failed", &output));
     }
-    if !output.status.success() {
-        return Ok(None);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut lines = stdout.lines();
+    let os = lines.next().unwrap_or_default();
+    let arch = lines.next().unwrap_or_default();
+    if let Some(platform) = RemotePlatform::from_uname(os, arch) {
+        return Ok(DetectedRemotePlatform {
+            platform,
+            setup_note: None,
+        });
     }
-    parse_windows_platform_probe(&String::from_utf8_lossy(&output.stdout)).map_err(io::Error::other)
-}
-
-fn should_try_windows_probe(
-    success: bool,
-    exit_code: Option<i32>,
-    windows_uname_hint: bool,
-    noninteractive: bool,
-) -> bool {
-    (success && windows_uname_hint)
-        || (noninteractive && !success && exit_code.is_some_and(|code| code != 255))
-}
-
-fn looks_like_windows_uname(os: &str) -> bool {
-    let os = os.trim().to_ascii_uppercase();
-    ["MINGW", "MSYS", "CYGWIN"]
-        .iter()
-        .any(|prefix| os.starts_with(prefix))
-}
-
-fn windows_platform_probe_command(native_shell_only: bool) -> String {
-    let script = "$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }; [Console]::Out.WriteLine('orchestrator-windows:' + $arch); exit 0";
-    if !native_shell_only {
-        return windows_powershell_script_command(script);
-    }
-    // Expand in the SSH login shell, before launching Windows PowerShell:
-    // PowerShell yields Windows_NT|%OS%, cmd yields $env:OS|Windows_NT,
-    // and POSIX/fish retain :OS|%OS%, including WSL on Windows-mounted drives.
-    let encoded = windows_powershell_encoded_script(script);
-    format!(
-        "powershell.exe -NoLogo -NoProfile -NonInteractive -Command \"if ('$env:OS|%OS%' -ne 'Windows_NT|%OS%' -and '$env:OS|%OS%' -ne ([string][char]36 + 'env:OS|Windows_NT')) {{ exit 1 }}; & ([ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('{encoded}'))))\""
-    )
-}
-
-fn parse_windows_platform_probe(stdout: &str) -> Result<Option<DetectedRemotePlatform>, String> {
-    let Some(arch) = stdout
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("orchestrator-windows:"))
-    else {
-        return Ok(None);
-    };
-    let setup_note = match arch.trim().to_ascii_uppercase().as_str() {
-        "AMD64" | "X86_64" => None,
-        "ARM64" => Some(
-            "Windows ARM64 support is best-effort and uses x64 emulation; bugs and issues are expected.",
-        ),
-        arch => return Err(format!("unsupported remote platform: Windows {arch}")),
-    };
-    Ok(Some(DetectedRemotePlatform {
-        platform: RemotePlatform {
-            os: "windows",
-            arch: "x86_64",
-        },
-        setup_note,
-    }))
+    Err(io::Error::other(format!(
+        "unsupported remote platform: {} {} (remote hosts must run Linux or macOS)",
+        os.trim(),
+        arch.trim()
+    )))
 }
 
 fn remote_binary_candidates(
     ssh: &RemoteSsh,
     remote_orchestrator: &RemoteOrchestrator,
 ) -> io::Result<Vec<RemoteOrchestrator>> {
-    if remote_orchestrator.platform.is_windows() {
-        let output = ssh.framed_user_shell_output(&windows_remote_binary_candidate_command())?;
-        if !output.status.success() {
-            return Err(command_failed("remote binary discovery failed", &output));
-        }
-        return Ok(windows_remote_binary_candidates(
-            remote_orchestrator,
-            &String::from_utf8_lossy(&output.stdout),
-        ));
-    }
-
     let mut candidates = Vec::new();
 
     if let Some(path_candidate) = remote_binary_on_path_any(ssh, remote_orchestrator)? {
@@ -1900,30 +1395,6 @@ fn remote_binary_candidates(
     }
 
     Ok(candidates)
-}
-
-fn windows_remote_binary_candidate_command() -> String {
-    windows_powershell_script_command(&format!(
-        r#"function Emit-OrchestratorPath([string]$CandidatePath) {{ if ([string]::IsNullOrWhiteSpace($CandidatePath) -or -not (Test-Path -LiteralPath $CandidatePath -PathType Leaf)) {{ return }}; $candidateFullPath = [System.IO.Path]::GetFullPath($CandidatePath); $encodedCandidate = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($candidateFullPath)); [Console]::Out.WriteLine('{WINDOWS_REMOTE_PATH_MARKER}' + $encodedCandidate) }}; $pathCommand = Get-Command orchestrator.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if ($null -ne $pathCommand) {{ Emit-OrchestratorPath $pathCommand.Source }}; $userSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; Get-CimInstance Win32_Process -Filter "Name = 'orchestrator.exe' OR Name = 'orchestrator-dev.exe'" -ErrorAction SilentlyContinue | ForEach-Object {{ $owner = Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid -ErrorAction SilentlyContinue; if ($owner.ReturnValue -eq 0 -and $owner.Sid -eq $userSid) {{ Emit-OrchestratorPath $_.ExecutablePath }} }}; $buildHome = if ([string]::IsNullOrWhiteSpace($env:ORCHESTRATOR_RT_HOME)) {{ Join-Path $env:USERPROFILE '.build' }} else {{ $env:ORCHESTRATOR_RT_HOME }}; $activeJunction = Get-Item -LiteralPath (Join-Path $buildHome 'packages\standalone\current') -Force -ErrorAction SilentlyContinue; if ($null -ne $activeJunction -and -not [string]::IsNullOrWhiteSpace([string]$activeJunction.Target)) {{ Emit-OrchestratorPath (Join-Path ([string]$activeJunction.Target) 'orchestrator.exe') }}; exit 0"#
-    ))
-}
-
-fn windows_remote_binary_candidates(
-    remote_orchestrator: &RemoteOrchestrator,
-    stdout: &str,
-) -> Vec<RemoteOrchestrator> {
-    let mut candidates = Vec::new();
-    for path in stdout.lines().filter_map(|line| {
-        line.trim()
-            .strip_prefix(WINDOWS_REMOTE_PATH_MARKER)
-            .and_then(|encoded| decode_windows_remote_path(encoded).ok())
-    }) {
-        push_if_new_remote_binary_candidate(
-            &mut candidates,
-            remote_orchestrator.clone().with_windows_path(path),
-        );
-    }
-    candidates
 }
 
 fn push_if_new_remote_binary_candidate(
@@ -2194,21 +1665,13 @@ fn resolve_install_source(
 }
 
 fn local_binary_can_seed_remote(platform: &RemotePlatform) -> bool {
-    if platform.is_windows() || *platform != RemotePlatform::local() {
+    if *platform != RemotePlatform::local() {
         return false;
     }
 
     std::env::current_exe()
         .map(|path| !crate::update::is_package_manager_managed_exe_path(&path))
         .unwrap_or(false)
-}
-
-fn windows_package_identity(custom: bool, sha256: &str) -> String {
-    if custom {
-        format!("{}-custom.{sha256}", current_version())
-    } else {
-        current_version()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2478,20 +1941,17 @@ struct RemoteClientStatusJson {
     #[serde(default)]
     endpoint_capabilities: Vec<String>,
     #[serde(default)]
-    remote_host_bridge: bool,
-    #[serde(default)]
     remote_bridge_idle_timeout: bool,
 }
 
 impl RemoteClientStatusJson {
     fn supports_endpoint_requirement(
         &self,
-        platform: &RemotePlatform,
+        _platform: &RemotePlatform,
         require_surface_interest: bool,
     ) -> bool {
         self.endpoint_protocol_generation
             == Some(crate::protocol::endpoint::ENDPOINT_PROTOCOL_GENERATION)
-            && (!platform.is_windows() || self.remote_host_bridge)
             && (!require_surface_interest
                 || [
                     crate::protocol::endpoint::SURFACE_INTEREST_CAPABILITY,
@@ -2987,20 +2447,6 @@ pub(super) fn cached_remote_api_command(
     metadata: &crate::client::endpoint::SshMachineMetadata,
     session: &str,
 ) -> String {
-    if metadata.os == "windows" {
-        let path = crate::platform::quote_powershell_arg(&metadata.executable);
-        let session_arg = crate::platform::quote_powershell_arg(session);
-        let probe = format!(
-            "$capability = & {path} --session {session_arg} remote-api-bridge --check 2>$null; if ($LASTEXITCODE -ne 0 -or $capability -ne 'build-api-bridge-v1') {{ [Console]::Error.WriteLine('{STALE_API_METADATA}'); exit 78 }}; "
-        );
-        return windows_powershell_script_command(&format!(
-            "{probe}{}",
-            windows_powershell_streaming_application_script(
-                &metadata.executable,
-                &["--session", session, "remote-api-bridge"]
-            ),
-        ));
-    }
     let path = shell_quote(&metadata.executable);
     let session = shell_quote(session);
     let script = format!(
@@ -3012,25 +2458,6 @@ pub(super) fn cached_remote_api_command(
     posix_base64_command(&script)
 }
 
-pub(super) fn remote_api_bridge_command(
-    remote_orchestrator: &RemoteOrchestrator,
-    session_name: &str,
-    check: bool,
-) -> String {
-    let mut args = vec!["--session", session_name, "remote-api-bridge"];
-    if check {
-        args.push("--check");
-    }
-    match &remote_orchestrator.executable {
-        RemoteExecutable::PosixShellPath(_) => posix_remote_output_command(&format!(
-            "exec {}",
-            remote_orchestrator.executable.command(&args)
-        )),
-        RemoteExecutable::WindowsPath(path) => {
-            windows_powershell_streaming_application_command(path, &args)
-        }
-    }
-}
 fn reattach_command(
     program: &str,
     target: &str,
@@ -3187,8 +2614,6 @@ impl Drop for SshStdioBridge {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
-        #[cfg(windows)]
-        let _ = crate::ipc::remove_socket_file_if_owned(&self.local_socket, &self.socket_identity);
     }
 }
 
@@ -3205,22 +2630,6 @@ fn ssh_config_include_path(path: &Path) -> String {
     }
 }
 
-/// Returns the `Include` value for the user's SSH config, or `None` when there
-/// is nothing useful to include.
-///
-/// Git for Windows' OpenSSH (MSYS) does not resolve Windows drive-letter paths
-/// inside `Include`, so an absolute `C:/.../.ssh/config` path is silently
-/// ignored when Orchestrator runs under Git Bash and host aliases stop resolving.
-/// `~/.ssh/config` is expanded by both Windows OpenSSH (to the user profile)
-/// and MSYS OpenSSH (through `HOME`), so each shell's `ssh` reads the same user
-/// config it would read by default. A missing config is harmless because
-/// OpenSSH ignores an `Include` that matches nothing.
-#[cfg(windows)]
-fn ssh_user_config_include(_path: Option<&Path>) -> Option<String> {
-    Some(ssh_config_quote("~/.ssh/config"))
-}
-
-#[cfg(not(windows))]
 fn ssh_user_config_include(path: Option<&Path>) -> Option<String> {
     path.filter(|path| path.is_file())
         .map(ssh_config_include_path)
@@ -3595,7 +3004,7 @@ fn copy_reader_to_local_stream<R: io::Read>(
             }
             // Match the endpoint writer: larger nonblocking Windows writes can make
             // no progress when a client polls its 512-byte named-pipe buffer.
-            let chunk_len = (read - written).min(if cfg!(windows) { 512 } else { 4 * 1024 });
+            let chunk_len = (read - written).min(4 * 1024);
             match stream.write(&buffer[written..written + chunk_len]) {
                 Ok(0) => thread::sleep(BRIDGE_IO_POLL),
                 Ok(count) => written += count,
@@ -3911,20 +3320,6 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    fn decode_windows_command(command: &str) -> String {
-        let encoded = command
-            .strip_prefix("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ")
-            .expect("encoded PowerShell command");
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .expect("base64");
-        let utf16 = bytes
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-            .collect::<Vec<_>>();
-        String::from_utf16(&utf16).expect("UTF-16LE")
-    }
-
     #[cfg(unix)]
     thread_local! {
         pub(super) static UPLOAD_READ_ATTEMPTS: std::cell::RefCell<Option<Arc<std::sync::atomic::AtomicUsize>>> = const { std::cell::RefCell::new(None) };
@@ -4100,84 +3495,6 @@ mod tests {
         assert_eq!(mode, BRIDGE_SOCKET_PERMISSION_MODE);
 
         drop(bridge);
-        let _ = std::fs::remove_file(socket);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn bridge_stream_delivers_large_frame_before_delayed_reply() {
-        use std::sync::mpsc;
-        use std::time::{SystemTime, UNIX_EPOCH};
-
-        fn read_exact(stream: &mut crate::ipc::LocalStream, mut buffer: &mut [u8]) {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while !buffer.is_empty() {
-                match crate::ipc::poll_local_stream_read_count(stream, buffer).unwrap() {
-                    crate::ipc::LocalStreamReadCount::Data(count) => buffer = &mut buffer[count..],
-                    crate::ipc::LocalStreamReadCount::Closed => panic!("bridge closed mid-frame"),
-                    crate::ipc::LocalStreamReadCount::Pending => {
-                        assert!(Instant::now() < deadline, "bridge frame stalled");
-                        thread::sleep(BRIDGE_IO_POLL);
-                    }
-                }
-            }
-        }
-
-        fn read_frame(stream: &mut crate::ipc::LocalStream) -> Vec<u8> {
-            let mut length = [0; 4];
-            read_exact(stream, &mut length);
-            let length = usize::try_from(u32::from_le_bytes(length)).expect("frame length fits");
-            let mut body = vec![0; length];
-            read_exact(stream, &mut body);
-            body
-        }
-
-        fn write_frame(stream: &mut impl io::Write, body: &[u8]) {
-            let length = u32::try_from(body.len()).expect("frame length fits");
-            stream
-                .write_all(&length.to_le_bytes())
-                .expect("write frame length");
-            stream.write_all(body).expect("write frame body");
-        }
-
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system clock after epoch")
-            .as_nanos();
-        let socket = std::env::temp_dir().join(format!(
-            "orch-bridge-large-frame-{}-{nonce}.sock",
-            std::process::id()
-        ));
-        let listener = crate::ipc::bind_private_local_listener(&socket).expect("bind listener");
-        let (large_received_tx, large_received_rx) = mpsc::channel();
-        let client_socket = socket.clone();
-        let client = thread::spawn(move || {
-            let mut stream =
-                crate::ipc::connect_local_stream(&client_socket).expect("connect client");
-            assert_eq!(read_frame(&mut stream), b"welcome");
-            assert_eq!(read_frame(&mut stream), vec![b'x'; 16 * 1024]);
-            large_received_tx.send(()).expect("signal large frame");
-            assert_eq!(read_frame(&mut stream), b"pong");
-        });
-        let mut server = listener.accept().expect("accept client");
-        server.set_nonblocking(true).unwrap();
-        let stopped = AtomicBool::new(false);
-        let mut frames = Vec::new();
-        write_frame(&mut frames, b"welcome");
-        write_frame(&mut frames, &vec![b'x'; 16 * 1024]);
-        copy_reader_to_local_stream(&mut frames.as_slice(), &mut server, &stopped, &stopped)
-            .unwrap();
-        large_received_rx
-            .recv_timeout(Duration::from_secs(2))
-            .expect("client received large frame");
-        frames.clear();
-        write_frame(&mut frames, b"pong");
-        copy_reader_to_local_stream(&mut frames.as_slice(), &mut server, &stopped, &stopped)
-            .unwrap();
-
-        client.join().expect("client thread");
-        drop(server);
-        drop(listener);
         let _ = std::fs::remove_file(socket);
     }
 
@@ -4415,107 +3732,6 @@ mod tests {
                 "example".to_string(),
             ]
         );
-
-        let scp_args = ssh
-            .scp_command()
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            scp_args,
-            vec![
-                "-C".to_string(),
-                "-F".to_string(),
-                config_path.to_string_lossy().into_owned(),
-                "-o".to_string(),
-                format!("ControlPath=\"{}\"", control_path.to_string_lossy()),
-                "-o".to_string(),
-                "ControlMaster=auto".to_string(),
-                "-o".to_string(),
-                "ControlPersist=600".to_string(),
-            ]
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_managed_ssh_config_uses_keepalives_without_control_socket() {
-        let managed_config = write_managed_ssh_config("example").expect("write managed config");
-        let config_path = managed_config.options.config_path.clone();
-        assert!(managed_config.options.control_path.is_none());
-        let contents = std::fs::read_to_string(&config_path).expect("read managed config");
-        assert!(contents.contains("ServerAliveInterval 15"));
-        assert!(contents.contains("ServerAliveCountMax 4"));
-        // Git Bash's MSYS OpenSSH ignores drive-letter `Include` paths, so the
-        // user config must be referenced through `~` for aliases to resolve.
-        let include_at = contents
-            .find("Include \"~/.ssh/config\"")
-            .expect("user config Included through home");
-        let fallback_at = contents.find("Host *").expect("fallback present");
-        assert!(
-            include_at < fallback_at,
-            "user config must be Included before Orchestrator's fallback: {contents}"
-        );
-
-        let ssh = RemoteSsh {
-            target: "example".to_string(),
-            session_name: crate::session::DEFAULT_SESSION_NAME.into(),
-            managed_config: Some(managed_config),
-            noninteractive: false,
-            cancelled: Arc::new(AtomicBool::new(false)),
-        };
-        let args = ssh
-            .command()
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            args,
-            vec![
-                "-C".to_string(),
-                "-F".to_string(),
-                config_path.to_string_lossy().into_owned(),
-                "-T".to_string(),
-                "example".to_string(),
-            ]
-        );
-        let scp_args = ssh
-            .scp_command()
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            scp_args,
-            vec![
-                "-C".to_string(),
-                "-F".to_string(),
-                config_path.to_string_lossy().into_owned(),
-            ]
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_ssh_config_include_uses_forward_slashes() {
-        assert_eq!(
-            ssh_config_include_path(Path::new(r"C:\Users\A B\.ssh\config")),
-            r#""C:/Users/A B/.ssh/config""#
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_ssh_user_config_include_uses_home_shorthand() {
-        // MSYS/Git Bash OpenSSH does not resolve `C:/...` in `Include`, so the
-        // user config is referenced through `~` regardless of the profile path.
-        assert_eq!(
-            ssh_user_config_include(Some(Path::new(r"C:\Users\A B\.ssh\config"))),
-            Some(r#""~/.ssh/config""#.to_string())
-        );
-        assert_eq!(
-            ssh_user_config_include(None),
-            Some(r#""~/.ssh/config""#.to_string())
-        );
     }
 
     #[cfg(unix)]
@@ -4633,7 +3849,6 @@ mod tests {
                 crate::protocol::endpoint::PRESENTATION_EFFECTS_FENCE_CAPABILITY.into(),
                 crate::protocol::endpoint::HEALTH_CHECK_CAPABILITY.into(),
             ],
-            remote_host_bridge: false,
             remote_bridge_idle_timeout: false,
         };
         assert!(status.supports_endpoint_requirement(&linux, true));
@@ -4694,7 +3909,6 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(args, vec!["-C", "-T", "example"]);
-        assert_eq!(ssh.scp_command().get_args().collect::<Vec<_>>(), vec!["-C"]);
     }
 
     #[test]
@@ -4913,141 +4127,6 @@ mod tests {
     }
 
     #[test]
-    fn windows_platform_probe_preserves_native_and_unsupported_architectures() {
-        for arch in ["AMD64", "x86_64"] {
-            assert_eq!(
-                parse_windows_platform_probe(&format!(
-                    "profile noise\r\norchestrator-windows:{arch}\r\n"
-                ))
-                .unwrap(),
-                Some(DetectedRemotePlatform {
-                    platform: RemotePlatform {
-                        os: "windows",
-                        arch: "x86_64",
-                    },
-                    setup_note: None,
-                })
-            );
-        }
-        assert_eq!(parse_windows_platform_probe("other output").unwrap(), None);
-        assert_eq!(
-            parse_windows_platform_probe("orchestrator-windows:x86").unwrap_err(),
-            "unsupported remote platform: Windows X86"
-        );
-    }
-
-    #[test]
-    fn windows_arm64_probe_selects_x64_package() {
-        let platform = parse_windows_platform_probe("orchestrator-windows:ARM64")
-            .expect("Windows ARM64 should use the x64 build on a best-effort basis")
-            .expect("the Windows platform marker should be recognized");
-        assert_eq!(platform.platform.asset_key(), "windows-x86_64");
-        let note = platform
-            .setup_note
-            .expect("ARM64 setup must warn about emulation");
-        assert!(note.contains("best-effort"));
-        assert!(note.contains("x64 emulation"));
-        assert!(note.contains("bugs and issues are expected"));
-    }
-
-    #[test]
-    fn windows_probe_preserves_transport_and_unsupported_unix_failures() {
-        let cases = [
-            (true, Some(0), false, false, false),
-            (true, Some(0), true, false, true),
-            (false, Some(255), false, false, false),
-            (false, Some(255), false, true, false),
-            (false, None, false, true, false),
-            (false, Some(1), false, false, false),
-            (false, Some(1), false, true, true),
-        ];
-        for (success, exit_code, windows_uname_hint, noninteractive, expected) in cases {
-            assert_eq!(
-                should_try_windows_probe(success, exit_code, windows_uname_hint, noninteractive),
-                expected,
-                "success={success}, exit_code={exit_code:?}, windows_uname_hint={windows_uname_hint}, noninteractive={noninteractive}"
-            );
-        }
-
-        for (os, expected) in [
-            ("MINGW64_NT-10.0-26100", true),
-            ("MSYS_NT-10.0", true),
-            ("CYGWIN_NT-10.0", true),
-            ("FreeBSD", false),
-        ] {
-            assert_eq!(looks_like_windows_uname(os), expected, "{os}");
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_bridge_returns_application_exit_while_descendant_is_running() {
-        let pid_file = std::env::temp_dir().join(format!(
-            "Orchestrator bridge descendant {}-{}.pid",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("current time")
-                .as_nanos()
-        ));
-        let script = format!(
-            "$child = Start-Process powershell.exe -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 30' -NoNewWindow -PassThru; Set-Content -LiteralPath {} -Value $child.Id; exit 23",
-            crate::platform::quote_powershell_arg(&pid_file.to_string_lossy())
-        );
-        let encoded = base64::engine::general_purpose::STANDARD.encode(
-            script
-                .encode_utf16()
-                .flat_map(u16::to_le_bytes)
-                .collect::<Vec<_>>(),
-        );
-        let command = windows_powershell_streaming_application_command(
-            "powershell.exe",
-            &["-NoProfile", "-NonInteractive", "-EncodedCommand", &encoded],
-        );
-        let mut launcher = Command::new("powershell.exe");
-        launcher
-            .args(["-NoProfile", "-NonInteractive", "-EncodedCommand"])
-            .arg(command.split_whitespace().last().unwrap())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        crate::platform::configure_background_command(&mut launcher);
-        let mut launcher = launcher.spawn().expect("launch Windows bridge command");
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let status = loop {
-            let status = launcher.try_wait().expect("poll bridge launcher");
-            if status.is_some() || Instant::now() >= deadline {
-                break status;
-            }
-            thread::sleep(Duration::from_millis(20));
-        };
-        if status.is_none() {
-            let mut cleanup = Command::new("taskkill.exe");
-            cleanup.args(["/PID", &launcher.id().to_string(), "/T", "/F"]);
-            crate::platform::configure_background_command(&mut cleanup);
-            let _ = cleanup.output();
-            let _ = launcher.kill();
-        }
-        let _ = launcher.wait();
-        // Clean up the launcher before a missing PID can fail the test.
-        let descendant = fs::read_to_string(&pid_file);
-        let _ = fs::remove_file(pid_file);
-        let descendant = descendant.expect("descendant PID");
-        let descendant = descendant.trim().parse::<u32>().expect("numeric PID");
-        let mut cleanup = Command::new("powershell.exe");
-        cleanup
-            .args(["-NoProfile", "-NonInteractive", "-Command"])
-            .arg(format!("Stop-Process -Id {descendant} -ErrorAction Stop"));
-        crate::platform::configure_background_command(&mut cleanup);
-        let descendant_was_running = cleanup.status().expect("stop test descendant").success();
-        assert!(
-            descendant_was_running,
-            "descendant must outlive the application"
-        );
-        assert_eq!(status.and_then(|status| status.code()), Some(23));
-    }
-
-    #[test]
     fn machine_metadata_keeps_raw_resolved_paths_not_shell_expressions() {
         let remote = RemoteOrchestrator::for_platform(RemotePlatform {
             os: "linux",
@@ -5058,50 +4137,6 @@ mod tests {
         let resolved = remote.with_posix_path(path);
         assert_eq!(resolved.machine_metadata().unwrap().executable, path);
         assert_eq!(resolved.executable.display(), shell_quote(path));
-        let remote = RemoteOrchestrator::for_platform(RemotePlatform {
-            os: "windows",
-            arch: "x86_64",
-        });
-        assert!(remote.machine_metadata().is_none());
-        let path = r"C:\Users\A B\orchestrator.exe";
-        assert_eq!(
-            remote
-                .with_windows_path(path.into())
-                .machine_metadata()
-                .unwrap()
-                .executable,
-            path
-        );
-    }
-
-    #[test]
-    fn cached_windows_api_command_checks_before_starting_the_stream() {
-        let path = r"C:\Users\A'B\orchestrator.exe";
-        let command = cached_remote_api_command(
-            &crate::client::endpoint::SshMachineMetadata {
-                os: "windows".into(),
-                executable: path.into(),
-            },
-            "fleet",
-        );
-        let encoded = command.split_whitespace().last().unwrap();
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .unwrap();
-        let words = bytes
-            .chunks_exact(2)
-            .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
-            .collect::<Vec<_>>();
-        let script = String::from_utf16(&words).unwrap();
-        assert!(script.contains(&crate::platform::quote_powershell_arg(path)));
-        assert!(script.contains(STALE_API_METADATA));
-        assert!(
-            script.find("remote-api-bridge --check").unwrap()
-                < script.find("Start-Process").unwrap()
-        );
-        assert!(script.contains("$LASTEXITCODE -ne 0"));
-        assert!(script.contains("-NoNewWindow -PassThru"));
-        assert!(script.contains("--session fleet remote-api-bridge"));
     }
 
     #[test]
@@ -5236,267 +4271,6 @@ mod tests {
     }
 
     #[test]
-    fn windows_remote_commands_use_one_encoded_powershell_grammar() {
-        let executable = RemoteExecutable::WindowsPath("orchestrator.exe".to_string());
-        let commands = [
-            (
-                "platform probe",
-                windows_platform_probe_command(false),
-                "$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }; [Console]::Out.WriteLine('orchestrator-windows:' + $arch); exit 0",
-            ),
-            (
-                "PATH lookup",
-                executable.exists_command(),
-                "if ($null -ne (Get-Command orchestrator.exe -CommandType Application -ErrorAction SilentlyContinue)) { exit 0 }; exit 1",
-            ),
-            (
-                "client status",
-                executable.status_client_command(),
-                "& orchestrator.exe status client '--json'; exit $LASTEXITCODE",
-            ),
-            (
-                "named server status",
-                executable.session_command("agents", &["status", "server", "--json"]),
-                "& orchestrator.exe '--session' agents status server '--json'; exit $LASTEXITCODE",
-            ),
-            (
-                "server stop",
-                executable.session_command("agents", &["server", "stop"]),
-                "& orchestrator.exe '--session' agents server stop; exit $LASTEXITCODE",
-            ),
-            (
-                "direct bridge",
-                executable.bridge_command("agents"),
-                "$process = Start-Process -FilePath orchestrator.exe -ArgumentList '--session agents remote-client-bridge' -NoNewWindow -PassThru -ErrorAction Stop; $null = $process.Handle; $process.WaitForExit(); exit $process.ExitCode",
-            ),
-            (
-                "API bridge with explicit default session",
-                remote_api_bridge_command(&RemoteOrchestrator::for_platform(RemotePlatform { os: "windows", arch: "x86_64" }), "default", false),
-                "$process = Start-Process -FilePath orchestrator.exe -ArgumentList '--session default remote-api-bridge' -NoNewWindow -PassThru -ErrorAction Stop; $null = $process.Handle; $process.WaitForExit(); exit $process.ExitCode",
-            ),
-            (
-                "API bridge capability probe",
-                remote_api_bridge_command(&RemoteOrchestrator::for_platform(RemotePlatform { os: "windows", arch: "x86_64" }), "agents", true),
-                "$process = Start-Process -FilePath orchestrator.exe -ArgumentList '--session agents remote-api-bridge --check' -NoNewWindow -PassThru -ErrorAction Stop; $null = $process.Handle; $process.WaitForExit(); exit $process.ExitCode",
-            ),
-            (
-                "saved bridge with closed stdin",
-                executable.saved_bridge_command("agents"),
-                "$process = Start-Process -FilePath orchestrator.exe -ArgumentList '--session agents remote-client-bridge' -NoNewWindow -PassThru -ErrorAction Stop; $null = $process.Handle; $process.WaitForExit(); exit $process.ExitCode",
-            ),
-        ];
-
-        let preamble = format!(
-            "[Console]::Out.WriteLine(); [Console]::Out.WriteLine('{REMOTE_OUTPUT_READY_MARKER}'); [Console]::Out.Flush(); $ProgressPreference = 'SilentlyContinue'; "
-        );
-        for (label, command, expected) in commands {
-            let script = decode_windows_command(&command);
-            let script = script
-                .strip_prefix(&preamble)
-                .unwrap_or_else(|| panic!("{label} lacks shared output marker: {script}"));
-            assert_eq!(script, expected, "{label}");
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_platform_probe_distinguishes_native_and_posix_login_shells() {
-        use std::os::windows::process::CommandExt;
-
-        let probe = format!("{} 2>&1", windows_platform_probe_command(true));
-        let mut powershell = Command::new("powershell.exe");
-        powershell.args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            &probe,
-        ]);
-        let mut cmd = Command::new("cmd.exe");
-        cmd.args(["/d", "/s", "/c"]).raw_arg(format!("\"{probe}\""));
-        for mut command in [powershell, cmd] {
-            crate::platform::configure_background_command(&mut command);
-            let output = normalize_remote_output(command.output().unwrap()).unwrap();
-            assert!(output.status.success(), "{output:?}");
-            assert!(output.stderr.is_empty(), "{output:?}");
-            assert!(
-                parse_windows_platform_probe(&String::from_utf8_lossy(&output.stdout))
-                    .unwrap()
-                    .is_some(),
-                "{output:?}"
-            );
-        }
-
-        // Git's real POSIX shell launches the same Windows PowerShell executable
-        // from a Windows directory, reproducing WSL's mounted-drive ambiguity.
-        let git = Command::new("git").arg("--exec-path").output().unwrap();
-        assert!(git.status.success(), "{git:?}");
-        let exec_path = String::from_utf8(git.stdout).unwrap();
-        let shell = Path::new(exec_path.trim())
-            .ancestors()
-            .nth(3)
-            .unwrap()
-            .join("usr/bin/sh.exe");
-        for env in ["", "Windows_NT", "$env"] {
-            let mut command = Command::new(&shell);
-            command.args(["-c", &probe]).env("env", env);
-            crate::platform::configure_background_command(&mut command);
-            let output = command.output().unwrap();
-            assert_eq!(output.status.code(), Some(1), "{env}: {output:?}");
-            assert!(output.stderr.is_empty(), "{env}: {output:?}");
-            assert!(
-                !String::from_utf8_lossy(&output.stdout).contains("orchestrator-windows:"),
-                "{env}: {output:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn windows_remote_commands_suppress_powershell_progress_records() {
-        // PowerShell serializes progress records (such as module auto-loading's
-        // "Preparing modules for first use.") to the stderr CLIXML stream when
-        // stderr is redirected under `-EncodedCommand`. Orchestrator forwards that
-        // stderr, so the shared preamble must silence progress.
-        let script = decode_windows_command(&windows_powershell_script_command("exit 0"));
-        let preference = "$ProgressPreference = 'SilentlyContinue'; ";
-        assert!(script.contains(preference), "{script}");
-        assert!(
-            script.find(preference).unwrap() < script.find("exit 0").unwrap(),
-            "{script}"
-        );
-    }
-
-    #[test]
-    fn windows_install_commands_copy_zip_and_return_concrete_path() {
-        assert_eq!(
-            windows_scp_target("ssh://user@example:2222", r"C:\Temp\A+B%20 C\ü\install.ps1"),
-            "scp://user@example:2222/C:/Temp/A%2BB%2520%20C/%C3%BC/install.ps1"
-        );
-        assert_eq!(
-            windows_scp_target("example", r"C:\Temp\A+B%20 C\install.ps1"),
-            "example:C:/Temp/A+B%20 C/install.ps1"
-        );
-        let remote_dir = r"C:\Temp\build O'Brien\测试";
-        assert_eq!(
-            windows_scp_target(
-                "user@example",
-                &format!(r"{remote_dir}\orchestrator-windows-x86_64.zip")
-            ),
-            "user@example:C:/Temp/build O'Brien/测试/orchestrator-windows-x86_64.zip"
-        );
-        assert_eq!(
-            windows_scp_target("ssh://user@example:2222", r"C:\Temp\install.ps1"),
-            "scp://user@example:2222/C:/Temp/install.ps1"
-        );
-
-        let command = decode_windows_command(&windows_remote_install_command(
-            remote_dir,
-            "0.9.0-custom.digest",
-            &"a".repeat(64),
-        ));
-        assert!(command.contains("-LocalPackageFormat zip"));
-        assert!(command.contains("-LocalPackageIdentity 0.9.0-custom.digest"));
-        assert!(command.contains(".Target"));
-        assert!(command.contains(WINDOWS_REMOTE_INSTALL_RESULT_MARKER));
-
-        let installed =
-            r"C:\Users\test\测试\.build\packages\standalone\releases\0.9.0\orchestrator.exe";
-        let encoded = base64::engine::general_purpose::STANDARD.encode(installed);
-        assert_eq!(
-            parse_windows_remote_path(
-                &format!("installer chatter\n{WINDOWS_REMOTE_INSTALL_RESULT_MARKER}{encoded}\n"),
-                WINDOWS_REMOTE_INSTALL_RESULT_MARKER
-            )
-            .unwrap(),
-            installed
-        );
-        assert!(parse_windows_remote_path(
-            "installer chatter",
-            WINDOWS_REMOTE_INSTALL_RESULT_MARKER
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn windows_candidate_discovery_prefers_path_then_active_release() {
-        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
-            os: "windows",
-            arch: "x86_64",
-        });
-        let path = r"C:\stale\orchestrator.exe";
-        let active = r"C:\Users\test\.build\packages\standalone\releases\current\orchestrator.exe";
-        let stdout = format!(
-            "{WINDOWS_REMOTE_PATH_MARKER}{}\nnoise\n{WINDOWS_REMOTE_PATH_MARKER}{}\n{WINDOWS_REMOTE_PATH_MARKER}{}\n",
-            base64::engine::general_purpose::STANDARD.encode(path),
-            base64::engine::general_purpose::STANDARD.encode(active),
-            base64::engine::general_purpose::STANDARD.encode(active),
-        );
-        let candidates = windows_remote_binary_candidates(&remote_orchestrator, &stdout);
-        assert_eq!(candidates.len(), 2);
-        assert_eq!(
-            candidates[0].executable,
-            RemoteExecutable::WindowsPath(path.to_string())
-        );
-        assert_eq!(
-            candidates[1].executable,
-            RemoteExecutable::WindowsPath(active.to_string())
-        );
-
-        let command = decode_windows_command(&windows_remote_binary_candidate_command());
-        assert!(command.contains("Get-Command orchestrator.exe"));
-        assert!(command.contains("$activeJunction.Target"));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_process_candidates_require_a_verified_current_user_owner() {
-        // Supply ownership results without needing another Windows account.
-        // Execute the real discovery script, including its path validation.
-        let fixture = r#"
-function Get-Command {}
-function Get-Item {}
-function Get-CimInstance {
-    $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    [pscustomobject]@{ ExecutablePath=$env:ORCHESTRATOR_RT_TEST_EXE; OwnerSid=$sid; OwnerResult=0 }
-    [pscustomobject]@{ ExecutablePath="$env:SystemRoot\System32\cmd.exe"; OwnerSid='S-1-0-0'; OwnerResult=0 }
-    [pscustomobject]@{ ExecutablePath="$PSHOME\powershell.exe"; OwnerSid=$sid; OwnerResult=2 }
-}
-function Invoke-CimMethod {
-    param($InputObject)
-    [pscustomobject]@{ ReturnValue=$InputObject.OwnerResult; Sid=$InputObject.OwnerSid }
-}
-function Get-Process {
-    Get-CimInstance | ForEach-Object { [pscustomobject]@{ Path=$_.ExecutablePath } }
-}
-"#;
-        let executable = std::env::current_exe().unwrap();
-        let script = format!(
-            "{fixture}\n{}",
-            decode_windows_command(&windows_remote_binary_candidate_command())
-        );
-        let encoded = windows_powershell_script_command(&script);
-        let mut command = Command::new("powershell.exe");
-        command
-            .args(["-NoProfile", "-NonInteractive", "-EncodedCommand"])
-            .arg(encoded.split_whitespace().last().unwrap())
-            .env("ORCHESTRATOR_RT_TEST_EXE", &executable);
-        crate::platform::configure_background_command(&mut command);
-        let output = command.output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let paths = String::from_utf8(output.stdout)
-            .unwrap()
-            .lines()
-            .filter_map(|line| line.strip_prefix(WINDOWS_REMOTE_PATH_MARKER))
-            .map(|path| decode_windows_remote_path(path).unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(paths, [executable.to_string_lossy().into_owned()]);
-    }
-
-    #[test]
     fn remote_output_framing_discards_any_banner_and_preserves_binary() {
         let payload = [0, 1, 2, 0xff, b'\n'];
         let mut input = vec![b'x'; 4 * 1024 * 1024];
@@ -5571,41 +4345,6 @@ function Get-Process {
             ),
             "orchestrator --remote host --handoff"
         );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_reattach_command_uses_current_executable() {
-        let executable = std::env::current_exe().expect("current test executable");
-        assert_eq!(
-            reattach_command(
-                r"C:\Program Files\orchestrator\build.exe",
-                "host'name",
-                "work'name",
-                RemoteKeybindings::Local,
-                false,
-            ),
-            format!(
-                "& '{}' --remote 'host''name' --session 'work''name'",
-                executable.display().to_string().replace('\'', "''")
-            )
-        );
-    }
-
-    #[test]
-    fn remote_api_bridge_always_selects_the_saved_session() {
-        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
-            os: "linux",
-            arch: "x86_64",
-        });
-        for session in ["default", "agents"] {
-            assert_eq!(
-                remote_api_bridge_command(&remote_orchestrator, session, false),
-                posix_remote_output_command(&format!(
-                    "exec \"$HOME/.local/bin/orchestrator\" --session {session} remote-api-bridge"
-                ))
-            );
-        }
     }
 
     #[test]
@@ -5928,38 +4667,6 @@ function Get-Process {
     }
 
     #[test]
-    fn windows_reuse_requires_explicit_remote_host_bridge() {
-        let windows = RemotePlatform {
-            os: "windows",
-            arch: "x86_64",
-        };
-        let linux = RemotePlatform {
-            os: "linux",
-            arch: "x86_64",
-        };
-        let old =
-            parse_client_status_json(r#"{"version":"0.8.2","endpoint_protocol_generation":1}"#)
-                .unwrap();
-        let current = parse_client_status_json(
-            r#"{"version":"0.9.0","endpoint_protocol_generation":1,"remote_host_bridge":true}"#,
-        )
-        .unwrap();
-
-        assert!(!old.supports_endpoint_requirement(&windows, false));
-        assert!(current.supports_endpoint_requirement(&windows, false));
-        assert!(old.supports_endpoint_requirement(&linux, false));
-        assert!(!local_binary_can_seed_remote(&windows));
-        assert_eq!(
-            windows_package_identity(true, &"a".repeat(64)),
-            format!("{}-custom.{}", current_version(), "a".repeat(64))
-        );
-        assert_eq!(
-            windows_package_identity(false, "ignored"),
-            current_version()
-        );
-    }
-
-    #[test]
     fn parse_remote_server_status_json_reads_running_server() {
         assert_eq!(
             parse_remote_server_status_json(
@@ -6229,16 +4936,6 @@ function Get-Process {
             .expect("override source");
         assert_eq!(source.path, PathBuf::from("/tmp/build-aarch64"));
         assert!(source.temporary_dir.is_none());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_local_forward_endpoint_uses_private_state_dir() {
-        let path = local_forward_socket_path("user@example.com", "work");
-        assert!(path.starts_with(crate::platform::remote_private_temp_base()));
-        assert!(path
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with("orch-r-")));
     }
 
     #[cfg(unix)]

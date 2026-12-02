@@ -72,11 +72,6 @@ pub(crate) fn executable_file_exists(path: &Path) -> bool {
         use std::os::unix::fs::PermissionsExt;
         metadata.permissions().mode() & 0o111 != 0
     }
-
-    #[cfg(not(unix))]
-    {
-        true
-    }
 }
 
 pub(crate) fn installed_integration_statuses() -> Vec<super::IntegrationStatus> {

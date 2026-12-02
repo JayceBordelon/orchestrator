@@ -18,14 +18,12 @@ fn all() -> Vec<(&'static str, &'static [&'static str], Act, Act)> {
             || $function().map(|_| ())
         };
     }
-    vec![
-        (
-            "claude",
-            &[".claude"],
-            act!(install_claude),
-            act!(uninstall_claude),
-        ),
-    ]
+    vec![(
+        "claude",
+        &[".claude"],
+        act!(install_claude),
+        act!(uninstall_claude),
+    )]
 }
 
 /// Every file under `root` by its path.

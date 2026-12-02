@@ -22,19 +22,9 @@ pub(crate) use registry::{
 };
 pub(crate) use types::{IntegrationRecommendation, IntegrationStatus, IntegrationStatusKind};
 
-
-const CLAUDE_HOOK_INSTALL_NAME: &str = if cfg!(windows) {
-    "orchestrator-agent-state.ps1"
-} else {
-    "orchestrator-agent-state.sh"
-};
-const CLAUDE_HOOK_ASSET: &str = if cfg!(windows) {
-    include_str!("assets/claude/orchestrator-agent-state.ps1")
-} else {
-    include_str!("assets/claude/orchestrator-agent-state.sh")
-};
+const CLAUDE_HOOK_INSTALL_NAME: &str = "orchestrator-agent-state.sh";
+const CLAUDE_HOOK_ASSET: &str = include_str!("assets/claude/orchestrator-agent-state.sh");
 const CLAUDE_INTEGRATION_VERSION: u32 = 13;
-
 
 #[cfg(test)]
 mod rename_tests;

@@ -193,11 +193,6 @@ fn server_command() -> Command {
             Command::new("reload-agent-manifests")
                 .about("Reload local agent detection manifest overrides"),
         );
-    #[cfg(windows)]
-    let command = command.arg(
-        flag("allow-unelevated-clients")
-            .help("Allow ordinary same-account clients to control this elevated server"),
-    );
     command
 }
 

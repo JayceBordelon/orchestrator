@@ -6,27 +6,6 @@ pub(crate) struct ClaudeInstallPaths {
     pub settings_path: PathBuf,
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct IntegrationStatus {
     pub target: crate::api::schema::IntegrationTarget,
@@ -42,7 +21,6 @@ pub(crate) enum IntegrationStatusKind {
     Current,
     Outdated,
 }
-
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct IntegrationRecommendation {
@@ -61,8 +39,6 @@ impl IntegrationRecommendation {
     }
 }
 
-
-
 #[derive(Debug)]
 pub(crate) struct ClaudeUninstallResult {
     pub hook_path: PathBuf,
@@ -70,13 +46,3 @@ pub(crate) struct ClaudeUninstallResult {
     pub removed_hook_file: bool,
     pub updated_settings: bool,
 }
-
-
-
-
-
-
-
-
-
-

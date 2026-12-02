@@ -1,7 +1,6 @@
 # Orchestrator task runner
-set windows-shell := ["cmd.exe", "/d", "/s", "/c"]
 
-python := if os() == "windows" { "python" } else { "python3" }
+python := "python3"
 
 # Run tests
 test:
@@ -11,14 +10,9 @@ test:
 
 # Run repository maintenance contract tests
 maintenance-test:
-    {{python}} -m unittest scripts.test_agent_detection_manifest_check scripts.test_config_reference_check scripts.test_package_windows_conpty scripts.test_vendor_libghostty_vt scripts.test_vendor_portable_pty scripts.test_windows_cross scripts.test_windows_input
+    {{python}} -m unittest scripts.test_agent_detection_manifest_check scripts.test_config_reference_check scripts.test_vendor_libghostty_vt scripts.test_vendor_portable_pty
 
-# Local interactive Windows Terminal input qualification (never runs in normal CI).
-[windows]
-test-windows-input *args:
-    pwsh -NoProfile -File scripts/test_windows_input.ps1 -AllowInputInjection -ClearClipboard {{args}}
-
-# Run one nextest filter, e.g. `just test-one codex_stale_working`
+# Run one nextest filter, e.g. `just test-one claude_stale_working`
 test-one filter:
     cargo nextest run --locked "{{filter}}" --status-level fail --final-status-level fail --failure-output final --success-output never
 
@@ -27,15 +21,9 @@ ui-hot-path-architecture-test:
     {{python}} -m unittest scripts.test_ui_hot_path_architecture
 
 # Run fast local lint checks
-[unix]
 lint:
     cargo fmt --check
     cargo clippy --all-targets --locked -- -D warnings
-
-[script("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File")]
-[windows]
-lint:
-    & .\scripts\windows_check.ps1 -Mode lint
 
 # Run PR CI checks
 ci filter='all()': lint
@@ -47,24 +35,12 @@ ci-tests filter='all()':
     just maintenance-test
     just ui-hot-path-architecture-test
 
-# Download the Windows SDK once (requires xwin; prompts for Microsoft's SDK license)
-[unix]
-setup-windows-cross *args:
-    {{python}} scripts/windows_cross.py setup {{args}}
+# Type check the Linux build from macOS (the server must keep building there)
+linux-check:
+    cargo check --locked --target aarch64-unknown-linux-gnu --all-targets
 
-# Run Windows target lint from Unix/macOS to catch cfg(windows) compile and clippy failures before CI
-[unix]
-windows-lint:
-    {{python}} scripts/windows_cross.py lint
-
-# Check formatting + run unit tests + Windows target lint
-[unix]
-check: ci windows-lint
-
-[script("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File")]
-[windows]
-check:
-    & .\scripts\windows_check.ps1 -Mode check
+# Check formatting, run unit tests and the Linux type check
+check: ci linux-check
 
 # Install repo-local git hooks
 install-hooks:
@@ -74,13 +50,8 @@ install-hooks:
     @echo "installed git hooks from .githooks"
 
 # Build release binary
-[unix]
 build:
     cargo build --release --locked
-
-[windows]
-build:
-    python scripts/package_windows_conpty.py build-local
 
 # Non-gating full-render scaling profile for background workspaces and active panes
 bench-render-scale:
@@ -89,11 +60,6 @@ bench-render-scale:
 # Profile terminal target name resolution at increasing pane counts.
 bench-terminal-targets:
     cargo test --release --locked --bin orchestrator terminal_target_lookup_profile -- --ignored --nocapture --test-threads=1
-
-# Profile Windows foreground inspection of isolated idle shells, without a server.
-[windows]
-bench-process-inspection:
-    cargo test --release --locked --bin orchestrator windows_process_inspection_profile -- --ignored --nocapture --test-threads=1
 
 # Profile BSP split collection and construction with balanced and skewed trees.
 bench-bsp-layout:
@@ -106,7 +72,6 @@ bench-retained-graphics:
 # Profile first-batch latency and aggregate drain cost for external API bursts.
 bench-api-fairness:
     cargo test --release --locked --bin orchestrator external_api_burst_profile -- --ignored --nocapture --test-threads=1
-
 
 # Regenerate the C API bindings with bindgen-cli 0.72.1
 libghostty-bindings *clang_args:

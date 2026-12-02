@@ -776,24 +776,6 @@ fn classify_input_event_size(
     }
 }
 
-#[cfg(windows)]
-fn set_client_recv_timeout(
-    stream: &LocalStream,
-    timeout: Option<Duration>,
-    context: &'static str,
-    client_id: u64,
-) -> io::Result<()> {
-    match stream.set_recv_timeout(timeout) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::Unsupported => {
-            debug!(client_id, err = %err, context, "client socket receive timeout unavailable");
-            Ok(())
-        }
-        Err(err) => Err(err),
-    }
-}
-
-#[cfg(not(windows))]
 fn set_client_recv_timeout(
     stream: &LocalStream,
     timeout: Option<Duration>,
@@ -1134,8 +1116,6 @@ fn client_writer_loop(
 fn write_framed_bytes(stream: &mut LocalStream, data: &[u8]) -> bool {
     #[cfg(unix)]
     let result = crate::platform::write_client_stream(stream, data);
-    #[cfg(windows)]
-    let result = stream.write_all(data);
     if let Err(err) = result {
         debug!(err = %err, "client write failed, closing writer");
         return false;
@@ -1180,8 +1160,6 @@ fn client_read_loop_with_endpoint_controls(
             &mut crate::platform::ClientStreamReader(&mut stream),
             MAX_GRAPHICS_FRAME_SIZE,
         );
-        #[cfg(windows)]
-        let message = protocol::read_message(&mut stream, MAX_GRAPHICS_FRAME_SIZE);
         let msg: ClientMessage = match message {
             Ok(msg) => msg,
             Err(protocol::FramingError::UnexpectedEof) => {
@@ -1626,10 +1604,6 @@ mod tests {
             let _ = name;
             PathBuf::from("/tmp").join(filename)
         }
-        #[cfg(windows)]
-        {
-            std::env::temp_dir().join(format!("orch-{name}-{filename}"))
-        }
     }
 
     fn local_stream_pair(name: &str) -> (LocalStream, LocalStream, TestSocketPath) {
@@ -1764,12 +1738,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn client_byte_cap_disconnects_and_releases_blocked_transport_threads() {
-        assert_byte_cap_releases_transport_threads();
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn named_pipe_byte_cap_releases_blocked_writer_and_reader() {
         assert_byte_cap_releases_transport_threads();
     }
 
@@ -2039,7 +2007,6 @@ mod tests {
     fn client_writer_closes_queue_after_socket_write_failure() {
         let (client_stream, server_stream, _path) =
             local_stream_pair("client-writer-socket-failure");
-        #[cfg(not(windows))]
         server_stream
             .set_send_timeout(Some(Duration::from_millis(100)))
             .expect("set test send timeout");

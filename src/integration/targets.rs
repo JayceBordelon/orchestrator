@@ -46,16 +46,6 @@ pub(crate) fn install_claude() -> io::Result<ClaudeInstallPaths> {
     })
 }
 
-
-
-
-
-
-
-
-
-
-
 pub(crate) fn uninstall_claude() -> io::Result<ClaudeUninstallResult> {
     let dir = claude_dir()?;
     check_config_targets(&dir, &["settings.json"])?;
@@ -83,38 +73,3 @@ pub(crate) fn uninstall_claude() -> io::Result<ClaudeUninstallResult> {
         updated_settings,
     })
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

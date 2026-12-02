@@ -1,6 +1,6 @@
 use std::path::Path;
 
-#[cfg(any(windows, test))]
+#[cfg(test)]
 use base64::Engine;
 
 pub(crate) fn shell_single_quote(value: &str) -> String {
@@ -9,20 +9,7 @@ pub(crate) fn shell_single_quote(value: &str) -> String {
 
 pub(crate) fn hook_command(hook_path: &Path, action: Option<&str>) -> String {
     let path = hook_path.display().to_string();
-    #[cfg(windows)]
-    {
-        let mut command = format!(
-            "powershell -NoProfile -ExecutionPolicy Bypass -File {}",
-            windows_command_quote(&path)
-        );
-        if let Some(action) = action {
-            command.push(' ');
-            command.push_str(action);
-        }
-        command
-    }
 
-    #[cfg(not(windows))]
     {
         let mut command = format!("bash {}", shell_single_quote(&path));
         if let Some(action) = action {
@@ -33,7 +20,7 @@ pub(crate) fn hook_command(hook_path: &Path, action: Option<&str>) -> String {
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(test)]
 pub(crate) fn powershell_encoded_hook_command(hook_path: &Path, action: &str) -> String {
     let path = hook_path.display().to_string().replace('\'', "''");
     let script = format!("& '{path}' {action}");
@@ -55,9 +42,4 @@ pub(crate) fn legacy_bash_hook_command(hook_path: &Path, action: Option<&str>) -
         command.push_str(action);
     }
     command
-}
-
-#[cfg(windows)]
-fn windows_command_quote(value: &str) -> String {
-    format!("\"{}\"", value.replace('"', "\\\""))
 }
