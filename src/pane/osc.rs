@@ -682,20 +682,6 @@ fn parse_file_uri_cwd(uri: &str) -> Option<PathBuf> {
     };
     let path = percent_decode_utf8(path)?;
 
-    #[cfg(windows)]
-    {
-        let mut path = path;
-        if path.len() >= 3
-            && path.as_bytes()[0] == b'/'
-            && path.as_bytes()[2] == b':'
-            && path.as_bytes()[1].is_ascii_alphabetic()
-        {
-            path.remove(0);
-        }
-        Some(PathBuf::from(path.replace('/', "\\")))
-    }
-
-    #[cfg(not(windows))]
     Some(PathBuf::from(path))
 }
 

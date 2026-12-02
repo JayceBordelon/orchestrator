@@ -46,19 +46,6 @@ fn integration_status(args: &[String]) -> std::io::Result<i32> {
         println!("{target}: {state} ({})", status.path.display());
     }
 
-    if let Some(status) = crate::integration::experimental_letta_integration_status() {
-        let state = describe_integration_state(
-            status.state,
-            status.installed_version,
-            status.expected_version,
-        );
-        println!(
-            "{} (experimental): {state} ({})",
-            status.label,
-            status.path.display()
-        );
-    }
-
     Ok(0)
 }
 
@@ -90,11 +77,7 @@ fn integration_install(args: &[String]) -> std::io::Result<i32> {
         return Ok(2);
     };
 
-    let installed = match target {
-        IntegrationCommandTarget::Builtin(target) => crate::integration::install_target(target),
-        IntegrationCommandTarget::Letta => crate::integration::install_experimental_letta(),
-    };
-    match installed {
+    match crate::integration::install_target(target) {
         Ok(messages) => {
             print_integration_messages(messages);
             Ok(0)
@@ -111,11 +94,7 @@ fn integration_uninstall(args: &[String]) -> std::io::Result<i32> {
         return Ok(2);
     };
 
-    let removed = match target {
-        IntegrationCommandTarget::Builtin(target) => crate::integration::uninstall_target(target),
-        IntegrationCommandTarget::Letta => crate::integration::uninstall_experimental_letta(),
-    };
-    match removed {
+    match crate::integration::uninstall_target(target) {
         Ok(messages) => {
             print_integration_messages(messages);
             Ok(0)
@@ -133,101 +112,26 @@ fn print_integration_messages(messages: Vec<String>) {
     }
 }
 
-/// Integration target accepted by the CLI. Letta is deliberately kept out of
-/// the frozen client endpoint `IntegrationTarget` enum and is handled as an
-/// experimental CLI-only target until the agent registry replaces it.
-enum IntegrationCommandTarget {
-    Builtin(IntegrationTarget),
-    Letta,
-}
-
+/// Only Claude Code is integrated.
 fn parse_integration_target(
     args: &[String],
     action: &str,
-) -> std::io::Result<Option<IntegrationCommandTarget>> {
-    let Some(target) = args.first().map(|arg| arg.as_str()) else {
-        eprintln!(
-            "usage: orchestrator integration {action} <pi|omp|claude|codex|copilot|devin|droid|kimi|opencode|kilo|hermes|qodercli|qwen|letta|cursor|mastracode|grok>"
-        );
+) -> std::io::Result<Option<IntegrationTarget>> {
+    let [target] = args else {
+        eprintln!("usage: orchestrator integration {action} claude");
         return Ok(None);
     };
-    if args.len() != 1 {
-        eprintln!(
-            "usage: orchestrator integration {action} <pi|omp|claude|codex|copilot|devin|droid|kimi|opencode|kilo|hermes|qodercli|qwen|letta|cursor|mastracode|grok>"
-        );
+    if target != "claude" {
+        eprintln!("unknown integration target: {target}");
+        eprintln!("currently supported: claude");
         return Ok(None);
     }
-
-    let parsed = match target {
-        "pi" => IntegrationCommandTarget::Builtin(IntegrationTarget::Pi),
-        "omp" => IntegrationCommandTarget::Builtin(IntegrationTarget::Omp),
-        "claude" => IntegrationCommandTarget::Builtin(IntegrationTarget::Claude),
-        "codex" => IntegrationCommandTarget::Builtin(IntegrationTarget::Codex),
-        "copilot" => IntegrationCommandTarget::Builtin(IntegrationTarget::Copilot),
-        "devin" => IntegrationCommandTarget::Builtin(IntegrationTarget::Devin),
-        "droid" => IntegrationCommandTarget::Builtin(IntegrationTarget::Droid),
-        "kimi" => IntegrationCommandTarget::Builtin(IntegrationTarget::Kimi),
-        "opencode" => IntegrationCommandTarget::Builtin(IntegrationTarget::Opencode),
-        "kilo" => IntegrationCommandTarget::Builtin(IntegrationTarget::Kilo),
-        "hermes" => IntegrationCommandTarget::Builtin(IntegrationTarget::Hermes),
-        "qodercli" => IntegrationCommandTarget::Builtin(IntegrationTarget::Qodercli),
-        "qwen" => IntegrationCommandTarget::Builtin(IntegrationTarget::Qwen),
-        "letta" => IntegrationCommandTarget::Letta,
-        "cursor" => IntegrationCommandTarget::Builtin(IntegrationTarget::Cursor),
-        "mastracode" => IntegrationCommandTarget::Builtin(IntegrationTarget::Mastracode),
-        "antigravity-cli" | "antigravity_cli" => {
-            IntegrationCommandTarget::Builtin(IntegrationTarget::AntigravityCli)
-        }
-        "grok" => IntegrationCommandTarget::Builtin(IntegrationTarget::Grok),
-        _ => {
-            eprintln!("unknown integration target: {target}");
-            eprintln!(
-                "currently supported: pi, omp, claude, codex, copilot, devin, droid, kimi, opencode, kilo, hermes, qodercli, qwen, letta, cursor, mastracode, antigravity-cli, grok"
-            );
-            return Ok(None);
-        }
-    };
-
-    Ok(Some(parsed))
+    Ok(Some(IntegrationTarget::Claude))
 }
 
 fn print_integration_help() {
     eprintln!("orchestrator integration commands:");
-    eprintln!("  orchestrator integration install pi");
-    eprintln!("  orchestrator integration install omp");
     eprintln!("  orchestrator integration install claude");
-    eprintln!("  orchestrator integration install codex");
-    eprintln!("  orchestrator integration install copilot");
-    eprintln!("  orchestrator integration install devin");
-    eprintln!("  orchestrator integration install droid");
-    eprintln!("  orchestrator integration install kimi");
-    eprintln!("  orchestrator integration install opencode");
-    eprintln!("  orchestrator integration install kilo");
-    eprintln!("  orchestrator integration install hermes");
-    eprintln!("  orchestrator integration install qodercli");
-    eprintln!("  orchestrator integration install qwen");
-    eprintln!("  orchestrator integration install letta");
-    eprintln!("  orchestrator integration install cursor");
-    eprintln!("  orchestrator integration install mastracode");
-    eprintln!("  orchestrator integration install antigravity-cli");
-    eprintln!("  orchestrator integration install grok");
-    eprintln!("  orchestrator integration uninstall pi");
-    eprintln!("  orchestrator integration uninstall omp");
     eprintln!("  orchestrator integration uninstall claude");
-    eprintln!("  orchestrator integration uninstall codex");
-    eprintln!("  orchestrator integration uninstall copilot");
-    eprintln!("  orchestrator integration uninstall devin");
-    eprintln!("  orchestrator integration uninstall droid");
-    eprintln!("  orchestrator integration uninstall kimi");
-    eprintln!("  orchestrator integration uninstall opencode");
-    eprintln!("  orchestrator integration uninstall kilo");
-    eprintln!("  orchestrator integration uninstall hermes");
-    eprintln!("  orchestrator integration uninstall qodercli");
-    eprintln!("  orchestrator integration uninstall qwen");
-    eprintln!("  orchestrator integration uninstall letta");
-    eprintln!("  orchestrator integration uninstall cursor");
-    eprintln!("  orchestrator integration uninstall mastracode");
-    eprintln!("  orchestrator integration uninstall antigravity-cli");
-    eprintln!("  orchestrator integration uninstall grok");
     eprintln!("  orchestrator integration status [--outdated-only]");
 }

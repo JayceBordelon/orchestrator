@@ -1,7 +1,7 @@
 import Foundation
 
-/// A question an agent is waiting on, as it stands on its screen. The same
-/// reading as `src/client/shell/board/screen.rs`.
+/// A question an agent is waiting on, as it stands on its screen. The app reads it
+/// itself: the terminal view that read it in Rust is gone.
 public struct Question: Equatable, Sendable {
     /// The exact lines of the dialog, without its frame.
     public var text: [String]

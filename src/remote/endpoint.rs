@@ -1,26 +1,17 @@
+//! Saved SSH machines: their profiles, the catalog that keeps them and the
+//! metadata cached for each. The CLI (`orchestrator machine`, `--machine`) and
+//! the SSH bridge use them without any terminal view.
+
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-mod activation;
 mod catalog;
-mod control;
-mod health;
-mod message_policy;
-mod registry;
 mod ssh_metadata;
-mod supervisor;
-mod writer;
 
-pub(crate) use activation::*;
 pub(crate) use catalog::*;
-pub(crate) use control::*;
-pub(crate) use message_policy::*;
-pub(crate) use registry::*;
 pub(crate) use ssh_metadata::{SshMachineMetadata, SshMetadataCache};
-pub(crate) use supervisor::*;
-pub(crate) use writer::NativeEndpointTransport;
 
 const PROFILE_ID_BYTES: usize = 16;
 
@@ -70,34 +61,6 @@ impl fmt::Display for ProfileId {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum ClientEndpointId {
-    Local,
-    Ssh(ProfileId),
-}
-
-impl ClientEndpointId {
-    pub(crate) fn is_local(&self) -> bool {
-        matches!(self, Self::Local)
-    }
-
-    pub(crate) fn storage_key(&self) -> String {
-        match self {
-            Self::Local => "local".into(),
-            Self::Ssh(profile_id) => format!("ssh:{profile_id}"),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ClientEndpointStatus {
-    Connecting,
-    Online,
-    Reconnecting,
-    Attention,
-    Disabled,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,14 +72,5 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(ProfileId::parse(first.to_string()).unwrap(), first);
         assert_eq!(first.as_str().len(), 32);
-    }
-
-    #[test]
-    fn endpoint_storage_keys_do_not_contain_ssh_targets() {
-        let profile = ProfileId::parse("0123456789abcdef0123456789abcdef").unwrap();
-        assert_eq!(
-            ClientEndpointId::Ssh(profile).storage_key(),
-            "ssh:0123456789abcdef0123456789abcdef"
-        );
     }
 }

@@ -24,7 +24,7 @@ your first command.
   agent, and a brief that says what it may touch. Never two agents in one checkout.
 - The brief stands alone: goal, context, constraints, what not to touch, how it is checked.
 - Agents get their own rules from the runtime when they start.
-- Never run bare `orchestrator`: it ends every runtime.
+- Never run bare `orchestrator`: it opens the app for the user, which you never need.
 
 ## At start
 

@@ -7,19 +7,13 @@ mod machine;
 
 pub(super) fn command() -> Command {
     let command = Command::new("orchestrator")
-        .about("terminal workspace manager for AI coding agents")
+        .about("the runtime for AI coding agents behind the Mac app")
         .disable_help_flag(true)
         .disable_version_flag(true)
         .arg(help_flag())
         .arg(option("session", "NAME").help("Use or create a named persistent session"))
         .arg(option("machine", "LABEL-OR-ID").help("Run an API command on a saved SSH machine"))
-        .arg(option("remote", "TARGET").help("Attach through SSH to a remote Orchestrator server"))
-        .arg(
-            option("remote-keybindings", "MODE")
-                .value_parser(["local", "server"])
-                .help("Choose local or server keybindings for remote attach"),
-        )
-        .arg(flag("handoff").help("Opt into live handoff for update or remote attach"))
+        .arg(flag("handoff").help("Opt into live handoff for update"))
         .arg(flag("default-config").help("Print default configuration and exit"))
         .arg(flag("skill").help("Print the agent skill file and exit"))
         .arg(
@@ -29,7 +23,6 @@ pub(super) fn command() -> Command {
                 .action(ArgAction::SetTrue)
                 .help("Print version and exit"),
         )
-        .subcommand(Command::new("attach").about("Rejoin the running runtime without ending it"))
         .subcommand(completion::command())
         .subcommand(update_command())
         .subcommand(status_command())
@@ -174,7 +167,7 @@ fn channel_command() -> Command {
 }
 
 fn server_command() -> Command {
-    let command = Command::new("server")
+    Command::new("server")
         .about("Run or control the headless server")
         .subcommand(super::server::live_handoff_command())
         .subcommand(Command::new("stop").about("Stop the running server"))
@@ -192,13 +185,7 @@ fn server_command() -> Command {
         .subcommand(
             Command::new("reload-agent-manifests")
                 .about("Reload local agent detection manifest overrides"),
-        );
-    #[cfg(windows)]
-    let command = command.arg(
-        flag("allow-unelevated-clients")
-            .help("Allow ordinary same-account clients to control this elevated server"),
-    );
-    command
+        )
 }
 
 fn api_command() -> Command {
@@ -239,32 +226,7 @@ fn pane_command() -> Command {
 
 fn terminal_command() -> Command {
     Command::new("terminal")
-        .about("Attach to or observe raw terminal streams")
-        .subcommand(
-            Command::new("attach")
-                .about("Attach directly to a terminal stream")
-                .arg(required("terminal_id", "TERMINAL_ID"))
-                .arg(flag("takeover")),
-        )
-        .subcommand(
-            Command::new("session")
-                .about("Work with terminal sessions")
-                .subcommand(
-                    Command::new("control")
-                        .about("Control a terminal stream")
-                        .arg(required("target", "TARGET"))
-                        .arg(flag("takeover"))
-                        .arg(option("cols", "N"))
-                        .arg(option("rows", "N")),
-                )
-                .subcommand(
-                    Command::new("observe")
-                        .about("Observe a terminal stream")
-                        .arg(required("target", "TARGET"))
-                        .arg(option("cols", "N"))
-                        .arg(option("rows", "N")),
-                ),
-        )
+        .about("Name the terminal of the calling pane")
         .subcommand(super::title::command())
 }
 
@@ -272,11 +234,6 @@ fn session_command() -> Command {
     Command::new("session")
         .about("Manage named persistent sessions")
         .subcommand(Command::new("list").about("List sessions").arg(json_flag()))
-        .subcommand(
-            Command::new("attach")
-                .about("Attach to a session")
-                .arg(required("name", "NAME")),
-        )
         .subcommand(
             Command::new("stop")
                 .about("Stop a session")
@@ -323,12 +280,9 @@ fn integration_target_arg() -> Arg {
 }
 
 fn integration_target_values() -> Vec<&'static str> {
-    let mut values: Vec<&'static str> = crate::api::schema::IntegrationTarget::ALL
-        .into_iter()
-        .map(crate::integration::integration_target_label)
-        .collect();
-    values.extend_from_slice(crate::integration::EXPERIMENTAL_INTEGRATION_TARGET_LABELS);
-    values
+    vec![crate::integration::integration_target_label(
+        crate::api::schema::IntegrationTarget::Claude,
+    )]
 }
 
 fn json_flag() -> Arg {
@@ -496,15 +450,7 @@ mod tests {
     fn spec_matches_all_integration_targets() {
         let cmd = super::command();
         let install = command_path(&cmd, &["integration", "install"]);
-        let mut expected: Vec<String> = crate::api::schema::IntegrationTarget::ALL
-            .map(crate::integration::integration_target_label)
-            .map(str::to_string)
-            .to_vec();
-        expected.extend(
-            crate::integration::EXPERIMENTAL_INTEGRATION_TARGET_LABELS
-                .iter()
-                .map(|label| (*label).to_string()),
-        );
+        let expected = vec!["claude".to_string()];
         assert_eq!(
             argument(install, "target")
                 .get_value_parser()

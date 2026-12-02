@@ -2,14 +2,6 @@ use std::io;
 
 pub(crate) const ORCHESTRATOR_RT_ENV_VAR: &str = "ORCHESTRATOR_RT_ENV";
 pub(crate) const ORCHESTRATOR_RT_ENV_VALUE: &str = "1";
-const NESTED_MESSAGES: [&str; 6] = [
-    "inception detected. we need to go deeper... said no one ever.",
-    "recursion is a pathway to many abilities some consider to be... unnatural.",
-    "you were so preoccupied with whether you could, you didn't stop to think if you should. — dr. malcolm",
-    "recursive building is disabled. somewhere, a call stack breathes a sigh of relief.",
-    "recursive descent denied. there is, in fact, such a thing as too much Orchestrator.",
-    "recursion detected. base case not found. aborting.",
-];
 
 mod after_sleep;
 mod agent_bypass;
@@ -21,7 +13,6 @@ mod awake;
 mod build_info;
 mod checksum;
 mod cli;
-mod client;
 mod config;
 mod copy_mode;
 mod detect;
@@ -54,6 +45,9 @@ mod plugin_installations;
 mod plugin_paths;
 mod popup_size;
 mod product_announcements;
+// The client half of the frozen wire codec (decoders, conversions) stays with it
+// and its round trip tests, though no client of this binary decodes any more.
+#[allow(dead_code)]
 mod protocol;
 mod pty;
 mod raw_input;
@@ -70,8 +64,6 @@ mod session;
 mod sound;
 mod tasks;
 mod terminal;
-mod terminal_effects;
-mod terminal_modes;
 mod terminal_notify;
 mod terminal_theme;
 mod thread_spawn;
@@ -252,9 +244,6 @@ const DEFAULT_CONFIG: &str = r##"# Orchestrator configuration
 # Size of the virtual terminal used when no client is attached.
 # Attached clients always use their own terminal size.
 [server]
-# Windows only: allow ordinary same-account clients to control an elevated server.
-# Requires a server restart.
-# allow_unelevated_clients = false
 # headless_cols = 120
 # headless_rows = 40
 
@@ -429,7 +418,7 @@ const DEFAULT_CONFIG: &str = r##"# Orchestrator configuration
 # startup_per_agent_delay_ms = 100
 
 [remote]
-# Whether Orchestrator manages the ssh config used for `orchestrator --remote`.
+# Whether Orchestrator manages the ssh config used for saved machines.
 # When true (default), Orchestrator runs remote ssh through a generated config that
 # includes your ~/.ssh/config first and adds ServerAliveInterval/
 # ServerAliveCountMax as fallbacks (so any keepalive values you set yourself
@@ -475,38 +464,6 @@ pane_history = false
 
 // Bundled at build time so the printed skill always matches this binary's release.
 const SKILL: &str = include_str!("../skills/orchestrator/SKILL.md");
-
-fn should_block_nested(config: &config::Config) -> bool {
-    should_block_nested_for_env(
-        config,
-        std::env::var(ORCHESTRATOR_RT_ENV_VAR).ok().as_deref(),
-    )
-}
-
-fn should_block_nested_for_env(config: &config::Config, build_env: Option<&str>) -> bool {
-    !config.experimental.allow_nested && build_env == Some(ORCHESTRATOR_RT_ENV_VALUE)
-}
-
-fn random_nested_message() -> &'static str {
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.subsec_nanos() as usize)
-        .unwrap_or(0);
-    let index = (nanos ^ (std::process::id() as usize)) % NESTED_MESSAGES.len();
-    NESTED_MESSAGES[index]
-}
-
-fn exit_if_nested_disabled(config: &config::Config) {
-    if should_block_nested(config) {
-        eprintln!("\x1b[1merror:\x1b[0m nested Orchestrator is disabled by default.");
-        eprintln!("see configuration if you want to enable it.");
-        eprintln!();
-        eprintln!("\x1b[2m\"{}\"\x1b[0m", random_nested_message());
-        std::process::exit(1);
-    }
-}
 
 fn args_as_utf8<I>(args: I) -> Result<Vec<String>, String>
 where
@@ -576,10 +533,6 @@ fn run() -> io::Result<()> {
             std::process::exit(2);
         }
     };
-    #[cfg(windows)]
-    if let Some(result) = platform::maybe_activate_desktop_notification(&raw_args) {
-        return result;
-    }
     if let Some(outcome) = cli::maybe_run_machine(&raw_args) {
         return finish_cli(outcome);
     }
@@ -591,29 +544,6 @@ fn run() -> io::Result<()> {
             std::process::exit(2);
         }
     };
-    let (args, remote_launch) = match remote::extract_remote_args(&args) {
-        Ok(parsed) => parsed,
-        Err(err) => {
-            eprintln!("error: {err}");
-            eprintln!("run 'orchestrator --help' for usage");
-            std::process::exit(2);
-        }
-    };
-
-    if remote_launch.is_some()
-        && args.get(1).is_some()
-        && !args.iter().any(|a| {
-            matches!(
-                a.as_str(),
-                "--help" | "-h" | "--version" | "-V" | "--default-config" | "--skill"
-            )
-        })
-    {
-        eprintln!("error: --remote can only be used with the default launch command");
-        eprintln!("run 'orchestrator --help' for usage");
-        std::process::exit(2);
-    }
-
     finish_cli(cli::maybe_run(&args))?;
 
     if args.get(1).map(String::as_str) == Some("remote-api-bridge") {
@@ -632,13 +562,6 @@ fn run() -> io::Result<()> {
 
     if args.get(1).map(|s| s.as_str()) == Some("server") {
         return server::headless::run_server();
-    }
-
-    // Hidden client mode: connect to an existing server's client socket.
-    if args.get(1).map(|s| s.as_str()) == Some("client") {
-        let loaded_config = config::Config::load();
-        exit_if_nested_disabled(&loaded_config.config);
-        return client::run_client();
     }
 
     if args.get(1).map(|s| s.as_str()) == Some("update") {
@@ -673,14 +596,11 @@ fn run() -> io::Result<()> {
             () => { std::println!() };
             ($($text:tt)*) => { std::println!("{}", old_name::as_called(&format!($($text)*))) };
         }
-        println!("Orchestrator: terminal workspace manager for AI coding agents");
+        println!("Orchestrator: the runtime for AI coding agents behind the Mac app");
         println!();
         println!("Usage: orchestrator [options]");
-        println!("       orchestrator attach");
         println!("       orchestrator --session <name> [options]");
         println!("       orchestrator --machine <label-or-id> <command>");
-        println!("       orchestrator --remote <ssh-target> [--session <name>]");
-        println!("       orchestrator session attach <name>");
         println!("       orchestrator completion zsh");
         println!("       orchestrator update [--handoff]");
         println!("       orchestrator channel set <stable|preview>");
@@ -710,11 +630,7 @@ fn run() -> io::Result<()> {
         for (command, description) in [
             (
                 "orchestrator",
-                "End every old runtime and start fresh with master",
-            ),
-            (
-                "orchestrator attach",
-                "Rejoin the running runtime without ending it",
+                "Start the runtime if none runs and open the app (macOS)",
             ),
             (
                 "orchestrator status [server|client]",
@@ -798,10 +714,7 @@ fn run() -> io::Result<()> {
         println!("Options:");
         println!("  --session <name>    Use or create a named persistent session");
         println!("  --machine <label-or-id>  Run an API command on a saved SSH machine");
-        println!("  --remote <target>   Attach through SSH to a remote Orchestrator server");
-        println!("  --remote-keybindings <local|server>");
-        println!("                      Keybindings for --remote app attach (default: local)");
-        println!("  --handoff           Opt into live handoff for update or remote attach");
+        println!("  --handoff           Opt into live handoff for update");
         println!("  --default-config    Print default configuration and exit");
         println!("  --skill             Print the agent skill file and exit");
         println!("  --version, -V       Print version and exit");
@@ -842,8 +755,6 @@ fn run() -> io::Result<()> {
     let known_flags = [
         "--session",
         "--machine",
-        "--remote",
-        "--remote-keybindings",
         "--version",
         "-V",
         "--default-config",
@@ -860,9 +771,7 @@ fn run() -> io::Result<()> {
         }
         if !arg.starts_with('-')
             && ![
-                "attach",
                 "server",
-                "client",
                 "remote-client-bridge",
                 "update",
                 "status",
@@ -887,55 +796,28 @@ fn run() -> io::Result<()> {
         }
     }
 
-    if let Some(remote_launch) = remote_launch {
-        let remote_target = remote_launch.target.clone();
-        if let Err(err) = remote::run_remote(remote_launch) {
-            eprintln!("error: {err}");
-            remote::print_remote_error_hint(&err, &remote_target);
-            std::process::exit(1);
-        }
-        return Ok(());
-    }
-
     let loaded_config = config::Config::load();
-    let attach = args.get(1).map(String::as_str) == Some("attach");
-    if attach && args.len() > 2 {
-        eprintln!("usage: {} attach", fork_identity::COMMAND_NAME);
+    let _ = loaded_config;
+    // There is no terminal view. On macOS the plain command opens the app.
+    #[cfg(target_os = "macos")]
+    {
+        match launcher::open_app() {
+            Ok(code) => std::process::exit(code),
+            Err(err) => {
+                eprintln!("{}: {err}", fork_identity::PRODUCT_NAME);
+                std::process::exit(1);
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        eprintln!(
+            "{}: run `{} --help` for the commands. The app runs on macOS only.",
+            fork_identity::PRODUCT_NAME,
+            fork_identity::COMMAND_NAME
+        );
         std::process::exit(2);
     }
-    #[cfg(unix)]
-    let fresh = match launcher::plain_launch(&args) {
-        Ok(fresh) => fresh,
-        Err(err) => {
-            eprintln!("{}: {err}", fork_identity::PRODUCT_NAME);
-            std::process::exit(1);
-        }
-    };
-    #[cfg(not(unix))]
-    let fresh = false;
-    if !fresh {
-        exit_if_nested_disabled(&loaded_config.config);
-    }
-
-    let saved_federation =
-        client::endpoint::EndpointCatalog::load().is_ok_and(|catalog| catalog.has_enabled_ssh());
-    let launched = if attach {
-        server::autodetect::attach_running(saved_federation)
-    } else if fresh {
-        #[cfg(unix)]
-        {
-            launcher::fresh_start(&loaded_config.config)
-        }
-        #[cfg(not(unix))]
-        unreachable!("a fresh start needs process sessions")
-    } else {
-        server::autodetect::auto_detect_launch(saved_federation)
-    };
-    if let Err(err) = launched {
-        eprintln!("{}: {err}", fork_identity::PRODUCT_NAME);
-        std::process::exit(1);
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -953,54 +835,10 @@ mod tests {
         assert!(accent < sidebar);
     }
 
-    #[test]
-    fn nested_orchestrator_blocks_when_env_is_set() {
-        let config = config::Config::default();
-        assert!(should_block_nested_for_env(
-            &config,
-            Some(ORCHESTRATOR_RT_ENV_VALUE)
-        ));
-    }
-
-    #[test]
-    fn nested_orchestrator_does_not_block_when_allowed() {
-        let config: config::Config =
-            toml::from_str("[experimental]\nallow_nested = true\n").unwrap();
-        assert!(!should_block_nested_for_env(
-            &config,
-            Some(ORCHESTRATOR_RT_ENV_VALUE)
-        ));
-    }
-
-    #[test]
-    fn nested_orchestrator_does_not_block_without_env() {
-        let config = config::Config::default();
-        assert!(!should_block_nested_for_env(&config, None));
-    }
-
-    #[test]
-    fn random_nested_message_comes_from_known_set() {
-        let message = random_nested_message();
-        assert!(NESTED_MESSAGES.contains(&message));
-    }
-
-    #[test]
-    fn nested_message_strings_no_longer_repeat_orchestrator_prefix() {
-        assert!(NESTED_MESSAGES
-            .iter()
-            .all(|message| !message.starts_with("Orchestrator:")));
-    }
-
     #[cfg(unix)]
     fn invalid_utf8_arg() -> std::ffi::OsString {
         use std::os::unix::ffi::OsStringExt;
         std::ffi::OsString::from_vec(vec![0xff])
-    }
-
-    #[cfg(windows)]
-    fn invalid_utf8_arg() -> std::ffi::OsString {
-        use std::os::windows::ffi::OsStringExt;
-        std::ffi::OsString::from_wide(&[0xd800])
     }
 
     #[test]

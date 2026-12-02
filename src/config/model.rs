@@ -6,7 +6,7 @@ use serde::{de, Deserialize, Deserializer, Serialize};
 use super::{
     ActionKeybinds, BindingConfig, CommandKeybindConfig, IndexedKeybind, Keybinds, SidebarConfig,
     SoundConfig, TabBarRightEntryConfig, ThemeConfig, DEFAULT_MOBILE_WIDTH_THRESHOLD,
-    DEFAULT_MOUSE_SCROLL_LINES, DEFAULT_SCROLLBACK_LIMIT_BYTES,
+    DEFAULT_SCROLLBACK_LIMIT_BYTES,
 };
 
 pub const MAX_TOAST_DELAY_SECONDS: u64 = 3600;
@@ -118,14 +118,7 @@ pub enum StatusIndicatorStyle {
     Symbols,
 }
 
-impl StatusIndicatorStyle {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Dots => "dots",
-            Self::Symbols => "symbols",
-        }
-    }
-}
+impl StatusIndicatorStyle {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -147,11 +140,7 @@ pub enum SidebarCollapsedModeConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RightClickPassthroughModifierConfig(Option<KeyModifiers>);
 
-impl RightClickPassthroughModifierConfig {
-    pub fn modifiers(self) -> Option<KeyModifiers> {
-        self.0
-    }
-}
+impl RightClickPassthroughModifierConfig {}
 
 impl<'de> Deserialize<'de> for RightClickPassthroughModifierConfig {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
@@ -197,6 +186,9 @@ fn parse_right_click_passthrough_modifier(value: &str) -> Option<Option<KeyModif
     (!modifiers.is_empty()).then_some(Some(modifiers))
 }
 
+// The toast positions were read by the removed terminal view. They stay so that
+// existing configs still load without unknown key warnings.
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct ToastConfig {
     pub delivery: ToastDelivery,
@@ -1085,9 +1077,6 @@ impl AgentsConfig {
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct ServerConfig {
-    /// Windows: allow ordinary same-account clients to control an elevated server. Default: false.
-    #[cfg(windows)]
-    pub allow_unelevated_clients: bool,
     /// Virtual terminal width used when no client is attached. Default: 120.
     pub headless_cols: u16,
     /// Virtual terminal height used when no client is attached. Default: 40.
@@ -1105,7 +1094,7 @@ pub struct AdvancedConfig {
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct RemoteConfig {
-    /// Add keepalive fallbacks and private connection reuse for `orchestrator --remote`.
+    /// Add keepalive fallbacks and private connection reuse for saved machines.
     /// Set false to run plain ssh unchanged. Default: true.
     pub manage_ssh_config: bool,
 }
@@ -1281,17 +1270,7 @@ impl Default for UiConfig {
     }
 }
 
-impl UiConfig {
-    pub fn mouse_scroll_lines(&self) -> usize {
-        self.mouse_scroll_lines
-            .map(NonZeroUsize::get)
-            .unwrap_or(DEFAULT_MOUSE_SCROLL_LINES)
-    }
-
-    pub fn right_click_passthrough_modifiers(&self) -> Option<KeyModifiers> {
-        self.right_click_passthrough_modifier.modifiers()
-    }
-}
+impl UiConfig {}
 
 impl Default for ToastConfig {
     fn default() -> Self {
@@ -1362,8 +1341,6 @@ impl<'de> Deserialize<'de> for ToastConfig {
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
-            #[cfg(windows)]
-            allow_unelevated_clients: false,
             headless_cols: crate::config::DEFAULT_HEADLESS_COLS,
             headless_rows: crate::config::DEFAULT_HEADLESS_ROWS,
         }
@@ -1812,62 +1789,6 @@ copy_on_select = false
     }
 
     #[test]
-    fn right_click_passthrough_modifier_defaults_off_and_parses() {
-        let default_config = Config::default();
-        assert_eq!(default_config.ui.right_click_passthrough_modifiers(), None);
-
-        for value in ["", "off", "none", "disabled"] {
-            let toml = format!(
-                r#"
-[ui]
-right_click_passthrough_modifier = "{value}"
-"#
-            );
-            let config: Config = toml::from_str(&toml).unwrap();
-            assert_eq!(
-                config.ui.right_click_passthrough_modifiers(),
-                None,
-                "value {value:?} should disable passthrough"
-            );
-        }
-
-        for (value, expected) in [
-            ("ctrl", KeyModifiers::CONTROL),
-            ("control", KeyModifiers::CONTROL),
-            ("alt", KeyModifiers::ALT),
-            ("option", KeyModifiers::ALT),
-            ("cmd", KeyModifiers::SUPER),
-            ("command", KeyModifiers::SUPER),
-            ("super", KeyModifiers::SUPER),
-            ("meta", KeyModifiers::META),
-            ("hyper", KeyModifiers::HYPER),
-        ] {
-            let toml = format!(
-                r#"
-[ui]
-right_click_passthrough_modifier = "{value}"
-"#
-            );
-            let config: Config = toml::from_str(&toml).unwrap();
-            assert_eq!(
-                config.ui.right_click_passthrough_modifiers(),
-                Some(expected),
-                "value {value:?} should parse"
-            );
-        }
-
-        let toml = r#"
-[ui]
-right_click_passthrough_modifier = "cmd+alt"
-"#;
-        let config: Config = toml::from_str(toml).unwrap();
-        assert_eq!(
-            config.ui.right_click_passthrough_modifiers(),
-            Some(KeyModifiers::SUPER | KeyModifiers::ALT)
-        );
-    }
-
-    #[test]
     fn right_click_passthrough_modifier_rejects_shift() {
         for value in ["shift", "shift+ctrl", "ctrl+", "ctrl++alt", "banana"] {
             let toml = format!(
@@ -1894,22 +1815,6 @@ redraw_on_focus_gained = false
 "#;
         let config: Config = toml::from_str(toml).unwrap();
         assert!(!config.ui.redraw_on_focus_gained);
-    }
-
-    #[test]
-    fn mouse_scroll_lines_defaults_to_three_and_parses() {
-        let default_config = Config::default();
-        assert_eq!(
-            default_config.ui.mouse_scroll_lines(),
-            DEFAULT_MOUSE_SCROLL_LINES
-        );
-
-        let toml = r#"
-[ui]
-mouse_scroll_lines = 1
-"#;
-        let config: Config = toml::from_str(toml).unwrap();
-        assert_eq!(config.ui.mouse_scroll_lines(), 1);
     }
 
     #[test]
@@ -2032,18 +1937,6 @@ delay_seconds = {}
         let error = toml::from_str::<Config>(&toml).unwrap_err().to_string();
 
         assert!(error.contains("ui.toast.delay_seconds must be between 0 and 3600"));
-    }
-
-    #[test]
-    fn missing_onboarding_shows_setup() {
-        let config = Config::default();
-        assert!(config.should_show_onboarding());
-    }
-
-    #[test]
-    fn onboarding_false_skips_setup() {
-        let config: Config = toml::from_str("onboarding = false").unwrap();
-        assert!(!config.should_show_onboarding());
     }
 
     #[test]

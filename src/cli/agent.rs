@@ -60,7 +60,6 @@ pub(super) fn run_agent_command(args: &[String]) -> std::io::Result<i32> {
         Operation::Wait(params) => agent_wait(params),
         Operation::Prompt(params) => agent_prompt(params),
         Operation::Start(params) => agent_start(params),
-        Operation::Attach(params) => agent_attach(params),
         Operation::Explain(params) => agent_explain(params),
     }
 }
@@ -368,22 +367,6 @@ fn agent_focus(params: AgentTarget) -> std::io::Result<i32> {
     })?)
 }
 
-fn agent_attach(params: bindings::Attach) -> std::io::Result<i32> {
-    let bindings::Attach { target, takeover } = params;
-
-    let response = resolve_agent_target(&target, "cli:agent:attach:resolve")?;
-    if response.get("error").is_some() {
-        eprintln!("{}", serde_json::to_string(&response).unwrap());
-        return Ok(1);
-    }
-    let Some(terminal_id) = response["result"]["agent"]["terminal_id"].as_str() else {
-        eprintln!("agent attach failed: response did not include terminal_id");
-        return Ok(1);
-    };
-    crate::client::run_terminal_attach(terminal_id.to_owned(), takeover)?;
-    Ok(0)
-}
-
 fn agent_wait(params: AgentWaitParams) -> std::io::Result<i32> {
     super::print_response(&super::send_request(&Request {
         id: "cli:agent:wait".into(),
@@ -520,10 +503,6 @@ fn process_info_shows_shell_initialization(process_info: &serde_json::Value) -> 
 
 // Windows exposes no foreground process group, so shell initialization is not
 // observable and a busy `agent.start` is not retried there.
-#[cfg(not(unix))]
-fn process_info_shows_shell_initialization(_process_info: &serde_json::Value) -> bool {
-    false
-}
 
 fn agent_name_lost_error(request_id: &str, expected_name: &str) -> serde_json::Value {
     cli_agent_error(

@@ -151,11 +151,6 @@ fn next_time(text: &str, now: u64) -> Option<u64> {
     None
 }
 
-#[cfg(not(unix))]
-fn next_time(_text: &str, _now: u64) -> Option<u64> {
-    None
-}
-
 fn shown(info: &AwakeInfo) -> String {
     let mode = match info.mode {
         AwakeMode::Off => "off".into(),

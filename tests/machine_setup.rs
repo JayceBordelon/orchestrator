@@ -18,21 +18,11 @@ for arg do
     last=$arg
     if [ "$arg" = 'StrictHostKeyChecking=yes' ]; then strict_host_key_check=yes; fi
 done
-case "$*" in
-    *powershell.exe*) echo windows >>"$FAKE_ROOT/command-order" ;;
-    *'/bin/sh -s'*) echo posix-probe >>"$FAKE_ROOT/command-order" ;;
-esac
 if [ "$FAKE_STRICT_HOST_KEY_FAILURE" = yes ] && [ "$strict_host_key_check" = yes ]; then
     echo 'No RSA host key is known for fake-host and you have requested strict checking.' >&2
     echo 'Host key verification failed.' >&2
     exit 255
 fi
-case "$*" in
-    *powershell.exe*)
-        if [ "$FAKE_WINDOWS_TRANSPORT_FAILURE" = yes ]; then echo 'ssh: connect to host fake-host port 22: Connection refused' >&2; exit 255; fi
-        if [ "$FAKE_WINDOWS" = yes ]; then printf '\n%s\n%s\n' 'orchestrator-remote-output-ready:1' 'orchestrator-windows:AMD64'; exit 0; fi
-        exit 1 ;;
-esac
 if [ "$last" = 'command -v orchestrator || command -v build' ]; then
     if [ "$FAKE_INSTALLED" != missing ]; then echo /home/remote/.local/bin/build; fi
     exit 0
@@ -87,7 +77,6 @@ struct SetupResult {
     prompts: usize,
     success: bool,
     probes: String,
-    command_order: String,
     start_command: String,
 }
 
@@ -97,24 +86,20 @@ struct SetupOptions<'a> {
     selection: &'a [u8],
     explicit_session: Option<&'a str>,
     noninteractive: bool,
-    windows: bool,
-    windows_transport_failure: bool,
 }
 
-fn setup(installed: &str, answer: &str, handoff: bool) -> SetupResult {
-    setup_with_strict_host_key_failure(installed, answer, handoff, false)
+fn setup(installed: &str, answer: &str) -> SetupResult {
+    setup_with_strict_host_key_failure(installed, answer, false)
 }
 
 fn setup_with_strict_host_key_failure(
     installed: &str,
     answer: &str,
-    handoff: bool,
     strict_host_key_failure: bool,
 ) -> SetupResult {
     setup_options(
         installed,
         answer,
-        handoff,
         strict_host_key_failure,
         SetupOptions::default(),
     )
@@ -123,7 +108,6 @@ fn setup_with_strict_host_key_failure(
 fn setup_options(
     installed: &str,
     answer: &str,
-    handoff: bool,
     strict_host_key_failure: bool,
     options: SetupOptions<'_>,
 ) -> SetupResult {
@@ -153,13 +137,9 @@ fn setup_options(
 
     let pair = native_pty_system().openpty(PtySize::default()).unwrap();
     let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_orchestrator"));
-    if handoff {
-        command.args(["--remote", "fake-host", "--handoff"]);
-    } else {
-        command.args(["machine", "add", "fake-host", "--label", "VPS"]);
-        if let Some(session) = options.explicit_session {
-            command.args(["--remote-session", session]);
-        }
+    command.args(["machine", "add", "fake-host", "--label", "VPS"]);
+    if let Some(session) = options.explicit_session {
+        command.args(["--remote-session", session]);
     }
     command.env(
         "PATH",
@@ -180,15 +160,6 @@ fn setup_options(
     command.env(
         "FAKE_STRICT_HOST_KEY_FAILURE",
         if strict_host_key_failure { "yes" } else { "no" },
-    );
-    command.env("FAKE_WINDOWS", if options.windows { "yes" } else { "no" });
-    command.env(
-        "FAKE_WINDOWS_TRANSPORT_FAILURE",
-        if options.windows_transport_failure {
-            "yes"
-        } else {
-            "no"
-        },
     );
     command.env(
         "FAKE_CLIENT_STATUS",
@@ -269,7 +240,6 @@ fn setup_options(
     reading.join().unwrap();
     let actions = fs::read_to_string(root.join("actions")).unwrap_or_default();
     let probes = fs::read_to_string(root.join("probes")).unwrap_or_default();
-    let command_order = fs::read_to_string(root.join("command-order")).unwrap_or_default();
     let start_command = fs::read_to_string(root.join("start-command")).unwrap_or_default();
     // Every scenario either cancels or reaches the intentionally failed startup.
     let saved = root
@@ -289,7 +259,6 @@ fn setup_options(
         prompts,
         success: status.success(),
         probes,
-        command_order,
         start_command,
     }
 }
@@ -341,7 +310,7 @@ fn machine_add_accepts_help_argument_order() {
 
 #[test]
 fn machine_add_fresh_host_offers_installation_and_cancellation_saves_nothing() {
-    let result = setup("missing", "n\n", false);
+    let result = setup("missing", "n\n");
     assert_eq!(result.probes, "platform\ncandidates\n", "{}", result.output);
     assert_eq!(result.prompts, 1, "{}", result.output);
     assert!(
@@ -350,53 +319,6 @@ fn machine_add_fresh_host_offers_installation_and_cancellation_saves_nothing() {
         result.output
     );
     assert!(result.actions.is_empty(), "{}", result.output);
-}
-
-#[test]
-fn machine_setup_accepts_a_native_windows_probe_without_a_posix_probe() {
-    // A successful Windows probe must short-circuit so a native Windows host
-    // never falls through to the POSIX `/bin/sh` probe.
-    let result = setup_options(
-        "new",
-        "n\n",
-        false,
-        false,
-        SetupOptions {
-            windows: true,
-            ..Default::default()
-        },
-    );
-    let order: Vec<&str> = result.command_order.lines().collect();
-    assert_eq!(order.first().copied(), Some("windows"), "{}", result.output);
-    assert!(!order.contains(&"posix-probe"), "{}", result.output);
-    assert!(
-        result.output.contains("installation cancelled"),
-        "{}",
-        result.output
-    );
-}
-
-#[test]
-fn machine_setup_windows_transport_failure_is_not_retried() {
-    let result = setup_options(
-        "new",
-        "",
-        false,
-        false,
-        SetupOptions {
-            windows_transport_failure: true,
-            ..Default::default()
-        },
-    );
-    assert!(!result.success, "{}", result.output);
-    assert_eq!(result.prompts, 0, "{}", result.output);
-    assert!(result.actions.is_empty(), "{}", result.output);
-    assert_eq!(result.command_order, "windows\n", "{}", result.output);
-    assert!(
-        result.output.contains("Connection refused"),
-        "{}",
-        result.output
-    );
 }
 
 #[test]
@@ -417,7 +339,6 @@ fn machine_add_discovers_sessions_once_and_prepares_the_selected_session() {
         let result = setup_options(
             "new",
             "y\n",
-            false,
             false,
             SetupOptions {
                 sessions: Some(sessions),
@@ -480,7 +401,6 @@ fn machine_add_failed_discovery_and_cancel_never_prepare_or_save() {
             "new",
             "y\n",
             false,
-            false,
             SetupOptions {
                 sessions: Some(sessions),
                 selection,
@@ -509,7 +429,6 @@ fn machine_add_skips_discovery_for_scripts_and_explicit_sessions() {
             "new",
             "y\n",
             false,
-            false,
             SetupOptions {
                 noninteractive,
                 explicit_session,
@@ -537,7 +456,7 @@ fn machine_add_skips_discovery_for_scripts_and_explicit_sessions() {
 
 #[test]
 fn machine_add_reports_strict_host_key_failure() {
-    let result = setup_with_strict_host_key_failure("new", "", false, true);
+    let result = setup_with_strict_host_key_failure("new", "", true);
     assert!(!result.success, "{}", result.output);
     assert_eq!(result.prompts, 0, "{}", result.output);
     assert!(result.actions.is_empty(), "{}", result.output);
@@ -563,7 +482,7 @@ fn machine_add_reports_strict_host_key_failure() {
 #[test]
 #[ignore = "C: remote install is off, see KNOWN.md"]
 fn machine_setup_old_install_requires_one_explicit_stop_approval() {
-    let result = setup("old", "y\n", false);
+    let result = setup("old", "y\n");
     assert_eq!(result.prompts, 1, "{}", result.output);
     assert!(
         result
@@ -581,7 +500,7 @@ fn machine_setup_old_install_requires_one_explicit_stop_approval() {
 
 #[test]
 fn machine_setup_old_install_enter_cancels_without_remote_changes() {
-    let result = setup("old", "\n", false);
+    let result = setup("old", "\n");
     assert!(result.actions.is_empty(), "{}", result.output);
     assert!(
         result.output.contains("machine was not saved"),
@@ -592,7 +511,7 @@ fn machine_setup_old_install_enter_cancels_without_remote_changes() {
 
 #[test]
 fn machine_setup_new_install_old_server_enter_does_not_stop_or_handoff() {
-    let result = setup("new", "\n", false);
+    let result = setup("new", "\n");
     assert!(result.actions.is_empty(), "{}", result.output);
     assert!(
         result
@@ -605,20 +524,7 @@ fn machine_setup_new_install_old_server_enter_does_not_stop_or_handoff() {
 
 #[test]
 fn machine_setup_new_install_old_server_approval_stops_then_starts_without_installing() {
-    let result = setup("new", "y\n", false);
+    let result = setup("new", "y\n");
     assert_eq!(result.prompts, 1, "{}", result.output);
     assert_eq!(result.actions, "stop\nstart\n", "{}", result.output);
-}
-
-#[test]
-fn machine_setup_explicit_remote_handoff_remains_available_but_restart_fallback_defaults_to_no() {
-    let result = setup("new", "\n", true);
-    assert_eq!(result.actions, "handoff\n", "{}", result.output);
-    assert!(
-        result
-            .output
-            .contains("This stops active remote pane processes"),
-        "{}",
-        result.output
-    );
 }

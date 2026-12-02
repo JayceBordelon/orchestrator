@@ -4,23 +4,18 @@ use std::os::fd::RawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::ptr::NonNull;
 use std::sync::OnceLock;
 
 pub(super) const REMOTE_BRIDGE_CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC;
 
-use super::{
-    read_limited_reader, ClipboardCommand, ClipboardImage, ForegroundJob, ForegroundProcess,
-    LimitedRead, Signal,
-};
+use super::{ForegroundJob, ForegroundProcess, Signal};
 
 pub(crate) use super::unix_common::{
     configure_status_command, create_remote_private_dir, create_remote_ssh_config_dir,
     create_remote_ssh_config_file, hostname, local_datetime, remote_bridge_endpoint_path,
-    remote_private_temp_base, remote_reattach_argument, remote_reattach_program,
-    remote_ssh_config_paths, set_default_plugin_pane_pwd, shutdown_client_stream,
-    status_commands_supported, wait_client_stream_readable, write_client_stream,
-    ClientStreamReader, PinnedSshControlSocket, StatusCommandGuard,
+    remote_private_temp_base, remote_ssh_config_paths, set_default_plugin_pane_pwd,
+    shutdown_client_stream, status_commands_supported, write_client_stream, ClientStreamReader,
+    PinnedSshControlSocket, StatusCommandGuard,
 };
 
 mod bootstrap;
@@ -30,8 +25,6 @@ mod shutdown;
 pub(crate) use shutdown::monitor_host_shutdown;
 mod awake;
 pub(crate) use awake::MacPower;
-mod power;
-pub(crate) use power::monitor_host_power;
 
 mod process_table;
 pub(crate) use process_table::{process_record, process_table};
@@ -191,14 +184,6 @@ pub(crate) fn write_config_temporary(
 const PROC_PGRP_ONLY: u32 = 2;
 const SERVER_NOFILE_LIMIT_TARGET: libc::rlim_t = 8192;
 
-pub(crate) fn should_draw_host_cursor_by_default() -> bool {
-    false
-}
-
-pub(crate) fn should_query_host_terminal_palette() -> bool {
-    true
-}
-
 fn raw_command_argv(command: &str, flag: &str) -> Vec<std::ffi::OsString> {
     vec!["/bin/sh".into(), flag.into(), command.into()]
 }
@@ -242,148 +227,6 @@ fn shell_quote(value: &str) -> String {
     }
 
     format!("'{}'", value.replace('\'', "'\\''"))
-}
-
-#[repr(C)]
-struct TisInputSource {
-    _private: [u8; 0],
-}
-
-type TisInputSourceRef = *const TisInputSource;
-type CfTypeRef = *const libc::c_void;
-type CfStringRef = *const libc::c_void;
-type OsStatus = libc::c_int;
-type Boolean = libc::c_uchar;
-
-#[link(name = "Carbon", kind = "framework")]
-extern "C" {
-    #[link_name = "kTISPropertyInputSourceID"]
-    static TIS_PROPERTY_INPUT_SOURCE_ID: CfStringRef;
-
-    #[link_name = "TISCopyCurrentKeyboardInputSource"]
-    fn tis_copy_current_keyboard_input_source() -> TisInputSourceRef;
-
-    #[link_name = "TISCopyCurrentASCIICapableKeyboardLayoutInputSource"]
-    fn tis_copy_current_ascii_capable_keyboard_layout_input_source() -> TisInputSourceRef;
-
-    #[link_name = "TISGetInputSourceProperty"]
-    fn tis_get_input_source_property(
-        input_source: TisInputSourceRef,
-        property_key: CfStringRef,
-    ) -> CfTypeRef;
-
-    #[link_name = "TISSelectInputSource"]
-    fn tis_select_input_source(input_source: TisInputSourceRef) -> OsStatus;
-}
-
-#[link(name = "CoreFoundation", kind = "framework")]
-extern "C" {
-    #[link_name = "CFRelease"]
-    fn cf_release(value: CfTypeRef);
-
-    #[link_name = "CFEqual"]
-    fn cf_equal(left: CfTypeRef, right: CfTypeRef) -> Boolean;
-
-    #[link_name = "kCFRunLoopDefaultMode"]
-    static CF_RUN_LOOP_DEFAULT_MODE: CfStringRef;
-
-    #[link_name = "CFRunLoopRunInMode"]
-    fn cf_run_loop_run_in_mode(
-        mode: CfStringRef,
-        seconds: f64,
-        return_after_source_handled: Boolean,
-    ) -> libc::c_int;
-}
-
-/// Pump the main thread's run loop once (non-blocking) so the process receives the
-/// `kTISNotifySelectedKeyboardInputSourceChanged` notification and refreshes the per-process cache
-/// that `TISCopyCurrentKeyboardInputSource` reads. That notification arrives only via the main
-/// thread's run loop, so a process that never runs a CFRunLoop (the headless server) reads a stale
-/// source. Must run on the main thread.
-pub(crate) fn pump_input_source_runloop() {
-    debug_assert!(
-        // SAFETY: `pthread_main_np` is always safe to call.
-        unsafe { libc::pthread_main_np() } != 0,
-        "pump_input_source_runloop must run on the main thread"
-    );
-    // SAFETY: `CFRunLoopRunInMode` is thread-safe; a 0-second call drains the ready sources and
-    // returns immediately (no blocking). `CF_RUN_LOOP_DEFAULT_MODE` is a framework-owned constant.
-    unsafe {
-        let _ = cf_run_loop_run_in_mode(CF_RUN_LOOP_DEFAULT_MODE, 0.0, 0);
-    }
-}
-
-#[derive(Debug)]
-struct RetainedInputSource(NonNull<TisInputSource>);
-
-impl RetainedInputSource {
-    /// Takes ownership of a retained reference returned by a TIS `Copy` function.
-    unsafe fn from_copy(raw: TisInputSourceRef) -> Option<Self> {
-        NonNull::new(raw as *mut TisInputSource).map(Self)
-    }
-
-    fn select(&self) -> OsStatus {
-        // SAFETY: this wrapper keeps the retained input source alive for the call.
-        unsafe { tis_select_input_source(self.0.as_ptr()) }
-    }
-
-    fn has_same_id(&self, other: &Self) -> bool {
-        // SAFETY: TIS property values stay valid while their input sources are alive;
-        // both wrappers outlive this comparison.
-        unsafe {
-            let left = tis_get_input_source_property(self.0.as_ptr(), TIS_PROPERTY_INPUT_SOURCE_ID);
-            let right =
-                tis_get_input_source_property(other.0.as_ptr(), TIS_PROPERTY_INPUT_SOURCE_ID);
-            !left.is_null() && !right.is_null() && cf_equal(left, right) != 0
-        }
-    }
-}
-
-impl Drop for RetainedInputSource {
-    fn drop(&mut self) {
-        // SAFETY: `from_copy` gives this wrapper ownership of one retain.
-        unsafe { cf_release(self.0.as_ptr().cast()) }
-    }
-}
-
-#[derive(Debug)]
-pub(crate) struct InputSourceRestore {
-    previous: RetainedInputSource,
-}
-
-impl Drop for InputSourceRestore {
-    fn drop(&mut self) {
-        let status = self.previous.select();
-        if status != 0 {
-            tracing::debug!(
-                status,
-                "failed to restore host input source after prefix mode"
-            );
-        }
-    }
-}
-
-pub(crate) fn switch_to_ascii_input_source() -> Option<InputSourceRestore> {
-    // SAFETY: both Carbon `Copy` functions transfer one retain to the caller.
-    let current =
-        unsafe { RetainedInputSource::from_copy(tis_copy_current_keyboard_input_source())? };
-    let ascii = unsafe {
-        RetainedInputSource::from_copy(
-            tis_copy_current_ascii_capable_keyboard_layout_input_source(),
-        )?
-    };
-
-    if current.has_same_id(&ascii) {
-        return None;
-    }
-
-    let status = ascii.select();
-    if status != 0 {
-        tracing::debug!(status, "failed to switch host input source for prefix mode");
-        return None;
-    }
-
-    Some(InputSourceRestore { previous: current })
 }
 
 pub fn raise_server_nofile_limit() {
@@ -647,112 +490,6 @@ fn kern_procargs2(pid: u32) -> Option<Vec<u8>> {
     }
 }
 
-pub fn write_clipboard(bytes: &[u8]) -> bool {
-    run_clipboard_command(
-        &ClipboardCommand {
-            program: "pbcopy",
-            args: &[],
-        },
-        bytes,
-    )
-}
-
-pub fn read_clipboard_text() -> Option<String> {
-    const MAX_CLIPBOARD_TEXT_BYTES: usize = 1024 * 1024;
-
-    let mut child = Command::new("pbpaste")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let stdout = child.stdout.take()?;
-    let read = match read_limited_reader(stdout, MAX_CLIPBOARD_TEXT_BYTES) {
-        Ok(LimitedRead::Oversized) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        }
-        Ok(read) => read,
-        Err(_) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        }
-    };
-    let status = child.wait().ok()?;
-    if !status.success() {
-        return None;
-    }
-    match read {
-        LimitedRead::Complete(bytes) => String::from_utf8(bytes).ok(),
-        LimitedRead::Empty => None,
-        LimitedRead::Oversized => unreachable!("oversized clipboard text is handled before wait"),
-    }
-}
-
-pub fn clipboard_text_matches(_bytes: &[u8]) -> Option<bool> {
-    None
-}
-
-pub fn open_url(url: &str) -> std::io::Result<Option<std::process::Child>> {
-    Command::new("open")
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(Some)
-}
-
-pub fn read_clipboard_image() -> Option<ClipboardImage> {
-    let path = std::env::temp_dir().join(format!(
-        "orchestrator-clipboard-image-{}-{}.png",
-        std::process::id(),
-        unique_timestamp_nanos()
-    ));
-    let script = format!(
-        "set png_data to (the clipboard as «class PNGf»)\nset fp to open for access POSIX file \"{}\" with write permission\nwrite png_data to fp\nclose access fp",
-        path.display()
-    );
-
-    let status = Command::new("osascript")
-        .arg("-e")
-        .arg(script)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .ok()?;
-
-    if !status.success() {
-        let _ = std::fs::remove_file(&path);
-        return None;
-    }
-
-    let bytes = match std::fs::File::open(&path).ok().and_then(|file| {
-        read_limited_reader(file, crate::protocol::MAX_CLIPBOARD_IMAGE_PAYLOAD).ok()
-    }) {
-        Some(LimitedRead::Complete(bytes)) => bytes,
-        Some(LimitedRead::Empty | LimitedRead::Oversized) | None => {
-            let _ = std::fs::remove_file(&path);
-            return None;
-        }
-    };
-    let _ = std::fs::remove_file(&path);
-    Some(ClipboardImage {
-        bytes,
-        extension: "png",
-    })
-}
-
-fn unique_timestamp_nanos() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0)
-}
-
 /// Show a native macOS notification.
 ///
 /// Prefer `terminal-notifier` when it is installed because it can activate the
@@ -901,34 +638,6 @@ fn run_notification_command(mut command: Command) -> std::io::Result<bool> {
     };
 
     Ok(status.success())
-}
-
-fn run_clipboard_command(command: &ClipboardCommand, bytes: &[u8]) -> bool {
-    let mut child = match Command::new(command.program)
-        .args(command.args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        Ok(child) => child,
-        Err(_) => return false,
-    };
-
-    let Some(mut stdin) = child.stdin.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return false;
-    };
-
-    if stdin.write_all(bytes).is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
-        return false;
-    }
-    drop(stdin);
-
-    child.wait().map(|status| status.success()).unwrap_or(false)
 }
 
 /// Start time of `pid` in microseconds. It tells a process apart from a later

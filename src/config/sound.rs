@@ -67,15 +67,6 @@ impl SoundConfig {
         !matches!(self.agents.for_agent(agent), AgentSoundSetting::Off)
     }
 
-    pub fn path_for(&self, sound: crate::sound::Sound) -> Option<PathBuf> {
-        let path = match sound {
-            crate::sound::Sound::Done => self.done_path.as_ref().or(self.path.as_ref()),
-            crate::sound::Sound::Request => self.request_path.as_ref().or(self.path.as_ref()),
-        }?;
-
-        Some(resolve_config_relative_path(path))
-    }
-
     pub fn diagnostics(&self) -> Vec<String> {
         let mut diagnostics = Vec::new();
         for (field, path) in [
@@ -197,7 +188,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::config::{config_path, Config};
+    use crate::config::Config;
 
     #[test]
     fn sound_table_config_parses() {
@@ -236,28 +227,6 @@ claude = "on"
         assert_eq!(
             overrides.for_agent(Some(Agent::Letta)),
             AgentSoundSetting::On
-        );
-    }
-
-    #[test]
-    fn sound_path_resolution_prefers_specific_over_global() {
-        let config: Config = toml::from_str(
-            r#"
-[ui.sound]
-path = "sounds/all.mp3"
-done_path = "sounds/done.mp3"
-"#,
-        )
-        .unwrap();
-
-        let config_root = config_path().parent().unwrap().to_path_buf();
-        assert_eq!(
-            config.ui.sound.path_for(crate::sound::Sound::Done),
-            Some(config_root.join("sounds/done.mp3"))
-        );
-        assert_eq!(
-            config.ui.sound.path_for(crate::sound::Sound::Request),
-            Some(config_root.join("sounds/all.mp3"))
         );
     }
 

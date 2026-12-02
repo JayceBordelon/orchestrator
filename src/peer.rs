@@ -55,11 +55,6 @@ impl Seen {
         (kernel::start(pid) == Some(start)).then_some(seen)
     }
 
-    #[cfg(not(unix))]
-    pub(crate) fn now(_pid: u32) -> Option<Self> {
-        None
-    }
-
     /// Another process that ended before it could be seen. It is nobody.
     fn gone(pid: u32) -> Self {
         Self {
@@ -79,22 +74,12 @@ impl Seen {
         return kernel::peer(stream).is_none_or(|pid| {
             pid == self.pid && kernel::start(pid).is_none_or(|start| start == self.start)
         });
-        #[cfg(not(unix))]
-        {
-            let _ = stream;
-            true
-        }
     }
 
     /// Who has the other end, taken before anything is read.
     #[cfg(unix)]
     pub(crate) fn opener(stream: &crate::ipc::LocalStream) -> Option<Self> {
         Self::now(kernel::peer(stream)?)
-    }
-
-    #[cfg(not(unix))]
-    pub(crate) fn opener(_stream: &crate::ipc::LocalStream) -> Option<Self> {
-        None
     }
 }
 
@@ -122,11 +107,6 @@ impl Peer {
                 *pid != opener.pid || kernel::start(*pid).is_some_and(|start| start != opener.start)
             })
             .map(|pid| Seen::now(pid).unwrap_or_else(|| Seen::gone(pid)));
-        #[cfg(not(unix))]
-        let sender = {
-            let _ = stream;
-            None
-        };
         Some(Self::new(opener, sender))
     }
 

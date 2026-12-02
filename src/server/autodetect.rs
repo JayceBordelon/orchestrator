@@ -39,9 +39,6 @@ const SERVER_SLOW_AFTER: Duration = Duration::from_secs(3);
 /// Poll interval when waiting for the server socket to appear.
 const SOCKET_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-/// Timeout for checking the stable JSON API before attaching to the binary protocol socket.
-const STATUS_REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
-
 /// Private daemon-start hint used to seed a fresh headless server from the
 /// directory where the user ran `orchestrator`.
 pub(crate) const STARTUP_CWD_ENV_VAR: &str = "ORCHESTRATOR_RT_STARTUP_CWD";
@@ -64,23 +61,6 @@ pub fn is_server_listening() -> io::Result<bool> {
 
 /// Checks whether an Orchestrator server is listening at a specific socket path.
 fn is_server_listening_at(socket_path: &Path) -> io::Result<bool> {
-    #[cfg(windows)]
-    {
-        match crate::platform::probe_local_server(socket_path) {
-            Ok(()) => Ok(true),
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-                ) =>
-            {
-                Ok(false)
-            }
-            Err(err) => Err(err),
-        }
-    }
-
-    #[cfg(not(windows))]
     {
         if !socket_path.exists() {
             return Ok(false);
@@ -113,95 +93,6 @@ fn is_server_listening_at(socket_path: &Path) -> io::Result<bool> {
             }
         })
     }
-}
-
-fn read_server_status() -> io::Result<Option<crate::api::RuntimeStatus>> {
-    crate::api::read_runtime_status_at(&crate::api::socket_path(), STATUS_REQUEST_TIMEOUT)
-}
-
-#[cfg(windows)]
-fn client_protocol_accepts_hello(socket_path: &Path) -> io::Result<bool> {
-    if !socket_path.exists() {
-        return Ok(false);
-    }
-
-    let mut stream = match crate::ipc::connect_local_stream(socket_path) {
-        Ok(stream) => stream,
-        Err(err)
-            if matches!(
-                err.kind(),
-                io::ErrorKind::ConnectionRefused
-                    | io::ErrorKind::NotFound
-                    | io::ErrorKind::TimedOut
-                    | io::ErrorKind::WouldBlock
-            ) =>
-        {
-            return Ok(false);
-        }
-        Err(err) => return Err(err),
-    };
-
-    let hello = crate::protocol::ClientMessage::TerminalHello {
-        version: crate::protocol::PROTOCOL_VERSION,
-        cols: 80,
-        rows: 24,
-        cell_width_px: 0,
-        cell_height_px: 0,
-        pixel_mouse: false,
-    };
-
-    match crate::protocol::write_message(&mut stream, &hello) {
-        Ok(()) => Ok(true),
-        Err(crate::protocol::FramingError::Io(err))
-            if matches!(
-                err.kind(),
-                io::ErrorKind::ConnectionRefused
-                    | io::ErrorKind::NotFound
-                    | io::ErrorKind::TimedOut
-                    | io::ErrorKind::WouldBlock
-                    | io::ErrorKind::BrokenPipe
-                    | io::ErrorKind::ConnectionReset
-            ) =>
-        {
-            Ok(false)
-        }
-        Err(err) => Err(io::Error::other(err.to_string())),
-    }
-}
-
-fn validate_running_server_compatibility(saved_federation: bool) -> io::Result<()> {
-    let Some(status) = read_server_status()? else {
-        return Err(io::Error::other(format!(
-            "an Orchestrator server is listening, but its status API is unavailable.\n\n{}\nIf that fails, stop the old server process manually.",
-            crate::session::active_restart_after_update_guidance()
-        )));
-    };
-
-    let capabilities = status.capabilities.as_ref();
-    let endpoint_generation =
-        capabilities.and_then(|capabilities| capabilities.endpoint_protocol_generation);
-    let surface_interest = capabilities.is_some_and(|capabilities| capabilities.surface_interest);
-    if endpoint_generation == Some(crate::protocol::endpoint::ENDPOINT_PROTOCOL_GENERATION)
-        && (!saved_federation || surface_interest)
-    {
-        return Ok(());
-    }
-
-    let requirement = if saved_federation && !surface_interest {
-        "saved SSH machines require surface lifecycle support"
-    } else {
-        "the stable endpoint generation is incompatible"
-    };
-    Err(io::Error::other(format!(
-        "This session needs one final server update before Orchestrator can attach ({requirement}).\n\nserver: v{} endpoint generation {}\nclient: v{} endpoint generation {}\n\n{}",
-        status.version.as_deref().unwrap_or("unknown"),
-        endpoint_generation
-            .map(|value| value.to_string())
-            .unwrap_or_else(|| "unavailable".to_string()),
-        crate::build_info::version(),
-        crate::protocol::endpoint::ENDPOINT_PROTOCOL_GENERATION,
-        crate::session::active_restart_after_update_guidance()
-    )))
 }
 
 // ---------------------------------------------------------------------------
@@ -404,13 +295,7 @@ pub fn wait_for_started(
                 crate::fork_identity::PRODUCT_NAME
             );
         }
-        #[cfg(windows)]
-        if client_protocol_accepts_hello(socket_path)? {
-            info!(path = %socket_path.display(), "server client protocol ready");
-            return Ok(());
-        }
 
-        #[cfg(not(windows))]
         if is_server_listening_at(socket_path)? {
             info!(path = %socket_path.display(), "server socket ready");
             if let Some(started) = &started {
@@ -425,7 +310,6 @@ pub fn wait_for_started(
             return Ok(());
         }
         // Another one may have come to serve, so it is asked for once more.
-        #[cfg(not(windows))]
         if let Some(started) = started.as_mut() {
             if started.ended() && !is_server_listening_at(socket_path)? {
                 let said = started.said(5);
@@ -457,82 +341,6 @@ pub fn wait_for_started(
 // Auto-detect launch
 // ---------------------------------------------------------------------------
 
-/// Performs auto-detect launch: check for server, spawn if needed, then
-/// attach as a thin client.
-///
-/// This is the entry point called from `main.rs` when the user runs `orchestrator`
-/// without a subcommand.
-///
-/// Flow:
-/// 1. Check if a server is listening on the client socket
-/// 2. If no server → spawn server daemon → wait for socket readiness
-/// 3. Run the thin client (which connects to the server)
-pub fn auto_detect_launch(saved_federation: bool) -> io::Result<()> {
-    // The client requires terminal geometry before it can attach. Reject an
-    // unusable terminal before socket lookup creates directories or starts a daemon.
-    crate::platform::terminal_grid_size().map_err(|err| {
-        io::Error::new(
-            err.kind(),
-            format!("cannot attach without a usable terminal: {err}; run inside a terminal"),
-        )
-    })?;
-    let socket_path = client_socket_path();
-    info!(path = %socket_path.display(), "auto-detect launch starting");
-
-    let startup = is_server_listening().and_then(|listening| {
-        if listening {
-            info!("server already running, attaching as client");
-            if saved_federation {
-                Ok(())
-            } else {
-                validate_running_server_compatibility(false)
-            }
-        } else {
-            #[cfg(unix)]
-            if let Some(holder) = crate::ipc::Holder::that_may_live(&crate::api::socket_path()) {
-                return Err(silent_server(holder));
-            }
-            info!("no server running, spawning server daemon");
-            spawn_server_daemon().and_then(|started| {
-                wait_for_started(Some(started), &socket_path, SERVER_READY_TIMEOUT)
-            })
-        }
-    });
-    if let Err(error) = startup {
-        if !saved_federation {
-            return Err(error);
-        }
-        tracing::warn!(%error, "Local startup failed; keeping saved machines available");
-    }
-
-    // Now attach as a thin client.
-    crate::client::run_client()
-}
-
-/// Rejoins the running runtime. Never starts or ends one.
-pub fn attach_running(saved_federation: bool) -> io::Result<()> {
-    crate::platform::terminal_grid_size().map_err(|err| {
-        io::Error::new(
-            err.kind(),
-            format!("cannot attach without a usable terminal: {err}; run inside a terminal"),
-        )
-    })?;
-    if !is_server_listening()? {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!(
-                "no {} runtime is running, run `{}` to start one",
-                crate::fork_identity::PRODUCT_NAME,
-                crate::fork_identity::COMMAND_NAME
-            ),
-        ));
-    }
-    if !saved_federation {
-        validate_running_server_compatibility(false)?;
-    }
-    crate::client::run_client()
-}
-
 /// One that lives and takes no connection is not started over.
 #[cfg(unix)]
 pub(crate) fn silent_server(holder: crate::ipc::Holder) -> io::Error {
@@ -561,73 +369,6 @@ pub(crate) fn start_server_and_wait() -> io::Result<()> {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
-
-#[cfg(all(test, windows))]
-mod windows_tests {
-    use super::*;
-    use interprocess::local_socket::{prelude::*, GenericNamespaced, ListenerOptions};
-    use interprocess::os::windows::local_socket::ListenerOptionsExt as _;
-    use interprocess::os::windows::security_descriptor::SecurityDescriptor;
-
-    #[test]
-    fn reachability_distinguishes_denied_silent_busy_and_absent_pipes() {
-        let path = std::env::temp_dir().join(format!(
-            "orchestrator-startup-probe-{}.sock",
-            std::process::id()
-        ));
-        let name = path.to_string_lossy();
-        let denied = ListenerOptions::new()
-            .name(name.to_ns_name::<GenericNamespaced>().unwrap())
-            .security_descriptor(
-                SecurityDescriptor::deserialize(
-                    &widestring::U16CString::from_str("D:P(A;;GA;;;SY)").unwrap(),
-                )
-                .unwrap(),
-            )
-            .create_sync()
-            .unwrap();
-        assert_eq!(
-            is_server_listening_at(&path).unwrap_err().kind(),
-            io::ErrorKind::PermissionDenied
-        );
-        drop(denied);
-        // A real listener that never answers the status API is still present:
-        // automatic startup must not replace it just because it is unresponsive.
-        let silent = crate::ipc::bind_local_listener(&path).unwrap();
-        assert!(is_server_listening_at(&path).unwrap());
-        drop(silent);
-        let busy = crate::ipc::bind_local_listener(&path).unwrap();
-        let occupied = crate::ipc::connect_local_stream(&path).unwrap();
-        let start_probe = || {
-            let probe_path = path.clone();
-            let (result_tx, result_rx) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let _ = result_tx.send(is_server_listening_at(&probe_path));
-            });
-            result_rx
-        };
-        assert_eq!(
-            start_probe()
-                .recv_timeout(Duration::from_secs(5))
-                .expect("an occupied pipe must not block startup")
-                .unwrap_err()
-                .kind(),
-            io::ErrorKind::TimedOut
-        );
-        let retry = start_probe();
-        assert!(matches!(
-            retry.recv_timeout(Duration::from_millis(50)),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-        ));
-        let accepted = busy.accept().unwrap();
-        assert!(retry.recv_timeout(Duration::from_secs(5)).unwrap().unwrap());
-        drop(accepted);
-        drop(occupied);
-        drop(busy);
-        assert!(!is_server_listening_at(&path).unwrap());
-        std::fs::remove_file(path).unwrap();
-    }
-}
 
 #[cfg(all(test, unix))]
 mod tests {
@@ -865,73 +606,6 @@ test "$sid" = "$$"
         let _ = handle.join();
         assert_eq!(status.version.as_deref(), Some("0.5.5"));
         assert_eq!(status.protocol, Some(2));
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn validate_running_server_compatibility_fails_when_status_api_missing() {
-        let _guard = env_lock().lock().unwrap();
-        let dir = unique_test_dir("missing-api");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("api.sock");
-        std::env::set_var(crate::api::SOCKET_PATH_ENV_VAR, &path);
-
-        let err = validate_running_server_compatibility(false).unwrap_err();
-
-        assert!(
-            err.to_string().contains("status API is unavailable"),
-            "unexpected error: {err}"
-        );
-        std::env::remove_var(crate::api::SOCKET_PATH_ENV_VAR);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn validate_running_server_compatibility_names_session_commands_for_protocol_mismatch() {
-        let _guard = env_lock().lock().unwrap();
-        let dir = unique_test_dir("named-protocol");
-        std::env::set_var("XDG_CONFIG_HOME", &dir);
-        std::env::set_var(crate::session::SESSION_ENV_VAR, "work");
-        std::env::remove_var(crate::api::SOCKET_PATH_ENV_VAR);
-        crate::session::clear_explicit_session_for_test();
-        let path = crate::session::api_socket_path_for(Some("work"));
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let listener = UnixListener::bind(&path).unwrap();
-        let handle = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = String::new();
-            BufReader::new(stream.try_clone().unwrap())
-                .read_line(&mut request)
-                .unwrap();
-            assert!(request.contains("ping"));
-            let body = format!(
-                "{{\"id\":\"autodetect:server:status\",\"result\":{{\"type\":\"pong\",\"version\":\"0.5.5\",\"protocol\":{}}}}}\n",
-                crate::protocol::PROTOCOL_VERSION + 1
-            );
-            stream.write_all(body.as_bytes()).unwrap();
-            stream.flush().unwrap();
-        });
-
-        let err = validate_running_server_compatibility(false).unwrap_err();
-        let message = err.to_string();
-
-        let _ = handle.join();
-        assert!(
-            message.contains("Stop the old server to use the new version"),
-            "unexpected error: {message}"
-        );
-        assert!(
-            message.contains("Run `orchestrator session stop work`"),
-            "unexpected error: {message}"
-        );
-        assert!(
-            message.contains("then run `orchestrator session attach work` again"),
-            "unexpected error: {message}"
-        );
-        std::env::remove_var("XDG_CONFIG_HOME");
-        std::env::remove_var(crate::session::SESSION_ENV_VAR);
-        std::env::remove_var(crate::api::SOCKET_PATH_ENV_VAR);
-        crate::session::clear_explicit_session_for_test();
         let _ = std::fs::remove_dir_all(dir);
     }
 }

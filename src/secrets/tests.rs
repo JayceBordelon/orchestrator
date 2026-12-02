@@ -260,12 +260,3 @@ fn used() -> f64 {
     );
     time.tv_sec as f64 + time.tv_nsec as f64 / 1e9
 }
-
-#[cfg(not(unix))]
-fn used() -> f64 {
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    START
-        .get_or_init(std::time::Instant::now)
-        .elapsed()
-        .as_secs_f64()
-}

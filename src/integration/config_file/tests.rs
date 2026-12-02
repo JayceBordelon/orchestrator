@@ -27,8 +27,6 @@ impl Drop for Directory {
 // Windows existing files have separate native backup/recovery coverage.
 #[cfg(unix)]
 const ATOMIC_CASES: &[bool] = &[false, true];
-#[cfg(windows)]
-const ATOMIC_CASES: &[bool] = &[false];
 
 #[test]
 fn config_publication_keeps_old_content_until_commit() {

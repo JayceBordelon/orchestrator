@@ -160,11 +160,6 @@ fn agent_projection_rename_and_local_adapters() {
         params(&["rename", "opaque", "--clear"]),
         serde_json::json!({"target":"opaque"})
     );
-    let Operation::Attach(params) = parse(&["attach", "opaque", "--takeover"]).unwrap() else {
-        panic!("attach")
-    };
-    assert_eq!(params.target, "opaque");
-    assert!(params.takeover);
     let Operation::Explain(params) = parse(&[
         "explain",
         "--file",

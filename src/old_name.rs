@@ -392,11 +392,6 @@ fn identity(path: &Path) -> Option<(u64, u64)> {
         let meta = path.symlink_metadata().ok()?;
         meta.is_dir().then(|| (meta.dev(), meta.ino()))
     }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        None
-    }
 }
 
 /// The sockets a runtime of the old name has in a folder, by the names in `seen`.
@@ -423,11 +418,6 @@ fn may_be_bound(old: &Path) -> bool {
         let mut sockets = sockets_in(old, &kept);
         sockets.extend(sockets_in(&kept, &kept));
         crate::ipc::socket_holder(&sockets) != crate::ipc::Holder::Nobody
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = old;
-        false
     }
 }
 
@@ -516,8 +506,6 @@ fn old_runtime_is_up(old: &Path) -> Option<bool> {
         crate::ipc::Holder::Nobody => Some(false),
         crate::ipc::Holder::Unknown => None,
     };
-    #[cfg(not(unix))]
-    Some(false)
 }
 
 /// Where a test can have a move stop, as if the process had ended there.
@@ -569,8 +557,6 @@ fn move_place(old: &Path, new: &Path) -> io::Result<()> {
 fn link_place(old: &Path, new: &Path) -> io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::symlink(new, old)?;
-    #[cfg(not(unix))]
-    let _ = (old, new);
     point();
     Ok(())
 }

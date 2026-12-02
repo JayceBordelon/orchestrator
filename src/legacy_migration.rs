@@ -152,11 +152,6 @@ fn copy_symlink(from: &Path, to: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(fs::read_link(from)?, to)
 }
 
-#[cfg(not(unix))]
-fn copy_symlink(from: &Path, to: &Path) -> io::Result<()> {
-    fs::copy(from, to).map(|_| ())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

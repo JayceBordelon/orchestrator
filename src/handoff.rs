@@ -113,11 +113,7 @@ fn non_empty(env: EnvLookup, name: &str) -> Option<PathBuf> {
 }
 
 fn home(env: EnvLookup) -> io::Result<PathBuf> {
-    let profile = if cfg!(windows) {
-        non_empty(env, "USERPROFILE")
-    } else {
-        None
-    };
+    let profile = None;
     non_empty(env, "HOME")
         .or(profile)
         .ok_or_else(|| io::Error::other("HOME is not set, cannot locate the home directory"))
@@ -224,8 +220,6 @@ fn write_temp(dir: &Path, name: &str, contents: &[u8], mode: u32) -> io::Result<
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(mode);
     }
-    #[cfg(not(unix))]
-    let _ = mode;
     let mut file = options.open(&temp)?;
     let written = file.write_all(contents).and_then(|()| file.sync_all());
     if let Err(err) = written {
@@ -242,8 +236,6 @@ fn sync_dir(dir: &Path) {
     if let Ok(dir) = fs::File::open(dir) {
         let _ = dir.sync_all();
     }
-    #[cfg(not(unix))]
-    let _ = dir;
 }
 
 fn create_private_dir(dir: &Path) -> io::Result<()> {
@@ -278,11 +270,6 @@ fn check_private_dir(dir: &Path) -> io::Result<()> {
 fn only_we_can_write(metadata: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt as _;
     metadata.uid() == unsafe { libc::geteuid() } && metadata.mode() & 0o022 == 0
-}
-
-#[cfg(not(unix))]
-fn only_we_can_write(_metadata: &fs::Metadata) -> bool {
-    true
 }
 
 /// `Some(used)` when the name is a handoff's.

@@ -44,10 +44,6 @@ mod workspace;
 pub(crate) mod workspace_bindings;
 pub(crate) mod worktree;
 
-const TERMINAL_SESSION_OBSERVE_USAGE: &str =
-    "usage: orchestrator terminal session observe <target> [--cols N] [--rows N]";
-const TERMINAL_SESSION_CONTROL_USAGE: &str =
-    "usage: orchestrator terminal session control <target> [--takeover] [--cols N] [--rows N]";
 pub(crate) const AGENT_HELP_FOOTER: &str = concat!(
     "Are you an AI? Use these resources ONLY IF your task specifically asks you to:\n",
     "  Control Orchestrator panes, agents, or workspaces:\n",
@@ -490,8 +486,6 @@ fn run_terminal_command(args: &[String]) -> std::io::Result<i32> {
     };
 
     match subcommand {
-        "attach" => terminal_attach(&args[1..]),
-        "session" => terminal_session(&args[1..]),
         "title" => terminal_title(&args[1..]),
         "help" | "--help" | "-h" => {
             print_terminal_help();
@@ -512,7 +506,6 @@ fn run_session_command(args: &[String]) -> std::io::Result<i32> {
 
     match subcommand {
         "list" => session_list(&args[1..]),
-        "attach" => session_attach_help(&args[1..]),
         "stop" => session_stop(&args[1..]),
         "delete" => session_delete(&args[1..]),
         "help" | "--help" | "-h" => {
@@ -524,18 +517,6 @@ fn run_session_command(args: &[String]) -> std::io::Result<i32> {
             Ok(2)
         }
     }
-}
-
-fn session_attach_help(args: &[String]) -> std::io::Result<i32> {
-    if matches!(
-        args.first().map(String::as_str),
-        Some("help" | "--help" | "-h")
-    ) {
-        eprintln!("usage: orchestrator session attach <name>");
-        return Ok(0);
-    }
-    eprintln!("usage: orchestrator session attach <name>");
-    Ok(2)
 }
 
 fn session_list(args: &[String]) -> std::io::Result<i32> {
@@ -617,181 +598,8 @@ fn session_delete(args: &[String]) -> std::io::Result<i32> {
     }
 }
 
-fn terminal_attach(args: &[String]) -> std::io::Result<i32> {
-    let (terminal_id, takeover) = match parse_attach_target(
-        args,
-        "usage: orchestrator terminal attach <terminal_id> [--takeover]",
-    ) {
-        Ok(parsed) => parsed,
-        Err(code) => return Ok(code),
-    };
-    crate::client::run_terminal_attach(terminal_id, takeover)?;
-    Ok(0)
-}
-
-fn terminal_session(args: &[String]) -> std::io::Result<i32> {
-    match args.first().map(|arg| arg.as_str()) {
-        Some("control") => terminal_session_control(&args[1..]),
-        Some("observe") => terminal_session_observe(&args[1..]),
-        Some("help" | "--help" | "-h") => {
-            eprintln!("{TERMINAL_SESSION_CONTROL_USAGE}");
-            eprintln!("{TERMINAL_SESSION_OBSERVE_USAGE}");
-            Ok(0)
-        }
-        _ => {
-            eprintln!("{TERMINAL_SESSION_CONTROL_USAGE}");
-            eprintln!("{TERMINAL_SESSION_OBSERVE_USAGE}");
-            Ok(2)
-        }
-    }
-}
-
-fn terminal_session_control(args: &[String]) -> std::io::Result<i32> {
-    let options = match parse_terminal_session_options(
-        args,
-        TERMINAL_SESSION_CONTROL_USAGE,
-        "control",
-        true,
-    )? {
-        Ok(options) => options,
-        Err(code) => return Ok(code),
-    };
-
-    crate::client::run_terminal_session_control(
-        options.target,
-        options.takeover,
-        options.cols,
-        options.rows,
-    )?;
-    Ok(0)
-}
-
-fn terminal_session_observe(args: &[String]) -> std::io::Result<i32> {
-    let options = match parse_terminal_session_options(
-        args,
-        TERMINAL_SESSION_OBSERVE_USAGE,
-        "observe",
-        false,
-    )? {
-        Ok(options) => options,
-        Err(code) => return Ok(code),
-    };
-
-    crate::client::run_terminal_session_observe(options.target, options.cols, options.rows)?;
-    Ok(0)
-}
-
-struct TerminalSessionOptions {
-    target: String,
-    cols: u16,
-    rows: u16,
-    takeover: bool,
-}
-
-fn parse_terminal_session_options(
-    args: &[String],
-    usage: &str,
-    command: &str,
-    allow_takeover: bool,
-) -> std::io::Result<Result<TerminalSessionOptions, i32>> {
-    if matches!(
-        args.first().map(|arg| arg.as_str()),
-        Some("help" | "--help" | "-h")
-    ) {
-        eprintln!("{usage}");
-        return Ok(Err(0));
-    }
-    let Some(target) = args.first() else {
-        eprintln!("{usage}");
-        return Ok(Err(2));
-    };
-
-    let mut cols = 120;
-    let mut rows = 40;
-    let mut takeover = false;
-    let mut i = 1;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--takeover" if allow_takeover => {
-                takeover = true;
-                i += 1;
-            }
-            "--cols" => {
-                let Some(value) = args.get(i + 1) else {
-                    eprintln!("{usage}");
-                    return Ok(Err(2));
-                };
-                cols = parse_terminal_dimension(value, "--cols")?;
-                i += 2;
-            }
-            "--rows" => {
-                let Some(value) = args.get(i + 1) else {
-                    eprintln!("{usage}");
-                    return Ok(Err(2));
-                };
-                rows = parse_terminal_dimension(value, "--rows")?;
-                i += 2;
-            }
-            "help" | "--help" | "-h" => {
-                eprintln!("{usage}");
-                return Ok(Err(0));
-            }
-            other => {
-                eprintln!("unknown terminal session {command} option: {other}");
-                eprintln!("{usage}");
-                return Ok(Err(2));
-            }
-        }
-    }
-
-    Ok(Ok(TerminalSessionOptions {
-        target: target.clone(),
-        cols,
-        rows,
-        takeover,
-    }))
-}
-
-fn parse_terminal_dimension(raw: &str, flag: &str) -> std::io::Result<u16> {
-    let parsed = raw.parse::<u16>().map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("{flag} must be an integer between 1 and {}", u16::MAX),
-        )
-    })?;
-    if parsed == 0 {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("{flag} must be greater than 0"),
-        ));
-    }
-    Ok(parsed)
-}
-
 fn terminal_title(args: &[String]) -> std::io::Result<i32> {
     title::run(args)
-}
-
-pub(super) fn parse_attach_target(args: &[String], usage: &str) -> Result<(String, bool), i32> {
-    let Some(target) = args.first() else {
-        eprintln!("{usage}");
-        return Err(2);
-    };
-    let mut takeover = false;
-    for arg in &args[1..] {
-        match arg.as_str() {
-            "--takeover" => takeover = true,
-            "help" | "--help" | "-h" => {
-                eprintln!("{usage}");
-                return Err(0);
-            }
-            other => {
-                eprintln!("unknown option: {other}");
-                return Err(2);
-            }
-        }
-    }
-    Ok((target.clone(), takeover))
 }
 
 pub(super) fn print_response(response: &serde_json::Value) -> std::io::Result<i32> {
@@ -1062,20 +870,13 @@ fn print_config_help() {
 
 fn print_terminal_help() {
     eprintln!("orchestrator terminal commands:");
-    eprintln!("  orchestrator terminal attach <terminal_id> [--takeover]");
-    eprintln!(
-        "  orchestrator terminal session control <target> [--takeover] [--cols N] [--rows N]"
-    );
-    eprintln!("  orchestrator terminal session observe <target> [--cols N] [--rows N]");
     eprintln!("  orchestrator terminal title set <title>");
     eprintln!("  orchestrator terminal title clear");
-    eprintln!("  detach from direct attach with ctrl+b q; send literal ctrl+b with ctrl+b ctrl+b");
 }
 
 fn print_session_help() {
     eprintln!("orchestrator session commands:");
     eprintln!("  orchestrator session list [--json]");
-    eprintln!("  orchestrator session attach <name>");
     eprintln!("  orchestrator session stop <name> [--json]");
     eprintln!("  orchestrator session delete <name> [--json]");
     eprintln!("  use 'default' as <name> to target the default session for stop");

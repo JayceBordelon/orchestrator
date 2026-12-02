@@ -116,11 +116,6 @@ fn own_socket(path: &Path) -> Result<(), Option<String>> {
     )))
 }
 
-#[cfg(not(unix))]
-fn own_socket(_path: &Path) -> Result<(), Option<String>> {
-    Err(None)
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

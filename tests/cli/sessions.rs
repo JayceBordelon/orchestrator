@@ -315,11 +315,11 @@ fn integration_commands_run_locally_when_server_is_missing() {
 fn integration_status_outdated_only_prints_action_for_legacy_install() {
     let base = unique_test_dir();
     let home_dir = base.join("home");
-    let extensions_dir = home_dir.join(".pi/agent/extensions");
-    fs::create_dir_all(&extensions_dir).unwrap();
+    let hooks_dir = home_dir.join(".claude/hooks");
+    fs::create_dir_all(&hooks_dir).unwrap();
     fs::write(
-        extensions_dir.join("orchestrator-agent-state.ts"),
-        "// legacy Orchestrator integration\n",
+        hooks_dir.join("orchestrator-agent-state.sh"),
+        "#!/bin/sh\n# legacy Orchestrator integration\n",
     )
     .unwrap();
 
@@ -339,7 +339,7 @@ fn integration_status_outdated_only_prints_action_for_legacy_install() {
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("installed Orchestrator integrations need updating"));
-    assert!(stderr.contains("orchestrator integration install pi"));
+    assert!(stderr.contains("orchestrator integration install claude"));
 
     cleanup_test_base(&base);
 }

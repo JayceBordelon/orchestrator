@@ -1,5 +1,6 @@
 mod args;
 mod attach;
+pub(crate) mod endpoint;
 mod host;
 mod process;
 mod restart_policy;
@@ -55,7 +56,7 @@ pub(crate) fn print_remote_error_hint(err: &std::io::Error, target: &str) {
             ssh_check_command(target)
         );
         eprintln!(
-            "hint: if your SSH key has a passphrase, load it into ssh-agent with `ssh-add` before running `orchestrator --remote`."
+            "hint: if your SSH key has a passphrase, load it into ssh-agent with `ssh-add` before adding or using a saved machine."
         );
     }
 }

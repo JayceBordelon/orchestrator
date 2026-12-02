@@ -203,15 +203,7 @@ pub(crate) fn is_not_working_tree_remove_error(message: &str) -> bool {
     lower.contains("is not a working tree") || lower.contains("is not a worktree")
 }
 
-#[cfg(windows)]
-pub(crate) fn worktree_dirty_remove_message(path: &Path) -> String {
-    format!(
-        "fatal: '{}' contains modified or untracked files, use --force to delete it",
-        path.display()
-    )
-}
-
-#[cfg(any(windows, test))]
+#[cfg(test)]
 pub(crate) fn checkout_has_dirty_files(
     path: &Path,
     trust_repository: bool,
@@ -745,7 +737,6 @@ prunable stale
         );
     }
 
-    #[cfg(not(windows))]
     #[test]
     fn non_windows_tilde_expansion_keeps_windows_separator_literal() {
         assert_eq!(
@@ -754,32 +745,6 @@ prunable stale
                 _ => None,
             }),
             PathBuf::from(r"~\.orchestrator\worktrees")
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_tilde_expansion_normalizes_separators() {
-        fn env(key: &str) -> Option<OsString> {
-            match key {
-                "HOME" => Some("~".into()),
-                "USERPROFILE" => Some(r"C:\Users\build".into()),
-                _ => None,
-            }
-        }
-
-        let default_path = expand_tilde_path_from_env("~/.orchestrator/worktrees", true, env);
-        assert_eq!(
-            default_path,
-            PathBuf::from(r"C:\Users\build\.orchestrator\worktrees")
-        );
-        assert_eq!(
-            default_path.display().to_string(),
-            r"C:\Users\build\.orchestrator\worktrees"
-        );
-        assert_eq!(
-            expand_tilde_path_from_env(r"~\.orchestrator\worktrees", true, env),
-            PathBuf::from(r"C:\Users\build\.orchestrator\worktrees")
         );
     }
 
