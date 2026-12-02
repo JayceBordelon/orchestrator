@@ -3323,7 +3323,7 @@ fn the_mac_is_kept_awake_while_an_agent_works_and_not_a_second_longer() {
     );
 }
 
-/// Finding 75. It ended its turn and waits for its own build.
+/// Finding 75. It ended its turn and waits for its own compile.
 #[cfg(target_os = "macos")]
 #[test]
 fn an_agent_that_waits_for_its_own_job_keeps_the_mac_awake_until_the_wait_ends() {
@@ -3338,7 +3338,7 @@ fn an_agent_that_waits_for_its_own_job_keeps_the_mac_awake_until_the_wait_ends()
     );
     home.api(None, "task.open", json!({ "agent": "waits", "goal": "g" }));
     run_in(&home, &panes[1], "n", "progress 1 5 x");
-    run_in(&home, &panes[1], "w", "task wait waits 10 build");
+    run_in(&home, &panes[1], "w", "task wait waits 10 compile");
     wait_until("the hold", || keeps_awake(server));
     let holders = home.api(None, "awake.get", json!({}))["awake"]["holders"].clone();
     assert_eq!(holders, json!(["waits (waits)"]));

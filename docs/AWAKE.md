@@ -62,7 +62,7 @@ Facts about the clamshell bit that decide the design:
 
 So the native lid part needs a guard: a tiny second process (same binary) that holds a pipe to the
 runtime, sets the bit, and clears it at end of file. Runtime killed: cleared within a second.
-Guard killed: the runtime clears. Both killed at once: a launchd job (dev.build.*) that clears at
+Guard killed: the runtime clears. Both killed at once: a launchd job (dev.orchestrator.*) that clears at
 its start, and the next start of any runtime clears. Restart of the Mac: the kernel starts with it
 off. Panic or power loss: same [inferred]. Left open: both killed by SIGKILL and launchd removed by hand.
 
@@ -70,7 +70,7 @@ off. Panic or power loss: same [inferred]. Left open: both killed by SIGKILL and
 | | Amphetamine | Native |
 |---|---|---|
 | Installed | yes, 5.3.2, holds system and display assertions [seen] | always |
-| What Jayce must allow | Automation, "build wants to control Amphetamine", once per calling program, a dialog. Asked from the runtime it names the runtime's responsible program, perhaps the terminal. Not tested, it would put a dialog on the screen | nothing |
+| What Jayce must allow | Automation, "Orchestrator wants to control Amphetamine", once per calling program, a dialog. Asked from the runtime it names the runtime's responsible program, perhaps the terminal. Not tested, it would put a dialog on the screen | nothing |
 | Lid API | enable closed display mode, shows a warning dialog the first time unless turned off before (sdef). Changes the global preference when no session is on | one call |
 | Starting a session | start new session ENDS any session that exists, Triggers included (sdef). So it would end Jayce's | touches no one |
 | Read | session is active, time remaining, closed display mode enabled | our own state |

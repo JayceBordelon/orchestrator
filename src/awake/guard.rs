@@ -191,7 +191,7 @@ impl Guard {
                 Mutex::new(Shared {
                     wanted: false,
                     looked: None,
-                    // Nothing here can clear what another build set.
+                    // Nothing here can clear what another runtime set.
                     state: if left_on && !available {
                         State::NotReleased
                     } else {
