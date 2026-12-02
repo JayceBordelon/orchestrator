@@ -6296,6 +6296,122 @@ function Get-Process {
         );
     }
 
+    /// The link to a remote runtime goes away under an open connection: that connection
+    /// ends at once, the reason is said in words, nothing but the bridge's own socket is
+    /// touched, and the next connection works when the link is back.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_goes_away_is_said_and_comes_back() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::{UnixListener, UnixStream};
+
+        let _guard = remote_env_lock().lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("orch-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // The remote runtime, as one that answers each line with itself.
+        let remote = dir.join("remote.sock");
+        let listener = UnixListener::bind(&remote).unwrap();
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                thread::spawn(move || {
+                    let mut writer = stream.try_clone().unwrap();
+                    for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                        if writeln!(writer, "{line}").is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        let ssh = dir.join("ssh");
+        fs::write(
+            &ssh,
+            format!(
+                "#!/bin/sh\necho $$ >> \"$FAKE_SSH_PIDS\"\nif [ -e \"$FAKE_SSH_CUT\" ]; then echo 'ssh: connect to host example port 22: Network is unreachable' >&2; exit 255; fi\nprintf '{REMOTE_OUTPUT_READY_MARKER}\\n'\nexec /usr/bin/nc -U \"$FAKE_REMOTE\"\n"
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+        let (pids, cut) = (dir.join("pids"), dir.join("cut"));
+        let path = std::env::var_os("PATH");
+        std::env::set_var("PATH", format!("{}:/usr/bin:/bin", dir.display()));
+        std::env::set_var("FAKE_SSH_PIDS", &pids);
+        std::env::set_var("FAKE_SSH_CUT", &cut);
+        std::env::set_var("FAKE_REMOTE", &remote);
+        let local = dir.join("bridge.sock");
+        let bridge = SshStdioBridge::start_command(
+            "example".into(),
+            "orchestrator remote-api-bridge".into(),
+            local.clone(),
+            None,
+            true,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        let ask = |text: &str| -> io::Result<String> {
+            let mut stream = UnixStream::connect(&local)?;
+            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+            writeln!(stream, "{text}")?;
+            let mut line = String::new();
+            BufReader::new(stream).read_line(&mut line)?;
+            Ok(line.trim().to_owned())
+        };
+        assert_eq!(ask("one").unwrap(), "one");
+
+        // Under an open connection the link goes.
+        let mut open = UnixStream::connect(&local).unwrap();
+        open.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        writeln!(open, "two").unwrap();
+        let mut reader = BufReader::new(open.try_clone().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), "two");
+        fs::write(&cut, "").unwrap();
+        let pid: i32 = fs::read_to_string(&pids)
+            .unwrap()
+            .lines()
+            .last()
+            .unwrap()
+            .parse()
+            .unwrap();
+        // SAFETY: the pid is the stand-in ssh this test started a moment ago.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        let began = Instant::now();
+        line.clear();
+        let after = reader.read_line(&mut line);
+        assert!(
+            matches!(after, Ok(0)) || after.is_err(),
+            "it ends: {after:?} {line:?}"
+        );
+        assert!(
+            began.elapsed() < Duration::from_secs(3),
+            "at once, not after a timeout"
+        );
+        assert!(bridge.reported_failure().is_some(), "the end is reported");
+
+        // While it is away a new connection is refused with the reason.
+        assert!(ask("three").map_or(true, |said| said.is_empty()));
+        let said = bridge
+            .reported_failure()
+            .map(|err| err.to_string())
+            .unwrap_or_default();
+        assert!(said.contains("Network is unreachable"), "{said}");
+
+        // Back, and nothing else was touched.
+        fs::remove_file(&cut).unwrap();
+        assert_eq!(ask("four").unwrap(), "four");
+        assert!(UnixStream::connect(&remote).is_ok());
+        drop(bridge);
+        assert!(!local.exists(), "its own socket goes with it");
+        match path {
+            Some(path) => std::env::set_var("PATH", path),
+            None => std::env::remove_var("PATH"),
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[cfg(unix)]
     #[test]
     fn local_forward_socket_path_falls_back_to_tmp_when_dir_is_long() {
