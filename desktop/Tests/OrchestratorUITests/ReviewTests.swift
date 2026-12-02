@@ -383,6 +383,26 @@ final class ReviewTests: XCTestCase {
         }
     }
 
+    /// B65: a task of one line whose path would start the next line fills that line
+    /// with it and is cut where the next character has no room.
+    func testAPathFillsATaskOfOneLine() {
+        let text = "Reading /Users/someone/Library/Application Support/Very Long Folder/config.json"
+        let font = TextStyle.body.nsFont(1)
+        func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
+        func plain(_ text: String) -> String { text.filter { !$0.isWhitespace && $0 != "\u{200B}" } }
+        for room in stride(from: 120, through: 400, by: 20).map({ CGFloat($0) }) {
+            let lines = Lines.layout(text, style: .body, scale: 1, room: room, most: 1).lines
+            XCTAssertEqual(lines.count, 1, "\(room): \(lines)")
+            XCTAssertTrue(plain(text).hasPrefix(plain(lines.joined())), "\(room): \(lines)")
+            XCTAssertTrue(lines.allSatisfy { width($0) <= room + 0.5 }, "\(room): \(lines)")
+            var kept = plain(lines.joined()).count, rest = Substring(text)
+            while kept > 0, let first = rest.first { if !first.isWhitespace { kept -= 1 }; rest = rest.dropFirst() }
+            guard let next = rest.first(where: { !$0.isWhitespace }) else { continue }
+            let gap = rest.first?.isWhitespace == true ? " " : ""
+            XCTAssertGreaterThan(width(lines.last! + gap + String(next)), room, "\(room): \(lines)")
+        }
+    }
+
     /// A client that is not ours. The person's own is in History, nobody's is loud.
     func testAForeignClientIsLoud() throws {
         func entry(_ source: String, _ text: String) throws -> JournalEntry {

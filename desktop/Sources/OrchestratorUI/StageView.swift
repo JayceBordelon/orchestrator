@@ -298,6 +298,10 @@ final class StageView: NSView {
         guard wanted != textWidth else { return }
         textWidth = wanted
         rows.forEach(show)
+        // Those that leave get narrower with the rest (B64).
+        for id in motion.items.map(\.id) where !rows.contains(where: { $0.id == id }) {
+            if let row = cards[id]?.host.rootView.content.row { show(row) }
+        }
     }
 
     /// A card that had many changes, as new, in its place. Not under the pointer.

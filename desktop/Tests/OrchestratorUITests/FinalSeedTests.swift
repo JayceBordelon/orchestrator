@@ -46,4 +46,14 @@ final class FinalSeedTests: XCTestCase {
     func testB63TextIsNotCutWhileAWidthMoves() throws {
         try check([7212], ["text cut while a card's width moves"])
     }
+
+    /// B64. A chip's name is laid out for the width the chip has while it moves.
+    func testB64AChipNameIsNotCutWhileAWidthMoves() throws {
+        try check([9128], ["text cut while a card's width moves"])
+    }
+
+    /// B65. A task of one line fills that line with its path.
+    func testB65ATaskOfOneLineKeepsItsPath() throws {
+        try check([5789], ["a task stops inside a clause"])
+    }
 }
