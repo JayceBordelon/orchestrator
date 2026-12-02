@@ -262,6 +262,28 @@ fn first_pane_id_in_layout(layout: &LayoutSnapshot) -> Option<u32> {
 }
 
 /// Capture the current app state into a serializable snapshot.
+impl SessionSnapshot {
+    /// As it is kept on the disk. Nothing is found by a title, so a secret in one is not
+    /// kept. What a handoff carries stays as it is, the new server shows it.
+    pub(crate) fn without_secrets(mut self) -> Self {
+        fn masked(title: &mut Option<String>) {
+            if let Some(title) = title {
+                *title = crate::secrets::masked(title);
+            }
+        }
+        for workspace in &mut self.workspaces {
+            masked(&mut workspace.custom_name);
+            for tab in &mut workspace.tabs {
+                masked(&mut tab.custom_name);
+                for pane in tab.panes.values_mut() {
+                    masked(&mut pane.label);
+                }
+            }
+        }
+        self
+    }
+}
+
 pub fn capture(
     workspaces: &[Workspace],
     terminals: &std::collections::HashMap<
@@ -911,6 +933,35 @@ mod tests {
         assert_eq!(workspace.active_tab, second_tab);
         assert_eq!(workspace.tabs[0].custom_name.as_deref(), Some("main"));
         assert_eq!(workspace.tabs[1].custom_name.as_deref(), Some("logs"));
+    }
+
+    #[test]
+    fn a_secret_in_a_title_is_not_kept() {
+        let mut state = state_with_workspaces(&["one"]);
+        state.workspaces[0].set_custom_name("password=hunter2x!9Qz".into());
+        state.workspaces[0].tabs[0].set_custom_name("the token: hunter2x!9Qz".into());
+        let pane = state.workspaces[0].tabs[0].root_pane;
+        let terminal = state.workspaces[0].tabs[0].panes[&pane]
+            .attached_terminal_id
+            .clone();
+        state.terminals.get_mut(&terminal).unwrap().manual_label = Some("pass=hunter2x!9Qz".into());
+
+        let kept = capture_from_state(&state);
+        assert_eq!(
+            kept.workspaces[0].custom_name.as_deref(),
+            Some("password=hunter2x!9Qz"),
+            "a handoff carries it as it is"
+        );
+        let kept = serde_json::to_string(&kept.without_secrets()).unwrap();
+        assert!(
+            !kept.contains("hunter2") && kept.matches("⟦secret 1⟧").count() == 3,
+            "{kept}"
+        );
+        assert_eq!(
+            state.workspaces[0].custom_name.as_deref(),
+            Some("password=hunter2x!9Qz"),
+            "what is shown is the drawer's to mask"
+        );
     }
 
     #[test]

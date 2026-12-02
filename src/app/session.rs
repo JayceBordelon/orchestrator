@@ -47,7 +47,8 @@ impl App {
                 &self.terminal_runtimes,
                 self.state.active,
                 self.state.selected,
-            );
+            )
+            .without_secrets();
             let history = self.persist_pane_history.then(|| {
                 crate::persist::capture_history(
                     &snapshot,

@@ -85,9 +85,10 @@ fn start_server_inner(
     server_stop: Option<ServerStop>,
 ) -> std::io::Result<ServerHandle> {
     let path = socket_path();
-    prepare_socket_path(&path)?;
+    let place = prepare_socket_path(&path)?;
 
     let listener = bind_local_listener(&path)?;
+    drop(place);
     restrict_socket_permissions(&path)?;
     let identity = socket_file_identity(&path)?;
     info!(path = %path.display(), "api server listening");
@@ -292,7 +293,7 @@ fn retired_pane_graphics_method_error(line: &str, id: &str) -> Option<ErrorRespo
     })
 }
 
-fn prepare_socket_path(path: &Path) -> std::io::Result<()> {
+fn prepare_socket_path(path: &Path) -> std::io::Result<crate::ipc::SocketPlace> {
     crate::ipc::prepare_socket_path(path, |path| {
         format!(
             "Orchestrator is already running (socket busy at {})",

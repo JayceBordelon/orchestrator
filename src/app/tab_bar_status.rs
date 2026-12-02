@@ -685,7 +685,8 @@ mod tests {
             " ",
         );
         app.handle_tab_bar_status_tasks(std::time::Instant::now());
-        for _ in 0..50 {
+        // The system can hold a program for seconds before its first instruction.
+        for _ in 0..2000 {
             if descendant_started.exists() {
                 break;
             }

@@ -4,8 +4,10 @@ import hashlib
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -223,6 +225,48 @@ class RenameTest(unittest.TestCase):
         before = self.tree()
         self.assertIn("was changed after the rename", self.call("--undo", ok=False))
         self.assertEqual(self.tree(), before)
+
+    def test_refuses_while_an_old_runtime_stands_and_takes_no_connection(self):
+        # A server that is stopped refuses connections once enough wait, as a dead one does.
+        code = ("import socket,sys,time\ns=socket.socket(socket.AF_UNIX);s.bind(sys.argv[1])\n"
+                "s.listen(1);print(1,flush=True);time.sleep(60)")
+        for name in ("build.sock", "build-client.sock", "sessions/work/build.sock"):
+            path = self.home / ".config/build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            server = subprocess.Popen([sys.executable, "-I", "-c", code, str(path)], stdout=subprocess.PIPE)
+            try:
+                server.stdout.readline()
+                server.send_signal(signal.SIGSTOP)
+                full = False
+                for _ in range(200):
+                    probe = socket.socket(socket.AF_UNIX)
+                    probe.setblocking(False)
+                    try:
+                        probe.connect(str(path))
+                    except ConnectionRefusedError:
+                        full = True
+                        break
+                    except OSError:
+                        pass
+                    finally:
+                        probe.close()
+                before = self.tree()
+                said = self.call("--apply", ok=False)
+                self.assertEqual(self.tree(), before, name)
+                if sys.platform == "darwin":
+                    self.assertTrue(full, name)
+                    self.assertIn(f"process {server.pid}", said, name)
+                    self.assertIn("nothing was ended", said, name)
+            finally:
+                server.kill()
+                server.wait()
+                server.stdout.close()
+                path.unlink()
+        # And goes on when nothing has one, whatever file a dead one left.
+        left = socket.socket(socket.AF_UNIX)
+        left.bind(str(self.home / ".config/build/build.sock"))
+        left.close()
+        self.call("--apply")
 
     def test_refuses_while_an_old_runtime_is_up(self):
         server = socket.socket(socket.AF_UNIX)

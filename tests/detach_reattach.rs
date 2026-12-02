@@ -241,7 +241,8 @@ fn read_pane_tty_size_after_marker(
 ) -> (u16, u16) {
     pane_send_text(socket_path, pane_id, &format!("echo {marker}; stty size\n"));
 
-    let deadline = Instant::now() + timeout;
+    // The system can hold a program for seconds before its first instruction.
+    let deadline = Instant::now() + timeout.max(Duration::from_secs(30));
     let mut last_text = String::new();
     while Instant::now() < deadline {
         last_text = pane_read_recent_text(socket_path, pane_id);

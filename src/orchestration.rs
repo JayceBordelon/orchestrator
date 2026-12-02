@@ -87,10 +87,17 @@ impl Journal {
             file: Some(path),
             ..Self::default()
         };
+        let mut unmasked = false;
         for line in text.lines() {
             journal.file_lines += 1;
-            if let Ok(entry) = serde_json::from_str::<OrchestrationEntry>(line) {
+            if let Ok(mut entry) = serde_json::from_str::<OrchestrationEntry>(line) {
                 journal.next_seq = journal.next_seq.max(entry.seq);
+                // Written before it was masked, or by rules that knew less.
+                if let Some(text) = &entry.text {
+                    let masked = kept(text);
+                    unmasked |= masked != *text;
+                    entry.text = Some(masked);
+                }
                 journal.keep(entry);
             }
         }
@@ -99,7 +106,7 @@ impl Journal {
         }
         journal.next_seq = journal.next_seq.max(now);
         // A crash can leave half a line behind. The next one starts clean.
-        if !text.is_empty() && !text.ends_with('\n') {
+        if unmasked || !text.is_empty() && !text.ends_with('\n') {
             journal.rewrite();
         }
         journal
@@ -160,7 +167,7 @@ impl Journal {
             by,
             name,
             from_pane_id,
-            text: text.map(cut),
+            text: text.map(kept),
         };
         self.append(&entry);
         self.keep(entry);
@@ -197,9 +204,11 @@ impl Journal {
         self.next_seq += 1;
         // One line, so it can not shift what was asked below it.
         let what = answer.what.replace(|ch: char| ch.is_control(), " ");
-        let what = crate::secrets::masked(&what);
+        // Masked whole and then cut, because half a secret is not known as one.
+        let what = crate::secrets::masked(window(&what));
         let what = what.chars().take(MAX_ANSWER).collect::<String>();
-        let screen = crate::secrets::masked(&screen[screen.len() - tail(screen)..]);
+        let screen = crate::secrets::masked(screen);
+        let screen = &screen[screen.len() - tail(&screen)..];
         let entry = OrchestrationEntry {
             seq: self.next_seq,
             at_ms: now_ms(),
@@ -386,6 +395,21 @@ fn tail(screen: &str) -> usize {
     screen.len() - start
 }
 
+/// Text as it is kept: without secrets, and not longer than it may be. What a person
+/// wrote goes out as it is, only the record of it is masked.
+fn kept(text: &str) -> String {
+    cut(&crate::secrets::masked(window(text)))
+}
+
+/// More than is kept, so what is cut off is no half of a secret that is kept.
+fn window(text: &str) -> &str {
+    let mut end = text.len().min(MAX_TEXT_BYTES * 8);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 fn cut(text: &str) -> String {
     if text.len() <= MAX_TEXT_BYTES {
         return text.to_owned();
@@ -523,6 +547,69 @@ mod tests {
         assert_eq!(seqs.len(), 3);
         assert_eq!(seqs[1], seqs[0] + 1, "by one within a run");
         assert!(seqs[2] > seqs[1], "never back over a restart");
+    }
+
+    /// No text of a secret is on disk, whichever step it came with and however long
+    /// what stands before and behind it is.
+    #[test]
+    fn what_is_kept_is_masked_before_it_is_cut() {
+        const SECRET: &str = "sk-abcdefghijklmnop1234QRST";
+        let dir = temp_dir("masked");
+        let on_disk = || std::fs::read_to_string(dir.join(FILE_NAME)).unwrap();
+        // As a runtime of before wrote it.
+        let old = OrchestrationEntry {
+            seq: 1,
+            at_ms: 1,
+            kind: OrchestrationKind::Prompted,
+            pane_id: "w1:p2".into(),
+            parent_pane_id: None,
+            source: None,
+            by: None,
+            name: None,
+            from_pane_id: None,
+            text: Some(format!("old {SECRET} old")),
+        };
+        let line = serde_json::to_string(&old).unwrap();
+        std::fs::write(dir.join(FILE_NAME), format!("{line}\n")).unwrap();
+        let mut journal = Journal::open(&dir);
+        assert!(!on_disk().contains("sk-abc"), "{}", on_disk());
+        assert!(on_disk().contains("old ⟦secret 1⟧ old"));
+
+        for length in (0..MAX_TEXT_BYTES + 40).step_by(97) {
+            let text = format!("{} {SECRET} tail", "x".repeat(length));
+            for kind in [OrchestrationKind::Prompted, OrchestrationKind::Progress] {
+                journal.record(kind, "w1:p2", None, None, Some(&text));
+            }
+        }
+        // Wherever the end of the screen is cut, in the name, the sign or the value.
+        for behind in 0..MAX_TEXT_BYTES / 2 + 60 {
+            if !(MAX_TEXT_BYTES / 2 - 60..).contains(&behind) && behind % 131 != 0 {
+                continue;
+            }
+            let screen = format!(
+                "{} password: {SECRET}\n{}",
+                "a".repeat(50),
+                "b".repeat(behind)
+            );
+            let answer = Answer {
+                what: format!("{}{SECRET}", "y ".repeat(behind % 110)),
+                source: AnswerSource::Unknown,
+                from_pane_id: None,
+                by: None,
+            };
+            journal.record_answer("w1:p2", answer, &screen);
+        }
+        let kept = on_disk();
+        for part in ["sk-abc", "abcdef", "ghijkl", "mnop12", "34QRST"] {
+            assert!(!kept.contains(part), "{part}");
+        }
+        assert!(journal.after(0, 5000).iter().all(|entry| {
+            entry
+                .text
+                .as_ref()
+                .is_none_or(|text| text.len() <= MAX_TEXT_BYTES)
+        }));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// What a client asks after a start is what came since the last it saw.

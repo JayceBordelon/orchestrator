@@ -428,9 +428,10 @@ impl HeadlessServer {
     ) -> io::Result<Self> {
         let should_quit = server_stop.flag().clone();
         let client_path = client_socket_path();
-        prepare_socket_path(&client_path)?;
+        let place = prepare_socket_path(&client_path)?;
 
         let listener = bind_local_listener(&client_path)?;
+        drop(place);
         restrict_socket_permissions(&client_path)?;
         let client_socket_identity = socket_file_identity(&client_path)?;
         #[cfg(unix)]
@@ -446,6 +447,16 @@ impl HeadlessServer {
         #[cfg(windows)]
         spawn_windows_client_accept_thread(listener, should_quit.clone(), server_event_tx.clone())?;
 
+        let mut app = app;
+        if let Some(said) = crate::ipc::take_without_place() {
+            app.orchestration.record(
+                crate::api::schema::OrchestrationKind::Server,
+                "",
+                None,
+                None,
+                Some(&said),
+            );
+        }
         let server_keybindings = app_keybindings(&app);
         let headless_size = app.state.headless_size;
         let (server_config_diagnostic, server_config_diagnostic_without_keybindings) =

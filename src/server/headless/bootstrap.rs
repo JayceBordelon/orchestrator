@@ -1,8 +1,46 @@
 use super::*;
 
 /// Run the headless server. This is the entry point called from main.rs.
+/// For tests on a real runtime. One that is killed, or whose run was, ends nothing.
+#[cfg(all(unix, debug_assertions))]
+fn end_with_the_test() {
+    let owner = std::env::var("ORCHESTRATOR_RT_TEST_OWNER").map(|text| text.parse::<libc::pid_t>());
+    let Ok(Ok(owner)) = owner else { return };
+    let watch = crate::thread_spawn::spawn_named("test-owner", move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        // SAFETY: signal 0 only asks, and the other goes to this process itself.
+        unsafe {
+            if libc::kill(owner, 0) != 0 {
+                libc::kill(libc::getpid(), libc::SIGTERM);
+                return;
+            }
+        }
+    });
+    if let Err(err) = watch {
+        tracing::warn!(%err, "the test is not watched");
+    }
+}
+
+/// A start as slow as one whose new binary macOS looks through first: nothing is served
+/// before this file is there.
+#[cfg(all(unix, debug_assertions))]
+fn be_slow_for_the_test() {
+    let Some(file) = std::env::var_os("ORCHESTRATOR_RT_TEST_START_WHEN") else {
+        return;
+    };
+    while !std::path::Path::new(&file).exists() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 pub fn run_server() -> io::Result<()> {
     let launcher_warning = crate::platform::leave_launcher_job();
+    crate::server::autodetect::tell_started_pid();
+    #[cfg(all(unix, debug_assertions))]
+    {
+        end_with_the_test();
+        be_slow_for_the_test();
+    }
     crate::platform::ignore_server_hangup();
     let args: Vec<String> = std::env::args().collect();
     let handoff_import = args.get(2).map(String::as_str) == Some("--handoff-import");
@@ -48,11 +86,17 @@ pub fn run_server() -> io::Result<()> {
     ) {
         Ok(server) => server,
         Err(err) if err.kind() == io::ErrorKind::AddrInUse => {
-            eprintln!("error: Orchestrator server is already running");
+            tracing::error!(api_socket = %api::socket_path().display(), "Orchestrator server is already running");
+            eprintln!("error: Orchestrator server is already running ({err})");
             eprintln!("api socket: {}", api::socket_path().display());
+            crate::server::autodetect::let_the_starter_see();
             std::process::exit(1);
         }
-        Err(err) => return Err(err),
+        Err(err) => {
+            tracing::error!(%err, api_socket = %api::socket_path().display(), "the server could not start");
+            crate::server::autodetect::let_the_starter_see();
+            return Err(err);
+        }
     };
 
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -81,11 +125,17 @@ pub fn run_server() -> io::Result<()> {
         ) {
             Ok(server) => server,
             Err(err) if err.kind() == io::ErrorKind::AddrInUse => {
-                eprintln!("error: Orchestrator server is already running");
+                tracing::error!(client_socket = %client_socket_path().display(), "Orchestrator server is already running");
+                eprintln!("error: Orchestrator server is already running ({err})");
                 eprintln!("client socket: {}", client_socket_path().display());
-                std::process::exit(1);
+                crate::server::autodetect::let_the_starter_see();
+            std::process::exit(1);
             }
-            Err(err) => return Err(err),
+            Err(err) => {
+                tracing::error!(%err, client_socket = %client_socket_path().display(), "the server could not start");
+            crate::server::autodetect::let_the_starter_see();
+                return Err(err);
+            }
         };
 
         info!(

@@ -3107,10 +3107,11 @@ impl SshStdioBridge {
         noninteractive: bool,
         should_stop: Arc<AtomicBool>,
     ) -> io::Result<Self> {
-        crate::ipc::prepare_socket_path(&local_socket, |path| {
+        let place = crate::ipc::prepare_socket_path(&local_socket, |path| {
             format!("remote bridge is already listening at {}", path.display())
         })?;
         let listener = crate::ipc::bind_private_local_listener(&local_socket)?;
+        drop(place);
         let socket_identity = crate::ipc::socket_file_identity(&local_socket)?;
         if let Err(err) =
             crate::ipc::restrict_socket_permissions(&local_socket, BRIDGE_SOCKET_PERMISSION_MODE)

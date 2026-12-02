@@ -22,6 +22,8 @@ pub enum OrchestrationKind {
     Progress,
     /// Something about staying awake was set, held or released. Since 0.9.6.
     Awake,
+    /// Something of the server itself that the person should know. Since 0.9.6.
+    Server,
     /// A kind from a newer version.
     #[serde(other)]
     Other,

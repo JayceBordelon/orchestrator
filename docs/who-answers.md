@@ -26,7 +26,8 @@ runtime asks the kernel who a caller is and never believes a request.
 
 A process can give its own connection away. The kernel names only the process that used
 the other end last, so when every end is shut before the runtime looks, or the opener
-uses the socket right after the other, the opener counts alone. That needs the opener
+uses the socket right after the other, the opener counts alone. On Linux the kernel names who connected and nobody else, so there
+it always does. That needs the opener
 to help, and a process that helps could as well send the request itself.
 
 
