@@ -46,4 +46,9 @@ final class FinalSeedTests: XCTestCase {
     func testB63TextIsNotCutWhileAWidthMoves() throws {
         try check([7212], ["text cut while a card's width moves"])
     }
+
+    /// B65. A task of one line fills that line with its path.
+    func testB65ATaskOfOneLineKeepsItsPath() throws {
+        try check([5789], ["a task stops inside a clause"])
+    }
 }

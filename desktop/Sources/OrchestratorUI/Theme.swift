@@ -362,24 +362,40 @@ struct Lines: View {
     }
 
     /// The last line, when it ends inside a word wider than the card, goes on with
-    /// that word to its end and is cut there only (B44). A path is no clause.
+    /// that word to its end and is cut there only (B44). A path is no clause: it
+    /// fills the last line, spaces and all, also when it would start the next (B65).
     static func filled(_ text: String, _ lines: [String], font: NSFont, room: CGFloat) -> [String] {
         guard var last = lines.last else { return lines }
         func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
         let kept = lines.reduce(0) { $0 + $1.filter { !$0.isWhitespace }.count }
-        var start = 0
-        for word in text.split(whereSeparator: \.isWhitespace) {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        var start = 0, through: Int?
+        for (index, word) in words.enumerated() {
             let end = start + word.count
             defer { start = end }
             guard end > kept else { continue }
-            guard start < kept, width(String(word)) > room else { return lines }
-            for character in word.dropFirst(kept - start) {
-                guard width(last + String(character)) <= room else { break }
+            if through == nil {
+                guard start <= kept else { return lines }
+                // A path goes on over its spaces up to its last part.
+                if word.contains("/") {
+                    through = words.indices.dropFirst(index).prefix { words[$0].contains("/") || words[($0 + 1)...].first?.contains("/") == true }.last
+                } else if width(String(word)) > room {
+                    through = index
+                } else {
+                    return lines
+                }
+            }
+            guard let through, index <= through else { break }
+            if start >= kept, !last.isEmpty {
+                guard width(last + " " + String(word.prefix(1))) <= room else { break }
+                last.append(" ")
+            }
+            for character in word.dropFirst(max(kept - start, 0)) {
+                guard width(last + String(character)) <= room else { return Array(lines.dropLast()) + [last] }
                 last.append(character)
             }
-            return Array(lines.dropLast()) + [last]
         }
-        return lines
+        return Array(lines.dropLast()) + [last]
     }
 
     /// A name of more lines than there are, without its middle.
