@@ -260,8 +260,8 @@ enum Oracles {
 
     /// The picture as a whole: something is drawn all over it, and each text on
     /// a card keeps 4.5 against what is drawn behind it.
-    static func contrast(_ rig: BreakerRig) -> [Violation] {
-        guard let image = rig.worldImage(1) else { return [Violation(kind: "no picture", detail: "")] }
+    static func contrast(_ rig: BreakerRig, world given: CGImage?? = .none) -> [Violation] {
+        guard let image = given ?? rig.worldImage(1) else { return [Violation(kind: "no picture", detail: "")] }
         let world = NSBitmapImageRep(cgImage: image)
         var out: [Violation] = []
         let size = rig.size

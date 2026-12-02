@@ -74,10 +74,13 @@ struct Banner: View {
     @Environment(\.textScale) private var scale
     @Environment(\.isSeen) private var isSeen
 
-    /// Whole lines only, so none is cut and none needs a fade.
+    /// Whole lines, and where there are more the next one shows that softly.
     private var lines: CGFloat {
-        let font = TextStyle.small.nsFont(scale), line = (font.ascender - font.descender + font.leading).rounded(.up)
-        return max((most / line).rounded(.down), 1) * line
+        max((most / line).rounded(.down), 1) * line
+    }
+    private var line: CGFloat {
+        let font = TextStyle.small.nsFont(scale)
+        return (font.ascender - font.descender + font.leading).rounded(.up)
     }
 
     var body: some View {
@@ -85,7 +88,7 @@ struct Banner: View {
         // long one scrolls by itself.
         HStack(alignment: .top, spacing: Theme.unit) {
             Fit(text, isLow ? .small : .body, color: stays ? Theme.color(.needsYou) : Theme.text)
-                .modifier(Tall(limit: isLow ? lines : min(90 * max(scale, 1), most), fades: !isLow))
+                .modifier(Tall(limit: isLow ? lines + line * 0.6 : min(90 * max(scale, 1), most), fades: true, fade: isLow ? line * 0.6 : Theme.fade))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, isLow ? 1 : 4)
             VStack(alignment: .trailing, spacing: 2) {
@@ -204,6 +207,7 @@ struct PaletteView: View {
     /// The height there is for it.
     var most: CGFloat = 520
     @State var query = ""
+    @Environment(\.textScale) private var scale
     @State private var index = 0
     @FocusState private var focused: Bool
 
@@ -255,7 +259,7 @@ struct PaletteView: View {
             TextField("", text: $query)
                 .textFieldStyle(.plain)
                 .modifier(Prompt(text: "Find an agent, or write a message", isEmpty: query.isEmpty))
-                .font(TextStyle.field.font(1))
+                .font(TextStyle.field.font(scale))
                 .padding(2 * Theme.unit)
                 .focused($focused)
                 .onSubmit { run(items) }
@@ -290,7 +294,9 @@ struct PaletteView: View {
                 .accessibilityAddTraits(row == index ? .isSelected : [])
             }
               }
+              .padding(.bottom, Theme.fade)
             }
+            .modifier(FootFade(over: Theme.fade))
             .frame(maxHeight: 420)
             .fixedSize(horizontal: false, vertical: false)
         }

@@ -52,12 +52,13 @@ struct Tall: ViewModifier {
     let limit: CGFloat
     /// What is more than there is room for goes out softly at the foot.
     var fades = false
+    var fade = Theme.fade
 
     func body(content: Content) -> some View {
         ViewThatFits(in: .vertical) {
             content
             if fades {
-                ScrollView { content.padding(.bottom, Theme.fade) }.modifier(FootFade(over: Theme.fade))
+                ScrollView { content.padding(.bottom, fade) }.modifier(FootFade(over: fade))
             } else {
                 ScrollView { content }
             }

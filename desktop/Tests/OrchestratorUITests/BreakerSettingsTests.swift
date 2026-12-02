@@ -197,12 +197,18 @@ final class BreakerSettingsTests: XCTestCase {
         func isCut(_ line: BreakerEye.Line) -> Bool { line.text.contains("…") || line.text.hasSuffix("...") }
         let cut = lines.filter { isCut($0) && $0.box.maxY < foot }, strange = known.map { known in lines.filter { $0.box.maxY < foot && Self.strange($0.text, known) && !Self.isGhost($0, lines, known) } } ?? []
         if !cut.isEmpty || !strange.isEmpty {
-            let again = others()
+            let again = cut.isEmpty ? [] : others()
             let sure = cut.filter { line in again.allSatisfy { $0.contains { isCut($0) && near($0.box, line.box) } } }
             if !sure.isEmpty { out.append(Violation(kind: "an ellipsis", detail: "\(sure.map(\.text))")) }
-            // All three, small letters are misread at one scale or another. A line that
-            // is not there at another scale is no proof that it reads well.
-            for line in strange where again.allSatisfy({ $0.filter { near($0.box, line.box) && $0.text.filter(\.isLetter).count >= 8 }.contains { Self.strange($0.text, known!) } || $0.filter { near($0.box, line.box) }.isEmpty }) {
+            // Read again by itself, enlarged, with nothing else in the picture: what is
+            // misread among much else is read there. A garble stays one.
+            for line in strange where [3, 4].allSatisfy({ scale in
+                guard let other = BreakerEye.ink(view, dark: dark, scale: scale) else { return true }
+                let place = line.box.insetBy(dx: -24, dy: -8).intersection(CGRect(origin: .zero, size: size))
+                let alone = BreakerEye.lines(other, dark: dark, only: place).filter { $0.text.filter(\.isLetter).count >= 4 }
+                // The whole of it is strange, or is lost: nothing in the place reads well.
+                return !alone.contains { !Self.strange($0.text, known!) && $0.text.filter(\.isLetter).count >= 6 }
+            }) {
                 print("strange: \(line.text), likeness \(BreakerReader.share(of: line.text.folding(options: .diacriticInsensitive, locale: nil), in: known!))"); out.append(Violation(kind: "text over text", detail: "'\(line.text)' is no text of the page"))
             }
         }
@@ -297,6 +303,29 @@ final class BreakerSettingsTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(scrolled, 10, "no page reaches its foot")
+    }
+
+    /// The cells of a list, `BREAKER_LIST=file` with lines of WxH, scale, page, look.
+    func testSettingsOnNamedCells() throws {
+        guard let list = ProcessInfo.processInfo.environment["BREAKER_LIST"] else { throw XCTSkip("not asked to") }
+        let rig = try rig()
+        defer { rig.close() }
+        let known = Dictionary(uniqueKeysWithValues: SettingsPage.allCases.map { ($0, reference(rig, $0)) })
+        var failing = 0, count = 0
+        for line in try String(contentsOfFile: list, encoding: .utf8).split(separator: "\n") {
+            let part = line.split(separator: " ").map(String.init), numbers = part[0].split(separator: "x").compactMap { Double($0) }
+            guard let page = SettingsPage.allCases.first(where: { "\($0)" == part[2] }) else { continue }
+            let dark = part[3] == "dark"
+            try autoreleasepool {
+                rig.model.show(page)
+                rig.open(CGSize(width: numbers[0], height: numbers[1]), scale: CGFloat(Double(part[1])!), dark: dark)
+                let found = try faults(rig, dark: dark, title: page.title, known: known[page])
+                count += 1
+                if !found.isEmpty { failing += 1; print("named: \(line): \(found.map(\.detail))") }
+            }
+        }
+        print("named: \(count - failing) pass of \(count)")
+        XCTAssertEqual(failing, 0)
     }
 
     /// One page at one size, a picture of it and what is read. BREAKER_SIZE=WxH,
@@ -418,6 +447,16 @@ final class BreakerSettingsTests: XCTestCase {
             let three = label("Something that was cut…", rig.layout.panel.minX + 40, mid)
             if try !kinds().contains("an ellipsis") { report += "\(name): an ellipsis is not found\n" }
             three.removeFromSuperview()
+            for (edge, x, y) in [("left", -3, 200), ("right", size.width - 20, 200), ("top", 300, -8), ("foot", 300, size.height - 10)] as [(String, CGFloat, CGFloat)] {
+                let field = label("Words", x, y)
+                if try !kinds().contains("drawn at the \(edge) edge of the window") { report += "\(name): the \(edge) edge is not judged\n" }
+                field.removeFromSuperview()
+            }
+            let parts = rig.view!.subviews.filter { !$0.isHidden }
+            parts.forEach { $0.isHidden = true }
+            let found = try kinds()
+            if !found.contains("nothing can be read"), !found.contains("nothing is drawn") { report += "\(name): an empty window is not found, \(found)\n" }
+            parts.forEach { $0.isHidden = false }
         } }
         print("plant: the least likeness of a clean line is \(least)")
         XCTAssertEqual(report, "")

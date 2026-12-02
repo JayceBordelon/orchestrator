@@ -129,6 +129,131 @@ final class BreakerPlanTests: XCTestCase {
         }
     }
 
+    // MARK: The terminal, rows 76 to 78 and 82 to 89
+
+    /// Row 76. The person's lines by their ground and their mark alone.
+    func testOnlyThePersonsLinesAreFound() {
+        func find(_ rows: [(String, Bool)]) -> [SaidLines.Item] {
+            SaidLines.find(rows: rows.count) { row, column in
+                let text = Array(rows[row].0)
+                return column < text.count ? (String(text[column]), rows[row].1) : nil
+            }
+        }
+        XCTAssertEqual(find([("⏺ said", false), ("> Make it faster", true), ("⏺ next", false)]).map(\.text), ["Make it faster"])
+        // One that wraps is one, and what follows it is not its.
+        XCTAssertEqual(find([("> first line", true), ("  second line", true), ("⏺ next", false)]).map(\.text), ["first line\nsecond line"])
+        // A mark without a ground is a program's own quote, a ground without a mark a diff or a menu.
+        XCTAssertEqual(find([("> quoted", false), ("+ added", true), ("x > y", true)]), [])
+        XCTAssertEqual(find([("❯ asked so", true)]).map(\.text), ["asked so"])
+        XCTAssertEqual(find([("> one", true), ("⏺", false), ("> two", true)]).map(\.rows), [0...0, 2...2])
+        XCTAssertEqual(find([]), [])
+        XCTAssertEqual(find([(">", true)]), [])
+    }
+
+    /// Row 77. What is copied has the person's lines as they came, with nothing of
+    /// the bubbles the app draws.
+    func testASelectionHasThePersonsLinesAsTheyCame() throws {
+        let (rig, host) = try terminal("⏺ over it\n\u{1b}[48;5;237m> Make the renderer faster and check everything \u{1b}[0m\n⏺ under it\n")
+        defer { rig.close() }
+        rig.turn(3)
+        XCTAssertFalse(rig.said.isEmpty)
+        host.screen.selectAll()
+        let text = try XCTUnwrap(host.screen.getSelection())
+        XCTAssertTrue(text.contains("Make the renderer faster and check everything"), text)
+        XCTAssertTrue(text.contains("over it") && text.contains("under it"))
+        XCTAssertTrue(text.components(separatedBy: "Make the renderer faster").count == 2, "the person's line is there twice")
+    }
+
+    /// Row 78. Gold only where a bullet starts a row.
+    func testTheGoldBulletIsOnlyAtTheStartOfARow() throws {
+        for dark in [true, false] {
+            let (rig, host) = try terminal("⏺ starts a row\nabc ⏺ in the middle\n\u{1b}[31m⏺ with a color of its own\u{1b}[0m\n", dark: dark)
+            defer { rig.close() }
+            rig.turn(3)
+            let warm = try [(0, 0), (1, 4), (2, 0)].map { try warmth(rig, host, $0.0, $0.1) }
+            print("gold: \(dark ? "dark" : "light") \(warm)")
+            XCTAssertGreaterThan(warm[0], 0.2, "the one that starts a row")
+            XCTAssertLessThan(warm[1], 0.08, "one in the middle is not gold")
+            XCTAssertGreaterThan(warm[2], 0.05, "a red one keeps its own")
+        }
+    }
+
+    /// How much redder than blue the ink of a cell is.
+    private func warmth(_ rig: BreakerRig, _ host: TerminalHost, _ row: Int, _ column: Int) throws -> Double {
+        let pixels = try XCTUnwrap(rig.ink(host.screen, 2)), terminal = host.screen.getTerminal()
+        let wide = host.screen.frame.width / CGFloat(terminal.cols), tall = host.screen.frame.height / CGFloat(terminal.rows)
+        var red = 0.0, blue = 0.0, count = 0.0
+        for y in Int((CGFloat(row) * tall) * 2)..<Int((CGFloat(row + 1) * tall) * 2) {
+            for x in Int(CGFloat(column) * wide * 2)..<Int(CGFloat(column + 1) * wide * 2) {
+                let c = pixels.at(x, y)
+                if c.a > 0.7 { red += c.r; blue += c.b; count += 1 }
+            }
+        }
+        return count == 0 ? 0 : (red - blue) / count
+    }
+
+    /// Rows 86 and 87. Colors as they were asked for, each cell at its place.
+    func testColorsAndWideCharactersAreWhereTheyShouldBe() throws {
+        let (rig, host) = try terminal("\u{1b}[38;2;200;40;10m█\u{1b}[0m\u{1b}[38;5;196m█\u{1b}[0m\u{1b}[48;2;10;200;90m \u{1b}[0m\u{1b}[7m \u{1b}[0m\n日本X\n👩‍👩‍👧‍👦Y\ne\u{301}Z\n")
+        defer { rig.close() }
+        rig.turn(3)
+        let pixels = try XCTUnwrap(rig.ink(host.screen, 2)), terminal = host.screen.getTerminal()
+        let wide = host.screen.frame.width / CGFloat(terminal.cols), tall = host.screen.frame.height / CGFloat(terminal.rows)
+        func middle(_ row: Int, _ column: Int) -> (r: Double, g: Double, b: Double, a: Double) {
+            pixels.at(Int((CGFloat(column) + 0.5) * wide * 2), Int((CGFloat(row) + 0.5) * tall * 2))
+        }
+        let one = middle(0, 0), two = middle(0, 1), three = middle(0, 2)
+        XCTAssertEqual(one.r, 200 / 255, accuracy: 0.06); XCTAssertEqual(one.b, 10 / 255, accuracy: 0.06)
+        XCTAssertGreaterThan(two.r - two.b, 0.4, "196 is red")
+        XCTAssertGreaterThan(three.g - three.r, 0.4, "a ground of true color")
+        XCTAssertGreaterThan(middle(0, 3).a, 0.5, "inverse")
+        // After two wide ones, four cells, so X stands in the fifth.
+        func inkIn(_ row: Int, _ column: Int) -> Bool {
+            var count = 0
+            for y in Int(CGFloat(row) * tall * 2)..<Int(CGFloat(row + 1) * tall * 2) { for x in Int(CGFloat(column) * wide * 2)..<Int(CGFloat(column + 1) * wide * 2) where pixels.at(x, y).a > 0.5 { count += 1 } }
+            return count > 6
+        }
+        XCTAssertTrue(inkIn(1, 0) && inkIn(1, 2) && inkIn(1, 4), "the wide ones and what follows")
+        XCTAssertFalse(inkIn(1, 5), "nothing after it")
+        XCTAssertTrue(inkIn(2, 2), "what follows an emoji of several")
+        XCTAssertTrue(inkIn(3, 1), "what follows a letter with its accent")
+    }
+
+    /// Row 137. Agents come and go while a page is open, while one types and while a
+    /// question waits. What was typed stays.
+    func testAgentsComeAndGoWhileSomethingIsOpen() throws {
+        let opens: [(String, (BreakerRig) -> Void)] = [
+            ("nothing", { _ in }), ("history", { $0.model.showsHistory = true }), ("palette", { $0.model.paletteShown = true }),
+            ("search", { $0.model.openSearch("w1:p1") }), ("detail", { if let id = $0.model.store.rows.first?.id { $0.model.select(id) } }),
+            ("draft", { $0.model.messageText?.put("half a thought", replacing: true) }),
+        ]
+        for (what, open) in opens {
+            let rig = try BreakerRig(size: CGSize(width: 1440, height: 900), scale: 1, dark: true, moves: false)
+            defer { rig.close() }
+            var world = BreakerWorld()
+            for (name, prompt) in BreakerSceneTests.day.prefix(4) { world.apply(.join(name, prompt)) }
+            show(rig, &world)
+            open(rig)
+            rig.turn(4)
+            let typed = rig.model.messageText?.string
+            for step in 0..<10 {
+                if step % 2 == 0 { world.apply(.join("new-\(step)", "Do it")) } else { world.apply(.leave(step % 3)) }
+                if step == 5 { world.apply(.ask(0, ["May I go on?"], ["Yes", "No"])) }
+                show(rig, &world)
+                rig.turn(3)
+                XCTAssertEqual(rig.model.messageText?.string, typed, "\(what), step \(step)")
+                XCTAssertEqual((Oracles.places(rig).filter { $0.kind != "pane under 100 pt" } + Oracles.drawn(rig)).map(\.kind), [], "\(what), step \(step)")
+            }
+            if what == "draft" { XCTAssertEqual(typed, "half a thought") }
+        }
+    }
+
+    private func terminal(_ screen: String, dark: Bool = true) throws -> (BreakerRig, TerminalHost) {
+        let rig = try BreakerRig(size: CGSize(width: 1180, height: 800), scale: 1, dark: dark, moves: false, screen: screen)
+        rig.turn(3)
+        return (rig, try XCTUnwrap(rig.terminal))
+    }
+
     /// A path put into a message is the same path to a shell.
     func testEveryFileNameStaysTheSamePath() throws {
         for name in ["plain.txt", "a b", "it's", "\"q\"", "$HOME", "`id`", "a\nb", "ü日本👩‍👩‍👧‍👦", "-rf", "a\\b", "*?[x]", "!history", "a;b&c|d", "~", "#x", "(a)", "tab\tx"] {
