@@ -34,6 +34,13 @@ public final class UnixSocket: @unchecked Sendable {
         } else if errno != ENOENT && errno != ENOTDIR {
             return .unknown
         }
+        // The folder may be reached by a link, the kernel names the real one (132).
+        let folder = (path as NSString).deletingLastPathComponent, name = (path as NSString).lastPathComponent
+        var names: Set<String> = [path]
+        if let real = realpath(folder, nil) {
+            names.insert(String(cString: real) + "/" + name)
+            free(real)
+        }
         var pids = [pid_t](repeating: 0, count: max(0, Int(proc_listallpids(nil, 0))) + 256)
         let found = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
         guard found > 0, Int(found) < pids.count else { return .unknown }
@@ -48,7 +55,7 @@ public final class UnixSocket: @unchecked Sendable {
                 continue
             }
             guard info.pbsi_uid == getuid() else { continue }
-            switch holds(pid, path) {
+            switch holds(pid, names) {
             case true?: return .process(pid)
             case false?: break
             case nil: sawAll = false
@@ -58,7 +65,7 @@ public final class UnixSocket: @unchecked Sendable {
     }
 
     /// Nil when the kernel does not say.
-    private static func holds(_ pid: pid_t, _ path: String) -> Bool? {
+    private static func holds(_ pid: pid_t, _ names: Set<String>) -> Bool? {
         let stride = MemoryLayout<proc_fdinfo>.stride
         errno = 0
         let size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
@@ -80,7 +87,7 @@ public final class UnixSocket: @unchecked Sendable {
             let bound = withUnsafeBytes(of: &info.psi.soi_proto.pri_un.unsi_addr.ua_sun.sun_path) { bytes in
                 String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
             }
-            if bound == path || bound == "/private" + path || "/private" + bound == path { return true }
+            if names.contains(bound) || names.contains("/private" + bound) || names.contains { "/private" + $0 == bound } { return true }
         }
         return false
     }

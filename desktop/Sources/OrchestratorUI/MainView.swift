@@ -168,16 +168,16 @@ struct PhaseView: View {
         }
     }
 
-    private func card(_ title: String, _ text: String, _ action: String?, logs: Bool = false) -> some View {
+    private func card(_ title: String, _ text: String, _ action: String?, logs: Bool = false, start: Bool = false) -> some View {
         // Taller than the pane, it scrolls. It is never cut.
         ViewThatFits(in: .vertical) {
-            cardBody(title, text, action, logs)
-            ScrollView { cardBody(title, text, action, logs) }
+            cardBody(title, text, action, logs, start)
+            ScrollView { cardBody(title, text, action, logs, start) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func cardBody(_ title: String, _ text: String, _ action: String?, _ logs: Bool) -> some View {
+    private func cardBody(_ title: String, _ text: String, _ action: String?, _ logs: Bool, _ start: Bool = false) -> some View {
         VStack(spacing: 1.5 * Theme.unit) {
             MarkView(height: 52)
             Fit(title, .big)

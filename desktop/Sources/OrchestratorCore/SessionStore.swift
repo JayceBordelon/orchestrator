@@ -104,7 +104,11 @@ public final class SessionStore: ObservableObject {
     private var startAttempted = false
     private var startingSince = Date()
     /// Who has the socket. For tests.
-    var holder: @Sendable (String) -> UnixSocket.Holder = { UnixSocket.holder(of: $0) }
+    var holder: @Sendable (String) -> UnixSocket.Holder = { UnixSocket.holder(of: $0) } { didSet { lastLook = nil } }
+    /// Since when the kernel does not say who has the socket.
+    @Published public private(set) var unknownSince: Date?
+    /// The last look at the kernel, which is a look at every process (133).
+    private var lastLook: (at: Date, path: String, holder: UnixSocket.Holder)?
     /// A start that takes longer than this without an answer says so.
     var patience: TimeInterval = 12
 
@@ -173,6 +177,7 @@ public final class SessionStore: ObservableObject {
     public func tryAgain() {
         // One that has the socket is asked again, and nothing is started over it.
         if phase.isThere {
+            lastLook = nil
             Task { await refresh() }
             return
         }
@@ -323,7 +328,14 @@ public final class SessionStore: ObservableObject {
     @discardableResult
     private func noAnswer() async -> Bool {
         let path = location.apiSocket, holder = holder
-        let found = await Task.detached { holder(path) }.value
+        let found: UnixSocket.Holder
+        if let last = lastLook, last.path == path, Date().timeIntervalSince(last.at) < 3 {
+            found = last.holder
+        } else {
+            found = await Task.detached { holder(path) }.value
+            lastLook = (Date(), path, found)
+        }
+        if case .unknown = found { unknownSince = unknownSince ?? Date() } else { unknownSince = nil }
         if case .live = phase { return true }
         let now: Phase
         switch found {

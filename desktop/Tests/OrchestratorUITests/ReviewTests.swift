@@ -440,6 +440,9 @@ final class ReviewTests: XCTestCase {
         let dump = "printf '\\033[2J\\033[1;31m──────────────\\n\\033[0m  error: the socket is in use by another server\\n   at src/server.rs:10\\n──────\\n' >&2; exit 1"
         guard case let .failed(why) = try await outcome(dump) else { return XCTFail("started") }
         XCTAssertEqual(why, "It did not start: the socket is in use by another server.")
+        XCTAssertEqual(
+            ServerLauncher.words(#"Error: Custom { kind: Other, error: "/a/b.sock does not answer like a Orchestrator runtime, leaving it alone" }"#),
+            "/a/b.sock does not answer like a Orchestrator runtime, leaving it alone")
         XCTAssertFalse(why.unicodeScalars.contains { $0.value < 32 || $0.value == 0x2500 }, why)
         for said in [
             "the runtime is not answering yet. Run `orchestrator runtime teardown` to end it", "error: not answering\nhint: orchestrator server stop --force", "kill 5715 and start again, please",
@@ -494,6 +497,10 @@ final class ReviewTests: XCTestCase {
         try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: location.apiSocket)
         XCTAssertEqual(UnixSocket.holder(of: link), .unknown)
         XCTAssertEqual(UnixSocket.holder(of: "/var/root/x"), .unknown)
+        // Its folder by a link (132).
+        let byLink = folder.path + "/by-link"
+        try FileManager.default.createSymbolicLink(atPath: byLink, withDestinationPath: folder.path)
+        XCTAssertEqual(UnixSocket.holder(of: byLink + "/" + (location.apiSocket as NSString).lastPathComponent), .process(other.processIdentifier))
         let store = SessionStore(location: location, launcher: ServerLauncher(binary: binary))
         let shell = getenv("SHELL").map { String(cString: $0) }
         setenv("SHELL", "/usr/bin/false", 1)
@@ -534,6 +541,159 @@ final class ReviewTests: XCTestCase {
         }
         XCTAssertEqual(store.phase, .offline("It did not start: the disk is full."))
         XCTAssertTrue(FileManager.default.fileExists(atPath: started.path))
+    }
+
+    /// 134. The app's own look at the kernel, with the kernel's answers refused one kind at a
+    /// time by the runtime's library (tests/support/kernel_hides.c). Without it, the same
+    /// program finds the holder, and with it the library is seen to answer.
+    func testWhatTheKernelRefusesIsUnknown() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../..").standardized
+        let folder = URL(fileURLWithPath: "/tmp/kh-\(getpid())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let core = root.appendingPathComponent("desktop/Sources/OrchestratorCore")
+        try Data("""
+            import Darwin
+            if CommandLine.arguments[1] == "--refused" {
+                errno = 0
+                print(proc_listallpids(nil, 0) == 0 && errno == EPERM ? "refused" : "answered")
+            } else {
+                switch UnixSocket.holder(of: CommandLine.arguments[1]) {
+                case let .process(pid): print("process \\(pid)")
+                case .nobody: print("nobody")
+                case .unknown: print("unknown")
+                }
+            }
+            """.utf8).write(to: folder.appendingPathComponent("main.swift"))
+        func run(_ tool: String, _ arguments: [String], _ environment: [String: String] = [:]) throws -> String {
+            let process = Process(), out = Pipe()
+            process.executableURL = URL(fileURLWithPath: tool)
+            process.arguments = arguments
+            process.environment = ["PATH": "/usr/bin:/bin", "HOME": folder.path, "TMPDIR": folder.path + "/"].merging(environment) { $1 }
+            process.standardOutput = out
+            process.standardError = out
+            try process.run()
+            let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0, "\(tool) \(arguments): \(text)")
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let look = folder.appendingPathComponent("look").path, library = folder.appendingPathComponent("hides.dylib").path
+        _ = try run("/usr/bin/xcrun", ["swiftc", "-O", "-module-cache-path", folder.path + "/cache", "-o", look,
+            core.appendingPathComponent("UnixSocket.swift").path, core.appendingPathComponent("Bincode.swift").path,
+            folder.appendingPathComponent("main.swift").path])
+        _ = try run("/usr/bin/xcrun", ["clang", "-dynamiclib", "-o", library, root.appendingPathComponent("tests/support/kernel_hides.c").path])
+        let socket = folder.appendingPathComponent("s").path
+        let other = Process()
+        other.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        other.arguments = ["-c", "import socket,sys,time\ns=socket.socket(socket.AF_UNIX)\ns.bind(sys.argv[1])\nprint('up',flush=True)\ntime.sleep(120)", socket]
+        let up = Pipe()
+        other.standardOutput = up
+        try other.run()
+        defer { other.terminate() }
+        _ = up.fileHandleForReading.readData(ofLength: 2)
+        XCTAssertEqual(try run(look, [socket]), "process \(other.processIdentifier)", "the control")
+        XCTAssertEqual(try run(look, ["--refused"], ["DYLD_INSERT_LIBRARIES": library, "KERNEL_HIDES": "list"]), "refused", "the library answers")
+        XCTAssertEqual(try run(look, [socket], ["DYLD_INSERT_LIBRARIES": library]), "process \(other.processIdentifier)", "it refuses nothing by itself")
+        for hidden in ["list", "others", "descriptors", "sockets"] {
+            XCTAssertEqual(try run(look, [socket], ["DYLD_INSERT_LIBRARIES": library, "KERNEL_HIDES": hidden]), "unknown", hidden)
+            XCTAssertEqual(try run(look, [socket + "x"], ["DYLD_INSERT_LIBRARIES": library, "KERNEL_HIDES": hidden]), "unknown", "nobody, as far as it can say: \(hidden)")
+        }
+    }
+
+    /// 133: the kernel is looked at once in three seconds, and what it does not say is noted
+    /// with its time.
+    @MainActor
+    func testTheKernelIsAskedSeldom() async throws {
+        let folder = URL(fileURLWithPath: "/tmp/sa-\(getpid())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let binary = folder.appendingPathComponent("server"), started = folder.appendingPathComponent("started")
+        try Data("#!/bin/sh\ntouch \(started.path)\necho 'not answering yet'\necho 'orchestrator: the system does not say whether a runtime is there, and nothing answers yet, its log is /a/b.log. Nothing was ended and nothing was started.' >&2\n".utf8).write(to: binary)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+        let store = SessionStore(location: RuntimeLocation(directory: folder), launcher: ServerLauncher(binary: binary, environment: ["PATH": "/usr/bin:/bin", "HOME": folder.path]))
+        final class Count: @unchecked Sendable { var looks = 0 }
+        let count = Count()
+        store.holder = { _ in count.looks += 1; return .unknown }
+        for _ in 0..<5 { await store.refresh() }
+        XCTAssertEqual(count.looks, 1, "once in three seconds")
+        guard case .there(_, waits: true) = store.phase else { return XCTFail("\(store.phase)") }
+        XCTAssertNotNil(store.unknownSince)
+        // Who is found later ends the offer.
+        store.holder = { _ in .process(1) }
+        store.tryAgain()
+        for _ in 0..<40 where store.unknownSince != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(store.unknownSince)
+    }
+
+    /// 117 against the real runtime, when its binary is given: one that has the place and
+    /// never answers, and one that the kernel does not tell, in a home of the test's own.
+    @MainActor
+    func testTheRealRuntimeSaysWhatIsThere() async throws {
+        guard let path = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_TEST_RUNTIME"] else { throw XCTSkip("no runtime given") }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../..").standardized
+        let folder = URL(fileURLWithPath: "/tmp/rr-\(getpid())")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("home"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let location = RuntimeLocation(directory: folder)
+        let library = folder.appendingPathComponent("hides.dylib").path
+        let clang = Process()
+        clang.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        clang.arguments = ["clang", "-dynamiclib", "-o", library, root.appendingPathComponent("tests/support/kernel_hides.c").path]
+        clang.environment = ["PATH": "/usr/bin:/bin", "HOME": folder.path + "/home", "TMPDIR": folder.path + "/"]
+        try clang.run()
+        clang.waitUntilExit()
+        let other = Process()
+        other.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        other.arguments = ["-c", "import socket,sys,time\ns=socket.socket(socket.AF_UNIX)\ns.bind(sys.argv[1])\nprint('up',flush=True)\ntime.sleep(300)", location.apiSocket]
+        let up = Pipe()
+        other.standardOutput = up
+        try other.run()
+        defer { other.terminate() }
+        _ = up.fileHandleForReading.readData(ofLength: 2)
+        let home = ["PATH": "/usr/bin:/bin", "HOME": folder.path + "/home", "TMPDIR": folder.path + "/", "SHELL": "/bin/sh"]
+        let there = await ServerLauncher(binary: URL(fileURLWithPath: path), environment: home).start(location: location)
+        // A runtime that took the place is ended by its pid, it is of this test's home.
+        defer { Self.endServers(of: folder.path + "/home") }
+        guard case let .waiting(words) = there else { return XCTFail("bound and not listening: \(there)") }
+        XCTAssertTrue(words.contains("process \(other.processIdentifier)") && words.contains("Nothing was ended"), words)
+        let hidden = await ServerLauncher(binary: URL(fileURLWithPath: path), environment: home.merging(["DYLD_INSERT_LIBRARIES": library, "KERNEL_HIDES": "others"]) { $1 }).start(location: location)
+        guard case let .waiting(told) = hidden else { return XCTFail("\(hidden)") }
+        XCTAssertTrue(told.contains("does not say"), told)
+        for word in ["teardown", "kill", "--force", "server stop"] { XCTAssertFalse((words + told).contains(word)) }
+        XCTAssertTrue(other.isRunning, "it was left alone")
+        // One that takes the connection and never answers.
+        other.terminate()
+        other.waitUntilExit()
+        try? FileManager.default.removeItem(atPath: location.apiSocket)
+        let taker = Process()
+        taker.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        taker.arguments = ["-c", "import socket,sys,time\ns=socket.socket(socket.AF_UNIX)\ns.bind(sys.argv[1])\ns.listen(64)\nprint('up',flush=True)\ntime.sleep(300)", location.apiSocket]
+        let ready = Pipe()
+        taker.standardOutput = ready
+        try taker.run()
+        defer { taker.terminate() }
+        _ = ready.fileHandleForReading.readData(ofLength: 2)
+        let silent = await ServerLauncher(binary: URL(fileURLWithPath: path), environment: home).start(location: location)
+        guard case let .unreachable(said) = silent else { return XCTFail("\(silent)") }
+        XCTAssertFalse(said.contains("Custom {"), said)
+        XCTAssertTrue(taker.isRunning)
+        print("real runtime, one that takes and does not answer:", said)
+        print("real runtime:", words, "|", told)
+    }
+
+    /// Servers that a test started in its own home, found by that home alone.
+    static func endServers(of home: String) {
+        let list = Process(), out = Pipe()
+        list.executableURL = URL(fileURLWithPath: "/bin/ps")
+        list.arguments = ["-Ewwax", "-o", "pid=,command="]
+        list.standardOutput = out
+        try? list.run()
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        list.waitUntilExit()
+        for line in text.split(separator: "\n") where line.contains(" server ") && line.contains("HOME=\(home) ") {
+            if let pid = Int32(line.split(separator: " ").first ?? "") { kill(pid, SIGTERM) }
+        }
     }
 
     /// S2. No light and no question where there is no runtime.

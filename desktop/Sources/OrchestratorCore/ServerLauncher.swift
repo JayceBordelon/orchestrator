@@ -15,7 +15,13 @@ public final class ServerLauncher: @unchecked Sendable {
     private let binary: URL?
     private let queue = DispatchQueue(label: "orchestrator.launcher", qos: .userInitiated)
 
-    public init(binary: URL?) { self.binary = binary }
+    /// For tests: the whole environment of the server, with a home of their own.
+    private let environment: [String: String]?
+
+    public init(binary: URL?, environment: [String: String]? = nil) {
+        self.binary = binary
+        self.environment = environment
+    }
 
     /// The binary beside the app's own, in the bundle.
     public static func bundledBinary(_ bundle: Bundle = .main) -> URL? {
@@ -31,7 +37,7 @@ public final class ServerLauncher: @unchecked Sendable {
         guard let binary else { return .failed("The app has no server inside it.") }
         return await withCheckedContinuation { continuation in
             queue.async {
-                continuation.resume(returning: Self.startBlocking(binary, location: location))
+                continuation.resume(returning: Self.startBlocking(binary, location: location, environment: self.environment))
             }
         }
     }
@@ -70,6 +76,12 @@ public final class ServerLauncher: @unchecked Sendable {
     /// What a person can read of what a server said when it did not start: its last
     /// line that is a sentence, not a screen of a terminal. All of it is in the log.
     static func words(_ said: String) -> String {
+        var said = said
+        // A Rust error printed as it is in the program, with the sentence in quotes.
+        if let match = said.range(of: #"Custom \{ kind: \w+, error: "(.*)" \}"#, options: .regularExpression) {
+            let inner = said[match].drop { $0 != "\"" }.dropFirst().dropLast(3)
+            said.replaceSubrange(match, with: inner.replacingOccurrences(of: "\\\"", with: "\""))
+        }
         let plain = said.replacingOccurrences(of: "\u{1B}\\[[0-?]*[ -/]*[@-~]", with: "", options: .regularExpression)
         let lines = plain.split(whereSeparator: \.isNewline).map { Text.clean(String($0)).trimmingCharacters(in: .whitespaces) }
         // What would end a runtime is never offered here: one that does not answer yet
@@ -96,10 +108,12 @@ public final class ServerLauncher: @unchecked Sendable {
     }
 
     /// The runtime says that one lives there.
-    static func isThere(_ said: String) -> Bool { said.contains("a runtime is there") }
+    static func isThere(_ said: String) -> Bool {
+        ["a runtime is there", "does not say whether", "does not answer like"].contains { said.contains($0) }
+    }
 
-    private static func startBlocking(_ binary: URL, location: RuntimeLocation) -> Outcome {
-        var environment = loginEnvironment(base: ProcessInfo.processInfo.environment)
+    private static func startBlocking(_ binary: URL, location: RuntimeLocation, environment given: [String: String]?) -> Outcome {
+        var environment = given ?? loginEnvironment(base: ProcessInfo.processInfo.environment)
         environment["ORCHESTRATOR_RT_SOCKET_PATH"] = location.apiSocket
         let process = Process()
         process.executableURL = binary
