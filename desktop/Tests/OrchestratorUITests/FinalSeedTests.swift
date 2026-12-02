@@ -31,4 +31,9 @@ final class FinalSeedTests: XCTestCase {
     func testB60FailedIsReadableInDark() throws {
         try check([3060, 7224], ["contrast under 4.5"])
     }
+
+    /// B61. Chips only where cards do not fit.
+    func testB61CardsWhereTheyFit() throws {
+        try check([2146, 3411, 4520, 8097, 9681], ["ten do not fit in one row"])
+    }
 }
