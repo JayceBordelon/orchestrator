@@ -26,7 +26,7 @@ for i in $(seq 20); do
     "$run" agent start "a$i" --kind claude --pane "$pane" >/dev/null 2>&1
 done
 sleep 5
-log="$DEV_HOME/Library/Logs/$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")/desktop.log"
+log="$DEV_HOME/.config/orchestrator-dev/desktop-logs/desktop.log"
 ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 begin=$(ms)
 "$run" env "$app/Contents/MacOS/orchestrator-desktop" >/dev/null 2>&1 & pid=$!
@@ -38,6 +38,10 @@ sleep 20
 before=$(cpu); sleep 60; after=$(cpu)
 echo "at rest: CPU $(echo "scale=2; ($after - $before) * 100 / 60" | bc) percent over 60 s, memory $(mem)"
 for i in $(seq 10); do "$run" agent prompt "a$i" "flood 30" >/dev/null 2>&1; done
+sleep 2
+printing=0
+for i in $(seq 10); do "$run" agent read "a$i" 2>/dev/null | grep -q "line [0-9]* xxxx" && printing=$((printing + 1)); done
+echo "printing: $printing of 10"
 before=$(cpu); sleep 30; after=$(cpu)
 echo "ten at full output: CPU $(echo "scale=1; ($after - $before) * 100 / 30" | bc) percent over 30 s, memory $(mem)"
 kill -0 $pid || echo "FAULT the app died"
