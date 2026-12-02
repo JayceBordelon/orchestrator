@@ -1,0 +1,38 @@
+#!/bin/bash
+# The first launch on a Mac with no runtime: the hidden app alone, in a home of its own.
+# It starts the runtime that is inside it, shows it, and leaves it running when it quits.
+#   first-launch-test <Orchestrator.app>
+set -u
+app=${1:?app}
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+export DEV_HOME=/tmp/orch-first DEV_BINARY=${DEV_BINARY:-$root/target/gate/release/orchestrator}
+run="$root/desktop/scripts/dev-runtime" pid=0
+[ ! -e "$DEV_HOME" ] || { echo "refused: $DEV_HOME exists" >&2; exit 1; }
+server_pid() {
+    for found in $(pgrep -f "orchestrator server"); do
+        ps -Eww -o command= -p "$found" 2>/dev/null | grep -q "HOME=$DEV_HOME " && { echo "$found"; return; }
+    done
+}
+clean() {
+    [ $pid -gt 1 ] && kill $pid 2>/dev/null
+    "$run" server stop >/dev/null 2>&1
+    sleep 1
+    left=$(server_pid); [ -n "$left" ] && kill "$left"
+    /bin/rm -r "$DEV_HOME"
+}
+trap clean EXIT
+directory=$("$run" dir)
+log="$directory/desktop-logs/desktop.log"
+check() { if eval "$2"; then echo "ok $1"; else echo "FAULT $1"; bad=1; fi; }
+bad=0
+check "no runtime before" '[ -z "$(server_pid)" ] && [ ! -S "$directory/orchestrator.sock" ]'
+"$run" env "$app/Contents/MacOS/orchestrator-desktop" >/dev/null 2>&1 & pid=$!
+for _ in $(seq 300); do grep -q "live with" "$log" 2>/dev/null && break; sleep 0.1; done
+check "it shows its runtime" 'grep -q "live with" "$log"'
+server=$(server_pid)
+echo "runtime: $(ps -o command= -p "$server" | cut -c1-160)"
+check "the runtime is the one inside it" '[ -n "$server" ] && ps -o command= -p "$server" | grep -q "Helpers/orchestrator"'
+kill $pid; wait $pid 2>/dev/null; pid=0
+sleep 1
+check "it keeps running when the app quits" '[ -n "$server" ] && kill -0 "$server"'
+exit $bad
