@@ -199,18 +199,6 @@ cli_projection! {
     }
 }
 
-pub(crate) struct Attach {
-    pub(crate) target: String,
-    pub(crate) takeover: bool,
-}
-
-cli_projection! {
-    AttachProjection for Attach {
-        target => Field::new(String::new()).input(target()),
-        takeover => Field::new(false).input(Input::flag("takeover", |slot, _| { *slot = true; Ok(()) })),
-    }
-}
-
 pub(crate) struct Explain {
     pub(crate) target: Option<String>,
     pub(crate) file: Option<String>,
@@ -245,7 +233,6 @@ pub(crate) enum Operation {
     Wait(AgentWaitParams),
     Prompt(AgentPromptParams),
     Start(AgentStartParams),
-    Attach(Attach),
     Explain(Explain),
 }
 
@@ -280,8 +267,6 @@ pub(crate) fn command() -> Command {
         .subcommand(leaf("start", AgentStartProjection::arguments(), "Start a supported interactive agent in an existing pane")
             .override_usage("orchestrator agent start <NAME> --kind <KIND> --pane <ID> [OPTIONS] [-- [AGENT_ARG]...]")
             .after_help("The pane must be at its interactive shell prompt. Success means the expected agent was detected in the same terminal and is ready for input.\n\nnext: orchestrator agent prompt <TARGET> <TEXT> --wait"))
-        .subcommand(leaf("attach", AttachProjection::arguments(), "Attach directly to an agent terminal")
-            .override_usage("orchestrator agent attach <TARGET> [OPTIONS]"))
         .subcommand(leaf("explain", ExplainProjection::arguments(), "Explain agent detection state")
             .group(ArgGroup::new("explain_source").args(["target", "file"]).required(true)))
 }
@@ -311,7 +296,6 @@ pub(crate) fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError
             Operation::Prompt(params)
         }
         "start" => Operation::Start(AgentStartProjection::from_matches(matches)?),
-        "attach" => Operation::Attach(AttachProjection::from_matches(matches)?),
         "explain" => Operation::Explain(ExplainProjection::from_matches(matches)?),
         _ => return Err(ParseError::Usage(format!("unknown agent command: {name}"))),
     })

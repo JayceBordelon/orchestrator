@@ -499,13 +499,9 @@ fn install_claude_errors_when_claude_dir_missing() {
 
 #[test]
 fn bundled_integration_asset_versions_match_expected_versions() {
-    for (name, asset, expected_version) in
-        [("claude", CLAUDE_HOOK_ASSET, CLAUDE_INTEGRATION_VERSION)]
-    {
-        assert_eq!(
-            parse_integration_version(asset),
-            Some(expected_version),
-            "{name} asset version must match its integration version constant"
-        );
-    }
+    assert_eq!(
+        parse_integration_version(CLAUDE_HOOK_ASSET),
+        Some(CLAUDE_INTEGRATION_VERSION),
+        "claude asset version must match its integration version constant"
+    );
 }

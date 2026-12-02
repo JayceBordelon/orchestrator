@@ -61,25 +61,6 @@ impl fmt::Display for ProfileId {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum ClientEndpointId {
-    Local,
-    Ssh(ProfileId),
-}
-
-impl ClientEndpointId {
-    pub(crate) fn is_local(&self) -> bool {
-        matches!(self, Self::Local)
-    }
-
-    pub(crate) fn storage_key(&self) -> String {
-        match self {
-            Self::Local => "local".into(),
-            Self::Ssh(profile_id) => format!("ssh:{profile_id}"),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,14 +72,5 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(ProfileId::parse(first.to_string()).unwrap(), first);
         assert_eq!(first.as_str().len(), 32);
-    }
-
-    #[test]
-    fn endpoint_storage_keys_do_not_contain_ssh_targets() {
-        let profile = ProfileId::parse("0123456789abcdef0123456789abcdef").unwrap();
-        assert_eq!(
-            ClientEndpointId::Ssh(profile).storage_key(),
-            "ssh:0123456789abcdef0123456789abcdef"
-        );
     }
 }

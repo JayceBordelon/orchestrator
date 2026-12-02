@@ -10,6 +10,10 @@ pub(crate) const PRODUCT_NAME: &str = "Orchestrator";
 /// The command.
 pub(crate) const COMMAND_NAME: &str = "orchestrator";
 
+/// The bundle identifier of the Mac app, which the plain command opens.
+#[cfg(target_os = "macos")]
+pub(crate) const APP_BUNDLE_ID: &str = "dev.orchestrator.desktop";
+
 /// Config and state directory name.
 pub(crate) const APP_DIR_NAME: &str = "orchestrator";
 
@@ -66,11 +70,4 @@ pub(crate) fn detach_from_legacy_runtime_env() {
     for name in LEGACY_RUNTIME_ENV_VARS {
         std::env::remove_var(name);
     }
-}
-
-/// Whether this process was started from a pane of an older product. Recorded
-/// before the variables are dropped, for guards that must not kill their host.
-#[cfg_attr(not(unix), allow(dead_code))]
-pub(crate) fn started_inside_legacy_runtime() -> bool {
-    STARTED_INSIDE_LEGACY_RUNTIME.load(Ordering::Relaxed)
 }

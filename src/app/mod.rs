@@ -375,31 +375,6 @@ fn resolve_effective_theme(
     )
 }
 
-pub(crate) fn client_theme_runtime_from_config(config: &Config) -> state::ThemeRuntimeConfig {
-    theme_runtime_config(config, true)
-}
-
-pub(crate) fn client_palette_for_theme(
-    runtime: &state::ThemeRuntimeConfig,
-    name: &str,
-    host: &crate::terminal_theme::TerminalTheme,
-) -> state::Palette {
-    resolve_palette_for_theme_name(name, "catppuccin", runtime, None, Some(host))
-}
-
-pub(crate) fn client_palette_from_config(config: &Config) -> state::Palette {
-    let runtime = client_theme_runtime_from_config(config);
-    resolve_effective_theme(&runtime, None, None).0
-}
-
-pub(crate) fn client_palette_for_appearance(
-    runtime: &state::ThemeRuntimeConfig,
-    appearance: Option<crate::terminal_theme::HostAppearance>,
-    host: &crate::terminal_theme::TerminalTheme,
-) -> state::Palette {
-    resolve_effective_theme(runtime, appearance, Some(host)).0
-}
-
 impl App {
     #[cfg(test)]
     pub fn new(
@@ -1136,7 +1111,7 @@ mod tests {
     use crate::config::Config;
     use crate::detect::{Agent, AgentState};
     use crate::workspace::Workspace;
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use crossterm::event::{KeyCode, KeyModifiers};
     use std::sync::Mutex;
 
     fn test_app() -> App {
@@ -1854,65 +1829,6 @@ mod tests {
     }
 
     #[test]
-    fn reload_config_updates_live_state() {
-        let _guard = config_env_lock().lock().unwrap();
-        let path = temp_config_path("reload-config-success");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(
-            &path,
-            "[terminal]\ndefault_shell = \"nu\"\nshell_mode = \"non_login\"\nnew_cwd = \"home\"\n[keys]\nnew_workspace = \"prefix+m\"\nprefix = \"ctrl+a\"\n[update]\nversion_check = false\nmanifest_check = false\n[server]\nheadless_cols = 160\nheadless_rows = 50\n[ui]\nagent_panel_sort = \"priority\"\n[ui.toast]\ndelivery = \"build\"\n",
-        )
-        .unwrap();
-        std::env::set_var(crate::config::CONFIG_PATH_ENV_VAR, &path);
-
-        let mut app = test_app();
-        app.next_auto_update_check = Some(Instant::now());
-        app.next_agent_manifest_update_check = Some(Instant::now());
-        let report = app.reload_config();
-
-        assert_eq!(report.status, crate::config::ConfigReloadStatus::Applied);
-        assert_eq!(app.state.headless_size, (160, 50));
-        assert_eq!(
-            app.state.prefix_keys,
-            vec![(KeyCode::Char('a'), KeyModifiers::CONTROL)]
-        );
-        assert!(app
-            .state
-            .keybinds
-            .new_workspace
-            .matches_prefix(&KeyEvent::new(KeyCode::Char('m'), KeyModifiers::empty())));
-        assert_eq!(
-            app.state.toast_config.delivery,
-            crate::config::ToastDelivery::Orchestrator
-        );
-        assert_eq!(app.state.agent_panel_sort, state::AgentPanelSort::Priority);
-        let report = app.reload_config();
-        assert_eq!(report.status, crate::config::ConfigReloadStatus::Applied);
-        assert!(app.state.request_client_config_reload);
-        assert_eq!(app.state.default_shell, "nu");
-        assert_eq!(
-            app.state.shell_mode,
-            crate::config::ShellModeConfig::NonLogin
-        );
-        assert_eq!(
-            app.state.new_terminal_cwd,
-            crate::config::NewTerminalCwdConfig::Home
-        );
-        assert!(!app.update_version_check_enabled);
-        assert!(!app.update_manifest_check_enabled);
-        assert!(app.next_auto_update_check.is_none());
-        assert!(app.next_agent_manifest_update_check.is_none());
-        assert!(app.state.config_diagnostic.is_none());
-        let toast = app.state.toast.as_ref().unwrap();
-        assert_eq!(toast.kind, crate::app::state::ToastKind::UpdateInstalled);
-        assert_eq!(toast.title, "reloaded config");
-        assert_eq!(toast.context, "using config.toml");
-
-        std::env::remove_var(crate::config::CONFIG_PATH_ENV_VAR);
-        let _ = std::fs::remove_dir_all(path.parent().unwrap());
-    }
-
-    #[test]
     fn reload_config_keeps_kitty_graphics_until_restart() {
         let _guard = config_env_lock().lock().unwrap();
         let path = temp_config_path("reload-config-kitty-graphics");
@@ -2001,80 +1917,6 @@ mod tests {
             crate::config::HostCursorModeConfig::Native
         );
         assert!(app.state.request_client_config_reload);
-
-        std::env::remove_var(crate::config::CONFIG_PATH_ENV_VAR);
-        let _ = std::fs::remove_dir_all(path.parent().unwrap());
-    }
-
-    #[test]
-    fn reload_config_updates_sidebar_token_rows() {
-        let _guard = config_env_lock().lock().unwrap();
-        let path = temp_config_path("reload-config-sidebar-tokens");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::env::set_var(crate::config::CONFIG_PATH_ENV_VAR, &path);
-        let mut app = test_app();
-
-        std::fs::write(
-            &path,
-            "[ui.sidebar.agents]\nrows = [[\"state_icon\", \"$summary\"]]\nrow_gap = 1\n\n[ui.sidebar.agents.rows_by_agent]\nclaude = [[\"terminal_title_stripped\"]]\n\n[ui.sidebar.spaces]\nrows = [[\"workspace\", \"$jj_status\"]]\nrow_gap = 3\n",
-        )
-        .unwrap();
-        let report = app.reload_config();
-
-        assert_eq!(report.status, crate::config::ConfigReloadStatus::Applied);
-        assert_eq!(
-            app.state.sidebar_agents.rows,
-            vec![vec![
-                crate::config::AgentSidebarToken::StateIcon,
-                crate::config::AgentSidebarToken::Custom("summary".into()),
-            ]]
-        );
-        assert_eq!(
-            app.state.sidebar_agents.rows_by_agent["claude"],
-            vec![vec![
-                crate::config::AgentSidebarToken::TerminalTitleStripped,
-            ]]
-        );
-        assert_eq!(app.state.sidebar_agents.row_gap, 1);
-        assert_eq!(
-            app.state.sidebar_spaces.rows,
-            vec![vec![
-                crate::config::SpaceSidebarToken::Workspace,
-                crate::config::SpaceSidebarToken::Custom("jj_status".into()),
-            ]]
-        );
-        assert_eq!(app.state.sidebar_spaces.row_gap, 3);
-
-        let conditional = "[ui.sidebar.agents]\nrows = [[{ token = '$load', rules = [{ gt = 80, bold = true }] }]]\n";
-        std::fs::write(&path, conditional).unwrap();
-        assert_eq!(
-            app.reload_config().status,
-            crate::config::ConfigReloadStatus::Applied
-        );
-        assert_eq!(
-            app.state.sidebar_agents.rows[0][0]
-                .style_for_value("90")
-                .unwrap()
-                .bold,
-            Some(true)
-        );
-        let previous = app.state.sidebar_agents.clone();
-        std::fs::write(&path, conditional.replace("gt = 80", "gt = 'invalid'")).unwrap();
-        assert_eq!(
-            app.reload_config().status,
-            crate::config::ConfigReloadStatus::Partial
-        );
-        assert_eq!(app.state.sidebar_agents, previous);
-
-        let previous_agents = app.state.sidebar_agents.clone();
-        std::fs::write(
-            &path,
-            "[ui.sidebar.agents]\nrows = [[\"agent\"]]\n\n[ui.sidebar.agents.rows_by_agent]\nclaude-code = [[\"terminal_title\"]]\n",
-        )
-        .unwrap();
-        let report = app.reload_config();
-        assert_eq!(report.status, crate::config::ConfigReloadStatus::Partial);
-        assert_eq!(app.state.sidebar_agents, previous_agents);
 
         std::env::remove_var(crate::config::CONFIG_PATH_ENV_VAR);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
@@ -2175,72 +2017,6 @@ mod tests {
             Some("config.toml has unknown keys: orchestrator config check")
         );
 
-        std::env::remove_var(crate::config::CONFIG_PATH_ENV_VAR);
-        let _ = std::fs::remove_dir_all(path.parent().unwrap());
-    }
-
-    #[test]
-    fn reload_config_user_binding_displaces_default_without_rejecting_prefix() {
-        let _guard = config_env_lock().lock().unwrap();
-        let path = temp_config_path("reload-config-user-binding-displaces-default");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(
-            &path,
-            "[keys]\nprefix = \"ctrl+space\"\nprevious_workspace = \"prefix+shift+l\"\n",
-        )
-        .unwrap();
-        std::env::set_var(crate::config::CONFIG_PATH_ENV_VAR, &path);
-
-        let mut app = test_app();
-        let report = app.reload_config();
-
-        assert_eq!(report.status, crate::config::ConfigReloadStatus::Applied);
-        assert_eq!(
-            app.state.prefix_keys,
-            vec![(KeyCode::Char(' '), KeyModifiers::CONTROL)]
-        );
-        assert!(app
-            .state
-            .keybinds
-            .previous_workspace
-            .matches_prefix(&KeyEvent::new(KeyCode::Char('l'), KeyModifiers::SHIFT)));
-        assert!(app.state.keybinds.swap_pane_right.bindings.is_empty());
-        assert!(app.state.config_diagnostic.is_none());
-
-        std::env::remove_var(crate::config::CONFIG_PATH_ENV_VAR);
-        let _ = std::fs::remove_dir_all(path.parent().unwrap());
-    }
-
-    #[test]
-    fn reload_config_preserves_invalid_ui_section_but_applies_valid_keys() {
-        let _guard = config_env_lock().lock().unwrap();
-        let path = temp_config_path("reload-config-invalid-ui-section");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(
-            &path,
-            "[keys]\nnew_workspace = \"prefix+m\"\n[ui.toast]\ndelivery = \"desktop\"\n",
-        )
-        .unwrap();
-        std::env::set_var(crate::config::CONFIG_PATH_ENV_VAR, &path);
-
-        let mut app = test_app();
-        app.state.toast_config.delivery = crate::config::ToastDelivery::Orchestrator;
-        let report = app.reload_config();
-
-        assert_eq!(report.status, crate::config::ConfigReloadStatus::Partial);
-        assert!(report
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.contains("invalid ui config")));
-        assert!(app
-            .state
-            .keybinds
-            .new_workspace
-            .matches_prefix(&KeyEvent::new(KeyCode::Char('m'), KeyModifiers::empty())));
-        assert_eq!(
-            app.state.toast_config.delivery,
-            crate::config::ToastDelivery::Orchestrator
-        );
         std::env::remove_var(crate::config::CONFIG_PATH_ENV_VAR);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

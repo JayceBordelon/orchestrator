@@ -1,4 +1,3 @@
-use crossterm::event::KeyboardEnhancementFlags;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde::{Deserialize, Serialize};
 
@@ -25,23 +24,14 @@ impl TextCommit {
     pub fn as_str(&self) -> &str {
         &self.text
     }
-
-    pub(crate) fn into_string(self) -> String {
-        self.text
-    }
 }
 
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PhysicalKeyId(u32);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum KeyIdentity {
-    #[cfg(test)]
-    Physical(PhysicalKeyId),
-    Semantic(KeyCode),
-}
-
+// Only the removed terminal view set or read this. Kept until the server side is trimmed.
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum KeySource {
     Synthesized,
@@ -107,10 +97,6 @@ impl TerminalKey {
         self
     }
 
-    pub(crate) fn layout_key(&self) -> Option<char> {
-        self.layout_key
-    }
-
     pub fn with_kind(mut self, kind: crossterm::event::KeyEventKind) -> Self {
         if kind == crossterm::event::KeyEventKind::Release {
             self.repeat_count = 1;
@@ -129,11 +115,6 @@ impl TerminalKey {
         self
     }
 
-    pub(crate) fn with_modifiers(mut self, modifiers: KeyModifiers) -> Self {
-        self.modifiers = modifiers;
-        self
-    }
-
     pub fn with_shifted_codepoint(mut self, shifted_codepoint: u32) -> Self {
         self.shifted_codepoint = Some(shifted_codepoint);
         self
@@ -145,11 +126,6 @@ impl TerminalKey {
         } else {
             text
         };
-        self
-    }
-
-    pub(crate) fn with_vt_bytes(mut self, bytes: Vec<u8>) -> Self {
-        self.source = KeySource::Vt { bytes };
         self
     }
 
@@ -187,13 +163,6 @@ impl TerminalKey {
         self
     }
 
-    pub(crate) fn vt_bytes(&self) -> Option<&[u8]> {
-        match &self.source {
-            KeySource::Vt { bytes } => Some(bytes),
-            _ => None,
-        }
-    }
-
     pub(crate) fn windows_record(&self) -> Option<WindowsKeyRecord> {
         #[cfg(test)]
         match self.source {
@@ -206,23 +175,6 @@ impl TerminalKey {
 
     pub(crate) fn is_windows_dead_key(&self) -> bool {
         self.windows_dead_key
-    }
-
-    pub(crate) fn identity(&self) -> KeyIdentity {
-        match self.source {
-            #[cfg(test)]
-            KeySource::WindowsConsole {
-                physical_key: Some(physical_key),
-                ..
-            } => KeyIdentity::Physical(physical_key),
-            #[cfg(test)]
-            KeySource::WindowsConsole {
-                physical_key: None, ..
-            } => KeyIdentity::Semantic(self.code),
-            KeySource::Synthesized | KeySource::Vt { .. } => {
-                KeyIdentity::Semantic(self.layout_key.map_or(self.code, KeyCode::Char))
-            }
-        }
     }
 
     pub(crate) fn has_physical_identity(&self) -> bool {
@@ -244,23 +196,6 @@ impl TerminalKey {
         }
     }
 
-    pub fn with_text_commit(mut self) -> Self {
-        let has_text_only_modifiers = match self.code {
-            KeyCode::Char(ch) if ch.is_uppercase() => {
-                self.modifiers == KeyModifiers::SHIFT || self.modifiers.is_empty()
-            }
-            KeyCode::Char(_) => self.modifiers.is_empty(),
-            _ => false,
-        };
-        if has_text_only_modifiers && self.kind == crossterm::event::KeyEventKind::Press {
-            self.generated_text = match self.code {
-                KeyCode::Char(ch) => Some(ch.to_string()),
-                _ => None,
-            };
-        }
-        self
-    }
-
     pub fn as_key_event(&self) -> KeyEvent {
         KeyEvent::new_with_kind(self.code, self.modifiers, self.kind)
     }
@@ -273,58 +208,6 @@ impl From<KeyEvent> for TerminalKey {
 }
 
 pub(crate) const KITTY_FLAG_REPORT_ALL_KEYS: u16 = 0b0000_1000;
-
-pub fn ime_compatible_keyboard_enhancement_flags() -> KeyboardEnhancementFlags {
-    KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
-        | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
-        | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModifyOtherKeysMode {
-    Mode1,
-    Mode2,
-}
-
-impl ModifyOtherKeysMode {
-    pub fn set_sequence(self) -> &'static [u8] {
-        match self {
-            Self::Mode1 => b"\x1b[>4;1m",
-            Self::Mode2 => b"\x1b[>4;2m",
-        }
-    }
-}
-
-pub fn host_modify_other_keys_mode() -> Option<ModifyOtherKeysMode> {
-    let alacritty_window_id = false;
-
-    host_modify_other_keys_mode_for_env(
-        std::env::var("TMUX").is_ok(),
-        std::env::var("TERM_PROGRAM").ok().as_deref(),
-        std::env::var_os("WEZTERM_PANE").is_some(),
-        alacritty_window_id,
-    )
-}
-
-fn host_modify_other_keys_mode_for_env(
-    in_tmux: bool,
-    term_program: Option<&str>,
-    wezterm_pane: bool,
-    alacritty_window_id: bool,
-) -> Option<ModifyOtherKeysMode> {
-    if in_tmux {
-        return Some(ModifyOtherKeysMode::Mode2);
-    }
-
-    if wezterm_pane
-        || alacritty_window_id
-        || term_program.is_some_and(|program| program.eq_ignore_ascii_case("wezterm"))
-    {
-        return Some(ModifyOtherKeysMode::Mode1);
-    }
-
-    None
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyboardProtocol {
@@ -382,38 +265,6 @@ pub enum MouseProtocolEncoding {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn native_source_exposes_typed_identity_without_changing_semantics() {
-        let record = WindowsKeyRecord {
-            key_down: true,
-            repeat_count: 1,
-            virtual_key_code: 27,
-            virtual_scan_code: 1,
-            unicode: 27,
-            control_key_state: 0,
-        };
-        let key = TerminalKey::new(KeyCode::Esc, KeyModifiers::empty()).with_windows_record(record);
-        let enhanced = TerminalKey::new(KeyCode::Esc, KeyModifiers::empty()).with_windows_record(
-            WindowsKeyRecord {
-                control_key_state: 0x0100,
-                ..record
-            },
-        );
-
-        assert!(matches!(key.identity(), KeyIdentity::Physical(_)));
-        assert_ne!(key.identity(), enhanced.identity());
-        assert_eq!(key.code, KeyCode::Esc);
-    }
-
-    #[test]
-    fn semantic_source_uses_semantic_identity() {
-        let key = TerminalKey::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
-
-        assert_eq!(key.identity(), KeyIdentity::Semantic(KeyCode::Char('x')));
-        assert!(!key.has_physical_identity());
-        assert_eq!(key.windows_record(), None);
-    }
 
     #[test]
     fn native_source_remains_immutable_when_canonical_phase_changes() {
@@ -494,13 +345,6 @@ mod tests {
     }
 
     #[test]
-    fn non_ascii_uppercase_with_shift_is_committed_text() {
-        let key = TerminalKey::new(KeyCode::Char('É'), KeyModifiers::SHIFT).with_text_commit();
-
-        assert_eq!(key.generated_text.as_deref(), Some("É"));
-    }
-
-    #[test]
     fn protocol_from_zero_flags_is_legacy() {
         assert_eq!(
             KeyboardProtocol::from_kitty_flags(0),
@@ -513,56 +357,6 @@ mod tests {
         assert_eq!(
             KeyboardProtocol::from_kitty_flags(7),
             KeyboardProtocol::Kitty { flags: 7 }
-        );
-    }
-
-    #[test]
-    fn keyboard_enhancement_flags_stay_ime_compatible() {
-        let flags = ime_compatible_keyboard_enhancement_flags();
-
-        assert!(flags.contains(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES));
-        assert!(flags.contains(KeyboardEnhancementFlags::REPORT_EVENT_TYPES));
-        assert!(flags.contains(KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS));
-        assert!(!flags.contains(KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES));
-    }
-
-    #[test]
-    fn modify_other_keys_mode_is_enabled_for_tmux() {
-        assert_eq!(
-            host_modify_other_keys_mode_for_env(true, Some("WezTerm"), true, true),
-            Some(ModifyOtherKeysMode::Mode2)
-        );
-    }
-
-    #[test]
-    fn modify_other_keys_mode_is_enabled_for_wezterm_hosts() {
-        assert_eq!(
-            host_modify_other_keys_mode_for_env(false, Some("WezTerm"), false, false),
-            Some(ModifyOtherKeysMode::Mode1)
-        );
-        assert_eq!(
-            host_modify_other_keys_mode_for_env(false, None, true, false),
-            Some(ModifyOtherKeysMode::Mode1)
-        );
-    }
-
-    #[test]
-    fn modify_other_keys_mode_is_enabled_for_alacritty_hosts() {
-        assert_eq!(
-            host_modify_other_keys_mode_for_env(false, None, false, true),
-            Some(ModifyOtherKeysMode::Mode1)
-        );
-    }
-
-    #[test]
-    fn modify_other_keys_mode_is_not_enabled_for_unknown_hosts() {
-        assert_eq!(
-            host_modify_other_keys_mode_for_env(false, Some("ghostty"), false, false),
-            None
-        );
-        assert_eq!(
-            host_modify_other_keys_mode_for_env(false, None, false, false),
-            None
         );
     }
 }

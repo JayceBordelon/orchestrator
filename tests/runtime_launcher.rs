@@ -470,15 +470,11 @@ struct Terminal {
 }
 
 impl Terminal {
-    fn type_keys(&mut self, keys: &str) {
-        let mut writer = self._master.take_writer().unwrap();
-        writer.write_all(keys.as_bytes()).unwrap();
-    }
-
     fn text(&self) -> String {
         String::from_utf8_lossy(&self.output.lock().unwrap()).into_owned()
     }
 
+    #[cfg(target_os = "macos")]
     fn wait_exit(&mut self) -> bool {
         let mut success = false;
         wait_until("the command to exit", || {
@@ -701,39 +697,8 @@ fn teardown_leaves_a_foreign_socket_alone() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("leaving it alone"));
 }
 
-#[test]
-fn plain_launch_replaces_every_runtime_and_runs_master_as_a_shell_function() {
-    let mut home = Home::new();
-    let mut other = Home::new();
-    fs::write(
-        home.file(".bashrc"),
-        "ccd() { echo $# >master-args; echo $$ >master; sleep 600; }\n",
-    )
-    .unwrap();
-    let old = home.start_server(None);
-    let named = home.start_server(Some("work"));
-    let unrelated = other.start_server(None);
-    let pane = home.open_pane(None);
-    let mut doomed = home.start_stubborn(None, &pane, "a");
-    doomed.extend([old, named, home.pane_pid(None, &pane)]);
-    let mut bystander = Bystander::new(&home);
-
-    let _terminal = home.terminal(&[]);
-    let master = home.wait_for_pid_file("master");
-    assert_all_dead(&doomed);
-    assert!(alive(master));
-    assert_eq!(
-        fs::read_to_string(home.file("master-args")).unwrap().trim(),
-        "0"
-    );
-    assert_ne!(home.server_pid(None), Some(old));
-    let panes = home.api(None, "pane.list", json!({}));
-    assert_eq!(panes["panes"].as_array().unwrap().len(), 1, "{panes}");
-    assert!(home.config_dir().join("session.previous.json").exists());
-    assert!(alive(unrelated));
-    bystander.assert_alive();
-}
-
+// The plain command starts the runtime and opens the app on macOS only.
+#[cfg(target_os = "macos")]
 #[test]
 fn plain_launch_falls_back_to_claude() {
     let home = Home::new();
@@ -745,6 +710,8 @@ fn plain_launch_falls_back_to_claude() {
     assert!(alive(home.wait_for_pid_file("fallback")));
 }
 
+// The plain command starts the runtime and opens the app on macOS only.
+#[cfg(target_os = "macos")]
 #[test]
 fn master_command_is_configurable_and_its_pane_survives_it() {
     let home = Home::new();
@@ -760,74 +727,6 @@ fn master_command_is_configurable_and_its_pane_survives_it() {
     let pane = panes["panes"][0]["pane_id"].as_str().unwrap();
     home.type_line(None, pane, "echo $$ >shell");
     home.wait_for_pid_file("shell");
-}
-
-#[test]
-fn plain_launch_inside_a_pane_is_refused_even_with_a_cleared_environment() {
-    let mut home = Home::new();
-    let server = home.start_server(None);
-    let pane = home.open_pane(None);
-    home.type_line(None, &pane, &format!("{BIN} >out1 2>&1; echo 1 >done1"));
-    home.wait_for_pid_file("done1");
-    assert!(fs::read_to_string(home.file("out1"))
-        .unwrap()
-        .contains("/teardown"));
-    home.type_line(
-        None,
-        &pane,
-        &format!("env -i HOME=\"$HOME\" PATH=/usr/bin:/bin TERM=xterm SSH_CONNECTION=x {BIN} 2>out2; echo 1 >done2"),
-    );
-    home.wait_for_pid_file("done2");
-    assert!(fs::read_to_string(home.file("out2"))
-        .unwrap()
-        .contains("/teardown"));
-    assert_eq!(home.server_pid(None), Some(server));
-}
-
-/// `main` drops inherited legacy variables, which must not hide the host.
-#[test]
-fn plain_launch_inside_a_legacy_pane_is_refused() {
-    let mut home = Home::new();
-    let server = home.start_server(None);
-    let mut terminal = home.terminal_with(
-        &[],
-        &[
-            ("HERDR_ENV", "1"),
-            ("HERDR_SOCKET_PATH", "/nonexistent/vcer.sock"),
-        ],
-    );
-    assert!(!terminal.wait_exit());
-    assert!(terminal.text().contains("/teardown"), "{}", terminal.text());
-    assert_eq!(home.server_pid(None), Some(server));
-}
-
-#[test]
-fn attach_rejoins_without_ending_anything() {
-    let mut home = Home::new();
-    let server = home.start_server(None);
-    let pane = home.open_pane(None);
-    let pane_pid = home.pane_pid(None, &pane);
-    let mut terminal = home.terminal(&["attach"]);
-    wait_until("the client to draw", || terminal.text().len() > 500);
-    assert!(
-        terminal.child.try_wait().unwrap().is_none(),
-        "{}",
-        terminal.text()
-    );
-    assert_eq!(home.server_pid(None), Some(server));
-    assert!(alive(pane_pid));
-    // An attached client leaves with its runtime.
-    home.run(&["runtime", "teardown", "--foreground", "--grace", "1"]);
-    terminal.wait_exit();
-}
-
-#[test]
-fn attach_without_a_runtime_starts_nothing() {
-    let home = Home::new();
-    let mut terminal = home.terminal(&["attach"]);
-    assert!(!terminal.wait_exit());
-    assert!(terminal.text().contains("no "), "{}", terminal.text());
-    assert_eq!(home.server_pid(None), None);
 }
 
 #[test]
@@ -847,54 +746,9 @@ fn other_commands_never_end_the_runtime() {
         home.run(args);
         assert_eq!(home.server_pid(None), Some(server), "{args:?}");
     }
-    // A plain launch without a terminal must not end it either.
-    assert!(!home.run(&[]).status.success());
+    // Nor does the plain command, which opens the app on macOS and prints help elsewhere.
+    home.run(&[]);
     assert_eq!(home.server_pid(None), Some(server));
-}
-
-#[test]
-fn naming_a_socket_or_session_never_ends_a_runtime() {
-    let mut home = Home::new();
-    let server = home.start_server(None);
-    let socket = home.socket(None).display().to_string();
-    let terminal = home.terminal_with(&[], &[("ORCHESTRATOR_RT_SOCKET_PATH", &socket)]);
-    wait_until("the client to draw", || terminal.text().len() > 500);
-    assert_eq!(home.server_pid(None), Some(server));
-    let named = home.terminal(&["session", "attach", "work"]);
-    wait_until("the named session", || {
-        home.server_pid(Some("work")).is_some()
-    });
-    assert_eq!(home.server_pid(None), Some(server));
-    drop(named);
-}
-
-#[test]
-fn plain_launch_replaces_a_legacy_runtime_too() {
-    let mut home = Home::new();
-    let suffix = if cfg!(debug_assertions) { "-dev" } else { "" };
-    let legacy = home.dir.join(format!(".config/vcer{suffix}"));
-    fs::create_dir_all(&legacy).unwrap();
-    let socket = legacy.join("vcer.sock");
-    let mut child = home
-        .command(&["server"])
-        .env("ORCHESTRATOR_RT_SOCKET_PATH", &socket)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let old = child.id();
-    home.server_pids.insert(old);
-    std::thread::spawn(move || child.wait());
-    wait_until("the legacy server", || UnixStream::connect(&socket).is_ok());
-    fs::write(
-        home.file(".bashrc"),
-        "ccd() { echo $$ >master; sleep 600; }\n",
-    )
-    .unwrap();
-
-    let _terminal = home.terminal(&[]);
-    home.wait_for_pid_file("master");
-    assert_all_dead(&[old]);
 }
 
 /// Binds and answers like a runtime of the old name, and has no other record of itself.
@@ -1378,6 +1232,7 @@ while (sysread STDIN, my $chunk, 4096) {
 }
 "#;
 
+#[cfg(target_os = "macos")]
 fn home_with_fake_claude_and_handoff() -> Home {
     let home = Home::new();
     fs::write(home.file("claude.pl"), FAKE_CLAUDE).unwrap();
@@ -1402,11 +1257,13 @@ fn home_with_fake_claude_and_handoff() -> Home {
     home
 }
 
+#[cfg(target_os = "macos")]
 fn latest_handoff(home: &Home) -> String {
     let output = home.run(&["handoff", "latest"]);
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
+#[cfg(target_os = "macos")]
 fn report_master(home: &Home, state: &str) {
     let panes = home.api(None, "pane.list", json!({}));
     let pane = panes["panes"][0]["pane_id"].as_str().unwrap();
@@ -1417,6 +1274,8 @@ fn report_master(home: &Home, state: &str) {
     );
 }
 
+// The plain command starts the runtime and opens the app on macOS only.
+#[cfg(target_os = "macos")]
 #[test]
 fn the_handoff_reaches_master_once_it_is_ready_and_only_once() {
     let home = home_with_fake_claude_and_handoff();
@@ -1444,16 +1303,10 @@ fn the_handoff_reaches_master_once_it_is_ready_and_only_once() {
         .unwrap()
         .contains("next: test"));
     drop(first);
-
-    fs::remove_file(home.file("heard")).unwrap();
-    fs::remove_file(home.file("master")).unwrap();
-    let _second = home.terminal(&[]);
-    home.wait_for_pid_file("master");
-    report_master(&home, "idle");
-    std::thread::sleep(Duration::from_secs(4));
-    assert!(!home.file("heard").exists());
 }
 
+// The plain command starts the runtime and opens the app on macOS only.
+#[cfg(target_os = "macos")]
 #[test]
 fn an_undelivered_handoff_is_kept() {
     let home = home_with_fake_claude_and_handoff();
@@ -1769,14 +1622,17 @@ fn a_runtime_that_stands_keeps_its_sockets_when_its_queue_is_full() {
     let mut command = home.command(&["runtime", "start"]);
     command.env("ORCHESTRATOR_RT_TEST_READY_MS", "3000");
     let output = run_within(command, Duration::from_secs(30));
-    // Nor beside it, with a terminal.
-    let mut plain = home.terminal(&[]);
-    assert!(!plain.wait_exit());
-    let text = plain.text();
-    assert!(
-        text.contains("does not answer yet") && text.contains(&format!("process {server}")),
-        "{text}"
-    );
+    // Nor beside it with the plain command, which on macOS starts like the app does.
+    #[cfg(target_os = "macos")]
+    {
+        let mut plain = home.terminal_with(&[], &[("ORCHESTRATOR_RT_TEST_READY_MS", "3000")]);
+        plain.wait_exit();
+        let text = plain.text();
+        assert!(
+            text.contains("does not answer yet") && text.contains(&format!("process {server}")),
+            "{text}"
+        );
+    }
     signal(server, libc::SIGCONT);
     let said = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
@@ -4143,29 +3999,40 @@ fn what_an_agent_left_behind_is_nobody() {
 /// A client that an agent started and cut off from itself, so that no pane is
 /// among its parents. `$1` is the terminal, what it types is `1`.
 const CUT_OFF: &str = r#"
-import os, pty, select, sys, time, fcntl, termios, struct
+# A raw client of the client socket, as the app speaks it: hello, attach to a
+# terminal with takeover, then one key. argv: binary terminal way keys
+import json, os, select, socket, struct, subprocess, sys, time
 home = os.environ['HOME']
-if sys.argv[3] != 'stay':
+binary, terminal, way, keys = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4].encode()
+if way != 'stay':
     if os.fork(): os._exit(0)
-    if sys.argv[3] == 'setsid': os.setsid()
+    if way == 'setsid': os.setsid()
     if os.fork(): os._exit(0)
     time.sleep(0.5)
-pid, fd = pty.fork()
-if pid == 0:
-    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
-    os.execv(sys.argv[1], [sys.argv[1], 'terminal', 'attach', sys.argv[2], '--takeover'])
+status = json.loads(subprocess.run([binary, 'status', 'client', '--json'], capture_output=True, text=True).stdout)
+def uint(v):
+    if v < 251: return bytes([v])
+    if v <= 0xFFFF: return b'\xfb' + struct.pack('<H', v)
+    return b'\xfc' + struct.pack('<I', v)
+def data(b): return uint(len(b)) + b
+def frame(p): return struct.pack('<I', len(p)) + p
+dirs = [d for d in ('orchestrator-dev', 'orchestrator') if os.path.isdir(home + '/.config/' + d)]
+sock = socket.socket(socket.AF_UNIX)
+sock.connect(home + '/.config/' + dirs[0] + '/orchestrator-client.sock')
+sock.sendall(frame(uint(0) + uint(status['protocol']) + uint(80) + uint(24) + uint(0) + uint(0) + b'\x00'))
+sock.sendall(frame(uint(5) + data(terminal.encode()) + b'\x01'))
 end = time.time() + 8
 sent = False
 while time.time() < end:
-    if select.select([fd], [], [], 0.1)[0]:
-        try: open(home + '/cut-off.shown', 'ab').write(os.read(fd, 65536))
-        except OSError: break
+    if select.select([sock], [], [], 0.1)[0]:
+        chunk = sock.recv(65536)
+        if not chunk: break
+        open(home + '/cut-off.shown', 'ab').write(chunk)
     if not sent and time.time() > end - 4:
-        try: os.write(fd, b'1')
+        try: sock.sendall(frame(uint(1) + data(keys)))
         except OSError: break
         sent = True
-try: os.kill(pid, 9)
-except OSError: pass
+sock.close()
 open(home + '/cut-off.done', 'w').write(str(sent))
 "#;
 
@@ -4206,7 +4073,7 @@ fn a_client_that_is_cut_off_answers_nothing_and_every_client_is_recorded() {
         home.type_line(
             None,
             &panes[2],
-            &format!("/usr/bin/python3 $HOME/cut-off.py {BIN} {terminal} {way}"),
+            &format!("/usr/bin/python3 $HOME/cut-off.py {BIN} {terminal} {way} 1"),
         );
         wait_until(way, || home.file("cut-off.done").exists());
     };
@@ -4224,8 +4091,9 @@ fn a_client_that_is_cut_off_answers_nothing_and_every_client_is_recorded() {
     // Who typed it was told, and how it would count.
     let shown = fs::read(home.file("cut-off.shown")).unwrap();
     let shown = String::from_utf8_lossy(&shown);
+    // The notice comes as a title and a body, which a client shows together.
     assert!(
-        shown.contains("Not answered: this terminal is not known as yours"),
+        shown.contains("Not answered") && shown.contains("this terminal is not known as yours"),
         "{shown}"
     );
     let came = steps("attached");
@@ -4235,15 +4103,22 @@ fn a_client_that_is_cut_off_answers_nothing_and_every_client_is_recorded() {
             (&step["source"], &step["pane_id"]),
             (&json!("unknown"), &json!(one))
         );
-        assert!(step["by"].as_str().unwrap().contains("orchestrator"));
+        assert!(step["by"].as_str().is_some_and(|by| !by.is_empty()));
     }
 
-    let mut person = home.terminal(&["terminal", "attach", &terminal, "--takeover"]);
+    // The person's client is started by the test, which stands for the person.
+    let _ = fs::remove_file(home.file("cut-off.done"));
+    let mut person = Command::new("/usr/bin/python3")
+        .arg(home.file("cut-off.py"))
+        .args([BIN, terminal.as_str(), "stay", "\r"])
+        .env_clear()
+        .envs(home.env())
+        .spawn()
+        .unwrap();
     wait_until("the person", || steps("attached").len() == 7);
     assert_eq!(steps("attached")[6]["source"], "terminal");
-    std::thread::sleep(Duration::from_secs(1));
-    person.type_keys("\r");
     wait_until("the answer", || !steps("answered").is_empty());
+    let _ = person.wait();
     let answered = steps("answered");
     assert_eq!(answered[0]["source"], "terminal");
     assert!(answered[0]["text"].as_str().unwrap().starts_with("Enter\n"));
@@ -4368,6 +4243,8 @@ fn a_server_of_a_test_ends_with_the_test() {
 }
 
 /// Right after it was asked for, when its sockets may not be there yet.
+// The plain command starts the runtime and opens the app on macOS only.
+#[cfg(target_os = "macos")]
 #[test]
 fn teardown_right_after_a_start_leaves_nothing() {
     for wait in [0, 20, 60, 120, 300, 800] {

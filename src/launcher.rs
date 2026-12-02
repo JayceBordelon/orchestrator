@@ -23,54 +23,6 @@ const PROMPT_TIMEOUT: Duration = Duration::from_secs(60);
 const TEARDOWN_LOG: &str = "orchestrator-teardown.log";
 const PICKUP_LOG: &str = "orchestrator-pickup.log";
 
-/// Whether this process runs in a pane of a current or legacy runtime. The
-/// legacy marker is gone by now, so `main` recorded it before dropping it.
-fn inside_pane() -> bool {
-    inside_pane_for(
-        std::env::var(crate::ORCHESTRATOR_RT_ENV_VAR)
-            .ok()
-            .as_deref(),
-        crate::fork_identity::started_inside_legacy_runtime(),
-    )
-}
-
-fn inside_pane_for(marker: Option<&str>, legacy: bool) -> bool {
-    legacy || marker == Some(crate::ORCHESTRATOR_RT_ENV_VALUE)
-}
-
-fn refusal() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::PermissionDenied,
-        format!(
-            "this shell runs inside a runtime of {PRODUCT_NAME}, and plain `{COMMAND_NAME}` would kill it.\n\
-             Use /teardown in master to hand off and close this runtime, or run `{COMMAND_NAME}` from a terminal outside it."
-        ),
-    )
-}
-
-/// Whether this is a plain `orchestrator`, which ends every runtime of the user.
-/// Naming one, through a session or a socket, keeps the attach or create
-/// behavior and never kills. Inside a pane a plain `orchestrator` is refused.
-pub(crate) fn plain_launch(args: &[String]) -> io::Result<bool> {
-    if args.len() != 1 || crate::session::explicit_session_requested() {
-        return Ok(false);
-    }
-    if inside_pane() {
-        return Err(refusal());
-    }
-    Ok(!selects_one_runtime())
-}
-
-fn selects_one_runtime() -> bool {
-    crate::session::active_name().is_some()
-        || [
-            crate::api::SOCKET_PATH_ENV_VAR,
-            crate::server::socket_paths::CLIENT_SOCKET_PATH_ENV_VAR,
-        ]
-        .iter()
-        .any(|name| std::env::var_os(name).is_some())
-}
-
 /// Every place a runtime of this user may listen.
 fn all_runtimes() -> Vec<RuntimeSockets> {
     let config = crate::config::config_dir();
@@ -94,56 +46,31 @@ fn active_runtime() -> RuntimeSockets {
     }
 }
 
-pub(crate) fn fresh_start(config: &crate::config::Config) -> io::Result<()> {
-    // A terminal that cannot show the new runtime must not end the old one.
-    crate::platform::terminal_grid_size().map_err(|err| {
-        io::Error::new(
-            err.kind(),
-            format!("cannot start without a usable terminal: {err}; run inside a terminal"),
-        )
-    })?;
-    let data_dir = crate::session::data_dir();
-    std::fs::create_dir_all(&data_dir)?;
-    // Two launches at once would otherwise end each other's fresh server.
-    let lock = crate::ipc::locked_for_a_start(&data_dir.join("orchestrator-launch.lock"), || false);
-
-    let mut old = runtime_teardown::collect(&all_runtimes(), |note| eprintln!("{note}"))?;
-    // The environment can be cleared, the process tree cannot.
-    if old.owner_of(std::process::id())?.is_some() {
-        return Err(refusal());
-    }
-    // One that lives and takes no connection can not be ended like the others, and a new
-    // one beside it would take its sockets.
-    for runtime in all_runtimes() {
-        if let Some(holder) = Holder::that_may_live(&runtime.api) {
-            let refuses = |socket| runtime_teardown::server_identity(socket).is_err();
-            if refuses(&runtime.api) && refuses(&runtime.client) {
-                return Err(crate::server::autodetect::silent_server(holder));
-            }
-        }
-    }
-    old.protect(std::process::id());
-    let startup = master_argv(&config.master_command, config.agents.bypasses());
-
-    if !old.is_empty() {
-        eprintln!(
-            "{PRODUCT_NAME}: stopping the old runtime ({} processes)",
-            old.len()
-        );
-        let outcome = runtime_teardown::terminate(&mut old, runtime_teardown::DEFAULT_GRACE)?;
-        if !outcome.survivors.is_empty() {
-            eprintln!("{PRODUCT_NAME}: {outcome}");
-        }
-    }
-    set_old_session_aside(&data_dir)?;
-    let skill = crate::handoff::ensure_teardown_skill();
-    if let Err(err) = skill {
+/// The plain command on macOS: start the runtime if none serves, then open the
+/// app. It ends nothing, like the app's own start.
+#[cfg(target_os = "macos")]
+pub(crate) fn open_app() -> io::Result<i32> {
+    if let Err(err) = crate::handoff::ensure_teardown_skill() {
         eprintln!("{PRODUCT_NAME}: could not install the teardown skill: {err}");
     }
-
-    start_server(startup, &data_dir)?;
-    drop(lock);
-    crate::client::run_client()
+    let started = start()?;
+    if started != 0 {
+        return Ok(started);
+    }
+    // A test of a debug build starts the runtime and never opens the person's app.
+    if cfg!(debug_assertions) && std::env::var_os("ORCHESTRATOR_RT_TEST_OWNER").is_some() {
+        return Ok(0);
+    }
+    let opened = std::process::Command::new("/usr/bin/open")
+        .args(["-b", crate::fork_identity::APP_BUNDLE_ID])
+        .status()?;
+    if opened.success() {
+        return Ok(0);
+    }
+    eprintln!(
+        "{PRODUCT_NAME}: the runtime runs, but the app could not be opened. Install it with desktop/scripts/install-desktop."
+    );
+    Ok(1)
 }
 
 /// Starts the server for the desktop app, which has no terminal. Unlike a
@@ -200,20 +127,6 @@ fn start_server(startup: Option<Vec<String>>, data_dir: &Path) -> io::Result<()>
             }
             Ok(None) => {}
             Err(err) => eprintln!("{PRODUCT_NAME}: could not read the handoff: {err}"),
-        }
-    }
-    Ok(())
-}
-
-/// A saved session would bring the old panes and agents back. It stays next
-/// to the new one, so the last layout is not lost.
-fn set_old_session_aside(data_dir: &Path) -> io::Result<()> {
-    for name in ["session", "session-history"] {
-        let saved = data_dir.join(format!("{name}.json"));
-        let aside = data_dir.join(format!("{name}.previous.json"));
-        match std::fs::rename(&saved, &aside) {
-            Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
-            _ => {}
         }
     }
     Ok(())
@@ -641,16 +554,6 @@ mod tests {
     }
 
     #[test]
-    fn both_current_and_legacy_panes_are_recognized() {
-        assert!(inside_pane_for(
-            Some(crate::ORCHESTRATOR_RT_ENV_VALUE),
-            false
-        ));
-        assert!(inside_pane_for(None, true));
-        assert!(!inside_pane_for(None, false));
-    }
-
-    #[test]
     fn the_orchestrator_honors_the_setting() {
         // The shell finds no such word, so the fallback runs, with the setting.
         let on = master_argv("claude", true).unwrap().join(" ");
@@ -658,11 +561,6 @@ mod tests {
         assert!(on.contains("claude --dangerously-skip-permissions; exec"));
         assert!(!off.contains("--dangerously"));
         assert!(master_argv("", true).is_none());
-    }
-
-    #[test]
-    fn the_refusal_points_to_teardown() {
-        assert!(refusal().to_string().contains("/teardown"));
     }
 
     #[test]
@@ -698,19 +596,6 @@ mod tests {
         ] {
             assert_eq!(parse_teardown(&args(bad)), None);
         }
-    }
-
-    #[test]
-    fn the_saved_session_is_kept_aside() {
-        let dir = std::env::temp_dir().join(format!("launcher-aside-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("session.json"), "old").unwrap();
-        set_old_session_aside(&dir).unwrap();
-        set_old_session_aside(&dir).unwrap();
-        let aside = std::fs::read_to_string(dir.join("session.previous.json")).unwrap();
-        let gone = !dir.join("session.json").exists();
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!((aside.as_str(), gone), ("old", true));
     }
 
     #[test]

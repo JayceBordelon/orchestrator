@@ -59,40 +59,6 @@ pub(crate) fn classify_child_exit(status: &portable_pty::ExitStatus) -> super::C
     }
 }
 
-pub(crate) fn read_fd(fd: std::os::fd::RawFd, data: &mut [u8]) -> std::io::Result<usize> {
-    let result = unsafe { libc::read(fd, data.as_mut_ptr().cast(), data.len()) };
-    if result < 0 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(result as usize)
-    }
-}
-
-/// The tty's erase character (VERASE) on stdin, when one is set.
-pub(super) fn terminal_erase_byte() -> Option<u8> {
-    let mut termios: libc::termios = unsafe { std::mem::zeroed() };
-    if unsafe { libc::tcgetattr(libc::STDIN_FILENO, &mut termios) } != 0 {
-        return None;
-    }
-    let erase = termios.c_cc[libc::VERASE];
-    // 0 (Linux) and 0xff (BSD) disable the special character.
-    (erase != 0 && erase != 0xff).then_some(erase)
-}
-
-pub(crate) fn poll_fd_readable(fd: std::os::fd::RawFd, timeout_ms: i32) -> std::io::Result<bool> {
-    let mut descriptor = libc::pollfd {
-        fd,
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    let result = unsafe { libc::poll(&mut descriptor, 1, timeout_ms) };
-    if result < 0 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(result > 0)
-    }
-}
-
 pub(crate) fn shutdown_client_stream(stream: &crate::ipc::LocalStream) -> std::io::Result<()> {
     let crate::ipc::LocalStream::UdSocket(stream) = stream;
     stream.inner().shutdown(std::net::Shutdown::Both)
@@ -182,29 +148,6 @@ pub(crate) fn write_client_stream(
             if error.kind() != io::ErrorKind::Interrupted {
                 return Err(error);
             }
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn wait_client_stream_readable(
-    stream: &crate::ipc::LocalStream,
-    timeout: std::time::Duration,
-) -> std::io::Result<()> {
-    use std::os::fd::{AsFd as _, AsRawFd as _};
-    let crate::ipc::LocalStream::UdSocket(stream) = stream;
-    let mut descriptor = libc::pollfd {
-        fd: stream.as_fd().as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    // Bound cancellation latency without polling idle connections hundreds of times per second.
-    let wait_ms = timeout.as_millis().clamp(1, 100) as i32;
-    let result = unsafe { libc::poll(&mut descriptor, 1, wait_ms) };
-    if result < 0 {
-        let error = std::io::Error::last_os_error();
-        if error.kind() != std::io::ErrorKind::Interrupted {
-            return Err(error);
         }
     }
     Ok(())
@@ -302,10 +245,6 @@ impl RemoteBridgeWake {
             }
         }
     }
-}
-
-pub(super) fn read_terminal_grid_size() -> std::io::Result<(u16, u16)> {
-    crossterm::terminal::window_size().map(|size| (size.columns, size.rows))
 }
 
 fn set_sigpipe_disposition(handler: libc::sighandler_t) {

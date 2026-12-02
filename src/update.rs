@@ -1943,33 +1943,6 @@ fn homebrew_cellar_keg_root(path: &Path) -> Option<PathBuf> {
 // Public API
 // ---------------------------------------------------------------------------
 
-#[cfg(test)]
-fn preserve_preview_channel_for_install(
-    config_path: &Path,
-    configured_channel: UpdateChannel,
-    release_channel: UpdateChannel,
-) -> Result<(), String> {
-    if configured_channel == UpdateChannel::Preview && release_channel == UpdateChannel::Stable {
-        // Windows preview defaults would otherwise become stable with the new binary.
-        crate::config::update_file_at(config_path, "update channel", |content| {
-            let mut document = content
-                .parse::<toml_edit::DocumentMut>()
-                .map_err(|error| format!("cannot preserve update channel: {error}"))?;
-            let update = document
-                .entry("update")
-                .or_insert(toml_edit::Item::Table(toml_edit::Table::new()))
-                .as_table_like_mut()
-                .ok_or("cannot preserve update channel: update must be a table")?;
-            if update.contains_key("channel") {
-                return Ok(content.to_owned());
-            }
-            update.insert("channel", toml_edit::value("preview"));
-            Ok(document.to_string())
-        })?;
-    }
-    Ok(())
-}
-
 /// Manual self-update command (`orchestrator update`).
 pub fn self_update(options: SelfUpdateOptions) -> Result<Version, String> {
     if !crate::fork_identity::DISTRIBUTION_ENABLED {
@@ -2493,65 +2466,6 @@ mod channel_tests {
         .expect("explicit stable selection permits a downgrade");
         assert_eq!(release.identity, "0.9.5");
         assert_eq!(release.channel, UpdateChannel::Stable);
-    }
-
-    #[test]
-    fn stable_fallback_persists_an_implicit_preview_preference() {
-        let dir = std::env::temp_dir().join(format!(
-            "orchestrator-preview-channel-install-{}",
-            std::process::id()
-        ));
-        let path = dir.join("config.toml");
-        for original in [
-            None,
-            Some("# keep settings\n[update]\nversion_check = false\n"),
-            Some("# keep settings\n[update] # updates\nversion_check = false\n"),
-            Some("# keep settings\n[\"update\"] # updates\nversion_check = false\n"),
-            Some("# keep settings\nupdate = { version_check = false }\n"),
-            Some("# keep settings\nupdate.version_check = false\n"),
-            Some("# keep settings\n[update] # updates\nversion_check = false\n'channel' = 'preview' # keep\n"),
-        ] {
-            if let Some(original) = original {
-                fs::write(&path, original).unwrap();
-            }
-            preserve_preview_channel_for_install(
-                &path,
-                UpdateChannel::Preview,
-                UpdateChannel::Stable,
-            )
-            .unwrap();
-            let written = fs::read_to_string(&path).unwrap();
-            let config: crate::config::Config = toml::from_str(&written).unwrap();
-            assert_eq!(
-                config.update.channel,
-                crate::config::UpdateChannelConfig::Preview
-            );
-            if original.is_some() {
-                assert!(!config.update.version_check);
-                assert!(written.starts_with("# keep settings\n"));
-            }
-            if original.is_some_and(|original| original.contains("'channel'")) {
-                assert_eq!(written, original.unwrap());
-            }
-        }
-        for original in ["[update", "update = 1\n"] {
-            fs::write(&path, original).unwrap();
-            assert!(preserve_preview_channel_for_install(
-                &path,
-                UpdateChannel::Preview,
-                UpdateChannel::Stable,
-            )
-            .is_err());
-            assert_eq!(fs::read_to_string(&path).unwrap(), original);
-        }
-        fs::remove_file(&path).unwrap();
-        preserve_preview_channel_for_install(&path, UpdateChannel::Stable, UpdateChannel::Stable)
-            .unwrap();
-        assert!(
-            !path.exists(),
-            "stable updates must not create a preview preference"
-        );
-        fs::remove_dir(&dir).unwrap();
     }
 }
 

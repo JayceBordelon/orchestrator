@@ -53,10 +53,6 @@ install-hooks:
 build:
     cargo build --release --locked
 
-# Non-gating full-render scaling profile for background workspaces and active panes
-bench-render-scale:
-    cargo test --release --locked --bin orchestrator render_scale_profile -- --ignored --nocapture --test-threads=1
-
 # Profile terminal target name resolution at increasing pane counts.
 bench-terminal-targets:
     cargo test --release --locked --bin orchestrator terminal_target_lookup_profile -- --ignored --nocapture --test-threads=1

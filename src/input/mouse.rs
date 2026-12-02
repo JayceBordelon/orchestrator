@@ -29,17 +29,6 @@ impl HostGeometry {
         })
     }
 
-    #[cfg(unix)]
-    pub(crate) fn current() -> Option<Self> {
-        let size = crossterm::terminal::window_size().ok()?;
-        Self::new(
-            size.columns,
-            size.rows,
-            u32::from(size.width),
-            u32::from(size.height),
-        )
-    }
-
     pub(crate) fn cell(self, x: u32, y: u32) -> Option<(u16, u16)> {
         let x = x.checked_sub(1)?;
         let y = y.checked_sub(1)?;

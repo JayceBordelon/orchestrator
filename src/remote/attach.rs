@@ -352,24 +352,6 @@ impl RemoteExecutable {
         }
     }
 
-    fn bridge_command(&self, session_name: &str) -> String {
-        self.bridge_command_with_idle_timeout(session_name, false)
-    }
-
-    fn bridge_command_with_idle_timeout(&self, session_name: &str, idle_timeout: bool) -> String {
-        let command = if idle_timeout {
-            &["remote-client-bridge", "--idle-timeout-v1"][..]
-        } else {
-            &["remote-client-bridge"][..]
-        };
-        let args = Self::session_args(session_name, command);
-        match self {
-            Self::PosixShellPath(_) => {
-                posix_remote_output_command(&format!("exec {}", self.command(&args)))
-            }
-        }
-    }
-
     fn saved_bridge_command(&self, session_name: &str) -> String {
         let args = Self::session_args(session_name, &["remote-client-bridge"]);
         match self {
@@ -2352,31 +2334,6 @@ pub(super) struct SshStdioBridge {
 }
 
 impl SshStdioBridge {
-    pub(super) fn start(
-        target: String,
-        remote_orchestrator: RemoteOrchestrator,
-        local_socket: PathBuf,
-        session_name: String,
-        ssh_options: Option<&ManagedSshOptions>,
-        noninteractive: bool,
-        should_stop: Arc<AtomicBool>,
-    ) -> io::Result<Self> {
-        Self::start_command(
-            target,
-            if noninteractive && remote_orchestrator.bridge_idle_timeout {
-                remote_orchestrator
-                    .executable
-                    .bridge_command_with_idle_timeout(&session_name, true)
-            } else {
-                remote_orchestrator.executable.bridge_command(&session_name)
-            },
-            local_socket,
-            ssh_options,
-            noninteractive,
-            should_stop,
-        )
-    }
-
     pub(super) fn start_command(
         target: String,
         remote_command: String,
@@ -2555,37 +2512,6 @@ impl BridgeUploadStop {
 
     fn is_stopped(&self) -> bool {
         self.stopped.load(Ordering::Acquire)
-    }
-}
-
-#[cfg(all(test, unix))]
-pub(crate) fn bridge_upload_cancellation_for_test(
-    stream: crate::ipc::LocalStream,
-    mut writer: impl io::Write + Send + 'static,
-) -> impl FnOnce() {
-    stream.set_nonblocking(true).unwrap();
-    let stop = Arc::new(BridgeUploadStop::new().unwrap());
-    let worker_stop = Arc::clone(&stop);
-    let (done_tx, done_rx) = std::sync::mpsc::channel();
-    let worker = thread::spawn(move || {
-        let closed = AtomicBool::new(false);
-        let result = copy_local_stream_to_writer(
-            stream,
-            &mut writer,
-            &worker_stop,
-            &AtomicBool::new(false),
-            &closed,
-        );
-        done_tx
-            .send((result, closed.load(Ordering::Acquire)))
-            .unwrap();
-    });
-    move || {
-        stop.cancel();
-        let (result, closed) = done_rx.recv_timeout(Duration::from_secs(3)).unwrap();
-        worker.join().unwrap();
-        result.unwrap();
-        assert!(!closed, "upload cancellation must not report peer EOF");
     }
 }
 
@@ -3189,37 +3115,6 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn bridge_socket_is_user_only() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let socket = std::env::temp_dir().join(format!(
-            "orch-bridge-permissions-test-{}.sock",
-            std::process::id()
-        ));
-        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
-            os: "linux",
-            arch: "x86_64",
-        });
-        let bridge = SshStdioBridge::start(
-            "example".to_string(),
-            remote_orchestrator,
-            socket.clone(),
-            "default".to_string(),
-            None,
-            false,
-            Arc::new(AtomicBool::new(false)),
-        )
-        .expect("start bridge listener");
-
-        let mode = std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, BRIDGE_SOCKET_PERMISSION_MODE);
-
-        drop(bridge);
-        let _ = std::fs::remove_file(socket);
-    }
-
-    #[cfg(unix)]
-    #[test]
     fn managed_ssh_config_includes_user_config_then_fallback() {
         use std::os::unix::fs::PermissionsExt;
 
@@ -3790,107 +3685,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn remote_bridge_idle_timeout_requires_explicit_support_and_opt_in() {
-        let legacy = parse_client_status_json(r#"{"endpoint_protocol_generation":1}"#).unwrap();
-        assert!(!legacy.remote_bridge_idle_timeout);
-        let current = parse_client_status_json(
-            r#"{"endpoint_protocol_generation":1,"remote_bridge_idle_timeout":true}"#,
-        )
-        .unwrap();
-        assert!(current.remote_bridge_idle_timeout);
-        let remote = RemoteOrchestrator::for_platform(RemotePlatform {
-            os: "linux",
-            arch: "x86_64",
-        });
-        assert!(remote
-            .executable
-            .bridge_command_with_idle_timeout("agents", true)
-            .ends_with(" --session agents remote-client-bridge --idle-timeout-v1"));
-    }
-
-    #[test]
-    fn remote_bridge_command_uses_installed_binary() {
-        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
-            os: "linux",
-            arch: "x86_64",
-        });
-        assert_eq!(
-            remote_orchestrator
-                .executable
-                .bridge_command(crate::session::DEFAULT_SESSION_NAME),
-            "printf '\\n%s\\n' 'orchestrator-remote-output-ready:1'\nexec \"$HOME/.local/bin/orchestrator\" remote-client-bridge"
-        );
-        assert_eq!(
-            remote_orchestrator
-                .executable
-                .saved_bridge_command("agents"),
-            "exec \"$HOME/.local/bin/orchestrator\" --session agents remote-client-bridge </dev/null"
-        );
-    }
-
-    #[test]
-    fn remote_path_discovery_uses_path_binary() {
-        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
-            os: "linux",
-            arch: "x86_64",
-        });
-        let remote_orchestrator = remote_orchestrator_from_path_discovery(
-            &remote_orchestrator,
-            "/usr/bin/orchestrator\n",
-        )
-        .expect("path binary");
-
-        assert_eq!(
-            remote_orchestrator
-                .executable
-                .bridge_command(crate::session::DEFAULT_SESSION_NAME),
-            "printf '\\n%s\\n' 'orchestrator-remote-output-ready:1'\nexec /usr/bin/orchestrator remote-client-bridge"
-        );
-    }
-
-    #[test]
-    fn remote_path_discovery_quotes_discovered_binary() {
-        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
-            os: "linux",
-            arch: "x86_64",
-        });
-        let remote_orchestrator = remote_orchestrator_from_path_discovery(
-            &remote_orchestrator,
-            "/opt/orchestrator bin/orchestrator\n",
-        )
-        .expect("path binary");
-
-        assert_eq!(
-            remote_orchestrator
-                .executable
-                .bridge_command(crate::session::DEFAULT_SESSION_NAME),
-            "printf '\\n%s\\n' 'orchestrator-remote-output-ready:1'\nexec '/opt/orchestrator bin/orchestrator' remote-client-bridge"
-        );
-    }
-
-    #[test]
-    fn remote_path_discovery_uses_macos_path_binary() {
-        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
-            os: "macos",
-            arch: "aarch64",
-        });
-        let remote_orchestrator = remote_orchestrator_from_path_discovery(
-            &remote_orchestrator,
-            "/opt/homebrew/bin/orchestrator\n",
-        )
-        .expect("path binary");
-
-        assert_eq!(
-            remote_orchestrator
-                .executable
-                .bridge_command(crate::session::DEFAULT_SESSION_NAME),
-            "printf '\\n%s\\n' 'orchestrator-remote-output-ready:1'\nexec /opt/homebrew/bin/orchestrator remote-client-bridge"
-        );
-        assert_eq!(remote_orchestrator.platform.asset_key(), "macos-aarch64");
-    }
-
     #[test]
     fn remote_path_discovery_reads_multiple_absolute_paths() {
         let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
@@ -3970,26 +3764,6 @@ mod tests {
         assert!(script.contains("emit \"/opt/homebrew/bin/orchestrator\""));
         assert!(script.contains("emit \"/usr/local/bin/orchestrator\""));
         assert!(!script.contains("emit \"/home/linuxbrew/.linuxbrew/bin/orchestrator\""));
-    }
-
-    #[test]
-    fn remote_path_discovery_quotes_single_quotes_in_discovered_binary() {
-        let remote_orchestrator = RemoteOrchestrator::for_platform(RemotePlatform {
-            os: "linux",
-            arch: "x86_64",
-        });
-        let remote_orchestrator = remote_orchestrator_from_path_discovery(
-            &remote_orchestrator,
-            "/opt/orchestrator's/bin/orchestrator\n",
-        )
-        .expect("path binary");
-
-        assert_eq!(
-            remote_orchestrator
-                .executable
-                .bridge_command(crate::session::DEFAULT_SESSION_NAME),
-            "printf '\\n%s\\n' 'orchestrator-remote-output-ready:1'\nexec '/opt/orchestrator'\\''s/bin/orchestrator' remote-client-bridge"
-        );
     }
 
     #[test]
@@ -4325,9 +4099,6 @@ mod tests {
         static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
         LOCK.get_or_init(|| std::sync::Mutex::new(()))
     }
-
-    #[cfg(unix)]
-    #[cfg(unix)]
 
     /// The link to a remote runtime goes away under an open connection: that connection
     /// ends at once, the reason is said in words, nothing but the bridge's own socket is

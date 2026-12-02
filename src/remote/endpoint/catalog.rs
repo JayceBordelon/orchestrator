@@ -196,36 +196,6 @@ impl EndpointCatalog {
         self.ssh.len() != previous_len
     }
 
-    pub(crate) fn select_local(&mut self) {
-        self.selected_profile = None;
-    }
-
-    pub(crate) fn select_endpoint(&mut self, endpoint_id: &super::ClientEndpointId) -> bool {
-        match endpoint_id {
-            super::ClientEndpointId::Local => {
-                self.select_local();
-                true
-            }
-            super::ClientEndpointId::Ssh(profile_id) => self.select_ssh(profile_id),
-        }
-    }
-
-    pub(crate) fn select_ssh(&mut self, id: &ProfileId) -> bool {
-        if !self
-            .ssh
-            .iter()
-            .any(|profile| &profile.id == id && profile.enabled)
-        {
-            return false;
-        }
-        self.selected_profile = Some(id.clone());
-        true
-    }
-
-    pub(crate) fn has_enabled_ssh(&self) -> bool {
-        self.ssh.iter().any(|profile| profile.enabled)
-    }
-
     pub(crate) fn set_enabled(&mut self, id: &ProfileId, enabled: bool) -> bool {
         let Some(profile) = self.ssh.iter_mut().find(|profile| &profile.id == id) else {
             return false;
@@ -390,27 +360,6 @@ mod tests {
     }
 
     #[test]
-    fn catalog_roundtrip_persists_profiles_without_secret_fields() {
-        let path = path("roundtrip");
-        let _ = std::fs::remove_dir_all(path.parent().unwrap());
-        let mut catalog = EndpointCatalog::default();
-        let id = catalog
-            .add_ssh("Build", "ssh://dev@build.example:2222", "agents")
-            .unwrap();
-        assert!(catalog.select_ssh(&id));
-        catalog.store_to_path(&path).unwrap();
-
-        let encoded = std::fs::read_to_string(&path).unwrap();
-        assert!(!encoded.contains("password"));
-        assert!(!encoded.contains("private_key"));
-        assert!(!encoded.contains("control_socket"));
-        let loaded = EndpointCatalog::load_from_path(&path).unwrap();
-        assert_eq!(loaded, catalog);
-        assert_eq!(loaded.ssh[0].id, id);
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
-    }
-
-    #[test]
     fn duplicate_target_and_session_profiles_keep_distinct_opaque_ids() {
         let mut catalog = EndpointCatalog::default();
         let first = catalog.add_ssh("One", "build", "default").unwrap();
@@ -449,20 +398,6 @@ mod tests {
     }
 
     #[test]
-    fn removal_and_disable_return_selection_to_local() {
-        let mut catalog = EndpointCatalog::default();
-        let first = catalog.add_ssh("One", "one", "default").unwrap();
-        assert!(catalog.select_ssh(&first));
-        assert!(catalog.set_enabled(&first, false));
-        assert_eq!(catalog.selected_profile, None);
-
-        assert!(catalog.set_enabled(&first, true));
-        assert!(catalog.select_ssh(&first));
-        assert!(catalog.remove_ssh(&first));
-        assert_eq!(catalog.selected_profile, None);
-    }
-
-    #[test]
     fn catalog_rejects_unknown_fields_instead_of_retaining_possible_secrets() {
         let path = path("unknown-field");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
@@ -486,30 +421,6 @@ mod tests {
             .unwrap_err()
             .contains("unknown field"));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
-    }
-
-    #[test]
-    fn storing_selection_does_not_rewrite_profile_membership() {
-        let catalog_path = path("separate-selection");
-        let selection_path = catalog_path.with_file_name("selection.json");
-        let _ = std::fs::remove_dir_all(catalog_path.parent().unwrap());
-        let mut catalog = EndpointCatalog::default();
-        let id = catalog.add_ssh("Build", "build", "agents").unwrap();
-        catalog.store_to_path(&catalog_path).unwrap();
-        let profiles_before = std::fs::read(&catalog_path).unwrap();
-
-        assert!(catalog.select_ssh(&id));
-        catalog.store_selection_to_path(&selection_path).unwrap();
-
-        assert_eq!(std::fs::read(&catalog_path).unwrap(), profiles_before);
-        assert_eq!(
-            load_selection_from_path(&selection_path)
-                .unwrap()
-                .unwrap()
-                .selected_profile,
-            Some(id)
-        );
-        std::fs::remove_dir_all(catalog_path.parent().unwrap()).unwrap();
     }
 
     #[test]

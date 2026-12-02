@@ -10,38 +10,35 @@ mod theme;
 mod window_title;
 mod write;
 
+#[cfg(test)]
+pub(crate) use self::theme::THEME_NAMES;
 pub use self::{
     io::{
         config_diagnostic_summary, config_dir, config_path, load_live_config,
-        remove_keybinding_config_sections, remove_section_key, state_dir, upsert_section_bool,
-        upsert_section_value,
+        remove_keybinding_config_sections, state_dir, upsert_section_bool, upsert_section_value,
     },
     keybinds::{
-        format_prefix_combos, normalize_key_combo, terminal_key_matches_combo, ActionKeybinds,
-        BindingConfig, CommandKeybindConfig, CustomCommandAction, CustomCommandKeybind,
-        IndexedKeybind, KeyCombo, Keybinds, LiveKeybindConfig,
+        ActionKeybinds, BindingConfig, CommandKeybindConfig, CustomCommandAction,
+        CustomCommandKeybind, IndexedKeybind, Keybinds, LiveKeybindConfig,
     },
     model::{
         validated_sidebar_bounds, AgentPanelSortConfig, Config, ConfigReloadReport,
         ConfigReloadStatus, HostCursorModeConfig, NewTerminalCwdConfig, PaneBordersConfig,
-        ShellModeConfig, SidebarCollapsedModeConfig, StatusIndicatorStyle, TabBarPositionConfig,
-        ToastClipboardPosition, ToastConfig, ToastDelivery, ToastOrchestratorPosition,
+        ShellModeConfig, ToastConfig, ToastDelivery, ToastOrchestratorPosition,
         UpdateChannelConfig, MAX_TOAST_DELAY_SECONDS,
     },
     sidebar::{
-        AgentSidebarToken, AgentsSidebarConfig, SidebarConfig, SidebarTokenStyle,
-        SpaceSidebarToken, SpacesSidebarConfig,
+        AgentSidebarToken, AgentsSidebarConfig, SidebarConfig, SpaceSidebarToken,
+        SpacesSidebarConfig,
     },
     sound::SoundConfig,
     tab_bar::TabBarRightEntryConfig,
-    theme::{parse_color, CustomThemeColors, ModeThemeColors, ThemeConfig, THEME_NAMES},
+    theme::{parse_color, CustomThemeColors, ModeThemeColors, ThemeConfig},
     window_title::{WindowTitlePart, WindowTitleTemplate, WindowTitleToken},
 };
 
 pub(crate) use self::keybinds::parse_key_combo;
-pub(crate) use self::write::{update_file_at, write_edit, ConfigEdit};
 pub(crate) use self::{
-    io::upsert_top_level_bool,
     tab_bar::{
         parse_tab_bar_datetime_format, tab_bar_right_diagnostics,
         MAX_TAB_BAR_COMMAND_INTERVAL_SECONDS, MAX_TAB_BAR_COMMAND_TIMEOUT_SECONDS,
@@ -50,8 +47,6 @@ pub(crate) use self::{
     theme::canonical_theme_name,
     window_title::{sanitize_window_title_text, window_title_diagnostics},
 };
-
-pub(crate) use self::{keybinds::CommandKeybindType, model::KeysConfig};
 
 pub const CONFIG_PATH_ENV_VAR: &str = "ORCHESTRATOR_RT_CONFIG_PATH";
 
@@ -74,7 +69,6 @@ pub(crate) fn config_diagnostic_summary_without_keybindings(
     config_diagnostic_summary(&diagnostics)
 }
 pub const DEFAULT_SCROLLBACK_LIMIT_BYTES: usize = 10_000_000;
-pub const DEFAULT_MOUSE_SCROLL_LINES: usize = 3;
 pub const DEFAULT_MOBILE_WIDTH_THRESHOLD: u16 = 64;
 pub const DEFAULT_HEADLESS_COLS: u16 = 120;
 pub const DEFAULT_HEADLESS_ROWS: u16 = 40;
@@ -91,10 +85,6 @@ pub(crate) fn test_config_env_lock() -> &'static std::sync::Mutex<()> {
 }
 
 impl Config {
-    pub fn should_show_onboarding(&self) -> bool {
-        self.onboarding.unwrap_or(true)
-    }
-
     pub fn kitty_graphics_enabled(&self) -> bool {
         self.terminal
             .kitty_graphics
@@ -187,33 +177,9 @@ impl Config {
     }
 }
 
-pub(crate) fn keybindings_from_profile_toml(profile: &str) -> Result<LiveKeybindConfig, String> {
-    let config = toml::from_str::<Config>(profile)
-        .map_err(|err| format!("invalid keybinding profile: {err}"))?;
-    config
-        .live_keybinds_with_diagnostics()
-        .map(|(keybinds, _diagnostics)| keybinds)
-        .map_err(|diagnostics| diagnostics.join("; "))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn local_keybindings_profile_preserves_plus_prefixes() {
-        let config: Config = toml::from_str(
-            "[keys]\nprefix = [\"ctrl+plus\", \"alt+plus\"]\nnew_tab = \"prefix+plus\"\n",
-        )
-        .unwrap();
-        let profile = config.local_keybindings_profile_toml().unwrap();
-        let restored = keybindings_from_profile_toml(&profile).unwrap();
-        assert_eq!(restored.prefix, config.prefix_keys());
-        assert_eq!(
-            restored.keybinds.new_tab.bindings,
-            config.keybinds().new_tab.bindings
-        );
-    }
 
     #[test]
     fn local_keybindings_profile_includes_defaults_and_excludes_commands() {
@@ -238,45 +204,6 @@ command = "lazygit"
         assert!(!profile.contains("lazygit"));
         assert!(!profile.contains("command ="));
         assert!(!profile.contains("[[keys.command]]"));
-    }
-
-    #[test]
-    fn local_keybindings_profile_publishes_the_effective_prefix_fallback() {
-        let config: Config = toml::from_str(
-            r#"
-[keys]
-prefix = "ctrl+"
-"#,
-        )
-        .unwrap();
-
-        let profile = config.local_keybindings_profile_toml().unwrap();
-        let keybinds = keybindings_from_profile_toml(&profile).unwrap();
-
-        assert!(profile.contains("prefix = \"ctrl+b\""));
-        assert_eq!(keybinds.prefix, config.prefix_keys());
-    }
-
-    #[test]
-    fn local_keybindings_profile_publishes_additional_prefixes_for_old_clients() {
-        let config: Config = toml::from_str(
-            r#"
-[keys]
-prefix = ["ctrl+space", "ctrl+s"]
-"#,
-        )
-        .unwrap();
-
-        let profile = config.local_keybindings_profile_toml().unwrap();
-
-        // Generation-1 clients parse `prefix` as a single string; the extra
-        // prefixes ride in the optional `extra_prefixes` field they ignore.
-        assert!(profile.contains("prefix = \"ctrl+space\""));
-        assert!(!profile.contains("prefix = ["));
-        assert!(profile.contains("extra_prefixes = [\"ctrl+s\"]"));
-
-        let keybinds = keybindings_from_profile_toml(&profile).unwrap();
-        assert_eq!(keybinds.prefix, config.prefix_keys());
     }
 
     #[test]

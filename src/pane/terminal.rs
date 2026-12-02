@@ -1759,7 +1759,7 @@ impl GhosttyPaneTerminal {
             .core
             .lock()
             .map_err(|_| "terminal lock poisoned".to_owned())?;
-        if core.terminal.clear_screen() {}
+        core.terminal.clear_screen();
         Ok(())
     }
 
@@ -5070,23 +5070,6 @@ mod tests {
     }
 
     #[test]
-    fn ghostty_kitty_pane_preserves_legacy_ctrl_alt_letter() {
-        let (tx, _rx) = mpsc::channel(4);
-        let terminal = crate::ghostty::Terminal::new(80, 24, 0).unwrap();
-        let pane = GhosttyPaneTerminal::new(terminal, tx.clone()).unwrap();
-        let pane_id = PaneId::from_raw(1);
-        pane.process_pty_bytes(pane_id, 0, b"\x1b[>5u", &tx);
-
-        let mut events = crate::raw_input::parse_raw_input_bytes_sync(b"\x1b\x06");
-        let crate::raw_input::RawInputEvent::Key(key) = events.remove(0) else {
-            panic!("expected key event");
-        };
-        let encoded = pane.encode_terminal_key(key);
-
-        assert_eq!(encoded, b"\x1b[102;7u");
-    }
-
-    #[test]
     fn ghostty_pane_characterizes_ctrl_backspace_encoding() {
         let (tx, _rx) = mpsc::channel(4);
         let legacy = GhosttyPaneTerminal::new(
@@ -5478,29 +5461,6 @@ mod tests {
 
         assert!(pane.visible_text().contains("000000"));
         assert_eq!(pane.detection_text(), bottom_snapshot);
-    }
-
-    #[test]
-    fn extract_selection_reads_screen_rows_not_current_viewport() {
-        let (tx, _rx) = mpsc::channel(4);
-        let mut terminal = crate::ghostty::Terminal::new(8, 3, 1024).unwrap();
-        write_numbered_lines(&mut terminal, 8);
-        let pane = GhosttyPaneTerminal::new(terminal, tx).unwrap();
-
-        pane.set_scroll_offset_from_bottom(3);
-        let metrics = pane
-            .scroll_metrics()
-            .expect("scroll metrics after initial scroll");
-        let mut selection =
-            crate::selection::Selection::anchor(PaneId::from_raw(1), 0, 0, Some(metrics));
-        selection.drag(5, 2, Rect::new(0, 0, 8, 3), Some(metrics));
-
-        pane.scroll_reset();
-
-        let text = pane
-            .extract_selection(&selection)
-            .expect("selection should extract text");
-        assert_eq!(text, "000003\n000004\n000005");
     }
 
     #[test]

@@ -76,20 +76,6 @@ pub struct Palette {
 }
 
 impl Palette {
-    pub(crate) fn accent_foreground(&self) -> Color {
-        self.accent_fg.unwrap_or(match self.panel_bg {
-            Color::Reset => self.surface_dim,
-            color => color,
-        })
-    }
-
-    pub(crate) fn fill_foreground(&self) -> Color {
-        match self.panel_bg {
-            Color::Reset => self.surface_dim,
-            color => color,
-        }
-    }
-
     /// Catppuccin Mocha — the default.
     pub fn catppuccin() -> Self {
         Self {
@@ -858,19 +844,8 @@ pub struct AgentNotificationDelivery {
     pub sound: Option<crate::sound::Sound>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CopyFeedback {
-    pub message: String,
-}
-
-#[derive(Debug)]
-pub struct ReleaseNotesState {
-    pub version: String,
-    pub body: String,
-    pub scroll: u16,
-    pub preview: bool,
-}
-
+// Only the removed terminal view set or read this. Kept until the server side is trimmed.
+#[allow(dead_code)]
 #[derive(Debug)]
 pub struct ProductAnnouncementState {
     pub version: String,
@@ -1123,18 +1098,6 @@ impl AppState {
         }
         ws.active_tab().map(|tab| tab.layout.focused()) == Some(pane_id)
     }
-}
-
-#[cfg(test)]
-pub fn key_matches(
-    key: &crossterm::event::KeyEvent,
-    expected_code: KeyCode,
-    expected_mods: KeyModifiers,
-) -> bool {
-    crate::config::terminal_key_matches_combo(
-        &crate::input::TerminalKey::from(*key),
-        (expected_code, expected_mods),
-    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1435,7 +1398,6 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossterm::event::KeyEvent;
 
     #[test]
     fn new_pane_size_uses_headless_size_before_first_view() {
@@ -1502,87 +1464,6 @@ mod tests {
                 "theme should resolve: {name}"
             );
         }
-    }
-
-    #[test]
-    fn terminal_host_palette_preserves_readable_pairs_and_repairs_low_contrast_pairs() {
-        use crate::terminal_theme::{RgbColor, TerminalTheme};
-
-        let rgb = |r, g, b| RgbColor { r, g, b };
-        let light = rgb(238, 238, 238);
-        let dark = rgb(16, 16, 16);
-        let accent = rgb(137, 180, 250);
-        let mut host = TerminalTheme {
-            foreground: Some(light),
-            background: Some(dark),
-            ..TerminalTheme::default()
-        };
-        host.palette[4] = Some(accent);
-        host.palette[8] = Some(dark);
-        assert_eq!(Palette::terminal_for_host(&host), Palette::terminal());
-
-        // A light host may use dark colors for every ANSI slot.
-        host.foreground = Some(dark);
-        host.background = Some(light);
-        host.palette[4] = Some(rgb(23, 77, 166));
-        host.palette[8] = Some(rgb(83, 96, 113));
-        for (index, color) in [
-            (2, rgb(17, 102, 17)),
-            (3, rgb(102, 85, 0)),
-            (9, rgb(153, 17, 17)),
-            (6, rgb(0, 102, 119)),
-        ] {
-            host.palette[index] = Some(color);
-        }
-        let palette = Palette::terminal_for_host(&host);
-        let to_color = |color: RgbColor| Color::Rgb(color.r, color.g, color.b);
-        assert!(contrast_ratio(to_color(dark), palette.active_row_bg) >= 4.5);
-        assert!(contrast_ratio(to_color(light), palette.active_row_bg) >= 1.3);
-        assert!(contrast_ratio(to_color(light), palette.active_row_bg) < 1.5);
-        for index in [2, 3, 9, 6] {
-            assert!(
-                contrast_ratio(
-                    to_color(host.palette[index].unwrap()),
-                    palette.active_row_bg
-                ) >= 3.0
-            );
-        }
-        assert_eq!(palette.surface_dim, Palette::terminal().surface_dim);
-        assert!(
-            contrast_ratio(
-                to_color(host.palette[4].unwrap()),
-                palette.accent_foreground()
-            ) >= 4.5
-        );
-        assert_eq!(palette.panel_bg, Color::Reset);
-        assert_eq!(palette.sidebar_bg, Color::Reset);
-        let custom = palette.with_overrides(&crate::config::CustomThemeColors {
-            surface_dim: Some("#123456".into()),
-            ..Default::default()
-        });
-        assert_eq!(custom.accent_foreground(), Color::Rgb(0x12, 0x34, 0x56));
-
-        // A lower-contrast host needs the 3:1 fallback to keep the row visible.
-        host.foreground = Some(rgb(104, 104, 104));
-        let low_contrast = Palette::terminal_for_host(&host);
-        assert!(contrast_ratio(to_color(light), low_contrast.active_row_bg) >= 1.3);
-        let text_contrast = contrast_ratio(
-            to_color(host.foreground.unwrap()),
-            low_contrast.active_row_bg,
-        );
-        assert!(text_contrast >= 3.0);
-        assert!(text_contrast < 4.5);
-
-        // If no legible tint is visible, keep the existing ANSI row instead of hiding it.
-        host.foreground = Some(rgb(150, 150, 150));
-        let dim = Palette::terminal_for_host(&host);
-        assert_eq!(dim.active_row_bg, Palette::terminal().active_row_bg);
-        assert!(contrast_ratio(to_color(light), to_color(host.palette[8].unwrap())) >= 1.3);
-
-        assert_eq!(
-            Palette::terminal_for_host(&TerminalTheme::default()),
-            Palette::terminal()
-        );
     }
 
     #[test]
@@ -1668,32 +1549,5 @@ mod tests {
                 "theme should resolve: {name}"
             );
         }
-    }
-
-    #[test]
-    fn key_matches_requires_exact_modifiers() {
-        assert!(key_matches(
-            &KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL),
-            KeyCode::Char('b'),
-            KeyModifiers::CONTROL,
-        ));
-
-        assert!(!key_matches(
-            &KeyEvent::new(
-                KeyCode::Char('b'),
-                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
-            ),
-            KeyCode::Char('b'),
-            KeyModifiers::CONTROL,
-        ));
-    }
-
-    #[test]
-    fn key_matches_letters_case_insensitively() {
-        assert!(key_matches(
-            &KeyEvent::new(KeyCode::Char('B'), KeyModifiers::SHIFT),
-            KeyCode::Char('b'),
-            KeyModifiers::SHIFT,
-        ));
     }
 }

@@ -395,67 +395,6 @@ impl ClientPaneInputEvent {
     }
 }
 
-#[cfg(test)]
-impl ClientInputEvent {
-    pub(crate) fn to_raw_input_event(&self) -> crate::raw_input::RawInputEvent {
-        match self {
-            Self::Key {
-                code,
-                modifiers,
-                kind,
-                repeat_count,
-                generated_text,
-                source,
-            } => {
-                let mut key = crate::input::TerminalKey::new(
-                    code.to_crossterm(),
-                    crossterm::event::KeyModifiers::from_bits_truncate(*modifiers),
-                )
-                .with_generated_text(generated_text.clone());
-                key = match source {
-                    ClientKeySource::Synthesized => key,
-                    ClientKeySource::Vt { bytes } => key.with_vt_bytes(bytes.clone()),
-                    ClientKeySource::WindowsConsole { record } => key.with_windows_record(*record),
-                };
-                key = key
-                    .with_repeat_count(*repeat_count)
-                    .with_kind(kind.to_crossterm());
-                crate::raw_input::RawInputEvent::Key(key)
-            }
-            Self::TextCommit(text) => {
-                crate::raw_input::RawInputEvent::Text(crate::input::TextCommit::new(text.clone()))
-            }
-            Self::Mouse {
-                kind,
-                column,
-                row,
-                modifiers,
-            } => crate::raw_input::RawInputEvent::Mouse(crossterm::event::MouseEvent {
-                kind: kind.to_crossterm(),
-                column: *column,
-                row: *row,
-                modifiers: crossterm::event::KeyModifiers::from_bits_truncate(*modifiers),
-            }),
-            Self::Paste { text } => crate::raw_input::RawInputEvent::Paste(text.clone()),
-            Self::FocusGained => crate::raw_input::RawInputEvent::OuterFocusGained,
-            Self::FocusLost => crate::raw_input::RawInputEvent::OuterFocusLost,
-            Self::HostDefaultColor { kind, color } => {
-                crate::raw_input::RawInputEvent::HostDefaultColor {
-                    kind: match kind {
-                        ClientHostDefaultColorKind::Foreground => {
-                            crate::terminal_theme::DefaultColorKind::Foreground
-                        }
-                        ClientHostDefaultColorKind::Background => {
-                            crate::terminal_theme::DefaultColorKind::Background
-                        }
-                    },
-                    color: (*color).into(),
-                }
-            }
-        }
-    }
-}
-
 /// Messages sent from the client to the server over the client protocol socket.
 ///
 /// Variant order is frozen for endpoint generation 1. Add compatible endpoint
@@ -2363,53 +2302,6 @@ mod tests {
         assert!(key.is_windows_dead_key());
         assert_eq!(key.windows_record(), None);
         assert!(crate::pane::test_encode_key_for_app(b"\x1b[>1u", key).is_empty());
-    }
-
-    #[tokio::test]
-    async fn client_shell_remote_altgr_dead_key_emits_only_composed_text() {
-        // Spanish ISO AltGr+4, then Space, captured in #3948:
-        // upstream issue 3948
-        let records = [
-            ('4', ClientKeyKind::Press, 52, 5, 0, 9),
-            ('4', ClientKeyKind::Release, 52, 5, 0, 9),
-            ('~', ClientKeyKind::Press, 32, 57, 126, 0),
-            (' ', ClientKeyKind::Release, 32, 57, 32, 0),
-        ];
-        let (runtime, _rx) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
-        let mut output = Vec::new();
-        for (ch, kind, virtual_key_code, virtual_scan_code, unicode, control_key_state) in records {
-            let event = ClientInputEvent::Key {
-                code: ClientKeyCode::Char(ch),
-                modifiers: 0,
-                kind,
-                repeat_count: 1,
-                generated_text: None,
-                source: ClientKeySource::WindowsConsole {
-                    record: crate::input::WindowsKeyRecord {
-                        key_down: kind == ClientKeyKind::Press,
-                        repeat_count: 1,
-                        virtual_key_code,
-                        virtual_scan_code,
-                        unicode,
-                        control_key_state,
-                    },
-                },
-            };
-            let crate::raw_input::RawInputEvent::Key(key) = event.to_raw_input_event() else {
-                panic!("captured input should remain a key");
-            };
-            let pane_event = ClientPaneInputEvent::from_terminal_key(key).expect("pane key");
-            let crate::raw_input::RawInputEvent::Key(key) =
-                pane_event.to_raw_input_event_with_windows_source(false)
-            else {
-                panic!("remote input should remain a key");
-            };
-            let bytes = runtime.encode_terminal_key(key);
-            let expected: &[u8] = if ch == '~' { b"~" } else { b"" };
-            assert_eq!(bytes, expected, "captured {ch:?} {kind:?}");
-            output.extend(bytes);
-        }
-        assert_eq!(output, b"~", "dead key must not insert its base character");
     }
 
     #[test]
