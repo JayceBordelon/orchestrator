@@ -12,7 +12,9 @@ enum SaidLines {
     /// it has a ground of its own.
     typealias Cell = (text: String, hasGround: Bool)
 
-    static func find(rows: Int, cell: (_ row: Int, _ column: Int) -> Cell?) -> [Item] {
+    /// `isWrapped` says that a row goes on from the one above, where the terminal broke it
+    /// (B56): an older line keeps the width it had, the program does not draw it again.
+    static func find(rows: Int, isWrapped: (Int) -> Bool = { _ in false }, cell: (_ row: Int, _ column: Int) -> Cell?) -> [Item] {
         var found: [Item] = []
         var row = 0
         while row < rows {
@@ -22,10 +24,15 @@ enum SaidLines {
             }
             let start = row
             var lines: [String] = []
-            while row < rows, let head = cell(row, 0), head.hasGround, row == start || head.text == " " || head.text.isEmpty {
-                lines.append(line(row, cell))
+            while row < rows, let head = cell(row, 0), head.hasGround, row == start || head.text == " " || head.text.isEmpty || isWrapped(row) {
+                if row > start, isWrapped(row), !lines.isEmpty {
+                    lines[lines.count - 1] += raw(row, 0, cell)
+                } else {
+                    lines.append(raw(row, 2, cell))
+                }
                 row += 1
             }
+            lines = lines.map { $0.trimmingCharacters(in: .whitespaces) }
             while lines.count > 1, lines.last?.isEmpty == true { lines.removeLast() }
             let text = lines.joined(separator: "\n")
             if !text.isEmpty { found.append(Item(rows: start...(row - 1), text: text)) }
@@ -33,14 +40,14 @@ enum SaidLines {
         return found
     }
 
-    private static func line(_ row: Int, _ cell: (Int, Int) -> Cell?) -> String {
+    private static func raw(_ row: Int, _ from: Int, _ cell: (Int, Int) -> Cell?) -> String {
         var text = ""
-        var column = 2
+        var column = from
         while let next = cell(row, column) {
             text += next.text
             column += 1
         }
-        return text.trimmingCharacters(in: .whitespaces)
+        return text
     }
 }
 

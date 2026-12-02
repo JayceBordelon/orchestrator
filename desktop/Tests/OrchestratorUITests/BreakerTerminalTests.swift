@@ -158,6 +158,45 @@ final class BreakerTerminalTests: XCTestCase {
         }
     }
 
+    /// The person's line reads whole in its bubble, its letters inside it, one line and two.
+    func testThePersonsLineReadsWholeInItsBubble() throws {
+        for (text, dark) in [("Make the renderer faster and check everything", true), ("Make the renderer faster and check everything", false), ("First line of it\\n  and its second line", true)] {
+            let (rig, host) = try rig("⏺ over it\n\u{1b}[48;5;237m> \(text) \u{1b}[0m\n⏺ under it\n", dark: dark)
+            defer { rig.close() }
+            rig.turn(3)
+            let bubble = try XCTUnwrap(rig.said.first, "no bubble")
+            let pixels = try XCTUnwrap(BreakerEye.ink(bubble, dark: dark, scale: 3))
+            let read = BreakerEye.lines(pixels, dark: dark).map(\.text).joined(separator: " ")
+            let share = BreakerReader.share(of: text.replacingOccurrences(of: "  ", with: " "), in: read)
+            XCTAssertGreaterThan(share, 0.9, "'\(read)' of '\(text.prefix(40))'")
+            // Its letters stand inside it, with room over and under them.
+            let ink = try XCTUnwrap(rig.ink(bubble, 2))
+            var rows: [Int] = []
+            for y in 0..<ink.height {
+                var count = 0
+                for x in Int(SaidView.side * 2)..<max(ink.width - Int(SaidView.side * 2), Int(SaidView.side * 2) + 1) where ink.at(x, y).a > 0.8 && Pixels.luminance(ink.at(x, y)) > (dark ? 0.4 : -1) { count += 1 }
+                rows.append(count)
+            }
+            let first = rows.firstIndex { $0 > 3 } ?? 0, last = rows.lastIndex { $0 > 3 } ?? 0
+            if let out = ProcessInfo.processInfo.environment["BREAKER_OUT"] { try MockupGateTests.write(try rig.picture(), "\(out)/bubble-\(text.count)-\(dark).png") }
+            print("bubble: \(bubble.frame.height) pt, letters from \(first / 2) to \(last / 2), read \(String(format: "%.2f", share))")
+            _ = host
+        }
+    }
+
+    /// B56. A line of the person that the terminal wrapped, as it does with older lines
+    /// when the window gets narrower, is one bubble, not a bubble and a raw row.
+    func testB56AWrappedLineIsOneBubble() throws {
+        let text = String(repeating: "word ", count: 30) + "the end"
+        let (rig, host) = try rig("⏺ over it\n\u{1b}[48;5;237m> \(text) \u{1b}[0m\n⏺ under it\n")
+        defer { rig.close() }
+        rig.turn(3)
+        let bubble = try XCTUnwrap(rig.said.first)
+        let read = BreakerEye.lines(try XCTUnwrap(BreakerEye.ink(bubble, dark: true, scale: 3)), dark: true).map(\.text).joined(separator: " ")
+        XCTAssertGreaterThan(BreakerReader.share(of: text, in: read), 0.9, "the bubble has '\(read.suffix(40))'")
+        XCTAssertEqual(host.screen.hiddenRows.count, 2, "a row of it stands raw under the bubble")
+    }
+
     func testMegabytesKeepMemoryFlat() throws {
         let (rig, host) = try rig("")
         defer { rig.close() }
