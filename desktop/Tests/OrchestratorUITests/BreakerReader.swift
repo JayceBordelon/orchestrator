@@ -201,13 +201,16 @@ enum BreakerReader {
             let said = Oracles.texts(card.card).map(\.0).joined(separator: " ")
             // Other letters are not read. Other punctuation is no letter.
             guard said.unicodeScalars.allSatisfy({ $0.isASCII || !$0.properties.isAlphabetic }) else { continue }
+            // Emoji are no letters to read.
+            guard !said.unicodeScalars.contains(where: { $0.properties.isEmojiPresentation || $0.value == 0xFE0F || $0.value == 0x200D }) else { continue }
             guard !said.split(separator: " ").contains(where: { $0.count > 20 && !$0.contains("-") && !$0.contains("/") }) else { continue }
             func strange(_ scale: CGFloat) -> [String] {
                 lines(card, rig, scale).filter { line in
                     // A name cut in its middle is two stretches of it.
                     line.replacingOccurrences(of: "...", with: "…").split(separator: "…").contains { part in
                         let plain = part.folding(options: .diacriticInsensitive, locale: nil)
-                        return plain.filter(\.isLetter).count >= 6 && share(of: plain, in: said.folding(options: .diacriticInsensitive, locale: nil)) < 0.82
+                        // A run of two or three letters is the bars of a progress line.
+                        return plain.filter(\.isLetter).count >= 6 && Set(plain.lowercased().filter(\.isLetter)).count > 3 && share(of: plain, in: said.folding(options: .diacriticInsensitive, locale: nil)) < 0.82
                     }
                 }
             }

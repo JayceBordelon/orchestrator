@@ -167,6 +167,10 @@ struct BreakerWorld {
         var name: String?
         var state = AgentState.working
         var isGone = false
+        /// Gone after it was told more and before it began.
+        var endedEarly = false
+        /// What it was doing when it went.
+        var goneWhile: AgentState?
         var blocks: [Block] = []
         var spinner = "Brewing"
         var question: [String] = []
@@ -227,11 +231,11 @@ struct BreakerWorld {
             if !agents.isEmpty, agents.count < 40 { join(name, "Help", parent: "w1:p\(agents[index % agents.count].pane)") }
         case let .rename(index, name): _ = change(index) { $0.name = name }
         case let .ask(index, question, options):
-            if let agent = change(index, { $0.state = .blocked; $0.question = question; $0.options = options; $0.isGone = false }) {
+            if let agent = change(index, { $0.state = .blocked; $0.question = question; $0.options = options; $0.isGone = false; $0.goneWhile = nil; $0.endedEarly = false }) {
                 note(.asked, agent)
             }
         case let .work(index, spinner):
-            if let agent = change(index, { $0.state = .working; $0.spinner = spinner; $0.completed = nil; $0.isGone = false }) {
+            if let agent = change(index, { $0.state = .working; $0.spinner = spinner; $0.completed = nil; $0.isGone = false; $0.goneWhile = nil; $0.endedEarly = false }) {
                 note(.working, agent)
             }
         case let .say(index, text): _ = change(index) { $0.blocks.append(.said(text)) }
@@ -239,12 +243,17 @@ struct BreakerWorld {
         case let .finish(index):
             if let agent = change(index, { $0.state = .done; $0.completed = 7 }) { note(.finished, agent) }
         case let .idle(index): _ = change(index) { $0.state = .idle; $0.completed = nil }
-        case let .fail(index): _ = change(index) { if $0.state == .working || $0.state == .blocked { $0.isGone = true } }
+        case let .fail(index):
+            // What it did by the journal, which is what the app reads: a flip is seen only.
+            guard !agents.isEmpty else { return }
+            let pane = "w1:p\(agents[index % agents.count].pane)"
+            let last = journal.last { $0.paneID == pane && [.working, .asked, .finished].contains($0.kind) }?.kind
+            _ = change(index) { if $0.state == .working || $0.state == .blocked { $0.isGone = true; $0.goneWhile = last == .working || last == .asked ? $0.state : .done } }
         // It finished, was told more, and is gone before it began.
         case let .end(index):
             if let agent = change(index, { $0.state = .done; $0.completed = 7 }) { note(.finished, agent); note(.prompted, agent, "And now the docs") }
-            _ = change(index) { $0.isGone = true }
-        case let .comeBack(index): _ = change(index) { $0.isGone = false }
+            _ = change(index) { $0.isGone = true; $0.endedEarly = true }
+        case let .comeBack(index): _ = change(index) { $0.isGone = false; $0.endedEarly = false; $0.goneWhile = nil }
         case let .leave(index):
             guard !agents.isEmpty else { return }
             note(.closed, agents[index % agents.count])

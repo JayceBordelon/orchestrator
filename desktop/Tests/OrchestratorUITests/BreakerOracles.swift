@@ -323,6 +323,13 @@ enum Oracles {
                 out.append(Violation(kind: "note is not what was said last", detail: "said '\(text.prefix(120))' shown '\(row.activity.prefix(120))'"))
             }
         }
+        // One that is gone shows how it went: at work or asking it failed, told more and
+        // gone before it began it ended, else it is done.
+        for agent in world.agents where agent.isGone {
+            guard let row = rig.model.store.rows.first(where: { $0.id == "w1:p\(agent.pane)" }) else { continue }
+            let wanted: RowState = agent.endedEarly ? .ended : agent.goneWhile == .working || agent.goneWhile == .blocked ? .failed : .done
+            if row.state != wanted { out.append(Violation(kind: "a gone agent shows the wrong state", detail: "\(agent.name) was \(agent.state), shows \(row.state), should \(wanted)")) }
+        }
         for agent in world.agents where !agent.isGone && agent.state == .blocked {
             guard let row = rig.model.store.rows.first(where: { $0.id == "w1:p\(agent.pane)" }) else { continue }
             if row.question == nil { out.append(Violation(kind: "question not found", detail: "\(agent.question.prefix(2))")) }
