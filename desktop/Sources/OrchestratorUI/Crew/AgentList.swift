@@ -1,0 +1,181 @@
+import OrchestratorCore
+import SwiftUI
+
+/// The agents beside the conversation, one row each. Who needs you is on top.
+struct AgentList: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var store: SessionStore
+    var now: Date?
+    @Environment(\.textScale) private var scale
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                SwiftUI.Text("AGENTS").font(.system(size: 11 * scale, weight: .semibold)).kerning(0.8).foregroundStyle(Theme.muted)
+                Spacer(minLength: 0)
+                let waiting = store.waiting.count
+                if waiting > 0 {
+                    SwiftUI.Text("\(waiting) need\(waiting == 1 ? "s" : "") you").font(Crew.tiny(scale)).foregroundStyle(Theme.color(.needsYou))
+                }
+                SwiftUI.Text("\(store.rows.count)").font(.system(size: 11 * scale, weight: .semibold)).foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(Capsule().fill(Theme.text.opacity(0.07)))
+            }
+            .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 8)
+            .accessibilityElement(children: .combine)
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(AgentList.ordered(store.rows)) { row in
+                        AgentRowView(row: row, selected: model.open.contains(row.id), now: now) { model.toggle(row.id) }
+                            .onHover { model.hovered = $0 ? row.id : (model.hovered == row.id ? nil : model.hovered) }
+                    }
+                    if store.rows.isEmpty {
+                        SwiftUI.Text("No agents yet. Ask the orchestrator for work and they show here.")
+                            .font(Crew.small(scale)).foregroundStyle(Theme.muted)
+                            .padding(.horizontal, 18).padding(.top, 6)
+                    }
+                }
+                .padding(.horizontal, 8).padding(.bottom, 12)
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Agents")
+    }
+
+    /// Who needs you first, then the rest as the store has them.
+    static func ordered(_ rows: [AgentRow]) -> [AgentRow] {
+        rows.filter { $0.state == .needsYou } + rows.filter { $0.state != .needsYou }
+    }
+}
+
+struct AgentRowView: View {
+    let row: AgentRow
+    var selected = false
+    var now: Date?
+    let action: () -> Void
+    @Environment(\.textScale) private var scale
+    @State private var hover = false
+    @State private var pulse = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 5 * scale) {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    StateDot(state: row.state).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                    SwiftUI.Text(row.shownName).font(.system(size: 14 * scale, weight: .semibold)).foregroundStyle(Theme.text)
+                        .lineLimit(1).truncationMode(.middle)
+                        .layoutPriority(1)
+                    if let model = row.model { ModelTag(name: model) }
+                    Spacer(minLength: 4)
+                    SwiftUI.Text(stateWords).font(Crew.tiny(scale))
+                        .foregroundStyle(row.state == .needsYou ? Theme.color(.needsYou) : Theme.muted)
+                        .lineLimit(1).fixedSize()
+                }
+                let sentence = Gist.of(row)
+                if !sentence.isEmpty {
+                    SwiftUI.Text(sentence).font(Crew.small(scale)).foregroundStyle(row.state == .done ? Theme.muted : Theme.text.opacity(0.82))
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 15)
+                }
+                if let progress = row.progress, progress.total > 0 {
+                    ProgressBar(done: progress.done, total: progress.total, state: row.state).padding(.leading, 15).padding(.top, 2)
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(selected ? Theme.selected : (hover ? Theme.hover : .clear)))
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Theme.color(.needsYou).opacity(pulse ? 0.16 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        // Who comes to need you lights once.
+        .onChange(of: row.state == .needsYou) { _, needs in
+            guard needs, !TestRun.isOn else { return }
+            withAnimation(.easeOut(duration: 0.25)) { pulse = true }
+            withAnimation(.easeIn(duration: 0.9).delay(0.35)) { pulse = false }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(row.shownName), \(row.model.map { "\($0), " } ?? "")\(row.state.word). \(Gist.of(row))")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var stateWords: String {
+        guard let progress = row.progress, progress.total > 0, row.state != .done else { return row.state.word }
+        return "\(row.state.word) \(progress.words)"
+    }
+}
+
+struct StateDot: View {
+    let state: RowState
+
+    var body: some View {
+        ZStack {
+            if state == .done || state == .idle || state == .ended {
+                Circle().strokeBorder(Theme.color(state), lineWidth: 1.5)
+            } else {
+                Circle().fill(Theme.color(state))
+            }
+        }
+        .frame(width: 8, height: 8)
+        .accessibilityHidden(true)
+    }
+}
+
+/// How far an agent says it is, as a thin bar.
+struct ProgressBar: View {
+    let done: Int
+    let total: Int
+    let state: RowState
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.text.opacity(0.09))
+                Capsule().fill(state == .done ? Theme.color(.done) : (state == .needsYou ? Theme.color(.needsYou) : Theme.accent))
+                    .frame(width: max(total > 0 ? proxy.size.width * CGFloat(min(done, total)) / CGFloat(total) : 0, done > 0 ? 3 : 0))
+            }
+        }
+        .frame(height: 3)
+        .accessibilityLabel("\(done) of \(total) done")
+    }
+}
+
+/// In a narrow window the agents are chips over the conversation.
+struct AgentChips: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var store: SessionStore
+    @Environment(\.textScale) private var scale
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(AgentList.ordered(store.rows)) { row in
+                    Button { model.toggle(row.id) } label: {
+                        HStack(spacing: 6) {
+                            StateDot(state: row.state)
+                            SwiftUI.Text(row.shownName).font(.system(size: 13 * scale, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
+                            if let progress = row.progress, progress.total > 0, row.state != .done {
+                                SwiftUI.Text(progress.words).font(Crew.tiny(scale)).foregroundStyle(Theme.muted)
+                            }
+                        }
+                        .padding(.horizontal, 11).padding(.vertical, 6)
+                        .background(Capsule().fill(model.open.contains(row.id) ? Theme.selected : Theme.text.opacity(0.06)))
+                        .background(Capsule().inset(by: -1).fill(row.state == .needsYou ? Theme.color(.needsYou).opacity(0.55) : .clear))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(row.shownName), \(row.state.word)")
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Agents")
+    }
+}

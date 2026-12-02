@@ -130,7 +130,7 @@ struct MessageBar: View {
 }
 
 /// AppKit's own text view, for input methods, undo and dictation.
-private struct MessageField: NSViewRepresentable {
+struct MessageField: NSViewRepresentable {
     let model: AppModel
     @Binding var height: CGFloat
     let scale: CGFloat

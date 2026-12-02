@@ -94,6 +94,25 @@ extension AppModel {
         }
     }
 
+    /// A sentence of the app that the person asked for with a click, sent as a
+    /// message is: queued while the orchestrator works, never twice.
+    func send(_ text: String) {
+        guard !store.location.isWatched else {
+            notice = "The app only watches this runtime until it is switched. Nothing was sent."
+            return
+        }
+        switch store.masterState {
+        case .blocked, .working: outbox.append(text)
+        case .idle, .done, .unknown:
+            if isSending || !outbox.isEmpty {
+                outbox.append(text)
+                sendNext(asked: true)
+            } else {
+                deliver(text, fromQueue: false)
+            }
+        }
+    }
+
     private func clearMessage() {
         messageText?.put("", replacing: true)
         draft = ""

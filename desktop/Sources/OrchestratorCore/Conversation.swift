@@ -1,0 +1,291 @@
+import Foundation
+
+/// The orchestrator's conversation, read from its transcript. Only what a person
+/// says and what the orchestrator answers is a message. Tools, thinking and the
+/// program's own lines fold into one quiet step of work, and nothing of the
+/// program's look is kept.
+public struct Conversation: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        /// What the person said.
+        case you
+        /// What the orchestrator answered.
+        case reply
+        /// What an agent told the orchestrator, by its pane.
+        case reported(from: String)
+    }
+
+    public struct Message: Equatable, Sendable, Identifiable {
+        public var id: String
+        public var kind: Kind
+        public var text: String
+        public var date: Date?
+
+        public init(id: String, kind: Kind, text: String, date: Date? = nil) {
+            self.id = id
+            self.kind = kind
+            self.text = text
+            self.date = date
+        }
+    }
+
+    /// What the orchestrator did between two things it said.
+    public struct Work: Equatable, Sendable {
+        /// Each tool run in plain words, oldest first.
+        public var steps: [String] = []
+        public var began: Date?
+        public var last: Date?
+        /// A tool it called whose answer has not come.
+        public var waits = false
+
+        public init(steps: [String] = [], began: Date? = nil, last: Date? = nil, waits: Bool = false) {
+            self.steps = steps
+            self.began = began
+            self.last = last
+            self.waits = waits
+        }
+    }
+
+    /// A question the orchestrator asks with its own tool, and its options.
+    public struct Asked: Equatable, Sendable {
+        public var id: String
+        public var question: String
+        public var options: [String]
+
+        public init(id: String, question: String, options: [String]) {
+            self.id = id
+            self.question = question
+            self.options = options
+        }
+    }
+
+    public private(set) var messages: [Message] = []
+    /// The work after the last thing said. Nil when nothing was done since.
+    public private(set) var work: Work?
+    /// Its own question that has no answer yet.
+    public private(set) var asked: Asked?
+
+    public init(messages: [Message] = [], work: Work? = nil, asked: Asked? = nil) {
+        self.messages = messages
+        self.work = work
+        self.asked = asked
+    }
+
+    public var isEmpty: Bool { messages.isEmpty && work == nil && asked == nil }
+
+    /// At most this many are kept, the oldest go.
+    public static let most = 400
+
+    /// Who sent a text to the orchestrator, from the runtime's journal: a prompt
+    /// with a sending pane came from that agent, one without from the person.
+    public struct Senders: Sendable {
+        var byText: [String: String] = [:]
+
+        public init(journal: [JournalEntry], master: String?) {
+            for entry in journal where entry.kind == .prompted && entry.paneID == master {
+                guard let from = entry.fromPaneID, from != master, let text = entry.text else { continue }
+                byText[Self.key(text)] = from
+            }
+        }
+
+        public init() {}
+
+        static func key(_ text: String) -> String {
+            String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(400))
+        }
+
+        func sender(of text: String) -> String? { byText[Self.key(text)] }
+    }
+
+    /// Takes one line of the transcript. A line that is not understood is skipped.
+    public mutating func take(_ line: [String: Any], senders: Senders = Senders()) {
+        guard line["isSidechain"] as? Bool != true, line["isMeta"] as? Bool != true,
+            let type = line["type"] as? String, type == "user" || type == "assistant",
+            let message = line["message"] as? [String: Any]
+        else { return }
+        let id = line["uuid"] as? String ?? UUID().uuidString
+        let date = (line["timestamp"] as? String).flatMap(Self.date)
+        if type == "user" { takeUser(message, id: id, date: date, senders: senders) } else { takeAssistant(message, id: id, date: date) }
+        if messages.count > Self.most { messages.removeFirst(messages.count - Self.most) }
+    }
+
+    private mutating func takeUser(_ message: [String: Any], id: String, date: Date?, senders: Senders) {
+        var text = ""
+        var results = 0
+        if let whole = message["content"] as? String {
+            text = whole
+        } else {
+            for part in message["content"] as? [[String: Any]] ?? [] {
+                switch part["type"] as? String {
+                case "text": text += (text.isEmpty ? "" : "\n") + (part["text"] as? String ?? "")
+                case "tool_result":
+                    results += 1
+                    if let answered = part["tool_use_id"] as? String, answered == asked?.id { asked = nil }
+                default: break
+                }
+            }
+        }
+        if results > 0 {
+            if var now = work {
+                now.waits = false
+                now.last = date ?? now.last
+                work = now
+            }
+        }
+        let said = Self.spoken(text)
+        guard !said.isEmpty else { return }
+        let kind: Kind = senders.sender(of: text).map { .reported(from: $0) } ?? .you
+        messages.append(Message(id: id, kind: kind, text: said, date: date))
+        // What was said starts the next work.
+        work = Work(began: date, last: date)
+        asked = nil
+    }
+
+    private mutating func takeAssistant(_ message: [String: Any], id: String, date: Date?) {
+        let parts = message["content"] as? [[String: Any]] ?? []
+        for (index, part) in parts.enumerated() {
+            switch part["type"] as? String {
+            case "text":
+                let said = Conversation.cleanLines(part["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !said.isEmpty, !Self.isNoise(said) else { continue }
+                // One answer can come in several lines of the file.
+                let key = (message["id"] as? String).map { "\($0) \(index)" } ?? "\(id) \(index)"
+                if let last = messages.last, last.id == key { continue }
+                messages.append(Message(id: key, kind: .reply, text: said, date: date))
+                work = nil
+            case "tool_use":
+                let name = part["name"] as? String ?? ""
+                let input = part["input"] as? [String: Any] ?? [:]
+                if name == "AskUserQuestion", let found = Self.asked(input, id: part["id"] as? String ?? id) {
+                    asked = found
+                }
+                var now = work ?? Work(began: date)
+                now.steps.append(Self.step(name, input))
+                now.last = date ?? now.last
+                now.waits = true
+                work = now
+            case "thinking", "redacted_thinking":
+                var now = work ?? Work(began: date)
+                now.last = date ?? now.last
+                work = now
+            default: break
+            }
+        }
+    }
+
+    /// The person's words, without what the program or the runtime put around them.
+    static func spoken(_ raw: String) -> String {
+        var text = cleanLines(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Hooks, commands and reminders of the program.
+        guard !text.hasPrefix("<"), !text.hasPrefix("Caveat:"), !text.hasPrefix("[Request interrupted") else { return "" }
+        if text.hasPrefix("[Orchestrator]"), let end = text.range(of: "\n\n") {
+            text = String(text[end.upperBound...])
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Untrusted text made safe line by line, so its lines stay.
+    static func cleanLines(_ raw: String) -> String {
+        raw.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n").map(Text.clean).joined(separator: "\n")
+    }
+
+    /// Lines the program writes as if the model said them.
+    static func isNoise(_ text: String) -> Bool {
+        ["No response requested.", "(no content)", "API Error"].contains { text.hasPrefix($0) }
+    }
+
+    static func asked(_ input: [String: Any], id: String) -> Asked? {
+        guard let first = (input["questions"] as? [[String: Any]])?.first,
+            let question = first["question"] as? String
+        else { return nil }
+        let options = (first["options"] as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }.map(Text.clean)
+        return Asked(id: id, question: Text.clean(question), options: options)
+    }
+
+    /// A tool run in words. A command line or a whole path is never shown.
+    static func step(_ name: String, _ input: [String: Any]) -> String {
+        func file(_ key: String) -> String {
+            let path = input[key] as? String ?? ""
+            let last = path.split(separator: "/").last.map(String.init) ?? ""
+            return last.isEmpty ? "a file" : Text.clean(last)
+        }
+        switch name {
+        case "Bash", "Shell": return (input["description"] as? String).map { Gist.clean($0) }.flatMap { $0.isEmpty ? nil : $0 } ?? "Ran a command"
+        case "Read", "View", "NotebookRead": return "Read \(file("file_path"))"
+        case "Edit", "MultiEdit", "Update", "NotebookEdit": return "Edited \(file("file_path"))"
+        case "Write": return "Wrote \(file("file_path"))"
+        case "Grep", "Glob", "Search": return "Searched the code"
+        case "WebFetch", "WebSearch": return "Read the web"
+        case "Task", "Agent": return "Asked a helper"
+        case "AskUserQuestion": return "Asked you"
+        case "TodoWrite": return "Updated its list"
+        default: return name.hasPrefix("mcp__") ? "Used a connector" : "Used \(Text.clean(name))"
+        }
+    }
+
+    static func date(_ text: String) -> Date? {
+        let form = ISO8601DateFormatter()
+        form.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return form.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+    }
+}
+
+/// Follows a transcript as it grows and reads each byte once. A line that is not
+/// finished waits for its end.
+public final class ConversationTail: @unchecked Sendable {
+    public let url: URL
+    public private(set) var conversation = Conversation()
+    private var offset: UInt64 = 0
+    private var identity: (device: UInt64, inode: UInt64)?
+    /// A line that is longer than this is skipped, whatever it is.
+    static let longest = 8 << 20
+
+    public init(url: URL) { self.url = url }
+
+    /// Reads what was added. True when the conversation changed.
+    @discardableResult
+    public func read(senders: Conversation.Senders = .init()) -> Bool {
+        var info = stat()
+        guard stat(url.path, &info) == 0 else { return false }
+        let now = (UInt64(info.st_dev), UInt64(info.st_ino))
+        let size = UInt64(info.st_size)
+        // Another file, or the same one shorter: from the start again.
+        if identity.map({ $0 != now }) ?? false || size < offset {
+            offset = 0
+            conversation = Conversation()
+        }
+        identity = now
+        guard size > offset, let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        try? handle.seek(toOffset: offset)
+        let before = conversation
+        // An unfinished line is read again from its start.
+        pending = Data()
+        while true {
+            let chunk = (try? handle.read(upToCount: 1 << 20)) ?? Data()
+            guard !chunk.isEmpty else { break }
+            pending.append(chunk)
+            consume(senders)
+        }
+        return conversation != before
+    }
+
+    private var pending = Data()
+
+    private func consume(_ senders: Conversation.Senders) {
+        var start = pending.startIndex
+        while let end = pending[start...].firstIndex(of: 10) {
+            let line = pending[start..<end]
+            offset += UInt64(line.count + 1)
+            if line.count < Self.longest, let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
+                conversation.take(object, senders: senders)
+            }
+            start = pending.index(after: end)
+        }
+        pending = Data(pending[start...])
+        // One line that does not end is not held in memory for ever.
+        if pending.count > Self.longest {
+            offset += UInt64(pending.count)
+            pending = Data()
+        }
+    }
+}

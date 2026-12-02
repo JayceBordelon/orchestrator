@@ -351,6 +351,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc func larger(_ sender: Any?) { model.changeFont(by: 1) }
     @objc func smaller(_ sender: Any?) { model.changeFont(by: -1) }
     @objc func actualSize(_ sender: Any?) { model.changeFont(by: 0) }
+    @objc func toggleAgents(_ sender: Any?) { withAnimation(.easeOut(duration: 0.18)) { model.sidebarShown.toggle() } }
     @objc func showSettings(_ sender: Any?) { SettingsWindow.show(model) }
     @objc func showLogs(_ sender: Any?) { NSWorkspace.shared.open(Log.shared.directory) }
     @objc func openAgent(_ sender: NSMenuItem) {
@@ -371,6 +372,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         switch item.action {
         case #selector(nextWaiting(_:)): !store.waiting.isEmpty
         case #selector(keysToTerminal(_:)): { item.state = model.wantsTerminal ? .on : .off; return true }()
+        case #selector(toggleAgents(_:)): { item.title = model.sidebarShown ? "Hide Agents" : "Show Agents"; return true }()
         // Only while master can not be talked to.
         case #selector(emergencyMenu(_:)): { item.isHidden = !model.masterIsOut; return model.masterIsOut }()
         case #selector(emergencyStop(_:)): model.masterIsOut && model.openRows.last?.state == .working
@@ -484,13 +486,13 @@ enum MenuBuilder {
             item("Find", #selector(AppDelegate.find(_:)), "f"),
         ])
         menu("View", [
-            item("Keys to the Terminal", #selector(AppDelegate.keysToTerminal(_:)), "t", [.command, .option]),
             item("Palette", #selector(AppDelegate.showPalette(_:)), "k"),
             item("History", #selector(AppDelegate.showHistory(_:)), "y"),
             .separator(),
             item("Larger Text", #selector(AppDelegate.larger(_:)), "+"),
             item("Smaller Text", #selector(AppDelegate.smaller(_:)), "-"),
-            item("Actual Size", #selector(AppDelegate.actualSize(_:)), "0"),
+            item("Actual Size", #selector(AppDelegate.actualSize(_:))),
+            item("Show Agents", #selector(AppDelegate.toggleAgents(_:)), "0"),
             .separator(),
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control], own: false),
         ])

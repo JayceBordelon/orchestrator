@@ -14,8 +14,7 @@ public struct MainView: View {
     }
 
     public var body: some View {
-        StageHolder(model: model, settings: settings)
-            .overlay(alignment: .top) { title }
+        CrewView(model: model, now: settings.now)
             .overlay(alignment: .top) {
                 if model.paletteShown {
                     GeometryReader { proxy in

@@ -83,6 +83,16 @@ public final class SessionStore: ObservableObject {
             (snapshot?.agents ?? []).compactMap { agent in agent.session?.kind == "id" ? agent.session?.value.map { (agent.paneID, $0) } : nil },
             uniquingKeysWith: { a, _ in a })
     }
+    /// Where Claude Code keeps its transcripts. Nil reads none, as in tests.
+    public var claudeHome: ClaudeHome?
+    /// The model of each agent, in its plain name, from its transcript.
+    private var models: [String: String] = [:]
+    /// Each session's file and how large it was when its model was read.
+    private var modelReads: [String: (url: URL, size: Int)] = [:]
+    /// The orchestrator's own transcript, where its conversation is read.
+    @Published public private(set) var masterTranscript: URL?
+    /// What the orchestrator asks on its own screen, while it asks.
+    @Published public private(set) var masterQuestion: Question?
     private var screens: [String: String] = [:]
     private var screenRevisions: [String: UInt64] = [:]
     /// A state is told before the last of its output is on the screen, so a
@@ -279,6 +289,7 @@ public final class SessionStore: ObservableObject {
         self.snapshot = snapshot
         await readScreens(snapshot)
         await readPlaces(snapshot)
+        await readModels(snapshot)
         if case .versionMismatch = phase {} else if phase != .live { phase = .live }
         follow(snapshot.panes.map(\.paneID))
         rebuild()
@@ -450,8 +461,8 @@ public final class SessionStore: ObservableObject {
         let resting = snapshot.agents.filter { $0.agentStatus != .working && $0.agentStatus != .blocked }
         let next = resting.isEmpty ? nil : resting[turn % resting.count].paneID
         let wanted = snapshot.agents.filter {
-            $0.paneID != snapshot.masterPane?.paneID
-                && ($0.agentStatus == .blocked || screenRevisions[$0.paneID] != $0.revision
+            // The orchestrator's own screen only while it asks, for its question.
+            $0.paneID == snapshot.masterPane?.paneID ? $0.agentStatus == .blocked : ($0.agentStatus == .blocked || screenRevisions[$0.paneID] != $0.revision
                     || $0.agentStatus == .working || $0.paneID == next || settling[$0.paneID]?.reads ?? 0 > 0)
         }
         let api = self.api
@@ -490,6 +501,37 @@ public final class SessionStore: ObservableObject {
         }.value
     }
 
+    /// Each agent's model from the end of its transcript, read again only when the
+    /// file grew. Nothing is read without a home.
+    private func readModels(_ snapshot: SessionSnapshot) async {
+        guard let home = claudeHome else { return }
+        let master = snapshot.masterPane?.paneID
+        let wanted = snapshot.agents.compactMap { agent -> (pane: String, session: String, cwd: String?)? in
+            guard agent.session?.kind == "id", let session = agent.session?.value else { return nil }
+            return (agent.paneID, session, agent.cwd ?? agent.foregroundCwd)
+        }
+        let known = modelReads
+        let found = await Task.detached { () -> [(String, String, URL, Int, String?)] in
+            var out: [(String, String, URL, Int, String?)] = []
+            for agent in wanted {
+                guard let url = known[agent.session]?.url ?? Transcript.file(agent.session, in: home, cwd: agent.cwd) else { continue }
+                let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+                if known[agent.session]?.size == size { out.append((agent.pane, agent.session, url, size, nil)); continue }
+                out.append((agent.pane, agent.session, url, size, ModelName.plain(Transcript.lastModel(url, size: size))))
+            }
+            return out
+        }.value
+        var transcript: URL?
+        for (pane, session, url, size, model) in found {
+            modelReads[session] = (url, size)
+            if let model { models[pane] = model }
+            if pane == master { transcript = url }
+        }
+        let alive = Set(wanted.map(\.pane))
+        models = models.filter { alive.contains($0.key) }
+        if masterTranscript != transcript { masterTranscript = transcript }
+    }
+
     private func rebuild() {
         guard let snapshot else { return }
         let now = Date()
@@ -499,13 +541,17 @@ public final class SessionStore: ObservableObject {
         let built = RowBuilder.rows(
             snapshot: snapshot, journal: journal, screens: screens, places: places,
             firstSeen: firstSeen, now: now, parents: parents)
-        let ordered = order.update(built, frozen: frozen)
+        var withModels = built
+        for index in withModels.indices { withModels[index].model = models[withModels[index].id] }
+        let ordered = order.update(withModels, frozen: frozen)
         // Publishing only what changed keeps a quiet app quiet.
         if rows != ordered { rows = ordered }
         if master != snapshot.masterPane { master = snapshot.masterPane }
         let state = snapshot.agents.first { $0.paneID == snapshot.masterPane?.paneID }?
             .agentStatus ?? .unknown
         if masterState != state { masterState = state }
+        let asks = state == .blocked ? snapshot.masterPane.flatMap { screens[$0.paneID] }.flatMap(Question.detect) : nil
+        if masterQuestion != asks { masterQuestion = asks }
         announce(snapshot)
     }
 
@@ -589,8 +635,11 @@ public final class SessionStore: ObservableObject {
 
     public func show(
         phase: Phase, rows: [AgentRow], journal: [JournalEntry], master: PaneInfo?,
-        masterState: AgentState, hasHistory: Bool = true, problem: String? = nil
+        masterState: AgentState, hasHistory: Bool = true, problem: String? = nil,
+        masterQuestion: Question? = nil, masterTranscript: URL? = nil
     ) {
+        self.masterQuestion = masterQuestion
+        self.masterTranscript = masterTranscript
         self.phase = phase
         self.rows = rows
         self.journal = journal

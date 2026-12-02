@@ -24,6 +24,12 @@ public final class AppModel: ObservableObject {
     @Published public var masterConnected = false
 
     public let strands = StrandField()
+    /// The orchestrator's conversation, from its transcript.
+    public let feed = ConversationFeed()
+    /// Questions answered with a card, by pane, with the fingerprint of what was asked.
+    @Published public internal(set) var answered: [String: String] = [:]
+    /// Whether the agents stand beside the conversation. Cmd 0.
+    @Published public var sidebarShown = true
     public var hovered: String? {
         didSet { holdStrands() }
     }
@@ -195,6 +201,13 @@ public final class AppModel: ObservableObject {
         }
         store.onSizes = { [weak pool] in pool?.sizes = $0 }
         store.$master.sink { [weak pool] in pool?.masterID = $0?.paneID }.store(in: &bag)
+        // The orchestrator's terminal is never shown. It stays connected, out of sight,
+        // so the person's answer to its own question reaches it as a key.
+        store.$master.map { $0?.paneID }.removeDuplicates().sink { [weak pool] id in
+            guard let pool, let id, pool.fixtures == nil else { return }
+            DispatchQueue.main.async { _ = pool.host(id) }
+        }.store(in: &bag)
+        feed.follow(store)
         store.$rows.sink { [weak self] rows in
             self?.strands.follow(rows)
             self?.prune(rows)
