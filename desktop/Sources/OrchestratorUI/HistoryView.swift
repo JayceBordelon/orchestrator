@@ -152,6 +152,7 @@ struct HistoryView: View {
             } else if shown.isEmpty {
                 message("Nothing has happened yet.")
             } else {
+                ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: Theme.unit) {
                         ForEach(shown) { entry in
@@ -169,6 +170,17 @@ struct HistoryView: View {
                 }
                 .defaultScrollAnchor(.bottom)
                 .modifier(FootFade(top: Theme.fade))
+                // A lazy list only guesses the height of what it did not draw, so the
+                // newest step is brought into sight whole, also when one comes.
+                .task {
+                    // Once now, and once after the first layout has measured what it drew.
+                    for _ in 0..<2 {
+                        if let last = shown.last { proxy.scrollTo(last.seq, anchor: .bottom) }
+                        try? await Task.sleep(for: .milliseconds(30))
+                    }
+                }
+                .onChange(of: shown.last?.seq) { if let last = shown.last { proxy.scrollTo(last.seq, anchor: .bottom) } }
+                }
             }
         }
         .accessibilityElement(children: .contain)
