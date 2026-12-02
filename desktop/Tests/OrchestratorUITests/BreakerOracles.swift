@@ -501,8 +501,10 @@ enum Oracles {
             // At the row's own limit the note goes before the name, as decided, and
             // before whose agent it is when that takes more than a line. While the row
             // opens, a card laid out for the height it has now (B66) may wait for its
-            // note. One laid out for another height, or any card at rest, may not.
-            let isOnItsWay = rig.stage.rowWaitsFor == "motion" && card.card.height.map { abs($0 - card.frame.height) < 1 } == true
+            // note. B66 lays a growing card out in steps of 7 pt, rounded down, so it may
+            // be up to a step (and 1 pt) below its frame, never above. One laid out
+            // further below or above, or any card at rest, may not wait.
+            let isOnItsWay = rig.stage.rowWaitsFor == "motion" && card.card.height.map { card.frame.height - $0 > -1 && card.frame.height - $0 <= 7 * max(scale, 1) + 1 } == true
             if !isOnItsWay, !textOf(.note).isEmpty, most[.note] == 0, lines(.made) <= 1, card.frame.height < Stage.tallest * max(scale, 1) - 1, BreakerReader.linesNeeded(row.name, 15 * scale, room, bold: true) < 3 {
                 out.append(Violation(kind: "a card has no room for its note", detail: "\(row.name.prefix(30)), \(Int(card.card.width)) wide, \(Int(card.card.height ?? 0)) high"))
             }

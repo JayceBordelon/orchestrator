@@ -362,8 +362,9 @@ final class BreakerPlantTests: XCTestCase {
         }
     }
 
-    /// While the row opens, only a card laid out for the height it has now may wait for
-    /// its note. One laid out for another height is found on the way too.
+    /// While the row opens, only a card laid out for the height it has now, or up to one
+    /// 7 pt step below it, may wait for its note. One laid out above its frame, or more
+    /// than a step below, is found on the way too.
     func testANoteWaitsOnlyForTheCardsOwnHeight() throws {
         let rig = try BreakerRig(size: CGSize(width: 1440, height: 900), scale: 1, dark: true, moves: true, screen: BreakerSceneTests.wide)
         defer { rig.close() }
@@ -376,9 +377,19 @@ final class BreakerPlantTests: XCTestCase {
         rig.turn(4)
         try XCTSkipUnless(rig.stage.rowWaitsFor == "motion", "the row is at rest after 24 frames")
         let card = try XCTUnwrap(rig.cards.indices.first { rig.cards[$0].card.form == .cards })
-        XCTAssertGreaterThan(abs(rig.cards[card].frame.height - 60), 1)
+        func found() -> Bool { Oracles.shortened(rig).contains { $0.kind == "a card has no room for its note" } }
+        // Laid out above its frame.
+        XCTAssertLessThan(rig.cards[card].frame.height, 59)
         madeCard(rig, card, height: 60)
-        XCTAssertTrue(Oracles.shortened(rig).contains { $0.kind == "a card has no room for its note" }, "\(rig.cards[card].frame)")
+        XCTAssertTrue(found(), "above: \(rig.cards[card].frame)")
+        // Laid out 40 pt in a frame a step and 3 pt higher, then within a step.
+        let around = try XCTUnwrap(rig.cards[card].host.superview)
+        madeCard(rig, card, height: 40)
+        around.frame.size.height = 40 + 7 + 3
+        XCTAssertEqual(rig.stage.rowWaitsFor, "motion")
+        XCTAssertTrue(found(), "more than a step below: \(rig.cards[card].frame)")
+        around.frame.size.height = 40 + 7
+        XCTAssertFalse(found(), "within a step: \(rig.cards[card].frame)")
     }
 
     /// The picture behind it all.
