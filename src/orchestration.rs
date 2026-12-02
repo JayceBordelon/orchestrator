@@ -30,6 +30,51 @@ pub(crate) fn screen_fingerprint(screen: &str) -> String {
     format!("{hash:016x}")
 }
 
+/// The keys that choose an option of the menu a screen shows. A numbered menu takes
+/// the option's digit. One without numbers, as Claude Code's folder trust question,
+/// does nothing on a digit: it moves by arrows from the marked row, and Enter takes
+/// the row.
+pub(crate) fn answer_keys(screen: &str, option: u8) -> Result<Vec<String>, String> {
+    let lines: Vec<&str> = screen.lines().collect();
+    let inner = |line: &str| line.trim_matches(|c: char| c == '\u{2502}' || c == '\u{2503}').to_string();
+    let marked = |line: &str| {
+        let text = inner(line);
+        let text = text.trim_start();
+        text.starts_with("\u{276f} ") || text.starts_with("\u{203a} ")
+    };
+    let Some(at) = lines.iter().rposition(|line| marked(line)) else {
+        return Ok(vec![option.to_string()]);
+    };
+    let label = inner(lines[at]);
+    let label = label.trim_start().chars().skip(2).collect::<String>();
+    if label.trim_start().split_once('.').is_some_and(|(number, _)| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit())) {
+        return Ok(vec![option.to_string()]);
+    }
+    // Its rows stand together, set in, between empty lines.
+    let is_row = |line: &str| {
+        let text = inner(line);
+        !text.trim().is_empty() && text.starts_with(' ')
+    };
+    let mut first = at;
+    while first > 0 && is_row(lines[first - 1]) {
+        first -= 1;
+    }
+    let mut last = at;
+    while last + 1 < lines.len() && is_row(lines[last + 1]) {
+        last += 1;
+    }
+    let count = last - first + 1;
+    let now = at - first;
+    let wanted = usize::from(option).saturating_sub(1);
+    if option == 0 || wanted >= count {
+        return Err(format!("the question has {count} options, there is no option {option}"));
+    }
+    let step = if wanted > now { "Down" } else { "Up" };
+    let mut keys = vec![step.to_string(); wanted.abs_diff(now)];
+    keys.push("Enter".to_string());
+    Ok(keys)
+}
+
 /// What master is told when an agent waits for the user. It names the agent
 /// and the question and holds no text of the agent.
 pub(crate) fn need_prompt(pane_id: &str, name: Option<&str>, fingerprint: &str) -> String {
@@ -429,6 +474,27 @@ fn now_ms() -> u64 {
 
 #[cfg(test)]
 mod tests {
+    const TRUST: &str = include_str!("../tests/fixtures/claude-screens/folder-trust.txt");
+
+    /// Claude Code's folder trust question has no numbers: a digit did nothing there,
+    /// so master had to send Down and Enter by hand (Dec 2).
+    #[test]
+    fn an_answer_to_a_menu_without_numbers_moves_by_arrows_and_takes_the_row() {
+        assert_eq!(super::answer_keys(TRUST, 1).unwrap(), ["Enter"]);
+        assert_eq!(super::answer_keys(TRUST, 2).unwrap(), ["Down", "Enter"]);
+        assert!(super::answer_keys(TRUST, 3).is_err());
+        let lower = TRUST.replace(" \u{276f} No, exit\n   Yes", "   No, exit\n \u{276f} Yes");
+        assert_eq!(super::answer_keys(&lower, 1).unwrap(), ["Up", "Enter"]);
+    }
+
+    /// A numbered menu still takes the digit, as Claude Code's permission questions do.
+    #[test]
+    fn an_answer_to_a_numbered_menu_is_its_digit() {
+        let screen = " Do you want to proceed?\n \u{276f} 1. Yes\n   2. Yes, and don't ask again\n   3. No\n";
+        assert_eq!(super::answer_keys(screen, 2).unwrap(), ["2"]);
+        assert_eq!(super::answer_keys("no menu here", 3).unwrap(), ["3"]);
+    }
+
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {

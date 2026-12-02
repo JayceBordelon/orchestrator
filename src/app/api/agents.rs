@@ -335,7 +335,24 @@ impl App {
                 "the agent does not show this question any more, nothing was sent",
             );
         }
-        match runtime.try_send_own_bytes(Bytes::from(option.to_string())) {
+        // A menu without numbers takes arrows and Enter, a numbered one its digit.
+        let keys = match crate::orchestration::answer_keys(&screen, option) {
+            Ok(keys) => keys,
+            Err(why) => return encode_error(id, "invalid_answer", why),
+        };
+        let sent = if keys == [option.to_string()] {
+            runtime.try_send_own_bytes(Bytes::from(option.to_string())).map_err(|err| err.to_string())
+        } else {
+            match super::super::api_helpers::encode_api_keys(runtime, &keys) {
+                Ok(encoded) => encoded
+                    .into_iter()
+                    .filter(|bytes| !bytes.is_empty())
+                    .try_for_each(|bytes| runtime.try_send_own_bytes(Bytes::from(bytes)))
+                    .map_err(|err| err.to_string()),
+                Err(key) => Err(format!("unsupported key {key}")),
+            }
+        };
+        match sent {
             Ok(()) => {
                 if let Some(pane) = pane {
                     // The record holds what was asked beside what was sent.
