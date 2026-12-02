@@ -141,4 +141,51 @@ final class LiveMessageTests: XCTestCase {
         XCTAssertEqual(Set(back.compactMap { $0["pane_id"] as? String }), Set(panes.compactMap { $0["pane_id"] as? String }), "every pane comes back")
         XCTAssertTrue(back.contains { $0["pane_id"] as? String == pane })
     }
+
+    /// Ten agents ask at once, the orchestrator's own pane answers each with its own
+    /// option, and each answer reaches exactly the agent it was for.
+    func testTenAnswersReachTheirOwnAgents() async throws {
+        guard FileManager.default.isExecutableFile(atPath: LiveTests.root.appendingPathComponent("target/gate/release/orchestrator").path)
+        else { throw XCTSkip("no dev binary, see scripts/dev-runtime") }
+        try Self.startServer()
+        let made = try call("workspace.create", ["cwd": "/tmp"])
+        let master = (made["root_pane"] as? JSONValue)?["pane_id"] as? String ?? ""
+        usleep(700_000)
+        var panes: [String] = []
+        for index in 1...10 {
+            let split = try call("pane.split", ["target_pane_id": master, "direction": "right", "focus": false])
+            let pane = (split["pane"] as? JSONValue)?["pane_id"] as? String ?? ""
+            usleep(300_000)
+            _ = try call("agent.start", ["name": "a\(index)", "kind": "claude", "pane_id": pane], timeout: 40)
+            panes.append(pane)
+        }
+        for index in 1...10 {
+            until("a\(index) takes a prompt") { (try? call("agent.prompt", ["target": "a\(index)", "text": "ask"])) != nil }
+        }
+        func state(_ name: String) -> String? {
+            ((try? call("agent.get", ["target": name]))?["agent"] as? JSONValue)?["agent_status"] as? String
+        }
+        until("all ask", 40) { (1...10).allSatisfy { state("a\($0)") == "blocked" } }
+        func screen(_ pane: String) -> String {
+            let read = try? call("pane.read", ["pane_id": pane, "source": "detection", "format": "text"])
+            return (read?["read"] as? JSONValue)?["text"] as? String ?? ""
+        }
+        func fingerprint(_ text: String) -> String {
+            String(format: "%016llx", text.utf8.reduce(0xcbf2_9ce4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x0000_0100_0000_01b3 })
+        }
+        let options = (1...10).map { ($0 % 3) + 1 }
+        var command = ""
+        for (index, pane) in panes.enumerated() {
+            command += "orchestrator agent answer a\(index + 1) \(options[index]) --question \(fingerprint(screen(pane))) >> $HOME/answers 2>&1; "
+        }
+        _ = try call("pane.send_input", ["pane_id": master, "text": command, "keys": ["enter"]])
+        for (index, pane) in panes.enumerated() {
+            until("a\(index + 1) has its answer", 30) { screen(pane).contains("You chose") }
+            let shown = screen(pane)
+            XCTAssertEqual(count("You chose", in: shown), 1, "a\(index + 1): \(shown.suffix(200))")
+            XCTAssertTrue(shown.contains("You chose \(options[index])"), "a\(index + 1) got another answer")
+        }
+        let answers = (try? String(contentsOfFile: Self.home + "/answers", encoding: .utf8)) ?? ""
+        XCTAssertFalse(answers.contains("error"), answers)
+    }
 }
