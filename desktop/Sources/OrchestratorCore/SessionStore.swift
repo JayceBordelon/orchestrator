@@ -108,8 +108,11 @@ public final class SessionStore: ObservableObject {
     private var startingSince = Date()
     /// Who has the socket. For tests.
     var holder: @Sendable (String) -> UnixSocket.Holder = { UnixSocket.holder(of: $0) } { didSet { lastLook = nil } }
-    /// Since when the kernel does not say who has the socket.
+    /// Since when the kernel does not say who has the socket. The person may start one
+    /// then, by `startAnyway`, which the runtime refuses while anything has it.
     @Published public private(set) var unknownSince: Date?
+    /// How long the kernel did not say before the person is offered to start one.
+    public var beforeStart: TimeInterval = 120
     /// The last look at the kernel, which is a look at every process (133).
     private var lastLook: (at: Date, path: String, holder: UnixSocket.Holder)?
     /// A start that takes longer than this without an answer says so.
@@ -175,6 +178,25 @@ public final class SessionStore: ObservableObject {
         events?.stop()
         events = nil
         Task { await refresh() }
+    }
+
+    /// After two minutes in which the kernel did not say: the runtime is asked to start,
+    /// and it looks at the kernel itself and refuses while anything has the socket.
+    public func startAnyway() {
+        guard case .there = phase, unknownSince.map({ Date().timeIntervalSince($0) >= beforeStart }) == true else { return }
+        lastLook = nil
+        Task {
+            let outcome = await launcher.start(location: location)
+            switch outcome {
+            case .ready:
+                unknownSince = nil
+                phase = .starting
+                await refresh()
+            case let .waiting(words): phase = .there(words, waits: true)
+            case let .unreachable(words): phase = .there(words, waits: false)
+            case let .failed(reason): phase = .offline(reason.isEmpty ? "It did not start." : reason)
+            }
+        }
     }
 
     public func tryAgain() {

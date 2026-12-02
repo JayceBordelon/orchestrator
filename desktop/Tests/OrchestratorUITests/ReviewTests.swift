@@ -611,10 +611,11 @@ final class ReviewTests: XCTestCase {
         }
     }
 
-    /// 133: the kernel is looked at once in three seconds, and what it does not say is noted
-    /// with its time.
+    /// 133 and the button: the kernel is looked at once in three seconds, and only after the
+    /// kernel did not say for a while may the person start one, which the runtime refuses
+    /// while anything has the place.
     @MainActor
-    func testTheKernelIsAskedSeldom() async throws {
+    func testWhatCanNotBeToldIsStartedOnlyByHandAndLate() async throws {
         let folder = URL(fileURLWithPath: "/tmp/sa-\(getpid())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -629,6 +630,15 @@ final class ReviewTests: XCTestCase {
         XCTAssertEqual(count.looks, 1, "once in three seconds")
         guard case .there(_, waits: true) = store.phase else { return XCTFail("\(store.phase)") }
         XCTAssertNotNil(store.unknownSince)
+        store.startAnyway()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: started.path), "not before its time")
+        store.beforeStart = 0
+        store.startAnyway()
+        for _ in 0..<50 where !FileManager.default.fileExists(atPath: started.path) { try await Task.sleep(for: .milliseconds(50)) }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: started.path), "the runtime was asked")
+        XCTAssertEqual(store.phase, .there("The system does not say whether a runtime is there, and nothing answers yet, its log is /a/b.log. Nothing was ended and nothing was started.", waits: true))
         // Who is found later ends the offer.
         store.holder = { _ in .process(1) }
         store.tryAgain()

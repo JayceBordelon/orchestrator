@@ -158,7 +158,13 @@ struct PhaseView: View {
                 "The server is not answering yet", "It is there, as process \(String(pid)). Nothing was ended. Waiting.",
                 "Try again", logs: true)
         case let .there(words, waits):
-            card(waits ? "The server is not answering yet" : "The server can not be reached", words, "Try again", logs: true)
+            TimelineView(.periodic(from: .now, by: 5)) { time in
+                let long = store.unknownSince.map { time.date.timeIntervalSince($0) >= store.beforeStart } ?? false
+                card(
+                    waits ? "The server is not answering yet" : "The server can not be reached",
+                    long ? words + " If you know that no server runs, it can be started. It is not started while anything has its place." : words,
+                    "Try again", logs: true, start: long)
+            }
         case let .versionMismatch(server):
             card(
                 "This app and the server do not match",
@@ -185,6 +191,9 @@ struct PhaseView: View {
             if let action {
                 HStack(spacing: Theme.unit) {
                     Button(action) { store.tryAgain() }.buttonStyle(GlassButton())
+                    if start {
+                        Button("Start it") { store.startAnyway() }.buttonStyle(GlassButton())
+                    }
                     if logs {
                         Button("Show Logs") { NSWorkspace.shared.open(Log.shared.directory) }.buttonStyle(GlassButton())
                     }
