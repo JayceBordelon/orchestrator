@@ -356,9 +356,30 @@ struct Lines: View {
             if let found = opening(text, font: smallest, room: room, most: most, splits: true) {
                 return (broken(found, font: smallest, room: room), small)
             }
-            shown = Array(shown.prefix(max(most, 1)))
+            shown = filled(text, Array(shown.prefix(max(most, 1))), font: found.1, room: room)
         }
         return (shown, size)
+    }
+
+    /// The last line, when it ends inside a word wider than the card, goes on with
+    /// that word to its end and is cut there only (B44). A path is no clause.
+    static func filled(_ text: String, _ lines: [String], font: NSFont, room: CGFloat) -> [String] {
+        guard var last = lines.last else { return lines }
+        func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
+        let kept = lines.reduce(0) { $0 + $1.filter { !$0.isWhitespace }.count }
+        var start = 0
+        for word in text.split(whereSeparator: \.isWhitespace) {
+            let end = start + word.count
+            defer { start = end }
+            guard end > kept else { continue }
+            guard start < kept, width(String(word)) > room else { return lines }
+            for character in word.dropFirst(kept - start) {
+                guard width(last + String(character)) <= room else { break }
+                last.append(character)
+            }
+            return Array(lines.dropLast()) + [last]
+        }
+        return lines
     }
 
     /// A name of more lines than there are, without its middle.
