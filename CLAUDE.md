@@ -1,7 +1,8 @@
 # Orchestrator
 
-Orchestrator is Jayce's terminal runtime for coding agents: one master pane, a board
-that shows every subagent, and a skill that teaches agents the model. It
+Orchestrator is Jayce's runtime for Claude Code agents, seen through the Mac app in
+`desktop/`: one master pane, a card for every subagent, and a skill that teaches
+agents the model. The server runs on macOS and Linux. There is no terminal view. It
 started as a fork of herdr and no longer merges from it. `AGENTS.md` holds the
 general engineering rules, and this file wins where they differ.
 
@@ -34,55 +35,29 @@ Names that stay on purpose, do not rename them:
 - `LEGACY_*` names in `src/fork_identity.rs` and `src/legacy_migration.rs`,
   which must name the old product to migrate from it.
 - The old product names in `tests/runtime_launcher.rs`, which prove that its
-  panes are recognized and its runtime is replaced.
+  panes are recognized.
 - `LICENSE`, and the line in `README.md` that credits herdr.
 
-## UI model
+## The model
 
-One master pane, subagents fan out. `pane.split` opens the new pane as its
-own tab (the view is never tiled). The master is the pane in the first tab of
-the first workspace. The main screen is the board (`src/client/shell/board.rs`
-and the modules beside it): master's live terminal fills most of it, and a line
-beside it, the trunk, carries every other agent on a wire of its own, sorted by
-urgency. There are no boxes. The wire is the agent's status, output runs along
-it toward master, and a blocked agent turns the trunk heavy and red from the
-header down to it. Cards show the current activity, a one minute trace of
-output, a clock, and any pending question. Every agent keeps a row at all
-times, finished ones included: with more agents than rows the rail opens more
-columns, and details, live screen tails and the news feed on its last rows only
-use what is left. Below 90 columns the trunk runs across under master and
-carries the news.
+One master pane, subagents fan out. `pane.split` opens the new pane as its own tab
+(the layout is never tiled). The master is the pane in the first tab of the first
+workspace. The Mac app (`desktop/ARCHITECTURE.md`) is the only view. It speaks the
+JSON API and, for the terminals it shows, the client socket: the wire enums in
+`src/protocol/wire.rs` keep their variant order and `PROTOCOL_VERSION` must match the
+app's `Identity.clientProtocol`. `mod protocol` allows dead code because its client
+half (decoders) stays with the frozen codec and its round trip tests.
 
-Master never goes full screen, by any route. The board keeps master focused,
-so the streamed surface is master's box, its PTY has exactly that size (the
-program reflows itself), and keys and pastes take the normal path to it.
-`board_shown` enforces this: the board is up whenever the focus is on master's
-tab. ctrl+b tab moves the keys to the rail (digits answer with
-`pane.send_text`, Enter zooms, Esc or typing returns to master), ctrl+b plus a
-number zooms into an agent, and ctrl+b space returns from a zoom.
-
-The board is part of the layout, not an overlay, and the client entrypoint
-switches it on (`ClientShellState::board`), so the classic layout code and its
-tests run without it. The client only streams the focused pane. Agent states,
-titles and news are pushed with every snapshot (`ClientBoardView::observe`).
-Screens are read with `pane.read`, right after a push says there is news and
-otherwise at a pace that backs off while nothing changes, and never for master
-while it streams.
-
-`board/theme.rs` holds the design tokens (contrast checked against the
-terminal's background) and the fallbacks for 256 colors, 16 colors and
-`NO_COLOR`. Red is only for waiting on the user. `board/live.rs` owns time:
-everything that moves by itself is in `motion_key`, sits on one 200 ms grid,
-and repaints only when the key changes, so add new motion there.
-`board/layout.rs` decides rows, and master's size may only depend on the window
-and the number of agents. `board/draw.rs` is a pure function of the view.
-`ORCHESTRATOR_RT_UI_SHOTS=dir cargo nextest run --run-ignored only board_shots`
-renders real frames to look at.
+On macOS the plain `orchestrator` starts the runtime if none runs, the way the app
+does (it ends nothing), and opens the app. Elsewhere it points to `--help`.
 
 Agents running inside Orchestrator learn this model from `skills/orchestrator/SKILL.md`
 (printed by `orchestrator --skill`, compiled into the binary). Update it whenever the
-layout model or a keybind it names changes, or agents report intended
-behavior as bugs.
+model changes, or agents report intended behavior as bugs.
+
+Only Claude Code is integrated and identified. `detect::Agent` and
+`IntegrationTarget` keep their other variants because reported names and the frozen
+client endpoint contract name them.
 
 ## Work
 
@@ -93,17 +68,12 @@ wakes an agent that stands still (once, then every 20 minutes, at most 6 times, 
 notification, and only progress resets it) and never prompts over a half typed message
 or into a question. The rules every session gets are `skills/rules/*.md`, printed by
 `orchestrator rules` for the caller's role, which the Claude hook runs at session start.
-Why 30 tests are ignored is in `KNOWN.md`, and every remaining use of the old name in
+Why two tests are ignored is in `KNOWN.md`, and every remaining use of the old name in
 `scripts/rename/remaining.tsv`, which `scripts/test_rename_gate.py` holds.
 
-Untrusted text (titles, pane screens) goes through `ui::sanitize_line` before
-it is drawn. The board's layout test renders a matrix of sizes, counts and text
-shapes. Extend it rather than adding one-off cases.
-
-Making an API method callable from the TUI means flipping its client_shell
-column in `src/api/schema.rs` and freezing its shape digest in
-`advertised_client_shell_method_shapes_stay_at_the_v1_contract`. Never
-rewrite the published fixture.
+The client_shell column in `src/api/schema.rs` and its shape digests in
+`advertised_client_shell_method_shapes_stay_at_the_v1_contract` are a frozen
+contract. Never rewrite the published fixture.
 
 ## macOS launchd
 
@@ -115,8 +85,9 @@ with RunAtLoad. `spawn_launchd_job` therefore omits RunAtLoad and runs
 
 Use `cargo nextest run` (brew `cargo-nextest`), never bare `cargo test` for
 the full suite: tests share process state and one panic cascades into dozens
-of bogus PoisonError failures. 30 tests are
-`#[ignore]`d with a letter for their cause, see `KNOWN.md`. Nothing else may fail.
+of bogus PoisonError failures. Two tests are `#[ignore]`d with a letter for their
+cause, see `KNOWN.md`. Nothing else may fail. The server must keep building on
+Linux: `just linux-check` type checks it from macOS.
 
 ## Writing style
 

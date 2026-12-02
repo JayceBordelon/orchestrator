@@ -1,6 +1,6 @@
 ---
 name: orchestrator
-description: "Control the Orchestrator agent runtime, a terminal multiplexer for coding agents whose command is `orchestrator`. This is not about compiling code. Use only when the user explicitly means the Orchestrator runtime or asks to use it to inspect or control panes, tabs, workspaces, commands, or another agent. Do not use merely because a task could benefit from a background terminal, delegation, or parallel work. Requires ORCHESTRATOR_RT_ENV=1."
+description: "Control the Orchestrator agent runtime, the server behind the Orchestrator Mac app, whose command is `orchestrator`. This is not about compiling code. Use only when the user explicitly means the Orchestrator runtime or asks to use it to inspect or control panes, tabs, workspaces, commands, or another agent. Do not use merely because a task could benefit from a background terminal, delegation, or parallel work. Requires ORCHESTRATOR_RT_ENV=1."
 ---
 
 # Orchestrator
@@ -40,7 +40,7 @@ orchestrator session
 orchestrator machine
 ```
 
-Never run bare `orchestrator`: it ends every runtime of this user and starts a fresh one. Inside a pane it refuses. `orchestrator attach` rejoins the running runtime. Do not probe a mutating nested command by omitting arguments. Commands such as `orchestrator workspace create` are valid with defaults and will execute.
+Never run bare `orchestrator`: on macOS it starts a runtime if none runs and opens the app for the user, which an agent never needs. Do not probe a mutating nested command by omitting arguments. Commands such as `orchestrator workspace create` are valid with defaults and will execute.
 
 Most control commands return JSON. Read identifiers and state from those responses instead of predicting them.
 
@@ -88,7 +88,7 @@ orchestrator agent list
 
 Creation responses expose the IDs to use next. `workspace create` returns `.result.workspace`, `.result.tab`, and `.result.root_pane`. `tab create` returns `.result.tab` and `.result.root_pane`. `pane split` returns the new pane as `.result.pane`.
 
-IDs and live agent names are scoped to one server. Two saved SSH machines can both have `w1:p1` or an agent named `reviewer`. Selecting a machine in the TUI does not retarget commands running in your pane: without `--machine`, they still use the inherited session and socket context.
+IDs and live agent names are scoped to one server. Two saved SSH machines can both have `w1:p1` or an agent named `reviewer`. Without `--machine`, commands in your pane use the inherited session and socket context.
 
 To control a saved SSH machine, use the same global prefix for discovery and every later command:
 
@@ -98,7 +98,7 @@ orchestrator --machine <label-or-id> pane list
 orchestrator --machine <label-or-id> agent prompt <remote-agent-name> "Reply with your current status." --wait --timeout 120000
 ```
 
-The selector must be an enabled saved profile ID or a unique, case-sensitive label, not an arbitrary SSH hostname. Commands use that profile's remote session without an open TUI. Do not combine `--machine` with `--session` or `--remote`. Discover IDs on that machine; inherited local IDs and `--current` do not identify remote panes.
+The selector must be an enabled saved profile ID or a unique, case-sensitive label, not an arbitrary SSH hostname. Commands use that profile's remote session. Do not combine `--machine` with `--session`. Discover IDs on that machine; inherited local IDs and `--current` do not identify remote panes.
 
 Both installations must support machine API forwarding, and the remote server must already be running and API-compatible. Forwarding never installs, starts, or restarts a server and never falls back to Local. Local configuration, session management, installation commands, and interactive attachment are not forwarded. Remote worktree paths must be absolute, `~`, or start with `~/`; plugin link paths must be absolute. A connection failure does not prove a mutation was not applied: inspect remote state before retrying.
 
@@ -106,9 +106,9 @@ Both installations must support machine API forwarding, and the remote server mu
 
 ## How Orchestrator lays out work
 
-Orchestrator never tiles. The user talks to one master pane, the pane in the first tab of the first workspace, and that pane is always on screen: its live terminal fills the left of the board and never goes full screen. Every other pane lives alone in its own tab. `pane split` therefore opens the new pane as a new background tab in the caller's workspace. It still requires `--direction` for compatibility, but the value is ignored. This is intended, not a bug: do not report it as one, do not inspect the caller's layout, and do not pick a split direction.
+Orchestrator never tiles. The user talks to one master pane, the pane in the first tab of the first workspace. Every other pane lives alone in its own tab. `pane split` therefore opens the new pane as a new background tab in the caller's workspace. It still requires `--direction` for compatibility, but the value is ignored. This is intended, not a bug: do not report it as one, do not inspect the caller's layout, and do not pick a split direction.
 
-Orchestrator's main screen is the agent board: master's live terminal fills most of it, sized to its box so text wraps there, and a line beside it (below it in a narrow window) always shows every subagent on its own wire, finished ones included, with what it is doing, for how long and how much it has been printing, sorted so agents waiting on the user come first. An agent that is blocked turns that line red and shows its question there. What the user types or pastes goes to master. ctrl+b then tab moves to the rail, where tab and the arrows pick a card, digits answer its numbered question, enter zooms into its raw terminal, and esc or typing returns to master. ctrl+b then a subagent's number (2 to 9) zooms straight into it, and ctrl+b space comes back. The board keeps master focused, so focusing another pane or tab from the CLI does not change what a user on the board sees. Your subagents appear on the board as soon as they start, so you do not need to tell the user how to watch them. Give each subagent a short name when you start it, since the board labels cards by that name.
+The user watches the work in the Orchestrator Mac app. It shows master and a card for every subagent, finished ones included, with what it is doing, and puts agents waiting on the user first, with their question. What the user types goes to master: an agent takes no keys from the app. Focusing another pane or tab from the CLI does not change what the user sees. Your subagents appear as soon as they start, so you do not need to tell the user how to watch them. Give each subagent a short name when you start it, since the app labels its card by that name.
 
 ## Start and coordinate an agent
 
@@ -123,15 +123,15 @@ Read the new pane ID from `.result.pane.pane_id`.
 An available shell pane must be at its interactive prompt, with the shell itself in the foreground and no foreground command, editor, or agent running. Start a supported agent in that pane with a useful unique name:
 
 ```bash
-orchestrator agent start reviewer --kind codex --pane <returned-pane-id>
+orchestrator agent start reviewer --kind claude --pane <returned-pane-id>
 ```
 
 Whether agents run without permission questions is one setting of the user (`orchestrator config bypass-permissions`). It is added for you, so do not pass a flag for it, and never change the setting unless the user asks. A mode you name yourself stays.
 
-Use the kind requested by the user. Run `orchestrator agent` to inspect the installed kind list and options. Pass native agent arguments only after `--`:
+Only Claude Code is recognized, so use `--kind claude`. Run `orchestrator agent` to inspect the options. Pass native agent arguments only after `--`:
 
 ```bash
-orchestrator agent start reviewer --kind codex --pane <returned-pane-id> -- <agent-args...>
+orchestrator agent start reviewer --kind claude --pane <returned-pane-id> -- <agent-args...>
 ```
 
 A successful `agent start` returns only after Orchestrator detects the expected agent in the same pane and considers it ready for interactive input. If the agent is blocked during startup, the command returns `agent_not_ready` immediately but keeps the name available for `agent read`. Tell whoever gave you your work what it asks, and wait until the agent becomes idle before prompting it. Startup defaults to a 30-second timeout.
@@ -226,8 +226,8 @@ Handoffs live in one directory per machine (`orchestrator handoff path`). `orche
 
 - Use `--no-focus` for background work unless the user asked to switch context.
 - Use `--current`, an explicit pane ID, or a unique agent name. Do not rely on another client's focused pane.
-- Parse IDs from JSON responses. Do not derive them from sidebar order or examples.
-- Do not close workspaces, tabs, panes, or sessions you did not create unless the user explicitly asked. Ordinary CLI/API closes do not inherit the TUI's last-pane confirmation. `workspace close --group` closes the primary workspace and its linked worktree workspaces; never add it merely to bypass `workspace_group_close_required`.
+- Parse IDs from JSON responses. Do not derive them from the order agents are shown in or from examples.
+- Do not close workspaces, tabs, panes, or sessions you did not create unless the user explicitly asked. Ordinary CLI/API closes ask for no confirmation. `workspace close --group` closes the primary workspace and its linked worktree workspaces; never add it merely to bypass `workspace_group_close_required`.
 - Use `--trust-repository` only after the user has verified the repository. It grants per-request Git trust; it is not a routine retry for a failed worktree command.
 - Client and server versions can differ after an update. Check `orchestrator status` before relying on new server features. A missing method is not permission to stop or upgrade a server.
 - Never run `orchestrator server stop` from an active session unless the user explicitly intends to stop the server and its pane processes.
