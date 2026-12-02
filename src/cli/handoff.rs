@@ -318,7 +318,7 @@ fn check() -> std::io::Result<i32> {
     let inside = std::env::var(crate::ORCHESTRATOR_RT_ENV_VAR).as_deref()
         == Ok(crate::ORCHESTRATOR_RT_ENV_VALUE);
     let Some(caller) = caller.filter(|pane| inside && !pane.is_empty()) else {
-        eprintln!("refused: this is not a {PRODUCT_NAME} pane");
+        eprintln!("refused: this is not a pane of {PRODUCT_NAME}");
         return Ok(EXIT_REFUSED);
     };
     // Resolves the inherited id even after the pane moved.

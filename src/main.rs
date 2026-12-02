@@ -536,7 +536,15 @@ fn finish_cli(outcome: io::Result<cli::CommandOutcome>) -> io::Result<()> {
     }
 }
 
-fn main() -> io::Result<()> {
+/// What fails is said in words, not in the form a program prints.
+fn main() {
+    if let Err(err) = run() {
+        eprintln!("{}: {err}", fork_identity::PRODUCT_NAME);
+        std::process::exit(1);
+    }
+}
+
+fn run() -> io::Result<()> {
     old_name::adopt_env();
     fork_identity::detach_from_legacy_runtime_env();
     let mut words = std::env::args().skip(1);

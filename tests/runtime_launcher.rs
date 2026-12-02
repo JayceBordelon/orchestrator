@@ -1235,6 +1235,93 @@ fn a_kernel_that_does_not_say_lets_nothing_be_moved_or_taken() {
     }
 }
 
+/// Another program that has the API socket bound, not listening, or listening with its
+/// queue full and taking nobody. It lives, so no start takes its place, and what fails is
+/// said in words.
+#[test]
+fn a_socket_that_is_bound_and_takes_nobody_is_never_taken() {
+    const BOUND: &str = "use Socket; socket(S, PF_UNIX, SOCK_STREAM, 0); bind(S, sockaddr_un($ARGV[0])) or die; $| = 1; print 'up'; sleep 120";
+    const FULL: &str = "use Socket; socket(S, PF_UNIX, SOCK_STREAM, 0); bind(S, sockaddr_un($ARGV[0])) or die; listen(S, 1); my @held; while (1) { socket(my $c, PF_UNIX, SOCK_STREAM, 0); use Fcntl; fcntl($c, F_SETFL, O_NONBLOCK); connect($c, sockaddr_un($ARGV[0])) or last; push @held, $c } $| = 1; print 'up'; sleep 120";
+    for (how, script) in [("bound", BOUND), ("full", FULL)] {
+        let mut home = Home::new();
+        let socket = home.socket(None);
+        let mut other = Command::new("perl")
+            .args(["-e", script])
+            .arg(&socket)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = other.id();
+        home.owns(pid);
+        let mut up = [0; 2];
+        std::io::Read::read_exact(other.stdout.as_mut().unwrap(), &mut up).unwrap();
+        assert!(UnixStream::connect(&socket).is_err(), "{how}");
+        let inode = std::os::unix::fs::MetadataExt::ino(&fs::metadata(&socket).unwrap());
+        let start = |args: &[&str]| {
+            let mut command = home.command(args);
+            command.env("ORCHESTRATOR_RT_TEST_READY_MS", "1500");
+            let output = run_within(command, Duration::from_secs(30));
+            let said = String::from_utf8_lossy(&output.stderr).into_owned();
+            (output, said)
+        };
+        let (output, said) = start(&["runtime", "start"]);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            "not answering yet",
+            "{how}: {said}"
+        );
+        assert!(said.contains(&format!("process {pid}")), "{how}: {said}");
+        for args in [&["server"][..], &["remote-client-bridge"]] {
+            let (output, said) = start(args);
+            assert_eq!(output.status.code(), Some(1), "{how} {args:?}: {said}");
+            assert!(
+                said.contains(&format!("process {pid}")),
+                "{how} {args:?}: {said}"
+            );
+            assert!(
+                !said.contains("Custom {") && !said.contains("a Orchestrator"),
+                "{said}"
+            );
+        }
+        let now = std::os::unix::fs::MetadataExt::ino(&fs::metadata(&socket).unwrap());
+        assert_eq!(now, inode, "{how}");
+        assert!(alive(pid) && home.server_pid(None).is_none(), "{how}");
+        other.kill().unwrap();
+        other.wait().unwrap();
+    }
+}
+
+/// Whatever a socket's path gives, a start ends within its time and says why.
+#[test]
+fn a_start_ends_whatever_the_socket_path_gives() {
+    let home = Home::new();
+    let long = home.dir.join("a".repeat(120)).join("orchestrator.sock");
+    let blocked = home.file("closed/orchestrator.sock");
+    fs::create_dir(home.file("closed")).unwrap();
+    private(&home.file("closed"), 0o000);
+    let not_a_folder = home.file("config.toml/orchestrator.sock");
+    fs::write(home.file("config.toml"), "").unwrap();
+    for socket in [&long, &blocked, &not_a_folder] {
+        let mut command = home.command(&["runtime", "start"]);
+        command
+            .env("ORCHESTRATOR_RT_SOCKET_PATH", socket)
+            .env("ORCHESTRATOR_RT_TEST_READY_MS", "3000");
+        let began = Instant::now();
+        let output = run_within(command, Duration::from_secs(20));
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "{socket:?}: {said}"
+        );
+        assert_eq!(output.status.code(), Some(1), "{socket:?}: {said}");
+        assert!(
+            said.starts_with("Orchestrator: ") && !said.contains("Custom {"),
+            "{said}"
+        );
+    }
+    private(&home.file("closed"), 0o700);
+}
+
 /// A program the runtime takes for claude, which writes down what it is told.
 const FAKE_CLAUDE: &str = r#"
 # Runs what it finds in its own file, as an agent runs its tools.

@@ -42,7 +42,7 @@ fn refusal() -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,
         format!(
-            "this shell runs inside a {PRODUCT_NAME} runtime, and plain `{COMMAND_NAME}` would kill it.\n\
+            "this shell runs inside a runtime of {PRODUCT_NAME}, and plain `{COMMAND_NAME}` would kill it.\n\
              Use /teardown in master to hand off and close this runtime, or run `{COMMAND_NAME}` from a terminal outside it."
         ),
     )
@@ -448,22 +448,46 @@ fn found(runtime: &RuntimeSockets) -> io::Result<Found> {
                     (Some(pid), _) | (None, Some((pid, _))) => Some(pid),
                 }
             }
-            answer => match runtime_teardown::server_identity(&runtime.api) {
-                Ok((pid, _)) if all_runtimes().contains(runtime) || answer.is_err_and(is_late) => {
-                    Some(pid)
+            answer => {
+                let late = answer.as_ref().is_err_and(|err| is_late(err));
+                // What will not change by waiting: a path that can not be a socket, a
+                // folder that is closed.
+                let lasting = answer.as_ref().err().filter(|err| {
+                    matches!(
+                        err.kind(),
+                        io::ErrorKind::InvalidInput
+                            | io::ErrorKind::PermissionDenied
+                            | io::ErrorKind::NotADirectory
+                            | io::ErrorKind::InvalidFilename
+                    )
+                });
+                let cannot = |why: &dyn std::fmt::Display| {
+                    io::Error::other(format!(
+                        "{} can not be asked ({why}). Nothing was ended and nothing was started",
+                        runtime.api.display()
+                    ))
+                };
+                if let Some(err) = lasting {
+                    return Err(cannot(err));
                 }
-                Ok(_) => {
-                    return Err(io::Error::other(format!(
-                        "{} does not answer like a {PRODUCT_NAME} runtime, leaving it alone",
+                match runtime_teardown::server_identity(&runtime.api) {
+                    Ok((pid, _)) if all_runtimes().contains(runtime) || late => Some(pid),
+                    Ok(_) => {
+                        return Err(io::Error::other(format!(
+                        "{} does not answer as a runtime of {PRODUCT_NAME} does, leaving it alone",
                         runtime.api.display()
                     )))
+                    }
+                    // It ended or stopped taking connections meanwhile.
+                    Err(err) => {
+                        if began.elapsed() >= crate::server::autodetect::ready_timeout() {
+                            return Err(cannot(&err));
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                        continue;
+                    }
                 }
-                // It ended or stopped taking connections meanwhile.
-                Err(_) => {
-                    std::thread::sleep(Duration::from_millis(100));
-                    continue;
-                }
-            },
+            }
         };
         if began.elapsed() >= crate::server::autodetect::ready_timeout() {
             return Ok(Found::Silent(pid.map_or(Holder::Unknown, Holder::Process)));
@@ -483,7 +507,7 @@ fn found(runtime: &RuntimeSockets) -> io::Result<Found> {
     }
 }
 
-fn is_late(err: io::Error) -> bool {
+fn is_late(err: &io::Error) -> bool {
     matches!(
         err.kind(),
         io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
@@ -509,7 +533,7 @@ fn is_runtime(runtime: &RuntimeSockets) -> io::Result<bool> {
         }
         _ if all_runtimes().contains(runtime) => Ok(true),
         _ => Err(io::Error::other(format!(
-            "{} does not answer like a {PRODUCT_NAME} runtime, leaving it alone",
+            "{} does not answer as a runtime of {PRODUCT_NAME} does, leaving it alone",
             runtime.api.display()
         ))),
     }
