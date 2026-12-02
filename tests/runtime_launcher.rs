@@ -1284,7 +1284,9 @@ fn a_socket_that_is_bound_and_takes_nobody_is_never_taken() {
         let start = |args: &[&str]| {
             let mut command = home.command(args);
             command.env("ORCHESTRATOR_RT_TEST_READY_MS", "1500");
-            let output = run_within(command, Duration::from_secs(30));
+            // A release build does not read that and waits its real 30 s.
+            let limit = if cfg!(debug_assertions) { 30 } else { 40 };
+            let output = run_within(command, Duration::from_secs(limit));
             let said = String::from_utf8_lossy(&output.stderr).into_owned();
             (output, said)
         };
