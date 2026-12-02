@@ -109,7 +109,8 @@ enum Theme {
     static let warmNS = dynamic(0x9C370F, 0xFFA780)
     static let warmLightNS = dynamic(0xC2551F, 0xFF9A6B)
     static let okNS = dynamic(0x15602E, 0x8FF0A4)
-    static let badNS = dynamic(0xA51B29, 0xFF98A1)
+    // In dark a little lighter than it was, it is read on its own red light (B60).
+    static let badNS = dynamic(0xA51B29, 0xFFA3AB)
     static let badLightNS = dynamic(0xC23340, 0xFF7A85)
     static let accent = Color(nsColor: tealNS)
 

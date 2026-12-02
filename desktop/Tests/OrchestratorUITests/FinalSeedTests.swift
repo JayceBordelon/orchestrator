@@ -26,4 +26,9 @@ final class FinalSeedTests: XCTestCase {
     func testB59TheFootOfThePaneDoesNotJump() throws {
         try check([1804, 6685], ["the foot of the pane jumps"])
     }
+
+    /// B60. 'failed' on its red card in dark.
+    func testB60FailedIsReadableInDark() throws {
+        try check([3060, 7224], ["contrast under 4.5"])
+    }
 }
