@@ -413,6 +413,11 @@ final class LauncherTests: XCTestCase {
             options: ["Yes", "No"])
         XCTAssertEqual(bash.matter, ["cargo nextest run --workspace", "Run the whole test suite"])
         XCTAssertEqual(bash.gist, "cargo nextest run --workspace?")
+        // The agent's own question wins over the header of what it would run (breaker, mutation 19).
+        let own = Question(
+            text: ["Bash command", "", "psql -f migrate.sql", "", "Should I run the migration against the copy first?"],
+            options: ["Yes", "No"])
+        XCTAssertEqual(own.gist, "Should I run the migration against the copy first?")
         let plain = Question(text: ["Which color?"], options: ["Red", "Blue"])
         XCTAssertEqual(plain.gist, "Which color?")
         let edit = Question(text: ["Do you want to make this edit to src/a.rs?"], options: ["Yes"])
