@@ -33,6 +33,25 @@ final class BreakerPlantTests: XCTestCase {
         view.addSubview(field)
     }
 
+    /// Draws card `index` again with a row changed, and a height of its own when one is given.
+    private func recard(_ rig: BreakerRig, _ index: Int, height: CGFloat? = nil, _ change: (inout AgentRow) -> Void) {
+        let host = rig.cards[index].host as! NSHostingView<Staged<AgentCard>>
+        let old = host.rootView.content
+        var row = old.row
+        change(&row)
+        let card = AgentCard(model: old.model, row: row, now: old.now, width: old.width, scale: old.scale, height: height ?? old.height, form: old.form)
+        host.rootView = Staged(settings: host.rootView.settings, content: card)
+        host.layoutSubtreeIfNeeded()
+    }
+
+    /// A card of another's agent, idle, whose note has a short first clause and goes on for lines.
+    private func madeCard(_ rig: BreakerRig, _ index: Int, height: CGFloat? = nil) {
+        recard(rig, index, height: height) { row in
+            row.name = "audit"; row.parentName = "lint"; row.state = .idle
+            row.activity = "I ran it, then the red tests are about glyphs wider than one cell so I sent it the three files that decide."
+        }
+    }
+
     private func around(_ rig: BreakerRig, _ index: Int) throws -> NSView { try XCTUnwrap(rig.cards[index].host.superview) }
     private func rowView(_ rig: BreakerRig) throws -> NSView { try XCTUnwrap(around(rig, 0).superview) }
     private func barView(_ rig: BreakerRig) throws -> NSView {
@@ -59,7 +78,34 @@ final class BreakerPlantTests: XCTestCase {
             Plant(rule: "text at the bottom edge of a card") { self.label("Words", 14, $0.cards[1].host.bounds.height - 10, in: $0.cards[1].host) },
             Plant(rule: "blank card") { $0.cards[1].host.subviews.forEach { $0.isHidden = true }; $0.cards[1].host.layer?.sublayers?.forEach { $0.isHidden = true }; $0.cards[1].host.isHidden = true },
             Plant(rule: "read: text over text") { self.label("Other things beneath", 12, 14, in: $0.cards[1].host) },
-            Plant(rule: "read: a line starts with a hyphen") { self.label("-race words", 14, 120, in: $0.cards[1].host) },
+            Plant(rule: "read: a line starts with a hyphen") { self.label("-break words", 14, 120, in: $0.cards[1].host) },
+            // Read with two dots between, it is still two texts on one place.
+            Plant(rule: "read: text over text") { self.label("Other..things beneath", 12, 14, in: $0.cards[1].host) },
+            Plant(rule: "read: text over text") { self.label("Other.things beneath", 12, 14, in: $0.cards[1].host) },
+            // On a card with an 'agent of' line, the rules of the note judge the note:
+            // its later lines hidden under a box, and no room left for it at all.
+            Plant(rule: "a note stops inside a clause") { rig in
+                // Room for one line of the note, so the card shows its first clause, and
+                // under it the next words are drawn: what is seen stops inside a clause.
+                let inset = AgentCard.inset(rig.cards[1].card.width, 1)
+                let tall = inset.top + inset.bottom + Lines.lineHeight(.title) + Lines.lineHeight(.body) + 2 * Lines.lineHeight(.small) + 2
+                self.recard(rig, 1, height: tall) { row in
+                    row.name = "audit"; row.parentName = "lint"; row.state = .idle
+                    row.activity = "I ran it, then the red tests are about glyphs wider than one cell so I sent it the three files."
+                }
+                let host = rig.cards[1].host
+                let pixels = try XCTUnwrap(rig.ink(host, 1))
+                var bands: [ClosedRange<Int>] = [], from: Int?
+                for y in 0..<pixels.height {
+                    let isInk = pixels.hasInk(CGRect(x: 8, y: CGFloat(y), width: host.bounds.width - 16, height: 1))
+                    if isInk, from == nil { from = y }
+                    if !isInk, let at = from { bands.append(at...(y - 1)); from = nil }
+                }
+                // The name, the state, whose agent it is, then the note.
+                let note = try XCTUnwrap(bands.count >= 4 ? bands[3] : nil, "bands \(bands)")
+                self.label("then the red", inset.leading, CGFloat(note.upperBound + 6), in: host, color: NSColor(white: 0.75, alpha: 1), size: 14)
+            },
+            Plant(rule: "a card has no room for its note") { self.madeCard($0, 1, height: 60) },
             Plant(rule: "a card has no room for its note") { rig in let host = rig.cards[1].host as! NSHostingView<Staged<AgentCard>>; var card = host.rootView.content; card.height = 60; host.rootView = Staged(settings: host.rootView.settings, content: card) },
             Plant(rule: "read: no state") { self.label("WWWWWWWWWWWWWWWW", 8, 34, in: $0.cards[1].host, color: .white, size: 20) },
             Plant(rule: "message field off the window") { $0.model.messageText!.enclosingScrollView!.frame.origin.y += $0.model.messageText!.enclosingScrollView!.superview!.isFlipped ? 300 : -300 },
@@ -191,8 +237,8 @@ final class BreakerPlantTests: XCTestCase {
 
     /// The rules of the reader, by what it might have read.
     func testWhatIsReadIsJudged() {
-        func kinds(_ read: [String], note: String = "Both red tests are about glyphs wider than one cell, so I sent it the three files. Then I ran it again.", name: String = "fitness-race", full: Bool = false) -> [String] {
-            BreakerReader.judge(name: name, state: "working", note: note, isChip: false, hasNote: true, read: read, room: 200, scale: 1, isFull: full).map(\.kind)
+        func kinds(_ read: [String], note: String = "Both red tests are about glyphs wider than one cell, so I sent it the three files. Then I ran it again.", name: String = "fitness-race", full: Bool = false, room: CGFloat = 200, made: String = "") -> [String] {
+            BreakerReader.judge(name: name, state: "working", note: note, isChip: false, hasNote: true, read: read, room: room, scale: 1, isFull: full, made: made).map(\.kind)
         }
         XCTAssertEqual(kinds(["fitness-race", "working", "Both red tests are about", "glyphs wider than one cell,", "so I sent it the three files.", "Then I ran it again."]), [])
         let cases: [(String, [String], String, String)] = [
@@ -209,6 +255,64 @@ final class BreakerPlantTests: XCTestCase {
             print("plant: \(rule)\t\(found.contains(rule) ? "found" : "NOT FOUND, others: \(found)")")
             XCTAssertTrue(found.contains(rule), "\(rule): \(found)")
         }
+
+        // What the mend lets pass, each beside the fault it must still find.
+        XCTAssertEqual(BreakerReader.ellipses("long-nam.g-name", "long-name-long-name. Ended."), "long-nam…g-name")
+        XCTAssertEqual(BreakerReader.ellipses("Read(board.rs)? nam..ng", "Read(board.rs)?"), "Read(board.rs)? nam…ng")
+        // A name of one letter over and over is not judged, one of two letters is.
+        let ns = String(repeating: "n", count: 20), nas = String(repeating: "na", count: 10)
+        XCTAssertEqual(kinds([String(ns.prefix(11)) + "a", "naaaaaaa", "working", "Brewing."], note: "Brewing.", name: ns), [])
+        XCTAssertTrue(kinds(["nanan", "working", "Brewing."], note: "Brewing.", name: nas).contains("read: a name is not whole"))
+        print("plant: read: a name is not whole, of two letters\tfound")
+        // A path wider than the card may be cut after a slash at the foot of a full card,
+        // and nowhere else.
+        let path = "Reading /Users/someone/Library/Application Support/Very Long Folder/config.json?"
+        let cut = ["docs", "working", "Reading", "/Users/", "someone/", "Library/"]
+        XCTAssertTrue(kinds(cut, note: path, name: "docs", full: false, room: 72).contains("read: a note goes on and stops inside a clause"))
+        print("plant: read: a note goes on and stops inside a clause, at a slash with room left\tfound")
+        // B57: on a full card the path fills its last line before it is cut.
+        let filled = BreakerReader.width("Library/", 14, bold: false) + 2, roomy = filled + 40
+        XCTAssertEqual(kinds(cut, note: path, name: "docs", full: true, room: filled).filter { $0.contains("cut") || $0.contains("clause") }, [])
+        XCTAssertTrue(kinds(cut, note: path, name: "docs", full: true, room: roomy).contains("read: a long word is cut with room left on its line"))
+        print("plant: read: a long word is cut with room left on its line\tfound")
+        // A cut of no letters ('--') or of two ('Re') is not told from a line that
+        // merely ends in them: a note read whole is no cut (seeds 118 and 2191).
+        let flag = "--dangerously-skip-permissions --model claude-opus-5-5"
+        XCTAssertEqual(kinds(["claude", "working", "--dangerously-", "skip-permissions", "--model", "claude-opus-5-5"], note: flag, name: "claude", full: true, room: 100).filter { $0.contains("cut") }, [])
+        let read = "Read(src/client/shell/board.rs) Implementing the authentication middleware?"
+        XCTAssertEqual(kinds(["claude", "working", "Read(src/client/", "shell/board.rs)", "Implementing the", "authentication", "middleware?"], note: read, name: "claude", full: true, room: 110).filter { $0.contains("cut") }, [])
+        // A note that says a path twice ends at the second 'Very Long', not at a cut of
+        // the address between them that ends alike (seed 768).
+        let twice = "Reading /Users/someone/Library/Application Support/Very Long Folder/config.json https://example.com/a/very/long/path?with=query&and=more#fragment Reading /Users/someone/Library/Application Support/Very Long Folder/config.json"
+        XCTAssertEqual(kinds(["audit", "working", "Reading", "/Users/someone/Library/", "Application Support/Very Long", "Folder/config.json", "https://example.com/a/very/long/", "path?with=query&and=more#", "fragment Reading", "/Users/someone/Library/", "Application Support/Very Long"], note: twice, name: "audit", full: true, room: 190).filter { $0.contains("cut") }, [])
+        // And the same flag cut early with room left is still found.
+        let narrow = BreakerReader.width("--dangerously-skip-permissions", 11, bold: false) - 1
+        XCTAssertTrue(kinds(["claude", "working", "--dangerously-", "skip-perm"], note: flag, name: "claude", full: true, room: narrow).contains("read: a long word is cut with room left on its line"))
+        print("plant: read: a long word is cut with room left on its line, a flag cut early\tfound")
+        // Cut at a letter where its last line is full, it is right on a full card only.
+        let atLetter = ["docs", "working", "Reading", "/Users/", "someone/", "Library/Appl"], full = BreakerReader.width("Library/Appl", 14, bold: false) + 2
+        XCTAssertEqual(kinds(atLetter, note: path, name: "docs", full: true, room: full).filter { $0.contains("cut") || $0.contains("clause") }, [])
+        XCTAssertTrue(kinds(atLetter, note: path, name: "docs", full: false, room: full).contains("read: a note goes on and stops inside a clause"))
+        // A note gives way to whose agent it is on a full card, not on one with room.
+        let made = ["claude", "working", "agent of", "investigate-", "intermittent-", "websocket-"]
+        XCTAssertFalse(kinds(made, note: "x. Not moved for 15 min.", name: "claude", full: true, made: "agent of investigate-intermittent-websocket").contains("read: a note is neither whole nor whole clauses"))
+        XCTAssertTrue(kinds(made, note: "x. Not moved for 15 min.", name: "claude", full: false, made: "agent of investigate-intermittent-websocket").contains("read: a note is neither whole nor whole clauses"))
+        print("plant: read: a note is neither whole nor whole clauses, with an 'agent of' line and room\tfound")
+    }
+
+    /// The texts of a card are taken by name: a new line can not shift one into
+    /// the place of another (as the 'agent of' line once did, in 671aa9e6).
+    func testTheTextsOfACardAreTakenByName() throws {
+        var row = AgentRow(id: "a1", name: "audit", task: "Run the whole suite.", state: .idle, since: PictureTests.now)
+        row.parentName = "lint"; row.activity = "I ran it."
+        let card = AgentCard(model: try BreakerRigless.model(), row: row, width: 600, scale: 1)
+        let named = Oracles.named(card)
+        XCTAssertEqual(named[.name]?.0, "audit")
+        XCTAssertEqual(named[.made]?.0, "agent of lint")
+        XCTAssertEqual(named[.task]?.0, "Run the whole suite.")
+        XCTAssertEqual(named[.note]?.0, "I ran it.")
+        XCTAssertEqual(Oracles.texts(card).map(\.0), Oracles.Part.allCases.compactMap { named[$0]?.0 })
+        XCTAssertEqual(Set(named.keys), Set(Oracles.Part.allCases), "every text a card draws has a name")
     }
 
     /// The rules of the session's loop, each with what it is there for.

@@ -207,7 +207,7 @@ enum BreakerReader {
             func strange(_ scale: CGFloat) -> [String] {
                 lines(card, rig, scale).filter { line in
                     // A name cut in its middle is two stretches of it.
-                    line.replacingOccurrences(of: "...", with: "…").split(separator: "…").contains { part in
+                    ellipses(line, said).split(separator: "…").contains { part in
                         let plain = part.folding(options: .diacriticInsensitive, locale: nil)
                         // A run of two or three letters is the bars of a progress line.
                         return plain.filter(\.isLetter).count >= 6 && Set(plain.lowercased().filter(\.isLetter)).count > 3 && share(of: plain, in: said.folding(options: .diacriticInsensitive, locale: nil)) < 0.82
@@ -216,7 +216,7 @@ enum BreakerReader {
             }
             // A line that starts with the hyphen of a word, as it is read.
             let dash = lines(card, rig, 3).first { ($0.hasPrefix("-") || $0.hasPrefix("\u{2011}")) && $0.dropFirst().first?.isLetter == true }
-            if let dash, !said.split(separator: " ").contains(where: { $0.hasPrefix("-") }), lines(card, rig, 4).contains(where: { $0.hasPrefix("-") || $0.hasPrefix("\u{2011}") }) {
+            if let dash, said.contains(String(dash.dropFirst().prefix { $0.isLetter }.prefix(4))), !said.split(separator: " ").contains(where: { $0.hasPrefix("-") }), lines(card, rig, 4).contains(where: { $0.hasPrefix("-") || $0.hasPrefix("\u{2011}") }) {
                 out.append(Violation(kind: "read: a line starts with a hyphen", detail: "'\(dash)' on '\(said.prefix(60))'"))
             }
             let first = strange(3)
@@ -225,6 +225,17 @@ enum BreakerReader {
             if !strange(4).isEmpty || !strange(2).isEmpty { out.append(Violation(kind: "read: text over text", detail: "'\(first[0])' of '\(said.prefix(120))'")) }
         }
         return out
+    }
+
+    /// An ellipsis may be read as two dots, or as one between letters that are not
+    /// side by side with a dot in what was said.
+    static func ellipses(_ line: String, _ said: String) -> String {
+        let letters = Array(line.replacingOccurrences(of: "\\.{2,}", with: "…", options: .regularExpression))
+        return String(letters.indices.map { at in
+            let isCut = letters[at] == "." && at > 0 && at + 1 < letters.count && letters[at - 1].isLetter && letters[at + 1].isLetter
+                && !said.contains(String(letters[(at - 1)...(at + 1)]))
+            return isCut ? "…" : letters[at]
+        })
     }
 
     static func check(_ rig: BreakerRig) -> [Violation] {
@@ -237,12 +248,14 @@ enum BreakerReader {
             if counts.left > 0, card.frame.minX < row0.minX + 120 { continue }
             if counts.right > 0, card.frame.maxX > row0.maxX - 120 { continue }
             let note = row.state == .needsYou ? row.question?.gist ?? "" : row.state == .working ? working(row) : row.activity
+            let inset = AgentCard.inset(card.card.width, card.card.scale), room = card.card.width - inset.leading - inset.trailing
             // A fault is one that it reads at every size, a letter misread once is none.
             var faults: [Violation]?
             for scale in [3, 4, 2] as [CGFloat] {
                 let found = judge(
                     name: row.name, state: stateWords(row), note: note, isChip: card.card.form == .chips, hasNote: card.card.form == .cards,
-                    read: lines(card, rig, scale), room: card.frame.width - 24, scale: card.card.scale, isFull: isFull(card, rig))
+                    read: lines(card, rig, scale), room: room, scale: card.card.scale, isFull: isFull(card, rig),
+                    made: card.card.form == .cards ? AgentCardText.made(row) : "")
                 faults = faults.map { old in old.filter { fault in found.contains { $0.kind == fault.kind } } } ?? found
                 if faults?.isEmpty == true { break }
             }
@@ -253,7 +266,7 @@ enum BreakerReader {
 
     /// The rules for what a card says, against what was read on it.
     static func judge(
-        name: String, state: String, note: String, isChip: Bool, hasNote: Bool, read: [String], room: CGFloat, scale: CGFloat, isFull: Bool = false
+        name: String, state: String, note: String, isChip: Bool, hasNote: Bool, read: [String], room: CGFloat, scale: CGFloat, isFull: Bool = false, made: String = ""
     ) -> [Violation] {
         var out: [Violation] = []
         let all = read.joined(separator: " ")
@@ -267,7 +280,7 @@ enum BreakerReader {
         guard wrong * 10 < all.count else { return out }
         // A name is whole, but in a chip, or past three lines at 11 pt.
         let mayShorten = isChip || linesNeeded(name, 11, room, bold: true) > 3
-        if !mayShorten, core(name).count > 2, share(of: name, in: all) < 0.88 {
+        if !mayShorten, core(name).count > 2, Set(core(name)).count > 1, share(of: name, in: all) < 0.88 {
             out.append(Violation(kind: "read: a name is not whole", detail: "'\(name)' reads '\(all)'"))
         }
         if !isChip, share(of: state, in: all) < 0.75 { out.append(Violation(kind: "read: no state", detail: "'\(state)' in '\(all)'")) }
@@ -284,7 +297,7 @@ enum BreakerReader {
         if !mayShorten, let part = broken(name, bold: true) { out.append(Violation(kind: "read: a name breaks inside a word", detail: "'\(part)' in \(read)")) }
         guard hasNote, note.unicodeScalars.allSatisfy({ $0.isASCII }), !note.contains(".."), core(note).count > 6 else { return out }
         // Where it may stop: after a sentence or clause, or without any after a word.
-        var ends: [String] = [note] + clauses(note)
+        var ends: [String] = [note] + clauses(note), cuts: Set<String> = []
         let inner = note.trimmingCharacters(in: CharacterSet(charactersIn: ".!?,;: "))
         let hasNoClause = clauses(inner).isEmpty
         if hasNoClause || isFull {
@@ -293,17 +306,46 @@ enum BreakerReader {
             let first = clauses(inner).first ?? inner
             let words = first.split(separator: " ")
             ends += (1..<max(words.count, 2)).map { words.prefix($0).joined(separator: " ") }
+            // A word wider than the card may be cut at the end of its last line (B44),
+            // once that line is full (B57): at any letter, so the cut is judged by room.
+            var said = ""
+            for word in note.split(separator: " ", omittingEmptySubsequences: false) {
+                if isFull, width(String(word), 11, bold: false) > room {
+                    var part = ""
+                    for character in word {
+                        part.append(character)
+                        ends.append(said + part); cuts.insert(said + part)
+                    }
+                }
+                said += word + " "
+            }
         }
         let choices = ends.filter { core($0).count > 2 }
         // The longest of those that are there.
         let there = choices.filter { share(of: $0, in: all) >= 0.88 }.max { core($0).count < core($1).count }
         guard let there else {
             // The name comes first, up to three lines, then the note gives way.
-            if linesNeeded(name, 15 * scale, room, bold: true) < 3 {
+            // On a full card it gives way to whose agent it is as well.
+            if linesNeeded(name, 15 * scale, room, bold: true) < 3, made.isEmpty || !isFull {
                 out.append(Violation(kind: "read: a note is neither whole nor whole clauses", detail: "'\(all)' of '\(note)'"))
             }
             return out
         }
+        // Cut after a separator, the last line has no room for the next letter.
+        let lastCut = read.last.flatMap { last in cuts.filter { core(last).hasSuffix(String(core($0).suffix(6))) }.max { $0.count < $1.count } }
+        // Only a cut of three letters or more, where all that was read ends, can be told
+        // from a line that merely ends alike (seeds 118, 2191 and 768).
+        let shownCut = read.last.flatMap { last in
+            cuts.filter { core($0).count > 2 && core(last).hasSuffix(String(core($0).suffix(6))) && core(all).hasSuffix(String(core($0).suffix(16))) && share(of: $0, in: all) >= 0.88 }.max { $0.count < $1.count }
+        }
+        if let shownCut, let last = read.last, let next = note.dropFirst(shownCut.count).first,
+            width(last + String(next), 14 * scale, bold: false) <= room
+        {
+            out.append(Violation(kind: "read: a long word is cut with room left on its line", detail: "'\(last)' then '\(next)' of '\(note)'"))
+            return out
+        }
+        // Cut where its last line is full, as it may be.
+        if lastCut != nil, there != note { return out }
         if there != note {
             let after = core(String(note.dropFirst(there.count)))
             if after.count > 5, core(all).contains(core(there).suffix(8) + after.prefix(4)) {

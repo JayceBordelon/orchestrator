@@ -88,7 +88,11 @@ enum Oracles {
         return out
     }
 
-    static func texts(_ card: AgentCard) -> [(String, TextStyle)] {
+    /// The texts a card draws, by name. A new line gets a name of its own, so
+    /// none of the rules can take one text for another.
+    enum Part: String, CaseIterable { case name, state, made = "'agent of' line", task, note }
+
+    static func named(_ card: AgentCard) -> [Part: (String, TextStyle)] {
         let row = card.row, showsTask = card.width >= Stage.withTask * card.scale
         var note: String = switch row.state {
         case .needsYou: row.question?.gist ?? ""
@@ -98,10 +102,20 @@ enum Oracles {
         if row.state == .working { note = BreakerReader.working(row) }
         // The smaller forms leave the note, and then the state.
         switch card.form {
-        case .cards: return [(row.name, .title), (BreakerReader.stateWords(row), .body), (AgentCardText.made(row), .small), (showsTask ? row.task : "", .body), (note, .small)]
-        case .small: return [(row.name, .title), (BreakerReader.stateWords(row), .body)]
-        default: return [(row.name, .title)]
+        case .cards:
+            return [
+                .name: (row.name, .title), .state: (BreakerReader.stateWords(row), .body), .made: (AgentCardText.made(row), .small),
+                .task: (showsTask ? row.task : "", .body), .note: (note, .small),
+            ]
+        case .small: return [.name: (row.name, .title), .state: (BreakerReader.stateWords(row), .body)]
+        default: return [.name: (row.name, .title)]
         }
+    }
+
+    /// In the order they are drawn: name, state, whose agent it is, task, note.
+    static func texts(_ card: AgentCard) -> [(String, TextStyle)] {
+        let all = named(card)
+        return Part.allCases.compactMap { all[$0] }
     }
 
     /// A card that stays must not cut its text while its width is on the way.
@@ -132,7 +146,8 @@ enum Oracles {
         for card in rig.cards {
             let inset = AgentCard.inset(card.card.width, card.card.scale)
             let room = card.card.width - inset.leading - inset.trailing
-            for (kind, entry) in zip(["name", "state", "task", "note"], texts(card.card)) {
+            for (part, entry) in named(card.card) {
+                let kind = part.rawValue
                 let font = entry.1.nsFont(card.card.scale)
                 // The lines as they are drawn: no break between two letters or
                 // digits of a word that fits by itself, and none before a hyphen.
@@ -381,33 +396,37 @@ enum Oracles {
         for card in rig.cards {
             let row = card.card.row, scale = card.card.scale, inset = AgentCard.inset(card.card.width, scale)
             let room = card.card.width - inset.leading - inset.trailing
-            // The smaller forms have fewer texts.
-            let all = texts(card.card) + Array(repeating: ("", TextStyle.body), count: 4)
-            func lines(_ index: Int) -> Int {
-                all[index].0.isEmpty ? 0 : Lines.layout(all[index].0, style: all[index].1, scale: scale, room: room).lines.count
+            // The smaller forms have fewer texts. Each is taken by its name, never its place.
+            let all = named(card.card)
+            func textOf(_ part: Part) -> String { all[part]?.0 ?? "" }
+            func lines(_ part: Part) -> Int {
+                textOf(part).isEmpty ? 0 : Lines.layout(textOf(part), style: all[part]!.1, scale: scale, room: room).lines.count
             }
             let line = Lines.lineHeight(.body) * scale, small = Lines.lineHeight(.small) * scale
-            var most = [Int.max, .max, .max, .max]
+            var most = Dictionary(uniqueKeysWithValues: Part.allCases.map { ($0, Int.max) })
             if let height = card.card.height {
-                var left = height - inset.top - inset.bottom + 1 - CGFloat(lines(1)) * line
-                most[0] = max(1, min(lines(0), Int(left / line)))
-                left -= CGFloat(most[0]) * line
-                most[3] = max(0, min(lines(3), Int(left / small)))
-                left -= CGFloat(most[3]) * small + 2
-                most[2] = max(0, min(lines(2), Int(left / line)))
+                // The name and the state, whose agent it is when that fits whole, the note, then the task.
+                var left = height - inset.top - inset.bottom + 1 - CGFloat(lines(.state)) * line
+                most[.name] = max(1, min(lines(.name), Int(left / line)))
+                left -= CGFloat(most[.name]!) * line
+                most[.made] = left >= CGFloat(lines(.made)) * small ? lines(.made) : 0
+                left -= CGFloat(most[.made]!) * small
+                most[.note] = max(0, min(lines(.note), Int(left / small)))
+                left -= CGFloat(most[.note]!) * small + 2
+                most[.task] = max(0, min(lines(.task), Int(left / line)))
             }
-            for (index, what) in ["name", "state", "task", "note"].enumerated() where !all[index].0.isEmpty && most[index] > 0 {
-                let text = all[index].0
-                let shown = Lines.layout(text, style: all[index].1, scale: scale, room: room, most: most[index]).lines.joined(separator: " ")
+            for part in Part.allCases where !textOf(part).isEmpty && most[part]! > 0 {
+                let what = part.rawValue, text = textOf(part)
+                let shown = Lines.layout(text, style: all[part]!.1, scale: scale, room: room, most: most[part]!).lines.joined(separator: " ")
                 func plain(_ text: String) -> String {
                     text.replacingOccurrences(of: "\u{200B}", with: "").replacingOccurrences(of: "\u{2011}", with: "-").filter { !$0.isWhitespace }
                 }
                 // A name may lose its middle in one line forms, and on a card only
                 // past three lines at the smallest size. Nothing else ever does.
-                let mayShorten = index == 0 && (card.card.form == .chips || BreakerReader.linesNeeded(text, 11, room, bold: true) > 3)
+                let mayShorten = part == .name && (card.card.form == .chips || BreakerReader.linesNeeded(text, 11, room, bold: true) > 3)
                 // Three lines at most, then its middle is cut, always. Letters with
                 // marks of their own over them are not counted, they are no lines.
-                if index == 0, card.card.form != .chips, row.name.count > 20, !row.name.unicodeScalars.contains(where: { $0.properties.canonicalCombiningClass != .notReordered }),
+                if part == .name, card.card.form != .chips, row.name.count > 20, !row.name.unicodeScalars.contains(where: { $0.properties.canonicalCombiningClass != .notReordered }),
                     let pixels = rig.ink(card.host, 2), let lines = BreakerReader.linesOfTheName(pixels, card.host.bounds.size), lines > 3
                 {
                     out.append(Violation(kind: "a name on more than three lines", detail: "\(lines) lines, '\(row.name.prefix(30))', \(Int(card.card.width)) wide"))
@@ -421,17 +440,17 @@ enum Oracles {
                     // What is drawn counts, not what this function lays out: a note may be
                     // drawn smaller than it is laid out here, and then more of it is seen.
                     var tries = [shown]
-                    if index == 2 {
+                    if part == .task {
                         // The last line that was read of it. The note stands below it.
                         let read = BreakerReader.lines(card, rig)
                         if let drawn = read.reversed().lazy.map({ BreakerReader.drawnStarts(of: text, last: $0) }).first(where: { !$0.isEmpty }) { tries = [drawn[0]] }
                     }
-                    if index == 3 {
+                    if part == .note {
                         // Words that occur twice end where the whole of what was read ends.
                         // Read in its own script too, or its lines are not seen.
                         let languages = BreakerReader.isWide(text) ? ["ja-JP", "en-US"] : ["en-US"]
                         let read = BreakerReader.lines(card, rig, 3, languages), seen = read.reduce(0) { $0 + BreakerReader.key($1).count }
-                        let before = BreakerReader.key(row.name + BreakerReader.stateWords(row)).count
+                        let before = BreakerReader.key(row.name + BreakerReader.stateWords(row) + (most[.made]! > 0 ? textOf(.made) : "")).count
                         let drawn = read.last.map { BreakerReader.drawnStarts(of: text, last: $0) } ?? []
                         if let nearest = drawn.min(by: { abs(before + BreakerReader.key($0).count - seen) < abs(before + BreakerReader.key($1).count - seen) }) { tries = [nearest] }
                     }
@@ -458,17 +477,30 @@ enum Oracles {
                         rest = String(rest.dropFirst(whole.count))
                         return false
                     }
-                    let isCutWord = index == 3 && !rest.isEmpty && cut.map { plain(String($0)).hasPrefix(rest) && BreakerReader.width(String($0), 11, bold: false) > room } == true && BreakerReader.isFull(card, rig)
-                    let isEarly = index == 3 && plain(shown).count < first.count + 1 && isWord && BreakerReader.isFull(card, rig)
-                        return !plain(text).hasPrefix(plain(shown)) || !ends && !isEndless && !isPlain && !isEarly && !isCutWord
+                    let isCutWord = part == .note && !rest.isEmpty && cut.map { plain(String($0)).hasPrefix(rest) && BreakerReader.width(String($0), 11, bold: false) > room } == true && BreakerReader.isFull(card, rig)
+                    // B57: a path, spaces and all, fills the last line of a full card and is
+                    // cut there, at a letter, where the next one does not fit.
+                    let font = all[part]!.1.nsFont(scale)
+                    let lastLine = Lines.broken(shown, font: font, room: room).last ?? ""
+                    let atItsLimit = part == .note ? BreakerReader.isFull(card, rig) : Lines.broken(shown, font: font, room: room).count >= most[part]!
+                    // A last line of two letters or fewer ('4,', '5.', a lone bracket) is not
+                    // read: what follows up to its clause's end is that short, it is no cut.
+                    let after = plain(text).dropFirst(plain(shown).count)
+                    let toEnd = after.prefix { !".,;:!?".contains($0) } + after.drop { !".,;:!?".contains($0) }.prefix(1)
+                    let isUnread = !after.isEmpty && toEnd.filter { $0.isLetter || $0.isNumber }.count <= 2
+                    let isPathCut = !rest.isEmpty && cut.map { $0.contains("/") } == true && atItsLimit
+                        && plain(text).dropFirst(plain(shown).count).first.map { ((lastLine + String($0)) as NSString).size(withAttributes: [.font: font]).width > room } == true
+                    let isEarly = part == .note && plain(shown).count < first.count + 1 && isWord && BreakerReader.isFull(card, rig)
+                        return !plain(text).hasPrefix(plain(shown)) || !ends && !isEndless && !isPlain && !isEarly && !isCutWord && !isPathCut && !isUnread
                     }
                     if tries.allSatisfy(isBad) {
                         out.append(Violation(kind: "a \(what) stops inside a clause", detail: "'\(tries[0].suffix(50))' of '\(text.prefix(80))'"))
                     }
                 }
             }
-            // At the row's own limit the note goes before the name, as decided.
-            if !all[3].0.isEmpty, most[3] == 0, card.frame.height < Stage.tallest * max(scale, 1) - 1, BreakerReader.linesNeeded(row.name, 15 * scale, room, bold: true) < 3 {
+            // At the row's own limit the note goes before the name, as decided, and
+            // before whose agent it is when that takes more than a line.
+            if !textOf(.note).isEmpty, most[.note] == 0, lines(.made) <= 1, card.frame.height < Stage.tallest * max(scale, 1) - 1, BreakerReader.linesNeeded(row.name, 15 * scale, room, bold: true) < 3 {
                 out.append(Violation(kind: "a card has no room for its note", detail: "\(row.name.prefix(30)), \(Int(card.card.width)) wide, \(Int(card.card.height ?? 0)) high"))
             }
         }
