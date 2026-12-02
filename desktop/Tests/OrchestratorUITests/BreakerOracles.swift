@@ -478,8 +478,20 @@ enum Oracles {
                         return false
                     }
                     let isCutWord = part == .note && !rest.isEmpty && cut.map { plain(String($0)).hasPrefix(rest) && BreakerReader.width(String($0), 11, bold: false) > room } == true && BreakerReader.isFull(card, rig)
+                    // B57: a path, spaces and all, fills the last line of a full card and is
+                    // cut there, at a letter, where the next one does not fit.
+                    let font = all[part]!.1.nsFont(scale)
+                    let lastLine = Lines.broken(shown, font: font, room: room).last ?? ""
+                    let atItsLimit = part == .note ? BreakerReader.isFull(card, rig) : Lines.broken(shown, font: font, room: room).count >= most[part]!
+                    // A last line of two letters or fewer ('4,', '5.', a lone bracket) is not
+                    // read: what follows up to its clause's end is that short, it is no cut.
+                    let after = plain(text).dropFirst(plain(shown).count)
+                    let toEnd = after.prefix { !".,;:!?".contains($0) } + after.drop { !".,;:!?".contains($0) }.prefix(1)
+                    let isUnread = !after.isEmpty && toEnd.filter { $0.isLetter || $0.isNumber }.count <= 2
+                    let isPathCut = !rest.isEmpty && cut.map { $0.contains("/") } == true && atItsLimit
+                        && plain(text).dropFirst(plain(shown).count).first.map { ((lastLine + String($0)) as NSString).size(withAttributes: [.font: font]).width > room } == true
                     let isEarly = part == .note && plain(shown).count < first.count + 1 && isWord && BreakerReader.isFull(card, rig)
-                        return !plain(text).hasPrefix(plain(shown)) || !ends && !isEndless && !isPlain && !isEarly && !isCutWord
+                        return !plain(text).hasPrefix(plain(shown)) || !ends && !isEndless && !isPlain && !isEarly && !isCutWord && !isPathCut && !isUnread
                     }
                     if tries.allSatisfy(isBad) {
                         out.append(Violation(kind: "a \(what) stops inside a clause", detail: "'\(tries[0].suffix(50))' of '\(text.prefix(80))'"))

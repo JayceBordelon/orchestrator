@@ -275,6 +275,20 @@ final class BreakerPlantTests: XCTestCase {
         XCTAssertEqual(kinds(cut, note: path, name: "docs", full: true, room: filled).filter { $0.contains("cut") || $0.contains("clause") }, [])
         XCTAssertTrue(kinds(cut, note: path, name: "docs", full: true, room: roomy).contains("read: a long word is cut with room left on its line"))
         print("plant: read: a long word is cut with room left on its line\tfound")
+        // A cut of no letters ('--') or of two ('Re') is not told from a line that
+        // merely ends in them: a note read whole is no cut (seeds 118 and 2191).
+        let flag = "--dangerously-skip-permissions --model claude-opus-5-5"
+        XCTAssertEqual(kinds(["claude", "working", "--dangerously-", "skip-permissions", "--model", "claude-opus-5-5"], note: flag, name: "claude", full: true, room: 100).filter { $0.contains("cut") }, [])
+        let read = "Read(src/client/shell/board.rs) Implementing the authentication middleware?"
+        XCTAssertEqual(kinds(["claude", "working", "Read(src/client/", "shell/board.rs)", "Implementing the", "authentication", "middleware?"], note: read, name: "claude", full: true, room: 110).filter { $0.contains("cut") }, [])
+        // A note that says a path twice ends at the second 'Very Long', not at a cut of
+        // the address between them that ends alike (seed 768).
+        let twice = "Reading /Users/someone/Library/Application Support/Very Long Folder/config.json https://example.com/a/very/long/path?with=query&and=more#fragment Reading /Users/someone/Library/Application Support/Very Long Folder/config.json"
+        XCTAssertEqual(kinds(["audit", "working", "Reading", "/Users/someone/Library/", "Application Support/Very Long", "Folder/config.json", "https://example.com/a/very/long/", "path?with=query&and=more#", "fragment Reading", "/Users/someone/Library/", "Application Support/Very Long"], note: twice, name: "audit", full: true, room: 190).filter { $0.contains("cut") }, [])
+        // And the same flag cut early with room left is still found.
+        let narrow = BreakerReader.width("--dangerously-skip-permissions", 11, bold: false) - 1
+        XCTAssertTrue(kinds(["claude", "working", "--dangerously-", "skip-perm"], note: flag, name: "claude", full: true, room: narrow).contains("read: a long word is cut with room left on its line"))
+        print("plant: read: a long word is cut with room left on its line, a flag cut early\tfound")
         // Cut at a letter where its last line is full, it is right on a full card only.
         let atLetter = ["docs", "working", "Reading", "/Users/", "someone/", "Library/Appl"], full = BreakerReader.width("Library/Appl", 14, bold: false) + 2
         XCTAssertEqual(kinds(atLetter, note: path, name: "docs", full: true, room: full).filter { $0.contains("cut") || $0.contains("clause") }, [])

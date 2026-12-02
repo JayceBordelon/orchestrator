@@ -592,7 +592,9 @@ final class BreakerBugTests: XCTestCase {
         for seed in [1, 5, 31, 105, 106, 117, 160, 182, 189, 194, 249, 309, 335, 404, 412, 445, 469, 472, 10065, 11006, 12008, 12859, 12755, 11741, 10641, 12028, 12847, 11796, 278, 385, 357, 61, 371, 440,
             // B57 to B63, and one of each misreading the reader was mended for (0af97a61).
             965, 1450, 2008, 2618, 5220, 1715, 1803, 1839, 1852, 1857, 1858, 1862, 1865, 1804, 6685, 3060, 7224, 2146, 3411, 4520, 8097, 9681,
-            1854, 2596, 2863, 4380, 8107, 8465, 7212, 576, 4214, 5105, 930, 7292, 1334, 3375] as [UInt64] {
+            1854, 2596, 2863, 4380, 8107, 8465, 7212, 576, 4214, 5105, 930, 7292, 1334, 3375,
+            // And one of each misreading mended after the run on 346a4e43.
+            118, 2191, 768, 5734, 5914, 3624, 6892, 1796] as [UInt64] {
             try autoreleasepool {
                 XCTAssertEqual(try BreakerFuzzTests.run(BreakerCase(seed: seed)), [], "seed \(seed)")
             }

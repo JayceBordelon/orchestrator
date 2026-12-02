@@ -333,7 +333,12 @@ enum BreakerReader {
         }
         // Cut after a separator, the last line has no room for the next letter.
         let lastCut = read.last.flatMap { last in cuts.filter { core(last).hasSuffix(String(core($0).suffix(6))) }.max { $0.count < $1.count } }
-        if let lastCut, let last = read.last, let next = note.dropFirst(lastCut.count).first,
+        // Only a cut of three letters or more, where all that was read ends, can be told
+        // from a line that merely ends alike (seeds 118, 2191 and 768).
+        let shownCut = read.last.flatMap { last in
+            cuts.filter { core($0).count > 2 && core(last).hasSuffix(String(core($0).suffix(6))) && core(all).hasSuffix(String(core($0).suffix(16))) && share(of: $0, in: all) >= 0.88 }.max { $0.count < $1.count }
+        }
+        if let shownCut, let last = read.last, let next = note.dropFirst(shownCut.count).first,
             width(last + String(next), 14 * scale, bold: false) <= room
         {
             out.append(Violation(kind: "read: a long word is cut with room left on its line", detail: "'\(last)' then '\(next)' of '\(note)'"))
