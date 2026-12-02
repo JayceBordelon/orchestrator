@@ -717,6 +717,53 @@ final class ReviewTests: XCTestCase {
         }
     }
 
+    /// A message that can not be kept on disk is said, stays, and the notice goes when a
+    /// save works again. The write fails here by a folder that can not be written, as it
+    /// does on a full disk.
+    func testTextThatCanNotBeKeptIsSaidAndStays() throws {
+        let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("keep-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let model = PictureTests().model()
+        let files = MessageFile(directory: folder.appendingPathComponent("inner"))
+        model.messageFile = files
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        model.draft = "a long plan"
+        model.saveMessagesNow()
+        XCTAssertEqual(model.notice, AppModel.notKept)
+        XCTAssertEqual(model.draft, "a long plan")
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        model.saveMessagesNow()
+        XCTAssertNil(model.notice)
+        XCTAssertEqual(files.load().draft, "a long plan")
+    }
+
+    /// A runtime folder that can not be read is never called gone and nothing is started.
+    @MainActor
+    func testAFolderWithoutPermissionIsNotTakenForNothing() async throws {
+        let folder = URL(fileURLWithPath: "/tmp/np-\(getpid())")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("inner"), withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let started = URL(fileURLWithPath: "/tmp/np-\(getpid())-started")
+        defer { try? FileManager.default.removeItem(at: started) }
+        let binary = URL(fileURLWithPath: "/tmp/np-\(getpid())-server")
+        defer { try? FileManager.default.removeItem(at: binary) }
+        try Data("#!/bin/sh\ntouch \(started.path)\nexit 1\n".utf8).write(to: binary)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path)
+        let store = SessionStore(location: RuntimeLocation(directory: folder.appendingPathComponent("inner")), launcher: ServerLauncher(binary: binary, environment: ["PATH": "/usr/bin:/bin"]))
+        store.patience = 0
+        for _ in 0..<3 { await store.refresh() }
+        guard case .there(_, waits: true) = store.phase else { return XCTFail("\(store.phase)") }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: started.path), "nothing is started")
+    }
+
     /// S2. No light and no question where there is no runtime.
     func testNobodyWorksAndNobodyAsksWhereNoRuntimeIs() {
         let model = PictureTests().model()

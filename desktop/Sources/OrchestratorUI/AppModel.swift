@@ -46,7 +46,7 @@ public final class AppModel: ObservableObject {
     var draft = "" { didSet { saveMessages(); draftChanged() } }
     /// Written while the orchestrator worked, sent in order when it is done.
     @Published public internal(set) var outbox: [String] = [] { didSet { saveMessages() } }
-    private let messageFile: MessageFile
+    var messageFile: MessageFile
     private var messageSave: Task<Void, Never>?
 
     /// A moment after the last key, so a fast typist is not slowed by the disk.
@@ -60,10 +60,17 @@ public final class AppModel: ObservableObject {
 
     func saveMessagesNow() {
         messageSave?.cancel()
-        do { try messageFile.save(.init(draft: draft, queue: outbox, sending: sending)) } catch {
+        do {
+            try messageFile.save(.init(draft: draft, queue: outbox, sending: sending))
+            if notice == Self.notKept { notice = nil }
+        } catch {
             Log.shared.error("the message could not be kept on disk: \(error)")
+            // Said once, it stays until a save works again.
+            if notice == nil { notice = Self.notKept }
         }
     }
+
+    static let notKept = "Your text can not be kept on disk, the disk may be full. It stays here while the app runs."
     /// Newest last.
     var sent: [String] = []
     var isSending: Bool { sending != nil }
