@@ -33,11 +33,12 @@ struct DetailView: View {
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                    .probe("tab \(item.rawValue)")
                     .accessibilityAddTraits(tab == item ? .isSelected : [])
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            CloseButton("Hide. The agent keeps running.") { model.dismiss(row.id) }
+            CloseButton("Hide. The agent keeps running.") { model.dismiss(row.id) }.probe("close")
             }
             .padding(.leading, TerminalHost.inset - 10).padding(.trailing, Theme.unit)
             .padding(.vertical, 1.25 * Theme.unit)

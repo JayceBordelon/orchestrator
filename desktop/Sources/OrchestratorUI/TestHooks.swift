@@ -393,8 +393,14 @@ enum CaptureSession {
             }
         }
         say(ticks("looks", window))
-        // A short run of the looks alone, when only they are asked for again.
-        guard ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_ONLY"] != "looks" else { return }
+        // A short run of the looks alone, or the looks and the hands, when only they
+        // are asked for again.
+        let only = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_ONLY"] ?? "all"
+        if only == "all" || only.contains("hands"), let model = (NSApp.delegate as? AppDelegate)?.modelForTests {
+            await WindowHands.run(window, model, directory, say: say, picture: { picture($0, window, directory) })
+            say(ticks("hands", window))
+        }
+        guard only == "all" else { return }
         // Light on strands, from real events the script makes meanwhile.
         _ = await show("warm", "dark", window)
         var begin = use()
@@ -655,6 +661,9 @@ enum CaptureSession {
             report.append("at work: " + since(begin))
             await menus(window)
             voice(window, directory, "main")
+            if let model = (NSApp.delegate as? AppDelegate)?.modelForTests {
+                await WindowHands.run(window, model, directory, say: { report.append("hidden: " + $0) }, picture: { picture($0, window, directory) })
+            }
             let seen = NSApp.windows.filter { window in
                 window.isVisible && NSScreen.screens.contains { $0.frame.intersects(window.frame) }
             }

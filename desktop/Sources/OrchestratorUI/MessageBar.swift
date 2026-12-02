@@ -61,7 +61,7 @@ struct MessageBar: View {
                 HStack(alignment: .firstTextBaseline, spacing: Theme.unit) {
                     Fit(text, .small, color: Theme.muted)
                     Spacer(minLength: 0)
-                    Button("Edit") { model.editQueued(index) }.buttonStyle(GlassButton())
+                    Button("Edit") { model.editQueued(index) }.buttonStyle(GlassButton()).probe("edit")
                 }
                 .padding(.bottom, 9)
             }
@@ -92,6 +92,7 @@ struct MessageBar: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .probe("send")
             .opacity(model.canSend ? 1 : 0.35)
             .allowsHitTesting(model.canSend)
             // Said so to VoiceOver too, without another look than the one above.

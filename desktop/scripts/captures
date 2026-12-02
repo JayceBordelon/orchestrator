@@ -3,6 +3,7 @@
 #   captures <out dir> --jayce-agreed
 #   captures <out dir> --prove           what can be proven without a window
 #   captures <out dir> --jayce-agreed looks   the ten looks alone, about a minute
+#   captures <out dir> --jayce-agreed looks,hands   the looks and the rows done by hand in its window
 # Only when the person at the Mac says so. It builds first, then waits up to ten
 # minutes for an unlocked screen nobody touched for 20 seconds, counts five
 # seconds down, stops at any key or mouse move, and takes everything down.
@@ -40,7 +41,14 @@ split() { "$run" pane split w1:p1 --direction right --cwd /tmp --no-focus 2>/dev
 "$run" api snapshot >/dev/null 2>&1 || { echo "no runtime of its own" >&2; exit 1; }
 if [ "$2" = --prove ]; then
     "$run" env ORCHESTRATOR_RT_UI_PROVE=1 ORCHESTRATOR_RT_UI_SHOTS="$out/shots" "$app/Contents/MacOS/orchestrator-desktop" >"$out/prove.log" 2>&1 & pid=$!
-    for _ in $(seq 120); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+    for _ in $(seq 120); do
+        kill -0 "$pid" 2>/dev/null || break
+        if [ -e "$out/shots/MORE" ]; then
+            rm -f "$out/shots/MORE"
+            ( for i in $(seq 12); do "$run" agent start "more$i" --kind claude --pane "$(split)" >/dev/null 2>&1; done ) &
+        fi
+        sleep 1
+    done
     cat "$out/shots/report.txt"; exit
 fi
 idle() { ioreg -c IOHIDSystem -d 4 | awk '/"HIDIdleTime"/{print int($NF / 1000000000); exit}'; }
@@ -63,6 +71,11 @@ while kill -0 "$pid" 2>/dev/null; do
             # Sent and read by a program in an agent's own pane.
             "$run" pane run "$(split)" "\"$DEV_BINARY\" agent read renderer >/dev/null; \"$DEV_BINARY\" agent prompt audit 'work 3 done' >/dev/null" >/dev/null 2>&1
         ) &
+    fi
+    if [ -e "$out/shots/MORE" ]; then
+        rm -f "$out/shots/MORE"
+        # More agents than the row has room for, so it scrolls.
+        ( for i in $(seq 12); do "$run" agent start "more$i" --kind claude --pane "$(split)" >/dev/null 2>&1; done ) &
     fi
     [ $(($(date +%s) - begin)) -lt 290 ] || { echo "stopped: over time" >&2; break; }
     sleep 0.3

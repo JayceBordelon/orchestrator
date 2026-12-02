@@ -816,6 +816,11 @@ final class StageView: NSView {
 
     func step(_ seconds: Double) -> Bool { move(seconds) }
     var textIsLaidOutFor: CGFloat { textWidth }
+    /// For a run with a window: what can be clicked, and how far the row is scrolled.
+    var cardViews: [String: NSView] { cards.mapValues { $0 as NSView } }
+    var countViews: (left: NSView, right: NSView) { (leftCount, rightCount) }
+    var hostViews: [String: NSView] { ["pane": paneHost, "bar": barHost] }
+    var rowScroll: CGFloat { motion.scroll }
     var drift: Double { world.drift }
     var counts: (left: Int, right: Int) { (leftCount.rootView.content.count, rightCount.rootView.content.count) }
 }
