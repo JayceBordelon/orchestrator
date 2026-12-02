@@ -346,6 +346,46 @@ final class InputTests: XCTestCase {
         XCTAssertEqual(host.saidTexts, [])
     }
 
+    /// Screens of the real Claude Code, recorded read only, from a folder that is named by
+    /// ORCHESTRATOR_RT_SCREENS and never part of the repository. Idle ones and one at work:
+    /// no question is found in them, what it does is a sentence, and the empty input box
+    /// is left out while the line of its mode stays.
+    func testRealScreensOfClaudeCode() throws {
+        guard let folder = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_SCREENS"] else { throw XCTSkip("no screens given") }
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder).filter { $0.hasSuffix(".ansi") }.sorted()
+        XCTAssertFalse(names.isEmpty)
+        var working = 0
+        for name in names {
+            let bytes = try Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent(name))
+            let text = String(decoding: bytes, as: UTF8.self)
+                .replacingOccurrences(of: "\u{1b}\\[[0-?]*[ -/]*[@-~]", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "\u{1b}\\][^\u{7}]*\u{7}", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "\r", with: "")
+            // A question is only read where the runtime says that one is asked.
+            let busy = text.contains("esc to interrupt")
+            if busy { working += 1 }
+            let line = try XCTUnwrap(Activity.line(screen: text, state: busy ? .working : .idle), name)
+            XCTAssertFalse(line.isEmpty || line.unicodeScalars.contains { $0.value < 32 }, "\(name): \(line)")
+            let rows = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            guard let input = rows.lastIndex(where: { $0.hasPrefix("\u{276F}") }) else { XCTFail("\(name): no input line"); continue }
+            // As wide and as tall as it was recorded.
+            let columns = rows.map { $0.count }.max() ?? 80
+            let host = said(isMaster: true)
+            host.frame = NSRect(x: 0, y: 0, width: 2400, height: 2400)
+            host.layoutSubtreeIfNeeded()
+            host.screen.getTerminal().resize(cols: columns, rows: rows.count)
+            host.show(bytes)
+            let terminal = host.screen.getTerminal()
+            let mode = (0..<terminal.rows).first { terminal.getLine(row: $0)?.translateToString(trimRight: true).contains("bypass permissions") == true }
+            let mark = (0..<terminal.rows).last { terminal.getLine(row: $0)?.translateToString(trimRight: true).hasPrefix("\u{276F}") == true }
+            XCTAssertNotNil(mark, "\(name): input at row \(input)")
+            if let mark { XCTAssertTrue(host.screen.hiddenRows.isSuperset(of: [mark - 1, mark, mark + 1]), "\(name): the empty input box stays, \(host.screen.hiddenRows.sorted())") }
+            if let mode { XCTAssertFalse(host.screen.hiddenRows.contains(mode), "\(name): its mode is left out") }
+            print("real screen \(name): \(busy ? "working" : "idle"), \(host.screen.hiddenRows.count) rows left out, says: \(line.prefix(80))")
+        }
+        print("real screens: \(names.count), working \(working)")
+    }
+
     private func said(isMaster: Bool) -> TerminalHost {
         let host = TerminalHost(
             paneID: "w1:p1", location: RuntimeLocation(directory: URL(fileURLWithPath: "/x")), isMaster: isMaster, metal: false)
