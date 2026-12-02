@@ -369,11 +369,11 @@ fn server_reload_agent_manifests_reports_runtime_override() {
 
     let override_dir = config_home.join("orchestrator-dev").join("agent-detection");
     fs::create_dir_all(&override_dir).unwrap();
-    let override_path = override_dir.join("codex.toml");
+    let override_path = override_dir.join("claude.toml");
     fs::write(
         &override_path,
         r#"
-id = "codex"
+id = "claude"
 
 [[rules]]
 id = "reload_marker"
@@ -390,13 +390,13 @@ contains = ["server-reload-marker"]
     assert_eq!(response["id"], "reload_manifests");
     assert_eq!(response["result"]["type"], "agent_manifest_reload");
     let manifests = response["result"]["manifests"].as_array().unwrap();
-    let codex = manifests
+    let claude = manifests
         .iter()
-        .find(|manifest| manifest["agent"] == "codex")
-        .expect("codex manifest summary");
-    assert_eq!(codex["source_kind"], "local override");
-    assert_eq!(codex["source"], override_path.display().to_string());
-    assert!(codex.get("warning").is_none());
+        .find(|manifest| manifest["agent"] == "claude")
+        .expect("claude manifest summary");
+    assert_eq!(claude["source_kind"], "local override");
+    assert_eq!(claude["source"], override_path.display().to_string());
+    assert!(claude.get("warning").is_none());
 
     cleanup_spawned_orchestrator(child, base);
 }
@@ -2326,7 +2326,7 @@ fn events_subscribe_streams_output_and_agent_status_events() {
     let bin_dir = base.join("bin");
 
     fs::create_dir_all(&bin_dir).unwrap();
-    let fake_pi = bin_dir.join("pi");
+    let fake_pi = bin_dir.join("claude");
     fs::write(
         &fake_pi,
         "#!/bin/sh\nprintf 'Working...\\n'\nsleep 1\nprintf '\\033[2J\\033[Hdone\\n'\n",
@@ -2417,7 +2417,7 @@ fn events_subscribe_streams_output_and_agent_status_events() {
     let send_pi = send_request(
         &socket_path,
         &format!(
-            r#"{{"id":"req_24","method":"pane.send_text","params":{{"pane_id":"{}","text":"pi"}}}}"#,
+            r#"{{"id":"req_24","method":"pane.send_text","params":{{"pane_id":"{}","text":"claude"}}}}"#,
             pane_id
         ),
     );
@@ -2435,7 +2435,7 @@ fn events_subscribe_streams_output_and_agent_status_events() {
     assert_eq!(agent_idle["event"], "pane.agent_status_changed");
     assert_eq!(agent_idle["data"]["pane_id"], pane_id);
     assert_eq!(agent_idle["data"]["agent_status"], "idle");
-    assert_eq!(agent_idle["data"]["agent"], "pi");
+    assert_eq!(agent_idle["data"]["agent"], "claude");
 
     cleanup_spawned_orchestrator(child, base);
 }
@@ -2450,12 +2450,12 @@ fn pane_info_and_subscriptions_expose_done_agent_status() {
     let bin_dir = base.join("bin");
 
     fs::create_dir_all(&bin_dir).unwrap();
-    let fake_pi = bin_dir.join("pi");
-    let stop_file = base.join("pi-stop");
+    let fake_pi = bin_dir.join("claude");
+    let stop_file = base.join("claude-stop");
     fs::write(
         &fake_pi,
         format!(
-            "#!/bin/sh\nprintf 'starting\\n'\nsleep 4\nprintf 'Working...\\n'\nsleep 1\nprintf '\\033[2J\\033[Hdone\\n'\nwhile [ ! -f '{}' ]; do sleep 0.05; done\n",
+            "#!/bin/sh\nprintf 'starting\\n'\nsleep 4\nprintf '\u{273B} Working\u{2026}\\n'\nsleep 1\nprintf '\\033[2J\\033[Hdone\\n'\nwhile [ ! -f '{}' ]; do sleep 0.05; done\n",
             stop_file.display()
         ),
     )
@@ -2517,7 +2517,7 @@ fn pane_info_and_subscriptions_expose_done_agent_status() {
     let send_pi = send_request(
         &socket_path,
         &format!(
-            r#"{{"id":"req_status_3","method":"pane.send_text","params":{{"pane_id":"{}","text":"pi"}}}}"#,
+            r#"{{"id":"req_status_3","method":"pane.send_text","params":{{"pane_id":"{}","text":"claude"}}}}"#,
             background_pane_id
         ),
     );
@@ -2535,7 +2535,7 @@ fn pane_info_and_subscriptions_expose_done_agent_status() {
     assert_eq!(status_event["event"], "pane.agent_status_changed");
     assert_eq!(status_event["data"]["pane_id"], background_pane_id);
     assert_eq!(status_event["data"]["agent_status"], "done");
-    assert_eq!(status_event["data"]["agent"], "pi");
+    assert_eq!(status_event["data"]["agent"], "claude");
 
     let pane = send_request(
         &socket_path,
@@ -2561,7 +2561,7 @@ fn pane_info_and_subscriptions_expose_done_agent_status() {
     assert_eq!(initial_status_event["event"], "pane.agent_status_changed");
     assert_eq!(initial_status_event["data"]["pane_id"], background_pane_id);
     assert_eq!(initial_status_event["data"]["agent_status"], "done");
-    assert_eq!(initial_status_event["data"]["agent"], "pi");
+    assert_eq!(initial_status_event["data"]["agent"], "claude");
 
     let focused_tab_id = created["result"]["workspace"]["active_tab_id"]
         .as_str()

@@ -4,7 +4,7 @@ use super::*;
 fn remote_manifest(version: &str, state: &str, contains: &str) -> String {
     format!(
         r#"
-id = "codex"
+id = "claude"
 version = "{version}"
 min_engine_version = 1
 updated_at = "2026-06-10T12:00:00Z"
@@ -20,7 +20,7 @@ contains = ["{contains}"]
 fn local_manifest(state: &str, contains: &str) -> String {
     format!(
         r#"
-id = "codex"
+id = "claude"
 
 [[rules]]
 id = "test"
@@ -33,7 +33,7 @@ contains = ["{contains}"]
 fn rules_manifest(rules: &str) -> String {
     format!(
         r#"
-id = "codex"
+id = "claude"
 
 {rules}
 "#
@@ -69,20 +69,20 @@ fn with_manifest_dirs<T>(name: &str, f: impl FnOnce() -> T) -> T {
 }
 
 fn write_remote_codex(content: &str) {
-    let path = crate::detect::manifest_update::remote_manifest_path(Agent::Codex);
+    let path = crate::detect::manifest_update::remote_manifest_path(Agent::Claude);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, content).unwrap();
     reload_manifests();
 }
 
 fn write_remote_codex_without_reload(content: &str) {
-    let path = crate::detect::manifest_update::remote_manifest_path(Agent::Codex);
+    let path = crate::detect::manifest_update::remote_manifest_path(Agent::Claude);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, content).unwrap();
 }
 
 fn write_local_codex(content: &str) {
-    let path = override_path(Agent::Codex).unwrap();
+    let path = override_path(Agent::Claude).unwrap();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, content).unwrap();
     reload_manifests();
@@ -92,7 +92,7 @@ fn write_local_codex(content: &str) {
 fn known_agent_no_match_defaults_to_idle_fallback() {
     with_manifest_dirs("no-match", || {
         write_local_codex(&local_manifest("working", "active-marker"));
-        let explain = explain(Agent::Codex, "unmatched-marker");
+        let explain = explain(Agent::Claude, "unmatched-marker");
 
         assert_eq!(explain.state, AgentState::Idle);
         assert!(!explain.visible_idle);
@@ -134,21 +134,21 @@ line_regex = ["^exact line$"]
 "#,
         ));
 
-        let high = explain(Agent::Codex, "match win");
+        let high = explain(Agent::Claude, "match win");
         assert_eq!(high.state, AgentState::Working);
         assert_eq!(
             high.matched_rule.as_ref().map(|rule| rule.id.as_str()),
             Some("high_nested_gates")
         );
 
-        let not_gate = explain(Agent::Codex, "match win blocked");
+        let not_gate = explain(Agent::Claude, "match win blocked");
         assert_eq!(not_gate.state, AgentState::Idle);
         assert_eq!(
             not_gate.matched_rule.as_ref().map(|rule| rule.id.as_str()),
             Some("low_contains")
         );
 
-        let line = explain(Agent::Codex, "before\nexact line\nafter");
+        let line = explain(Agent::Claude, "before\nexact line\nafter");
         assert_eq!(line.state, AgentState::Blocked);
         assert_eq!(
             line.matched_rule.as_ref().map(|rule| rule.id.as_str()),
@@ -178,7 +178,7 @@ regex = ['(?i)(?:^|\n)controls:\s+(?:confirm-marker|select-marker\s+navigate-mar
             "--- name\npanel: 5\nrow: active\nrow: done\n… +3 pending",
         ] {
             let live = format!("old output\n{footer}\n{tail}");
-            assert_eq!(explain(Agent::Codex, &live).state, AgentState::Blocked);
+            assert_eq!(explain(Agent::Claude, &live).state, AgentState::Blocked);
             for later in [
                 "new output",
                 "prompt:",
@@ -190,7 +190,7 @@ regex = ['(?i)(?:^|\n)controls:\s+(?:confirm-marker|select-marker\s+navigate-mar
                 "… +2 arbitrary words",
             ] {
                 assert_eq!(
-                    explain(Agent::Codex, &format!("{live}\n{later}")).state,
+                    explain(Agent::Claude, &format!("{live}\n{later}")).state,
                     AgentState::Idle
                 );
             }
@@ -203,7 +203,7 @@ regex = ['(?i)(?:^|\n)controls:\s+(?:confirm-marker|select-marker\s+navigate-mar
             "--- name\npanel: 5\nrow: active\n  prompt: continue…",
         ] {
             assert_eq!(
-                explain(Agent::Codex, &format!("{footer}\n{tail}")).state,
+                explain(Agent::Claude, &format!("{footer}\n{tail}")).state,
                 AgentState::Idle
             );
         }
@@ -213,7 +213,7 @@ regex = ['(?i)(?:^|\n)controls:\s+(?:confirm-marker|select-marker\s+navigate-mar
             "controls:\nselect-marker\nnavigate-marker\ncancel-marker",
         ] {
             assert_eq!(
-                explain(Agent::Codex, &format!("{controls}\n--- name")).state,
+                explain(Agent::Claude, &format!("{controls}\n--- name")).state,
                 AgentState::Blocked
             );
         }
@@ -226,7 +226,7 @@ regex = ['(?i)(?:^|\n)controls:\s+(?:confirm-marker|select-marker\s+navigate-mar
         ] {
             assert_eq!(
                 explain(
-                    Agent::Codex,
+                    Agent::Claude,
                     &format!("confirm-marker navigate-marker\n{controls}\n--- name")
                 )
                 .state,
@@ -262,7 +262,7 @@ any = [
             "alpha heading\nalpha control",
             "beta heading\nbeta\ncontrol",
         ] {
-            let result = explain(Agent::Codex, text);
+            let result = explain(Agent::Claude, text);
             assert_eq!(result.state, AgentState::Blocked);
             assert!(result.visible_blocker);
         }
@@ -274,7 +274,7 @@ any = [
             "beta heading\nbeta control\nnewer content",
             "beta heading\nfiller one\nfiller two\nbeta control",
         ] {
-            let result = explain(Agent::Codex, text);
+            let result = explain(Agent::Claude, text);
             assert!(result.matched_rule.is_none(), "{text}");
             assert!(!result.visible_blocker, "{text}");
         }
@@ -286,7 +286,7 @@ fn remote_manifest_loads_between_local_override_and_bundled() {
     with_manifest_dirs("remote-source", || {
         write_remote_codex(&remote_manifest("9999.01.01.1", "blocked", "remote-ready"));
 
-        let explain = explain(Agent::Codex, "remote-ready");
+        let explain = explain(Agent::Claude, "remote-ready");
 
         assert_eq!(explain.state, AgentState::Blocked);
         assert!(matches!(
@@ -306,7 +306,7 @@ fn fallback_explain_preserves_active_manifest_version() {
     with_manifest_dirs("fallback-version", || {
         write_remote_codex(&remote_manifest("9999.01.01.1", "blocked", "remote-ready"));
 
-        let explain = explain(Agent::Codex, "ordinary prompt text");
+        let explain = explain(Agent::Claude, "ordinary prompt text");
 
         assert_eq!(explain.state, AgentState::Idle);
         assert_eq!(
@@ -326,7 +326,7 @@ fn older_cached_remote_manifest_does_not_shadow_newer_bundled_manifest() {
     with_manifest_dirs("older-remote-bundled-fallback", || {
         write_remote_codex(&remote_manifest("2026.06.10.0", "blocked", "remote-ready"));
 
-        let explain = explain(Agent::Codex, "remote-ready");
+        let explain = explain(Agent::Claude, "remote-ready");
 
         assert!(matches!(explain.source, Some(ManifestSource::Bundled)));
         assert_eq!(
@@ -346,7 +346,7 @@ fn local_override_shadows_cached_remote_manifest() {
         write_remote_codex(&remote_manifest("9999.01.01.1", "blocked", "remote-ready"));
         write_local_codex(&local_manifest("idle", "local-ready"));
 
-        let explain = explain(Agent::Codex, "local-ready");
+        let explain = explain(Agent::Claude, "local-ready");
 
         assert_eq!(explain.state, AgentState::Idle);
         assert!(matches!(explain.source, Some(ManifestSource::Override(_))));
@@ -364,7 +364,7 @@ fn invalid_local_override_falls_back_to_cached_remote_manifest() {
         write_remote_codex(&remote_manifest("9999.01.01.1", "blocked", "remote-ready"));
         write_local_codex("id = ");
 
-        let explain = explain(Agent::Codex, "remote-ready");
+        let explain = explain(Agent::Claude, "remote-ready");
 
         assert_eq!(explain.state, AgentState::Blocked);
         assert!(matches!(
@@ -380,7 +380,7 @@ fn detection_uses_cached_manifest_until_explicit_reload() {
     with_manifest_dirs("cache-boundary", || {
         write_remote_codex(&remote_manifest("9999.01.01.1", "blocked", "cached-ready"));
 
-        let cached = explain(Agent::Codex, "cached-ready");
+        let cached = explain(Agent::Claude, "cached-ready");
         assert_eq!(cached.state, AgentState::Blocked);
         assert!(matches!(cached.source, Some(ManifestSource::Remote { .. })));
         assert_eq!(
@@ -390,7 +390,7 @@ fn detection_uses_cached_manifest_until_explicit_reload() {
 
         write_remote_codex_without_reload(&remote_manifest("9999.01.01.2", "working", "new-ready"));
 
-        let unchanged = explain(Agent::Codex, "new-ready");
+        let unchanged = explain(Agent::Claude, "new-ready");
         assert_eq!(unchanged.state, AgentState::Idle);
         assert_eq!(
             unchanged.fallback_reason.as_deref(),
@@ -403,7 +403,7 @@ fn detection_uses_cached_manifest_until_explicit_reload() {
 
         reload_manifests();
 
-        let reloaded = explain(Agent::Codex, "new-ready");
+        let reloaded = explain(Agent::Claude, "new-ready");
         assert_eq!(reloaded.state, AgentState::Working);
         assert_eq!(
             reloaded.cached_remote_version.as_deref(),
@@ -423,8 +423,8 @@ fn compiled_rules_are_shared_until_manifest_reload() {
             "{}\nregex = ['^cached-[a-z]+$']\n",
             remote_manifest("9999.01.01.1", "blocked", "cached-ready")
         ));
-        let first = load_manifest(Agent::Codex).unwrap();
-        let second = load_manifest(Agent::Codex).unwrap();
+        let first = load_manifest(Agent::Claude).unwrap();
+        let second = load_manifest(Agent::Claude).unwrap();
         assert!(!first.compiled_rules.is_empty());
         assert_eq!(
             first.compiled_rules.as_ptr(),
@@ -436,15 +436,15 @@ fn compiled_rules_are_shared_until_manifest_reload() {
             "{}\nregex = ['^new-[a-z]+$']\n",
             remote_manifest("9999.01.01.2", "working", "new-ready")
         ));
-        let unchanged = load_manifest(Agent::Codex).unwrap();
+        let unchanged = load_manifest(Agent::Claude).unwrap();
         assert_eq!(
             first.compiled_rules.as_ptr(),
             unchanged.compiled_rules.as_ptr()
         );
 
-        reload_manifests_for_agents(&[Agent::Codex]);
-        let reloaded = load_manifest(Agent::Codex).unwrap();
-        let shared_reload = load_manifest(Agent::Codex).unwrap();
+        reload_manifests_for_agents(&[Agent::Claude]);
+        let reloaded = load_manifest(Agent::Claude).unwrap();
+        let shared_reload = load_manifest(Agent::Claude).unwrap();
         assert_ne!(
             first.compiled_rules.as_ptr(),
             reloaded.compiled_rules.as_ptr()
@@ -462,7 +462,7 @@ fn compiled_rules_are_shared_until_manifest_reload() {
             "new-ready"
         ));
         assert_eq!(
-            explain(Agent::Codex, "new-ready").state,
+            explain(Agent::Claude, "new-ready").state,
             AgentState::Working
         );
 
@@ -470,13 +470,13 @@ fn compiled_rules_are_shared_until_manifest_reload() {
             for _ in 0..4 {
                 let reloaded = &reloaded;
                 scope.spawn(move || {
-                    let loaded = load_manifest(Agent::Codex).unwrap();
+                    let loaded = load_manifest(Agent::Claude).unwrap();
                     assert_eq!(
                         loaded.compiled_rules.as_ptr(),
                         reloaded.compiled_rules.as_ptr()
                     );
                     for _ in 0..8 {
-                        assert_eq!(detect(Agent::Codex, "new-ready").state, AgentState::Working);
+                        assert_eq!(detect(Agent::Claude, "new-ready").state, AgentState::Working);
                     }
                 });
             }
@@ -543,7 +543,7 @@ regex = ['^progress-marker$']
                 osc_title: title,
                 osc_progress: progress,
             };
-            let result = explain_with_input(Agent::Codex, input);
+            let result = explain_with_input(Agent::Claude, input);
             assert_eq!(result.state, state);
             assert_eq!(
                 result
@@ -553,14 +553,14 @@ regex = ['^progress-marker$']
                 Some(rule)
             );
             let detection =
-                crate::detect::detect_agent_with_osc(Some(Agent::Codex), screen, title, progress);
+                crate::detect::detect_agent_with_osc(Some(Agent::Claude), screen, title, progress);
             assert_eq!(detection.state, state);
             assert_eq!(detection.visible_idle, state == AgentState::Idle);
             assert_eq!(detection.visible_working, state == AgentState::Working);
             assert_eq!(detection.visible_blocker, state == AgentState::Blocked);
         }
         let swapped = explain_with_input(
-            Agent::Codex,
+            Agent::Claude,
             DetectionInput {
                 screen: "",
                 osc_title: "progress-marker",
@@ -592,7 +592,7 @@ contains = ["overlay-marker"]
 "#,
         ));
         let screen = "activity-marker overlay-marker";
-        let result = explain(Agent::Codex, screen);
+        let result = explain(Agent::Claude, screen);
         assert_eq!(result.state, AgentState::Unknown);
         assert!(result.skip_state_update);
         assert_eq!(
@@ -602,7 +602,7 @@ contains = ["overlay-marker"]
         assert!(!result.visible_idle);
         assert!(!result.visible_working);
         assert!(!result.visible_blocker);
-        assert!(detect(Agent::Codex, screen).skip_state_update);
+        assert!(detect(Agent::Claude, screen).skip_state_update);
     });
 }
 
@@ -692,7 +692,7 @@ fn all_bundled_manifests_parse_and_validate() {
 fn manifest_validation_rejects_unknown_fields_empty_rules_invalid_regions_and_regexes() {
     assert!(parse_manifest(
         r#"
-id = "codex"
+id = "claude"
 
 [[rules]]
 id = "typo"
@@ -703,7 +703,7 @@ contain = ["Working"]
     .is_err());
     assert!(parse_manifest(
         r#"
-id = "codex"
+id = "claude"
 
 [[rules]]
 id = "empty"
@@ -713,7 +713,7 @@ state = "working"
     .is_err());
     assert!(parse_manifest(
         r#"
-id = "codex"
+id = "claude"
 
 [[rules]]
 id = "bad_region"
@@ -725,7 +725,7 @@ contains = ["Working"]
     .is_err());
     assert!(parse_manifest(
         r#"
-id = "codex"
+id = "claude"
 
 [[rules]]
 id = "bad_regex"
@@ -736,7 +736,7 @@ regex = ["["]
     .is_err());
     assert!(parse_manifest(
         r#"
-id = "codex"
+id = "claude"
 
 [[rules]]
 id = "bad_nested_regex"
@@ -751,7 +751,7 @@ any = [{ line_regex = ["["] }]
 fn manifest_validation_keeps_skip_rules_neutral() {
     assert!(parse_manifest(
         r#"
-id = "codex"
+id = "claude"
 
 [[rules]]
 id = "bad_skip_state"
@@ -763,7 +763,7 @@ contains = ["menu"]
     .is_err());
     assert!(parse_manifest(
         r#"
-id = "codex"
+id = "claude"
 
 [[rules]]
 id = "bad_skip_visible"
@@ -780,7 +780,7 @@ contains = ["menu"]
 fn manifest_validation_rejects_excessive_rule_count() {
     let mut manifest = String::from(
         r#"
-id = "codex"
+id = "claude"
 "#,
     );
     for index in 0..129 {
@@ -799,7 +799,7 @@ contains = ["ready"]
 #[test]
 fn manifest_validation_rejects_excessive_gate_depth() {
     let manifest = r#"
-id = "codex"
+id = "claude"
 
 [[rules]]
 id = "deep"
@@ -836,7 +836,7 @@ fn manifest_validation_rejects_excessive_matchers() {
         .join(", ");
     let manifest = format!(
         r#"
-id = "codex"
+id = "claude"
 
 [[rules]]
 id = "many"
@@ -895,7 +895,7 @@ fn top_non_empty_lines_requires_a_canonical_positive_bounded_count() {
 #[test]
 fn top_non_empty_lines_requires_engine_three_when_declared() {
     let manifest = r#"
-id = "codex"
+id = "claude"
 version = "1"
 min_engine_version = 2
 

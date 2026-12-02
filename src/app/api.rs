@@ -1764,7 +1764,7 @@ mod tests {
             .terminals
             .get_mut(&terminal_id)
             .unwrap()
-            .detected_agent = Some(Agent::Codex);
+            .detected_agent = Some(Agent::Claude);
         let runtime = crate::terminal::TerminalRuntime::test_with_screen_bytes(
             80,
             24,
@@ -1785,7 +1785,7 @@ mod tests {
         assert_eq!(response["result"]["explain"]["state"], "blocked");
         assert_eq!(
             response["result"]["explain"]["matched_rule"]["id"],
-            "live_strong_blocker"
+            "live_blocked_form"
         );
     }
 

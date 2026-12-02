@@ -560,7 +560,7 @@ fn cross_area_agent_process_survives_detach_and_reattach() {
 
     let bin_dir = base.join("bin");
     fs::create_dir_all(&bin_dir).unwrap();
-    let fake_pi = bin_dir.join("pi");
+    let fake_pi = bin_dir.join("claude");
     fs::write(&fake_pi, "#!/bin/sh\nprintf 'Working...\\n'\nsleep 8\n").unwrap();
     #[cfg(unix)]
     {
@@ -592,9 +592,9 @@ fn cross_area_agent_process_survives_detach_and_reattach() {
         .expect("root pane id")
         .to_string();
 
-    // Ensure detected agent surface is populated by running fake `pi`.
+    // Ensure detected agent surface is populated by running fake `claude`.
     support::relay::start(&api_socket, &pane_id);
-    pane_send_text(&api_socket, &pane_id, "pi");
+    pane_send_text(&api_socket, &pane_id, "claude");
     pane_send_input(&api_socket, &pane_id, "");
     let detected_before_hook = {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -606,7 +606,7 @@ fn cross_area_agent_process_survives_detach_and_reattach() {
                 "pane.get",
                 json!({ "pane_id": &pane_id }),
             );
-            if response["result"]["pane"]["agent"].as_str() == Some("pi") {
+            if response["result"]["pane"]["agent"].as_str() == Some("claude") {
                 detected = true;
                 break;
             }
@@ -616,11 +616,11 @@ fn cross_area_agent_process_survives_detach_and_reattach() {
     };
     assert!(
         detected_before_hook,
-        "expected fake pi process to be detected before hook status assertions"
+        "expected fake claude process to be detected before hook status assertions"
     );
 
     // Use agent status surfaces directly instead of a generic sleep command.
-    pane_report_agent(&api_socket, &pane_id, "pi", "working", "cross-area-test");
+    pane_report_agent(&api_socket, &pane_id, "claude", "working", "cross-area-test");
     assert!(
         wait_for_agent_status(&api_socket, &pane_id, "working", Duration::from_secs(3)),
         "pane agent status should become working before detach"
@@ -643,7 +643,7 @@ fn cross_area_agent_process_survives_detach_and_reattach() {
     // Transition to blocked and verify API + client surfaces both observe it.
     // The fake process remains visibly working, so blocked is the deterministic
     // higher-priority semantic transition for this cross-area projection test.
-    pane_report_agent(&api_socket, &pane_id, "pi", "blocked", "cross-area-test");
+    pane_report_agent(&api_socket, &pane_id, "claude", "blocked", "cross-area-test");
     assert!(
         wait_for_agent_status(&api_socket, &pane_id, "blocked", Duration::from_secs(3)),
         "pane agent status should transition to blocked"

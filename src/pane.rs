@@ -5349,7 +5349,7 @@ mod tests {
         let job = crate::platform::ForegroundJob {
             process_group_id: 99,
             processes: vec![
-                foreground_process(99, "codex"),
+                foreground_process(99, "claude"),
                 foreground_process(100, "vim"),
             ],
         };
@@ -5359,12 +5359,12 @@ mod tests {
             Some(99),
             None,
             || Some(job),
-            |pid| (pid == 100).then_some(Agent::Claude),
+            |pid| (pid == 100).then_some(Agent::Codex),
         );
 
-        assert_eq!(result.agent, Some(Agent::Codex));
+        assert_eq!(result.agent, Some(Agent::Claude));
         assert_eq!(result.agent_pid, Some(99));
-        assert_eq!(result.process_name.as_deref(), Some("codex"));
+        assert_eq!(result.process_name.as_deref(), Some("claude"));
     }
 
     #[test]
