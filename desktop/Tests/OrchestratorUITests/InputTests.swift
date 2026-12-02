@@ -450,6 +450,41 @@ final class InputTests: XCTestCase {
         XCTAssertEqual(field.string, "")
     }
 
+    /// An input method has Enter and the arrows while it composes: nothing is sent and
+    /// nothing is recalled until the text is committed, then Enter sends it.
+    func testAnInputMethodKeepsItsKeys() throws {
+        let model = PictureTests().model()
+        model.store.show(phase: .live, rows: [], journal: [], master: PictureTests.master, masterState: .working)
+        let window = MainWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let stage = StageView(model: model, settings: StageSettings(scale: 1, now: PictureTests.now))
+        window.contentView = stage
+        stage.layoutSubtreeIfNeeded()
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        settle()
+        let field = try XCTUnwrap(MockupGateTests.findAll(MessageText.self, in: stage).first)
+        func key(_ code: UInt16) -> NSEvent {
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
+                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: code)!
+        }
+        model.sent = ["an older message"]
+        field.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(field.hasMarkedText())
+        for code: UInt16 in [36, 76, 126] { field.keyDown(with: key(code)) }
+        settle()
+        XCTAssertEqual(model.outbox, [], "nothing is sent while it composes")
+        XCTAssertFalse(field.string.contains("an older message"), "nothing is recalled")
+        field.insertText("日本", replacementRange: field.markedRange())
+        XCTAssertFalse(field.hasMarkedText())
+        settle()
+        field.keyDown(with: key(36))
+        settle()
+        XCTAssertEqual(model.outbox, ["日本"])
+    }
+
     func testTheCursorIsInTheMessage() {
         let model = PictureTests().model()
         let window = MainWindow(
