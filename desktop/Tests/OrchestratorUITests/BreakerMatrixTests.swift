@@ -301,6 +301,8 @@ final class BreakerMatrixTests: XCTestCase {
         defer { rig.close() }
         var out = Oracles.places(rig).filter { $0.kind != "pane under 100 pt" } + Oracles.field(rig) + Oracles.words(rig) + Oracles.cardInk(rig)
         out += Oracles.askedElsewhere(rig)
+        out += Oracles.lastLine(rig)
+        out += Oracles.inside(rig)
         out += Oracles.form(rig)
         out += Oracles.pane(rig, hasContent: true)
         out += Oracles.drawn(rig)

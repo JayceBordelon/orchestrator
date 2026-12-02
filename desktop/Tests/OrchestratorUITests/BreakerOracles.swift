@@ -507,6 +507,95 @@ enum Oracles {
         return out
     }
 
+    /// Every line laid out is drawn: the lowest ink of a card's texts stands in the
+    /// last line its shares give it. A short last line ('4,', '5.') that is not drawn
+    /// leaves the ink a whole line short, which the reader can not tell from a line
+    /// it did not read. The shares are counted here as the card counts them.
+    /// Where a card's texts end, from its top, as its shares lay them out: the
+    /// bottom, the height of the last line, and the lines of each part.
+    static func laidOut(_ card: BreakerRig.Card) -> (bottom: CGFloat, last: CGFloat, lines: String) {
+            let row = card.card.row, scale = card.card.scale, inset = AgentCard.inset(card.card.width, scale)
+            let room = card.card.width - inset.leading - inset.trailing
+            let all = named(card.card)
+            let line = Lines.lineHeight(.body) * scale, small = Lines.lineHeight(.small) * scale
+            func count(_ part: Part) -> Int {
+                guard let (text, style) = all[part], !text.isEmpty else { return 0 }
+                return Lines.layout(text, style: style, scale: scale, room: room).lines.count
+            }
+            let state = count(.state)
+            var tall: CGFloat?, made = count(.made), note = count(.note), task = count(.task)
+            if let height = card.card.height {
+                var left = height - inset.top - inset.bottom + 1 - CGFloat(state) * line
+                tall = max(min(left, 3 * line), line)
+                let drawn = Lines.layout(row.shownName, style: .title, scale: scale, room: room, tall: tall)
+                left -= CGFloat(drawn.lines.count) * Lines.drawnHeight(drawn, .title, scale, tall)
+                made = left >= CGFloat(made) * small ? made : 0
+                left -= CGFloat(made) * small
+                note = max(0, min(note, Int(left / small)))
+                left -= CGFloat(note) * small + 2
+                task = max(0, min(task, Int(left / line)))
+            }
+            // Within its share a text may end at a whole clause, as Lines draws it.
+            func drawn(_ part: Part, _ share: Int) -> Int {
+                guard share > 0, let (text, style) = all[part] else { return 0 }
+                return Lines.layout(text, style: style, scale: scale, room: room, most: card.card.height == nil ? .max : share).lines.count
+            }
+            note = drawn(.note, note); task = drawn(.task, task)
+            let name = Lines.layout(row.shownName, style: .title, scale: scale, room: room, tall: tall)
+            let lines = [CGFloat(name.lines.count) * Lines.drawnHeight(name, .title, scale, tall), CGFloat(state) * line, CGFloat(made) * small, task > 0 ? CGFloat(task) * line + 2 : 0, CGFloat(note) * small]
+            let bottom = inset.top + lines.reduce(0, +)
+            let last = note > 0 ? small : task > 0 ? line : made > 0 ? small : state > 0 ? line : Lines.lineHeight(.title) * scale
+            return (bottom, last, "lines \(name.lines.count) \(state) \(made) \(task) \(note)")
+    }
+
+    static func lastLine(_ rig: BreakerRig) -> [Violation] {
+        for card in rig.cards where card.card.form == .cards && abs(card.host.frame.width - card.card.width) < 0.5 && abs(card.frame.width - card.card.width) < 0.5 {
+            guard (card.host.superview?.alphaValue ?? 0) > 0.9, card.host.superview?.isHidden == false, let pixels = rig.ink(card.host, 1) else { continue }
+            let row = card.card.row, scale = card.card.scale
+            let (bottom, last, lines) = laidOut(card)
+            // The line of its progress stands in the last points and is no text.
+            var lowest: CGFloat = 0, y = Int(card.host.bounds.height) - 12
+            while y > 0 {
+                if pixels.hasInk(CGRect(x: 8, y: CGFloat(y), width: card.host.bounds.width - 16, height: 1)) { lowest = CGFloat(y); break }
+                y -= 1
+            }
+            if lowest > 0, lowest < bottom - 0.75 * last {
+                return [Violation(kind: "a card's last line is not drawn", detail: "\(card.id) \(row.name.prefix(30)): ink ends at \(Int(lowest)), its texts at \(Int(bottom)), \(lines), host \(Int(card.host.bounds.height)) high, card \(card.card.height.map { "\(Int($0))" } ?? "natural"), \(Int(card.card.width)) wide, scale \(scale)")]
+            }
+        }
+        return []
+    }
+
+    /// A card's texts end inside the card that is drawn, also while it moves. Text laid
+    /// out for a taller card than the one drawn runs under its border (real window,
+    /// look-dark-photo on 79dc1004).
+    static func inside(_ rig: BreakerRig) -> [Violation] {
+        for card in rig.cards where card.card.form == .cards && card.frame.width > 40 {
+            guard let around = card.host.superview, around.alphaValue > 0.5, !around.isHidden else { continue }
+            // What shows of the texts ends where the card clips them and where its glass
+            // ends, both from the card's top. A card that grows reveals its lines inside
+            // both (seed 194). A line seen under the glass, or cut through by the clip,
+            // is a fault (B66).
+            let clip = around.bounds.height
+            let pane = rig.stage.shownPanes.filter { abs($0.frame.midX - card.frame.midX) < 1 && abs($0.frame.width - card.frame.width) < 1 }
+                .min { abs($0.frame.minY - card.frame.minY) < abs($1.frame.minY - card.frame.minY) }
+            let glass = pane.map { $0.frame.maxY - card.frame.minY } ?? clip
+            let host = card.host.frame, foot = host.height - 12
+            guard min(clip, foot) > 20, glass < host.height || clip < foot, let pixels = rig.ink(card.host, 1) else { continue }
+            func ink(_ from: CGFloat, _ to: CGFloat) -> Bool {
+                let a = max(0, from - host.minY), b = min(foot, to - host.minY)
+                return a < b && pixels.hasInk(CGRect(x: 8, y: a, width: host.width - 16, height: b - a))
+            }
+            let under = glass + 2 < clip && ink(glass + 2, min(clip, foot + host.minY))
+            let cut = clip < foot + host.minY && ink(clip - 2, clip) && ink(clip, clip + 2)
+            if under || cut {
+                let (bottom, _, lines) = laidOut(card)
+                return [Violation(kind: "a card's line is drawn outside its card", detail: "\(card.id) \(card.card.row.name.prefix(30)): \(under ? "ink under its glass" : "a line cut through"), glass ends at \(Int(glass)), the card clips at \(Int(clip)), texts end at \(Int(bottom)), host \(Int(host.minY)) to \(Int(host.maxY)), \(lines), laid out \(card.card.height.map { "\(Int($0))" } ?? "natural") high and \(Int(card.card.width)) wide, drawn \(Int(card.frame.width)) wide")]
+            }
+        }
+        return []
+    }
+
     /// Where no card says it, the strip or the bar does: who asks, and what.
     static func askedElsewhere(_ rig: BreakerRig) -> [Violation] {
         guard let layout = rig.stage.settings.layout, let asking = rig.model.store.rows.first(where: { $0.state == .needsYou }) else { return [] }

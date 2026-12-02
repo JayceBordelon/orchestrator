@@ -24,7 +24,7 @@ final class BreakerMotionTests: XCTestCase {
         show()
         var found: [Violation] = [], next = 0.05, last = rig.stage.frames.pane, lastAt = 0.0
         try rig.live(2.5) { at in
-            for fault in Oracles.places(rig) where !found.contains(where: { $0.kind == fault.kind }) { found.append(fault) }
+            for fault in Oracles.places(rig) + Oracles.inside(rig) where !found.contains(where: { $0.kind == fault.kind }) { found.append(fault) }
             let pane = rig.stage.frames.pane
             // 7 pt in a frame of 120 a second, by the time that really passed.
             let room = max(7, 7 * (at - lastAt) * 120)
@@ -104,6 +104,76 @@ final class BreakerMotionTests: XCTestCase {
             print("leave: \(Int(size.width)) least strength of a card that stays \(worst)")
             XCTAssertGreaterThan(worst, 0.99, "a card at the edge fades while another leaves, \(Int(size.width))")
         }
+    }
+
+    // MARK: The real window on 79dc1004
+
+    /// All that is judged of a still window.
+    private func still(_ rig: BreakerRig) -> [Violation] {
+        Oracles.places(rig) + Oracles.inside(rig) + Oracles.words(rig) + Oracles.inSight(rig) + Oracles.shortened(rig) + Oracles.lastLine(rig)
+            + Oracles.askedElsewhere(rig) + Oracles.form(rig) + Oracles.cardInk(rig) + BreakerReader.check(rig)
+    }
+
+    /// The window goes through `sizes`, each held for `hold` seconds. Frames come by
+    /// the wall's clock, or one a `tick` as in the real run. The rules for motion look
+    /// at every frame, all of them at the end of each hold, as the real pictures did,
+    /// and once more when all has long settled.
+    private func sizes(_ name: String, from: CGSize, _ sizes: [CGSize], scale: CGFloat = 1, hold: Double = 3, tick: Double? = nil) throws -> [String] {
+        let out = ProcessInfo.processInfo.environment["BREAKER_OUT"]
+        let rig = try BreakerRig(size: from, scale: scale, dark: true, moves: true, eases: true, screen: BreakerSceneTests.talk)
+        defer { rig.close() }
+        var world = BreakerWorld()
+        for (name, prompt) in [("docs", "Update the config reference."), ("tests", "Run the whole suite."), ("renderer", "Draw the strands."), ("audit", "Look through the socket code for races.")] { world.apply(.join(name, prompt)) }
+        world.apply(.work(0, "Editing src/main.rs"))
+        world.apply(.ask(1, ["touch /tmp/from-the-agent?"], ["Yes", "No"]))
+        rig.model.store.show(phase: .live, rows: world.rows(), journal: world.journal, master: PictureTests.master, masterState: .working)
+        try rig.live(3)
+        var found: [String] = []
+        func note(_ faults: [Violation], _ when: String) {
+            for fault in faults where !found.contains(where: { $0.hasPrefix(fault.kind) }) { found.append("\(fault.kind) (\(when)): \(fault.detail)") }
+        }
+        for (index, size) in sizes.enumerated() {
+            rig.resize(size)
+            let at = "\(Int(size.width))x\(Int(size.height))"
+            if let tick {
+                for step in 0..<Int((hold / tick).rounded()) { rig.tick(tick); note(Oracles.places(rig) + Oracles.inside(rig), "\(at), tick \(step + 1)") }
+            } else {
+                try rig.live(hold) { _ in note(Oracles.places(rig) + Oracles.inside(rig), "\(at), moving") }
+            }
+            note(still(rig), "\(at), \(hold) s after")
+            if let out { try MockupGateTests.write(try rig.picture(1), "\(out)/\(name)-\(index)-\(at).png") }
+        }
+        if let tick { for _ in 0..<Int((10 / tick).rounded()) { rig.tick(tick) } } else { try rig.live(4) }
+        note(still(rig), "settled")
+        if let out { try MockupGateTests.write(try rig.picture(1), "\(out)/\(name)-settled.png") }
+        for line in found { print("\(name): \(line)") }
+        return found
+    }
+
+    static let wide = CGSize(width: 1608, height: 1004), half = CGSize(width: 864, height: 1084), full = CGSize(width: 1728, height: 1117)
+
+    /// resized, half-left, half-right, state-fullscreen: the cards narrow under the
+    /// width that shows a task and widen again.
+    func testTheCardsWidenAfterANarrowStep() throws {
+        XCTAssertEqual(try sizes("widen", from: Self.wide, [Self.half, Self.full, Self.wide]), [])
+    }
+
+    func testTheCardsWidenAfterANarrowStepOneTickASecond() throws {
+        XCTAssertEqual(try sizes("widen-ticks", from: Self.wide, [Self.half, Self.full, Self.wide], tick: 1), [])
+    }
+
+    /// look-dark-photo: the window is set to its size and pictured 2.8 s later.
+    func testTheWindowGrowsAtTheStart() throws {
+        XCTAssertEqual(try sizes("grow", from: CGSize(width: 900, height: 600), [Self.wide], hold: 2.8), [])
+    }
+
+    func testTheWindowGrowsAtTheStartOneTickASecond() throws {
+        XCTAssertEqual(try sizes("grow-ticks", from: CGSize(width: 900, height: 600), [Self.wide], hold: 3, tick: 1), [])
+    }
+
+    /// text-200: four cards in the real window with text at twice its size.
+    func testTwiceTheTextInTheRealWindow() throws {
+        XCTAssertEqual(try sizes("text-200", from: Self.wide, [Self.wide], scale: 2), [])
     }
 
     /// Cards scrolled away are not moved for nothing.

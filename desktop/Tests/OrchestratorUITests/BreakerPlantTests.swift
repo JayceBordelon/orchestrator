@@ -18,7 +18,7 @@ final class BreakerPlantTests: XCTestCase {
 
     private func everything(_ rig: BreakerRig, _ bar: BreakerMatrix.Bar) -> [String] {
         var all = Oracles.places(rig) + Oracles.words(rig) + Oracles.cardInk(rig) + Oracles.askedElsewhere(rig)
-        all += Oracles.inSight(rig) + Oracles.shortened(rig) + Oracles.drawn(rig) + Oracles.pane(rig, hasContent: true)
+        all += Oracles.inSight(rig) + Oracles.shortened(rig) + Oracles.lastLine(rig) + Oracles.inside(rig) + Oracles.drawn(rig) + Oracles.pane(rig, hasContent: true)
         all += Oracles.said(rig) + Oracles.contrast(rig) + BreakerMatrixTests.judge(rig, bar) + BreakerReader.check(rig)
         all += Oracles.field(rig)
         return all.map(\.kind)
@@ -106,6 +106,17 @@ final class BreakerPlantTests: XCTestCase {
                 self.label("then the red", inset.leading, CGFloat(note.upperBound + 6), in: host, color: NSColor(white: 0.75, alpha: 1), size: 14)
             },
             Plant(rule: "a card has no room for its note") { self.madeCard($0, 1, height: 60) },
+            // A short last line ('4,') that is not drawn: the reader can not see it is
+            // gone, the ink that ends a line short does.
+            Plant(rule: "a card's line is drawn outside its card") { rig in
+                // The card clips its last line through the middle, as while it grows.
+                let (bottom, last, _) = Oracles.laidOut(rig.cards[1])
+                rig.cards[1].host.superview!.frame.size.height = bottom - last / 2
+            },
+            Plant(rule: "a card's last line is not drawn") { rig in
+                self.recard(rig, 1) { row in row.name = "audit"; row.parentName = nil; row.state = .idle; row.activity = "error: could not parse session.json at line 4," }
+                rig.cards[1].host.frame.size.height -= Lines.lineHeight(.small) * rig.cards[1].card.scale
+            },
             Plant(rule: "a card has no room for its note") { rig in let host = rig.cards[1].host as! NSHostingView<Staged<AgentCard>>; var card = host.rootView.content; card.height = 60; host.rootView = Staged(settings: host.rootView.settings, content: card) },
             Plant(rule: "read: no state") { self.label("WWWWWWWWWWWWWWWW", 8, 34, in: $0.cards[1].host, color: .white, size: 20) },
             Plant(rule: "message field off the window") { $0.model.messageText!.enclosingScrollView!.frame.origin.y += $0.model.messageText!.enclosingScrollView!.superview!.isFlipped ? 300 : -300 },
