@@ -149,7 +149,12 @@ public enum Activity {
 
     /// A list, a table or code is no part of a sentence.
     private static func isStructure(_ text: String) -> Bool {
-        if let head = text.first, "│┌└├─╭╰|`#-+>".contains(head) { return true }
+        if let head = text.first, "│┌└├─╭╰|`#".contains(head) { return true }
+        // A list item or a quote has a space after its mark, a rule is all dashes. An
+        // option of a command, a sign or a comparison is part of the sentence (B58).
+        if let head = text.first, "-+>".contains(head) {
+            return text.dropFirst().first == " " || text.allSatisfy { $0 == "-" }
+        }
         let word = text.prefix { $0 != " " }
         return word.hasSuffix(".") && word.dropLast().allSatisfy(\.isNumber) && word.count > 1
     }

@@ -122,10 +122,15 @@ struct WindowLayout: Equatable {
         let left = bar.minY - gap - leastPane - chrome + 0.01
         let space: CGFloat = agents > 6 ? 8 : 12
         let shared = agents == 0 ? 0 : (inner - space * CGFloat(agents - 1)) / CGFloat(agents)
+        // A chip shortens a long name in its middle, so it shares the row down to
+        // the least a card has before the row scrolls (B61).
+        func least(_ row: Row) -> CGFloat {
+            let wanted = need(row, 10_000).width
+            return row == .chips ? min(wanted, Stage.narrowest * max(scale, 1)) : wanted
+        }
         func width(_ row: Row) -> CGFloat {
             // No word of a card breaks inside, and a chip is as wide as its name.
-            let least = need(row, 10_000).width
-            return min(row == .chips ? max(200, least) : 330, max(least, shared))
+            return min(row == .chips ? max(200, need(row, 10_000).width) : 330, max(least(row), shared))
         }
         // As tall as the texts need, so nothing is cut. What is too tall for the
         // room takes the next form.
@@ -144,7 +149,7 @@ struct WindowLayout: Equatable {
             // Out of a row that scrolls it needs room to spare too. Cards share out
             // all the room there is, so what is asked is of their least width.
             let spare: CGFloat = last.map { $0.row != .none && (row < $0.row || $0.scrolls) ? Self.spare : 0 } ?? 0
-            return need(row, 10_000).width * CGFloat(agents) + space * CGFloat(max(agents - 1, 0)) + spare <= inner + 0.5
+            return least(row) * CGFloat(agents) + space * CGFloat(max(agents - 1, 0)) + spare <= inner + 0.5
                 && width(row) * CGFloat(agents) + space * CGFloat(max(agents - 1, 0)) <= inner + 0.5
         }
         let whole10 = agents <= 10 ? fitting.first { $0.0 != .strip && whole($0.0) } : nil

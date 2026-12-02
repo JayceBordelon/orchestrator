@@ -6,6 +6,10 @@
 # The rule is kept/desktop/growth/RULE.md, written before the first run of it.
 set -u
 app=${1:?app} hours=${2:-8}
+# Every sample is also written there. A place it can not write would keep nothing,
+# so that is known before anything starts.
+log=${GROWTH_LOG:-/dev/stdout}
+{ : >> "$log"; } 2>/dev/null || { echo "refused: can not write $log" >&2; exit 1; }
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 export DEV_HOME=/tmp/orch-growth DEV_BINARY=${DEV_BINARY:-$root/target/gate/release/orchestrator}
 run="$root/desktop/scripts/dev-runtime" server=0 pid=0
@@ -36,7 +40,6 @@ change() { # seconds
     done
     echo $n
 }
-log=${GROWTH_LOG:-/dev/stdout}
 mem() { footprint -p "$pid" 2>/dev/null | awk '/phys_footprint:/{ v = $2; if ($3 ~ /^G/) v *= 1024; if ($3 ~ /^K/) v /= 1024; print int(v); exit }'; }
 change "${GROWTH_WARM:-300}" >/dev/null
 length=${GROWTH_SECONDS:-$((hours * 3600))} step=${GROWTH_STEP:-300}
@@ -52,6 +55,9 @@ while [ "$(date +%s)" -lt "$end" ]; do
     echo "$((now - begin)) $deps $footprint $gap" >> "$DEV_HOME/samples"
     echo "$(date '+%F %T') minute $(( (now - begin) / 60 )) dependencies $deps footprint ${footprint} MB gap ${gap} s prompts $n" >> "$log"
 done
+# Its folder goes at the end, the samples stay in the output.
+echo "samples (seconds, dependencies, MB, gap):"
+cat "$DEV_HOME/samples"
 python3 - "$DEV_HOME/samples" "$length" "$void" "$samples" <<'P'
 import sys
 rows = [list(map(int, l.split())) for l in open(sys.argv[1]) if l.strip()]
