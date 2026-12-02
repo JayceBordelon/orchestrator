@@ -160,14 +160,16 @@ final class BreakerTerminalTests: XCTestCase {
 
     /// The person's line reads whole in its bubble, its letters inside it, one line and two.
     func testThePersonsLineReadsWholeInItsBubble() throws {
-        for (text, dark) in [("Make the renderer faster and check everything", true), ("Make the renderer faster and check everything", false), ("First line of it\\n  and its second line", true)] {
-            let (rig, host) = try rig("⏺ over it\n\u{1b}[48;5;237m> \(text) \u{1b}[0m\n⏺ under it\n", dark: dark)
+        for (text, dark) in [("Make the renderer faster and check everything", true), ("Make the renderer faster and check everything", false), ("First line of it\n  and its second line", true)] {
+            // A second line of the person starts at the left with two spaces, on the same ground.
+            let lines = text.components(separatedBy: "\n").enumerated().map { $0.offset == 0 ? "\u{1b}[48;5;237m> \($0.element) \u{1b}[0m" : "\u{1b}[48;5;237m\($0.element) \u{1b}[0m" }
+            let (rig, host) = try rig("⏺ over it\r\n" + lines.joined(separator: "\r\n") + "\r\n⏺ under it\r\n", dark: dark)
             defer { rig.close() }
             rig.turn(3)
             let bubble = try XCTUnwrap(rig.said.first, "no bubble")
             let pixels = try XCTUnwrap(BreakerEye.ink(bubble, dark: dark, scale: 3))
             let read = BreakerEye.lines(pixels, dark: dark).map(\.text).joined(separator: " ")
-            let share = BreakerReader.share(of: text.replacingOccurrences(of: "  ", with: " "), in: read)
+            let share = BreakerReader.share(of: text.replacingOccurrences(of: "\n  ", with: " "), in: read)
             XCTAssertGreaterThan(share, 0.9, "'\(read)' of '\(text.prefix(40))'")
             // Its letters stand inside it, with room over and under them.
             let ink = try XCTUnwrap(rig.ink(bubble, 2))
