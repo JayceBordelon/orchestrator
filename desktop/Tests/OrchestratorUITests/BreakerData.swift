@@ -167,6 +167,10 @@ struct BreakerWorld {
         var name: String?
         var state = AgentState.working
         var isGone = false
+        /// Gone after it was told more and before it began.
+        var endedEarly = false
+        /// What it was doing when it went.
+        var goneWhile: AgentState?
         var blocks: [Block] = []
         var spinner = "Brewing"
         var question: [String] = []
@@ -227,24 +231,30 @@ struct BreakerWorld {
             if !agents.isEmpty, agents.count < 40 { join(name, "Help", parent: "w1:p\(agents[index % agents.count].pane)") }
         case let .rename(index, name): _ = change(index) { $0.name = name }
         case let .ask(index, question, options):
-            if let agent = change(index, { $0.state = .blocked; $0.question = question; $0.options = options; $0.isGone = false }) {
+            if let agent = change(index, { $0.state = .blocked; $0.question = question; $0.options = options; $0.isGone = false; $0.goneWhile = nil; $0.endedEarly = false }) {
                 note(.asked, agent)
             }
         case let .work(index, spinner):
-            if let agent = change(index, { $0.state = .working; $0.spinner = spinner; $0.completed = nil; $0.isGone = false }) {
+            if let agent = change(index, { $0.state = .working; $0.spinner = spinner; $0.completed = nil; $0.isGone = false; $0.goneWhile = nil; $0.endedEarly = false }) {
                 note(.working, agent)
             }
         case let .say(index, text): _ = change(index) { $0.blocks.append(.said(text)) }
         case let .tool(index, call): _ = change(index) { $0.blocks.append(.tool(call)) }
         case let .finish(index):
-            if let agent = change(index, { $0.state = .done; $0.completed = 7 }) { note(.finished, agent) }
+            // Finished is in the journal, so one that is gone is done after that.
+            if let agent = change(index, { $0.state = .done; $0.completed = 7; $0.endedEarly = false; $0.goneWhile = $0.isGone ? .done : nil }) { note(.finished, agent) }
         case let .idle(index): _ = change(index) { $0.state = .idle; $0.completed = nil }
-        case let .fail(index): _ = change(index) { if $0.state == .working || $0.state == .blocked { $0.isGone = true } }
+        case let .fail(index):
+            // What it did by the journal, which is what the app reads: a flip is seen only.
+            guard !agents.isEmpty else { return }
+            let pane = "w1:p\(agents[index % agents.count].pane)"
+            let last = journal.last { $0.paneID == pane && [.working, .asked, .finished].contains($0.kind) }?.kind
+            _ = change(index) { if $0.state == .working || $0.state == .blocked { $0.isGone = true; $0.goneWhile = last == .working || last == .asked ? $0.state : .done } }
         // It finished, was told more, and is gone before it began.
         case let .end(index):
             if let agent = change(index, { $0.state = .done; $0.completed = 7 }) { note(.finished, agent); note(.prompted, agent, "And now the docs") }
-            _ = change(index) { $0.isGone = true }
-        case let .comeBack(index): _ = change(index) { $0.isGone = false }
+            _ = change(index) { $0.isGone = true; $0.endedEarly = true }
+        case let .comeBack(index): _ = change(index) { $0.isGone = false; $0.endedEarly = false; $0.goneWhile = nil }
         case let .leave(index):
             guard !agents.isEmpty else { return }
             note(.closed, agents[index % agents.count])
@@ -343,6 +353,16 @@ struct BreakerCase {
                 let total = p.pick([0, 1, 3, 8, 8, 12, 40, 200, 1000, 1_000_000_000])
                 let done = p.pick([0, total, total / 2, max(total - 1, 0), total + 1, -1])
                 events.append(.progress(p.below(40), done, total, p.pick(["", "Reading the config", "n", Sample.said(&p), p.pick(Sample.sentences)]), p.pick([0, 1, 14, 15, 16, 47, 600, 100_000, -60])))
+            }
+        }
+        // One that finished, was told more and is gone before it began (state 'ended'), at
+        // any place among the events, sometimes back after that. Numbers of its own too.
+        var e = Seeded(seed ^ 0x65_6E64)
+        if e.chance(0.3) {
+            for _ in 0..<(1 + e.below(2)) {
+                let at = e.below(40), place = e.below(events.count + 1)
+                events.insert(.end(at), at: place)
+                if e.chance(0.3) { events.insert(.comeBack(at), at: place + 1 + e.below(events.count - place)) }
             }
         }
     }

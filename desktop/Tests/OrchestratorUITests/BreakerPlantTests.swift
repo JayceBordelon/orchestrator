@@ -160,6 +160,33 @@ final class BreakerPlantTests: XCTestCase {
             print("plant: \(rule)\t\(found.contains(rule) ? "found" : "NOT FOUND, others: \(found)")")
             XCTAssertTrue(found.contains(rule), "\(found)")
         }
+
+        // Gone at work it failed, gone before it began on what it was told it ended (9f7586fc).
+        var gone = BreakerWorld()
+        gone.apply(.join("tests", "Run them"))
+        gone.apply(.join("docs", "Write them"))
+        gone.apply(.work(0, "Brewing"))
+        gone.apply(.fail(0))
+        gone.apply(.end(1))
+        let truth = gone.rows()
+        rig.model.store.show(phase: .live, rows: truth, journal: gone.journal, master: PictureTests.master, masterState: .idle)
+        XCTAssertEqual(rig.model.store.rows.map(\.state).sorted(), [.failed, .ended])
+        XCTAssertFalse(Oracles.notes(rig, gone).map(\.kind).contains("a gone agent shows the wrong state"))
+        // Finished after that, by the journal: done, both.
+        var after = gone
+        after.apply(.finish(0))
+        after.apply(.finish(1))
+        rig.model.store.show(phase: .live, rows: after.rows(), journal: after.journal, master: PictureTests.master, masterState: .idle)
+        XCTAssertEqual(rig.model.store.rows.map(\.state), [.done, .done])
+        XCTAssertFalse(Oracles.notes(rig, after).map(\.kind).contains("a gone agent shows the wrong state"))
+        for (name, wrong) in [("tests", RowState.done), ("docs", .done), ("docs", .failed)] {
+            var rows = truth
+            rows[rows.firstIndex { $0.name == name }!].state = wrong
+            rig.model.store.show(phase: .live, rows: rows, journal: gone.journal, master: PictureTests.master, masterState: .idle)
+            let found = Oracles.notes(rig, gone).map(\.kind)
+            print("plant: a gone agent shows the wrong state (\(name) as \(wrong))\t\(found.contains("a gone agent shows the wrong state") ? "found" : "NOT FOUND, others: \(found)")")
+            XCTAssertTrue(found.contains("a gone agent shows the wrong state"), "\(name) \(wrong) \(found)")
+        }
     }
 
     /// The rules of the reader, by what it might have read.
