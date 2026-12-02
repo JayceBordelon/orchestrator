@@ -60,6 +60,42 @@ final class StrandTests: XCTestCase {
         return field
     }
 
+    /// Ticks a second apart still bring the stage on: each catches up a quarter
+    /// of a second, not the twentieth of the first cap, so a late tick costs
+    /// little. A second tick at the same moment still moves nothing (B62).
+    func testALateTickCatchesUp() {
+        let field = StrandField()
+        var moved: [Double] = []
+        field.moveStage = { step in moved.append(step); return true }
+        _ = field.advance(10)
+        moved = []
+        _ = field.advance(11)
+        _ = field.advance(11)
+        _ = field.advance(11 + 1.0 / 120)
+        XCTAssertEqual(moved.count, 3)
+        XCTAssertEqual(moved[0], 0.25, accuracy: 1e-9)
+        XCTAssertEqual(moved[1], 0, accuracy: 1e-9)
+        XCTAssertEqual(moved[2], 1.0 / 120, accuracy: 1e-9)
+    }
+
+    /// A window that can not be seen rests, also while the stage would move: no link
+    /// runs, and only a wake gives a tick.
+    func testAWindowNobodySeesRests() {
+        let field = StrandField()
+        field.moveStage = { _ in true }
+        let view = StrandView(field: field)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = view
+        let ticks = StrandView.ticks.count
+        field.wake()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertFalse(window.occlusionState.contains(.visible))
+        XCTAssertFalse(view.runsWithTheDisplay)
+        XCTAssertLessThanOrEqual(StrandView.ticks.count - ticks, 2)
+    }
+
     func testItSleepsWhenNothingMoves() {
         let field = field()
         // What circles has its own test.

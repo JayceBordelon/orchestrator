@@ -107,11 +107,15 @@ public final class StrandField {
     private var spoken: UInt64 = 1 << 62
 
     /// Moves on to `now`. False when nothing moves any more.
+    /// The longest step one tick takes.
+    static let latest = 0.25
+
     func advance(_ now: Double) -> Bool {
         // A second call at the same moment moves nothing: a wake between two
         // frames is no frame of its own, or what moves would go twice as far in
-        // one (B62).
-        let step = min(max(now - last, 0), 1.0 / 20)
+        // one (B62). A late tick catches up, a quarter of a second at most: the
+        // springs are exact for any step, and frames at the screen's rate are short.
+        let step = min(max(now - last, 0), Self.latest)
         last = now
         let stageMoves = moveStage(step)
         let colorsMove = blend(step)

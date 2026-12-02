@@ -11,11 +11,18 @@ final class StrandView: NSView {
     private var link: CADisplayLink?
     private var isScheduled = false
     private var rate: Float = 120
-    private var watcher: NSObjectProtocol?
+    private var watchers: [NSObjectProtocol] = []
     /// Pictures drawn, and the time between those that followed each other.
     static var drawn = 0
     static var gaps: [Double] = []
     private var lastDrawn = 0.0
+    /// The time between ticks while something moves, for a run with a window.
+    static var ticks: [Double] = []
+    private var lastTick = 0.0
+    /// When each picture that is not on the screen yet was sent. Asking for one
+    /// more than the layer can give waits up to a second on the main thread, and
+    /// every motion waits with it.
+    private var onTheirWay: [Double] = []
 
     init(field: StrandField) {
         self.field = field
@@ -25,8 +32,9 @@ final class StrandView: NSView {
         metal.pixelFormat = .bgra8Unorm
         metal.isOpaque = false
         metal.framebufferOnly = true
-        // Each is as large as the layer. Two are enough for what is drawn here.
-        metal.maximumDrawableCount = 2
+        // Each is as large as the layer. One on the screen, one on its way and one
+        // to draw into, so drawing never waits for the screen.
+        metal.maximumDrawableCount = 3
         layer?.addSublayer(metal)
         if renderer == nil { Log.shared.error("strands: no renderer") }
         field.wake = { [weak self] in self?.schedule() }
@@ -62,18 +70,36 @@ final class StrandView: NSView {
     override func viewDidMoveToWindow() {
         link?.invalidate()
         link = nil
-        if let watcher { NotificationCenter.default.removeObserver(watcher) }
-        watcher = nil
+        watchers.forEach(NotificationCenter.default.removeObserver)
+        watchers = []
         guard let window else { return }
-        watcher = NotificationCenter.default.addObserver(
-            forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.schedule() } }
+        // In sight again, or on another display, it gets a link for that display.
+        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didChangeScreenNotification] {
+            watchers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    if self?.window?.occlusionState.contains(.visible) == true { self?.renewLink() }
+                    self?.schedule()
+                }
+            })
+        }
+        renewLink()
+        schedule()
+    }
+
+    /// A link made while the window was on no display, or on another one, may tick
+    /// slowly or not at all. Whether the app is active or the window key does not
+    /// matter: what can be seen runs at the screen's rate.
+    /// Whether it runs with the display now, for tests.
+    var runsWithTheDisplay: Bool { link?.isPaused == false }
+
+    private func renewLink() {
+        link?.invalidate()
         let made = displayLink(target: self, selector: #selector(tick))
         made.isPaused = true
         made.add(to: .main, forMode: .common)
         link = made
         rate = 0
-        schedule()
+        onTheirWay = []
     }
 
     /// Draws once, and goes on while something moves.
@@ -90,6 +116,8 @@ final class StrandView: NSView {
 
     @objc private func tick() {
         let now = StrandField.now
+        if TestRun.isOn, !field.isCalm, lastTick > 0, Self.ticks.count < 20_000 { Self.ticks.append(now - lastTick) }
+        lastTick = now
         let moves = field.advance(now)
         let isSeen = window?.occlusionState.contains(.visible) ?? false
         // A steady rim needs no pictures.
@@ -111,7 +139,13 @@ final class StrandView: NSView {
         fit()
         let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         field.dark = isDark
-        guard let drawable = metal.nextDrawable() else { return }
+        // One that never showed is not waited for longer than a second.
+        onTheirWay.removeAll { now - $0 > 1 }
+        guard onTheirWay.count < metal.maximumDrawableCount - 1, let drawable = metal.nextDrawable() else { return }
+        onTheirWay.append(now)
+        drawable.addPresentedHandler { [weak self] _ in
+            DispatchQueue.main.async { if self?.onTheirWay.isEmpty == false { self?.onTheirWay.removeFirst() } }
+        }
         let frame = StrandRenderer.Frame(
             size: bounds.size, scale: metal.contentsScale, now: now, dark: isDark, still: isStill)
         _ = renderer.draw(field, frame, into: drawable.texture) { $0.present(drawable) }
