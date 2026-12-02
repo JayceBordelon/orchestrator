@@ -102,6 +102,9 @@ public final class SessionStore: ObservableObject {
     private var timer: Task<Void, Never>?
     private var serverIdentity: ServerIdentity?
     private var startAttempted = false
+    /// Who opened whose task, and at which step of the journal that was read.
+    private var parents: [String: String] = [:]
+    private var parentsAt: UInt64?
     private var startingSince = Date()
     /// Who has the socket. For tests.
     var holder: @Sendable (String) -> UnixSocket.Holder = { UnixSocket.holder(of: $0) } { didSet { lastLook = nil } }
@@ -234,6 +237,11 @@ public final class SessionStore: ObservableObject {
         }
         startAttempted = false
         wasLive = true
+        // Rarely changes, and then with an event of the journal.
+        if parents.isEmpty || journal.last?.seq != parentsAt {
+            parents = await api.parents()
+            parentsAt = journal.last?.seq
+        }
         if let entries = try? await api.history(after: journal.last?.seq ?? 0) {
             // What happened before the app looked is history, not traffic.
             if hasHistory || seenUntil != nil, wasRead { onTraffic(entries.filter { $0.atMs > seenUntil ?? 0 }) }
@@ -462,7 +470,7 @@ public final class SessionStore: ObservableObject {
         }
         let built = RowBuilder.rows(
             snapshot: snapshot, journal: journal, screens: screens, places: places,
-            firstSeen: firstSeen, now: now)
+            firstSeen: firstSeen, now: now, parents: parents)
         let ordered = order.update(built, frozen: frozen)
         // Publishing only what changed keeps a quiet app quiet.
         if rows != ordered { rows = ordered }

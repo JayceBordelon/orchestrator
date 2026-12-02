@@ -260,8 +260,45 @@ final class RowTests: XCTestCase {
         let rows = build(try snapshot(status: "working"), [.spawned, .prompted, .working])
         XCTAssertEqual(rows.map(\.id), ["w1:p2"])
         XCTAssertEqual(rows[0].task, "Fix the failing tests in the parser.")
-        XCTAssertEqual(rows[0].parent, "w1:p1")
+        // Split from master's pane: the orchestrator is nobody's parent among the rows.
+        XCTAssertNil(rows[0].parent)
         XCTAssertEqual(rows[0].since, Date(timeIntervalSince1970: 2))
+    }
+
+    /// An agent with agents of its own: joined by who opened its task, else by the pane it
+    /// was split from, right after its parent, and never to the orchestrator or itself.
+    func testAChildStandsWithItsParent() throws {
+        func pane(_ n: Int) -> String {
+            #"{"pane_id":"w1:p\#(n)","terminal_id":"t\#(n)","workspace_id":"w1","tab_id":"w1:t\#(n)","agent_status":"working","revision":1}"#
+        }
+        func agent(_ n: Int, _ name: String, _ status: String) -> String {
+            #"{"pane_id":"w1:p\#(n)","terminal_id":"t\#(n)","workspace_id":"w1","tab_id":"w1:t\#(n)","name":"\#(name)","agent":"claude","agent_status":"\#(status)","state_change_seq":4,"revision":1,"focused":false}"#
+        }
+        let names = ["", "docs", "tests", "kid", "grandkid", "loop"]
+        let json = """
+            {"version":"0.9.6","protocol":22,"layouts":[],"workspaces":[{"workspace_id":"w1","label":"a"}],
+             "tabs":[\((1...6).map { #"{"tab_id":"w1:t\#($0)","workspace_id":"w1"}"# }.joined(separator: ","))],
+             "panes":[\((1...6).map(pane).joined(separator: ","))],
+             "agents":[\((2...6).map { agent($0, names[$0 - 1], $0 == 3 ? "blocked" : "working") }.joined(separator: ","))]}
+            """
+        let snapshot = try JSONDecoder().decode(SessionSnapshot.self, from: Data(json.utf8))
+        // grandkid was split from kid's pane, kid and loop have tasks opened by others.
+        let journal = [JournalEntry(seq: 1, atMs: 0, kind: .spawned, paneID: "w1:p5", parentPaneID: "w1:p4")]
+        let rows = RowBuilder.rows(
+            snapshot: snapshot, journal: journal, screens: [:], places: [:], firstSeen: [:], now: Date(),
+            parents: ["kid": "docs", "loop": "loop", "tests": "nobody-here"])
+        let by = Dictionary(uniqueKeysWithValues: rows.map { ($0.name, $0) })
+        XCTAssertEqual(by["kid"]?.parent, "w1:p2")
+        XCTAssertEqual(by["kid"]?.parentName, "docs")
+        XCTAssertEqual(by["grandkid"]?.parentName, "kid")
+        XCTAssertNil(by["loop"]?.parent, "nobody is its own")
+        XCTAssertNil(by["tests"]?.parent, "a parent that is no row is the orchestrator")
+        var order = RowOrder()
+        // tests asks, so it comes first, and each child right after its parent.
+        XCTAssertEqual(order.update(rows, frozen: false).map(\.name), ["tests", "docs", "kid", "grandkid", "loop"])
+        var circle = rows
+        circle[circle.firstIndex { $0.name == "docs" }!].parent = by["grandkid"]?.id
+        XCTAssertEqual(Set(RowOrder.joined(circle).map(\.id)), Set(rows.map(\.id)), "a circle loses nobody")
     }
 
     func testStates() throws {

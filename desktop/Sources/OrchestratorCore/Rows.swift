@@ -32,7 +32,10 @@ public struct AgentRow: Equatable, Identifiable, Sendable {
     public var repo: String?
     public var branch: String?
     public var cwd: String?
+    /// The agent that made it. Nil is the orchestrator.
     public var parent: String?
+    /// The name of that agent, as it is drawn.
+    public var parentName: String?
     public var question: Question?
     public var terminalID: String
     /// Nil where the agent never said.
@@ -80,7 +83,7 @@ public enum RowBuilder {
     /// Rows for every agent pane except master, in the order they were made.
     public static func rows(
         snapshot: SessionSnapshot, journal: [JournalEntry], screens: [String: String],
-        places: [String: Place], firstSeen: [String: Date], now: Date
+        places: [String: Place], firstSeen: [String: Date], now: Date, parents: [String: String] = [:]
     ) -> [AgentRow] {
         let master = snapshot.masterPane?.paneID
         let byPane = Dictionary(grouping: journal, by: \.paneID)
@@ -116,6 +119,17 @@ public enum RowBuilder {
                 question: state == .needsYou ? Question.detect(screen: screen) : nil,
                 terminalID: pane.terminalID))
             rows[rows.count - 1].progress = agent?.progress.map { progress(for: $0, state: state, now: now) }
+        }
+        // Its parent is who opened its task, else the pane it was split from. The
+        // orchestrator is nobody's parent here, and nobody is its own.
+        let byName = Dictionary(rows.map { ($0.name, $0.id) }) { first, _ in first }
+        let ids = Set(rows.map(\.id))
+        for index in rows.indices {
+            let told = parents[rows[index].name].flatMap { byName[$0] }
+            let split = rows[index].parent.flatMap { ids.contains($0) ? $0 : nil }
+            let parent = (told ?? split).flatMap { $0 == rows[index].id ? nil : $0 }
+            rows[index].parent = parent
+            rows[index].parentName = parent.flatMap { id in rows.first { $0.id == id }?.shownName }
         }
         return rows
     }
@@ -193,7 +207,27 @@ public struct RowOrder: Equatable, Sendable {
                 .sorted { ($0.element.state, $0.offset) < ($1.element.state, $1.offset) }
                 .map(\.element.id)
         }
-        return ids.compactMap { byID[$0] }
+        return Self.joined(ids.compactMap { byID[$0] })
+    }
+
+    /// Each child right after its parent, in the order they had among themselves.
+    static func joined(_ rows: [AgentRow]) -> [AgentRow] {
+        let ids = Set(rows.map(\.id))
+        var children: [String: [AgentRow]] = [:]
+        var top: [AgentRow] = []
+        for row in rows {
+            if let parent = row.parent, ids.contains(parent) { children[parent, default: []].append(row) } else { top.append(row) }
+        }
+        var out: [AgentRow] = [], seen: Set<String> = []
+        func put(_ row: AgentRow) {
+            guard seen.insert(row.id).inserted else { return }
+            out.append(row)
+            for child in children[row.id] ?? [] { put(child) }
+        }
+        top.forEach(put)
+        // A circle that nothing outside it leads to stays as it was.
+        rows.forEach(put)
+        return out
     }
 }
 

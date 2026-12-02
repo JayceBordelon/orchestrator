@@ -35,6 +35,7 @@ struct AgentCardText: View {
         }
         var left = height - inset.top - inset.bottom + 1
         left -= CGFloat(count(word, .body)) * line
+        left -= CGFloat(count(Self.made(row), .small)) * small
         // A name has up to three lines before what it says has any.
         let name = max(min(left, 3 * line), line)
         let drawn = Lines.layout(row.shownName, style: .title, scale: scale, room: room, tall: name)
@@ -52,6 +53,7 @@ struct AgentCardText: View {
         VStack(alignment: .leading, spacing: 0) {
             Lines(text: row.shownName, style: .title, room: room, tall: shares.name)
             StateLabel(state: row.state, word: word, room: room)
+            if !Self.made(row).isEmpty { Lines(text: Self.made(row), style: .small, color: Theme.muted, room: room) }
             if shares.task > 0, !row.task.isEmpty { Lines(text: row.task, room: room, most: shares.task).padding(.top, 2) }
             if shares.note > 0, !note.isEmpty {
                 Lines(text: note, style: .small, color: Theme.muted, room: room, most: shares.note)
@@ -71,7 +73,7 @@ struct AgentCardText: View {
         }
         let showsTask = width >= Stage.withTask * scale
         let task = notes && showsTask && !row.task.isEmpty ? tall(row.task, .body) + 2 : 0
-        return inset.top + inset.bottom + min(tall(row.shownName, .title), 3 * Lines.lineHeight(.title) * scale) + tall(row.word, .body) + task
+        return inset.top + inset.bottom + min(tall(row.shownName, .title), 3 * Lines.lineHeight(.title) * scale) + tall(row.word, .body) + tall(made(row), .small) + task
             + (notes ? tall(note(row, showsTask: showsTask), .small) : 0)
     }
 
@@ -79,6 +81,9 @@ struct AgentCardText: View {
     private var isNew: Bool { row.state == .working && row.prompt == nil && row.task.isEmpty && row.activity.isEmpty }
 
     private var note: String { hasNote ? Self.note(row, showsTask: showsTask) : "" }
+
+    /// Whose agent it is, when another agent made it.
+    static func made(_ row: AgentRow) -> String { row.parentName.map { "agent of \($0)" } ?? "" }
 
     static func note(_ row: AgentRow, showsTask: Bool) -> String {
         switch row.state {
@@ -216,7 +221,7 @@ struct AgentCard: View {
     /// In full, also what had no room.
     var hint: String {
         let time = Clock.short((now ?? Date()).timeIntervalSince(row.since))
-        let parts: [String] = [row.shownName, "\(row.word) for \(time)", row.task, AgentCardText.note(row, showsTask: true)]
+        let parts: [String] = [row.shownName, "\(row.word) for \(time)", AgentCardText.made(row), row.task, AgentCardText.note(row, showsTask: true)]
         return parts.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
@@ -228,6 +233,6 @@ struct AgentCard: View {
     var spoken: String {
         if row.state == .needsYou { return "\(row.shownName) needs you. Goes to your message." }
         let time = Clock.short((now ?? Date()).timeIntervalSince(row.since))
-        return "\(row.shownName), \(row.word) for \(time). \(row.task) \(row.activity) \(row.place)"
+        return "\(row.shownName), \(row.word) for \(time). \(row.parentName.map { "An agent of \($0). " } ?? "")\(row.task) \(row.activity) \(row.place)"
     }
 }

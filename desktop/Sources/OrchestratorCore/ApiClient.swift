@@ -20,7 +20,7 @@ public final class ApiClient: @unchecked Sendable {
 
     private let isWatched: Bool
     /// What a runtime that is only watched may be asked. Nothing here changes it.
-    static let reads: Set<String> = ["session.snapshot", "orchestration.history", "pane.read", "awake.get"]
+    static let reads: Set<String> = ["session.snapshot", "orchestration.history", "pane.read", "awake.get", "task.list"]
 
     public init(location: RuntimeLocation) {
         path = location.apiSocket
@@ -78,6 +78,16 @@ public final class ApiClient: @unchecked Sendable {
     public func snapshot() async throws -> SessionSnapshot {
         struct Reply: Decodable { var snapshot: SessionSnapshot }
         return try JSONDecoder().decode(Reply.self, from: await call("session.snapshot")).snapshot
+    }
+
+    /// Who opened whose task: agent to parent. None where the server has no task book.
+    public func parents() async -> [String: String] {
+        struct Task: Decodable { var agent: String; var parent: String? }
+        struct Reply: Decodable { var tasks: [Task] }
+        guard let data = try? await call("task.list"), let reply = try? JSONDecoder().decode(Reply.self, from: data) else { return [:] }
+        var parents: [String: String] = [:]
+        for task in reply.tasks { if let parent = task.parent { parents[task.agent] = parent } }
+        return parents
     }
 
     /// Nil when the server is older than the journal.

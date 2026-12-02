@@ -80,4 +80,13 @@ final class ProgressTests: XCTestCase {
 
 enum BreakerRigScreens {
     static let asks = "Do you want to run the tests?\n❯ 1. Yes\n  2. No\n\nEsc to cancel"
+
+    /// Whose agent it is is one small line, counted in the card's height and said.
+    func testAChildSaysWhoseAgentItIs() {
+        var row = AgentRow(id: "w1:p4", name: "kid", task: "Write the parser tests", state: .working, since: Date())
+        let alone = AgentCardText.natural(row, width: 240, scale: 1)
+        row.parentName = "docs"
+        XCTAssertEqual(AgentCardText.made(row), "agent of docs")
+        XCTAssertEqual(AgentCardText.natural(row, width: 240, scale: 1) - alone, Lines.lineHeight(.small), accuracy: 0.5)
+    }
 }
