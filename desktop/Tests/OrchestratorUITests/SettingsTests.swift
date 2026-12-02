@@ -211,7 +211,7 @@ final class SettingsTests: XCTestCase {
                 }
                 if page == .orchestrator {
                     rig.model.master = SessionUsage(model: "claude-opus-5-5", effort: "medium")
-                    rig.app.awake = AwakeTests.full
+                    rig.app.awake = AwakeTests.shipped
                 }
                 for (name, size) in [("wide", CGSize(width: 900, height: 620)), ("small", CGSize(width: 440, height: 326))] {
                     rig.open(size, dark: dark)
@@ -265,7 +265,7 @@ final class SettingsTests: XCTestCase {
                             rig.model.usage = [UsageRow(id: "a", name: long, usage: SessionUsage(model: "claude-opus-5-5", effort: "medium", context: 123_456, written: 1_480_000))]
                         }
                         if editing { rig.model.newMemory() }
-                        if page == .orchestrator { rig.app.awake = AwakeTests.full }
+                        if page == .orchestrator { rig.app.awake = AwakeTests.shipped }
                         rig.open(size, scale: scale)
                         XCTAssertEqual(rig.faults(), [], "\(page) \(size) \(scale) \(editing)")
                         cells += 1

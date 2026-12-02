@@ -6,6 +6,27 @@ import XCTest
 
 @MainActor
 final class AwakeTests: XCTestCase {
+    /// As the build that ships has it: no closed lid, with the choice kept from before.
+    static var shipped: Awake {
+        var awake = full
+        awake.lidAvailable = false
+        return awake
+    }
+
+    /// A build that can and one that can not hold a closed lid: the switches and the
+    /// lines that say what is held agree with it.
+    func testTheLidIsOnlyWhereTheBuildCanHoldIt() {
+        let can = AwakeTests.full, cannot = AwakeTests.shipped
+        XCTAssertTrue(AwakeChoice.switches(can).contains { $0.title == "Lid closed too" })
+        XCTAssertTrue(AwakeChoice.status(can).contains { $0.hasPrefix("Closed lid is") })
+        XCTAssertFalse(AwakeChoice.switches(cannot).contains { $0.title.hasPrefix("Lid closed") })
+        XCTAssertFalse(AwakeChoice.status(cannot).contains { $0.hasPrefix("Closed lid is") })
+        XCTAssertTrue(AwakeChoice.status(cannot).contains(AwakeChoice.noLid))
+        var never = AwakeTests.shipped
+        never.lid = false
+        XCTAssertFalse(AwakeChoice.status(never).contains(AwakeChoice.noLid), "said only where it was chosen")
+    }
+
     /// Everything there is to show.
     static var full: Awake {
         var awake = Awake(mode: .until)

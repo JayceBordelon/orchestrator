@@ -36,6 +36,8 @@ struct AwakeChoice: Equatable {
         return all
     }
 
+    static let noLid = "This build can not hold a closed lid"
+
     static func switches(_ awake: Awake) -> [AwakeChoice] {
         var all = [AwakeChoice(title: "Display too", change: .display(!awake.display), isOn: awake.display)]
         if awake.lidAvailable {
@@ -67,7 +69,12 @@ struct AwakeChoice: Equatable {
             lines.append("Awake" + names(awake.holders))
         }
         if awake.lid, !awake.lidNotReleased {
-            lines.append(awake.lidNow ? "Closed lid is held" : "Closed lid is not held" + reason(awake.lidWhy))
+            // A choice kept from a build that could, where this one can not.
+            if !awake.lidAvailable {
+                lines.append(Self.noLid)
+            } else {
+                lines.append(awake.lidNow ? "Closed lid is held" : "Closed lid is not held" + reason(awake.lidWhy))
+            }
         }
         return lines
     }
