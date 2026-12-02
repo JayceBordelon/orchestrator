@@ -620,7 +620,13 @@ fn cross_area_agent_process_survives_detach_and_reattach() {
     );
 
     // Use agent status surfaces directly instead of a generic sleep command.
-    pane_report_agent(&api_socket, &pane_id, "claude", "working", "cross-area-test");
+    pane_report_agent(
+        &api_socket,
+        &pane_id,
+        "claude",
+        "working",
+        "cross-area-test",
+    );
     assert!(
         wait_for_agent_status(&api_socket, &pane_id, "working", Duration::from_secs(3)),
         "pane agent status should become working before detach"
@@ -643,7 +649,13 @@ fn cross_area_agent_process_survives_detach_and_reattach() {
     // Transition to blocked and verify API + client surfaces both observe it.
     // The fake process remains visibly working, so blocked is the deterministic
     // higher-priority semantic transition for this cross-area projection test.
-    pane_report_agent(&api_socket, &pane_id, "claude", "blocked", "cross-area-test");
+    pane_report_agent(
+        &api_socket,
+        &pane_id,
+        "claude",
+        "blocked",
+        "cross-area-test",
+    );
     assert!(
         wait_for_agent_status(&api_socket, &pane_id, "blocked", Duration::from_secs(3)),
         "pane agent status should transition to blocked"

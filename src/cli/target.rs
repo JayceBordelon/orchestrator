@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::io;
 
 use crate::api::client::{ApiClient, ConnectionTarget};
-use crate::client::endpoint::{EndpointCatalog, SavedSshEndpoint};
+use crate::remote::endpoint::{EndpointCatalog, SavedSshEndpoint};
 
 thread_local! {
     // CLI dispatch is synchronous. Scope routing to this command, never the runtime or TUI.

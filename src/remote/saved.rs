@@ -47,7 +47,7 @@ pub(crate) fn connect_saved_ssh(
         Instant::now() + Duration::from_secs(5),
     )?;
     if let Some(metadata) = metadata {
-        crate::client::endpoint::SshMetadataCache::new(profile_id, target, session)?
+        crate::remote::endpoint::SshMetadataCache::new(profile_id, target, session)?
             .store(&metadata);
     }
     Ok(SavedSshStream {
@@ -59,7 +59,7 @@ pub(crate) fn connect_saved_ssh(
 pub(crate) struct SavedSshApiBridge {
     path: PathBuf,
     bridge: SshStdioBridge,
-    metadata_cache: crate::client::endpoint::SshMetadataCache,
+    metadata_cache: crate::remote::endpoint::SshMetadataCache,
     ssh: RemoteSsh,
     pub(crate) can_retry: bool,
     pub(crate) used_cached_metadata: bool,
@@ -76,7 +76,7 @@ impl SavedSshApiBridge {
         let ssh = validated_saved_ssh(profile_id, target, session)?;
         let mut can_retry = allow_retry;
         let metadata_cache =
-            crate::client::endpoint::SshMetadataCache::new(profile_id, target, session)?;
+            crate::remote::endpoint::SshMetadataCache::new(profile_id, target, session)?;
         let cached = use_cached_metadata.then(|| metadata_cache.load()).flatten();
         let used_cached_metadata = cached.is_some();
         let metadata = match cached {

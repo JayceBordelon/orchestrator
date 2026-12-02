@@ -5,7 +5,7 @@ use crossterm::style::{Attribute, SetAttribute};
 use crossterm::{cursor, execute, terminal};
 use serde::Serialize;
 
-use crate::client::endpoint::{EndpointCatalog, ProfileId, MAX_LABEL_BYTES};
+use crate::remote::endpoint::{EndpointCatalog, ProfileId, MAX_LABEL_BYTES};
 
 const HELP: &str = "Usage:
   orchestrator machine list [--json]
@@ -382,7 +382,7 @@ fn add(args: &[String]) -> std::io::Result<i32> {
         ))
     })?;
     if let Some(metadata) = metadata {
-        crate::client::endpoint::SshMetadataCache::new(id.as_str(), &target, &session)?
+        crate::remote::endpoint::SshMetadataCache::new(id.as_str(), &target, &session)?
             .store(&metadata);
     }
     println!("Saved SSH machine {id}. Remote server is ready.");
@@ -512,7 +512,7 @@ fn remove(args: &[String]) -> std::io::Result<i32> {
         .iter()
         .find(|profile| profile.id == id)
         .map(|profile| {
-            crate::client::endpoint::SshMetadataCache::new(
+            crate::remote::endpoint::SshMetadataCache::new(
                 id.as_str(),
                 &profile.target,
                 &profile.session,

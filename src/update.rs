@@ -2077,7 +2077,7 @@ pub fn self_update(options: SelfUpdateOptions) -> Result<Version, String> {
 }
 
 fn print_saved_machine_update_notice() {
-    let profiles = match crate::client::endpoint::EndpointCatalog::load_profiles() {
+    let profiles = match crate::remote::endpoint::EndpointCatalog::load_profiles() {
         Ok(profiles) => profiles,
         Err(error) => {
             tracing::debug!(%error, "skipping saved machine update notice");
@@ -2090,7 +2090,7 @@ fn print_saved_machine_update_notice() {
 }
 
 fn saved_machine_update_notice_lines(
-    profiles: &[crate::client::endpoint::SavedSshEndpoint],
+    profiles: &[crate::remote::endpoint::SavedSshEndpoint],
 ) -> Vec<String> {
     let mut targets: Vec<&str> = Vec::new();
     let mut labels: Vec<&str> = Vec::new();
@@ -2570,9 +2570,9 @@ mod tests {
         label: &str,
         target: &str,
         enabled: bool,
-    ) -> crate::client::endpoint::SavedSshEndpoint {
+    ) -> crate::remote::endpoint::SavedSshEndpoint {
         let mut profile =
-            crate::client::endpoint::SavedSshEndpoint::new(label, target, "default").unwrap();
+            crate::remote::endpoint::SavedSshEndpoint::new(label, target, "default").unwrap();
         profile.enabled = enabled;
         profile
     }

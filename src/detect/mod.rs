@@ -385,11 +385,7 @@ fn wrapped_agent_name_from_runtime_argv(runtime: &str, argv: Option<&[String]>) 
     }
 }
 
-
-
 // Short installer source captured in #4910. Only the installation root varies.
-
-
 
 fn script_arg_agent_name(
     argv: &[String],
@@ -543,9 +539,6 @@ fn agent_name_from_known_package_path(path: &str) -> Option<String> {
     None
 }
 
-
-
-
 fn resolved_agent_name_from_path_token(token: &str) -> Option<String> {
     let path = std::path::Path::new(token);
     if path.components().count() < 2 {
@@ -639,10 +632,7 @@ mod tests {
         }
     }
 
-
     // ---- Agent identification ----
-
-
 
     #[test]
     fn every_agent_label_round_trips_through_canonical_and_alias_parsers() {
@@ -653,7 +643,6 @@ mod tests {
         }
     }
 
-
     #[test]
     fn canonical_agent_labels_are_strict() {
         assert_eq!(parse_canonical_agent_label("claude-code"), None);
@@ -661,8 +650,6 @@ mod tests {
         assert_eq!(parse_canonical_agent_label(" pi "), None);
         assert_eq!(parse_canonical_agent_label("opencode.exe"), None);
     }
-
-
 
     #[test]
     fn identify_unknown_processes() {
@@ -678,14 +665,6 @@ mod tests {
         assert_eq!(identify_agent("muse-bin-"), None);
         assert_eq!(identify_agent("muse-binary"), None);
     }
-
-
-
-
-
-
-
-
 
     #[test]
     fn identify_agent_in_job_prefers_recognized_process_group_leader() {
@@ -703,18 +682,6 @@ mod tests {
         );
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
     #[test]
     fn identify_agent_in_job_canonicalizes_nix_wrapped_aliases_from_cmdline_argv0() {
         let job = crate::platform::ForegroundJob {
@@ -731,12 +698,6 @@ mod tests {
             Some((Agent::Claude, "claude".to_string()))
         );
     }
-
-
-
-
-
-
 
     #[test]
     fn identify_agent_in_job_ignores_non_cli_pi_package_scripts() {
@@ -762,9 +723,6 @@ mod tests {
     // A plain shell pane launched with Orchestrator's injected prompt integration
     // must still classify as a shell, not an agent, even though its argv now
     // carries a -Command payload.
-
-
-
 
     #[test]
     fn wrapped_agent_name_from_runtime_argv_ignores_plain_shell_flags() {
@@ -816,17 +774,13 @@ mod tests {
         assert_eq!(identify_agent_in_job(&job), None);
     }
 
-
-
     #[test]
     fn cmdline_argv0_agent_name_requires_exact_agent_basename() {
         assert_eq!(cmdline_argv0_agent_name("/tmp/my-codex-helper"), None);
     }
 
     #[cfg(unix)]
-
     // ---- Screen detection routing ----
-
     #[test]
     fn no_agent_returns_unknown() {
         assert_eq!(detect_state(None, "anything"), AgentState::Unknown);
@@ -915,7 +869,6 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-
     #[cfg(target_os = "linux")]
     #[test]
     fn pane_shell_is_idle_tracks_foreground_command() {
@@ -1096,7 +1049,15 @@ mod tests {
         assert_eq!(identify_agent("claude-code"), Some(Agent::Claude));
         assert_eq!(identify_agent("Claude"), Some(Agent::Claude));
         assert_eq!(identify_agent("/usr/local/bin/claude"), Some(Agent::Claude));
-        for other in ["pi", "codex", "gemini", "opencode", "cursor-agent", "qwen", "letta"] {
+        for other in [
+            "pi",
+            "codex",
+            "gemini",
+            "opencode",
+            "cursor-agent",
+            "qwen",
+            "letta",
+        ] {
             assert_eq!(identify_agent(other), None, "{other}");
         }
         assert_eq!(identify_agent("bash"), None);

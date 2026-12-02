@@ -60,8 +60,8 @@ product name	src/cli/plugin.rs	13	a plugin's build step, which makes software
 product name	src/cli/target.rs	1	sample data of a test: a folder, host, label or user called build
 product name	src/cli/worktree.rs	2	sample data of a test: a folder, host, label or user called build
 product name	src/client/catalog_reload.rs	2	sample data of a test: a folder, host, label or user called build
-product name	src/client/endpoint/catalog.rs	14	sample data of a test: a folder, host, label or user called build
-product name	src/client/endpoint/ssh_metadata.rs	2	the name of before is still accepted here
+product name	src/remote/endpoint/catalog.rs	14	sample data of a test: a folder, host, label or user called build
+product name	src/remote/endpoint/ssh_metadata.rs	2	the name of before is still accepted here
 product name	src/client/endpoint/supervisor.rs	1	sample data of a test: a folder, host, label or user called build
 product name	src/client/shell/board/shots.rs	1	sample data of a test: a folder, host, label or user called build
 product name	src/client/shell/board/tests.rs	1	sample data of a test: a folder, host, label or user called build

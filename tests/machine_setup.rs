@@ -328,8 +328,6 @@ fn machine_add_fresh_host_offers_installation_and_cancellation_saves_nothing() {
     assert!(result.actions.is_empty(), "{}", result.output);
 }
 
-
-
 #[test]
 fn machine_add_discovers_sessions_once_and_prepares_the_selected_session() {
     for (sessions, selection, expected) in [

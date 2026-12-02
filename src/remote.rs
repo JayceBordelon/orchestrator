@@ -1,5 +1,6 @@
 mod args;
 mod attach;
+pub(crate) mod endpoint;
 mod host;
 mod process;
 mod restart_policy;

@@ -807,7 +807,6 @@ path = "claude.toml"
         });
     }
 
-
     #[test]
     fn cache_reload_ignores_retained_status_for_unchecked_agent() {
         with_state_dir("cache-reload-ignores-retained-status", || {

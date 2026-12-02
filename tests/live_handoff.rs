@@ -1452,7 +1452,6 @@ fn live_handoff_accepts_canonical_pane_id_from_child_env() {
     cleanup_test_base(&base);
 }
 
-
 #[test]
 fn live_handoff_keeps_agent_started_pane_after_agent_exits() {
     use std::os::unix::fs::PermissionsExt;

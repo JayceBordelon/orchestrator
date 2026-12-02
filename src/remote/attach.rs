@@ -66,7 +66,7 @@ pub(crate) fn run_remote(remote: RemoteLaunch) -> io::Result<()> {
         .config
         .remote
         .manage_ssh_config;
-    let require_surface_interest = crate::client::endpoint::EndpointCatalog::load()
+    let require_surface_interest = crate::remote::endpoint::EndpointCatalog::load()
         .map(|catalog| catalog.contains_enabled_target_session(&remote.target, &session_name))
         .unwrap_or(false);
     let remote_ssh = RemoteSsh::new(
@@ -211,7 +211,7 @@ impl SavedSshSetup {
     pub(crate) fn prepare(
         mut self,
         session_name: &str,
-    ) -> io::Result<Option<crate::client::endpoint::SshMachineMetadata>> {
+    ) -> io::Result<Option<crate::remote::endpoint::SshMachineMetadata>> {
         crate::session::validate_name(session_name)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
         self.ssh.session_name = session_name.to_owned();
@@ -449,9 +449,9 @@ pub(super) struct RemoteOrchestrator {
 }
 
 impl RemoteOrchestrator {
-    pub(super) fn machine_metadata(&self) -> Option<crate::client::endpoint::SshMachineMetadata> {
+    pub(super) fn machine_metadata(&self) -> Option<crate::remote::endpoint::SshMachineMetadata> {
         let executable = self.resolved_executable.clone()?;
-        let metadata = crate::client::endpoint::SshMachineMetadata {
+        let metadata = crate::remote::endpoint::SshMachineMetadata {
             os: self.platform.os.to_owned(),
             executable,
         };
@@ -1331,14 +1331,14 @@ pub(super) fn find_installed_remote_orchestrator(
 pub(super) fn discover_remote_api_metadata(
     ssh: &RemoteSsh,
     session: &str,
-) -> io::Result<crate::client::endpoint::SshMachineMetadata> {
+) -> io::Result<crate::remote::endpoint::SshMachineMetadata> {
     let platform = detect_remote_platform(ssh)?.platform;
     // Delivered on stdin (`/bin/sh -s`) so the login shell does not expand it.
     let output = ssh.sh_output(&posix_remote_api_discovery_script(&platform, session))?;
     if !output.status.success() {
         return Err(command_failed("remote binary discovery failed", &output));
     }
-    let metadata = crate::client::endpoint::SshMachineMetadata {
+    let metadata = crate::remote::endpoint::SshMachineMetadata {
         os: platform.os.to_owned(),
         executable: String::from_utf8_lossy(&output.stdout).trim().to_owned(),
     };
@@ -2444,7 +2444,7 @@ exit 2"#,
 pub(super) const STALE_API_METADATA: &str = "build-machine-metadata-stale-v1";
 
 pub(super) fn cached_remote_api_command(
-    metadata: &crate::client::endpoint::SshMachineMetadata,
+    metadata: &crate::remote::endpoint::SshMachineMetadata,
     session: &str,
 ) -> String {
     let path = shell_quote(&metadata.executable);
@@ -4155,7 +4155,7 @@ mod tests {
             "/opt/orchestrator\"quote/build",
         ] {
             let command = cached_remote_api_command(
-                &crate::client::endpoint::SshMachineMetadata {
+                &crate::remote::endpoint::SshMachineMetadata {
                     os: "linux".into(),
                     executable: executable.into(),
                 },
@@ -4227,7 +4227,7 @@ mod tests {
             child.wait_with_output().unwrap()
         };
 
-        let metadata = || crate::client::endpoint::SshMachineMetadata {
+        let metadata = || crate::remote::endpoint::SshMachineMetadata {
             os: "linux".into(),
             executable: executable.display().to_string(),
         };

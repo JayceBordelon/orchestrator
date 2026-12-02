@@ -476,7 +476,10 @@ fn compiled_rules_are_shared_until_manifest_reload() {
                         reloaded.compiled_rules.as_ptr()
                     );
                     for _ in 0..8 {
-                        assert_eq!(detect(Agent::Claude, "new-ready").state, AgentState::Working);
+                        assert_eq!(
+                            detect(Agent::Claude, "new-ready").state,
+                            AgentState::Working
+                        );
                     }
                 });
             }
