@@ -407,6 +407,49 @@ final class InputTests: XCTestCase {
 
     /// In a window that is never shown: who has the cursor, at the start, after
     /// a click in a pane, after a sheet, and when the orchestrator asks.
+    /// Send and Enter are one way, and there is nothing to send when the field is empty.
+    /// Shift Enter is a new line. In a window that is never shown.
+    func testSendAndEnterDoTheSame() throws {
+        let model = PictureTests().model()
+        model.store.show(phase: .live, rows: [], journal: [], master: PictureTests.master, masterState: .working)
+        let window = MainWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let stage = StageView(model: model, settings: StageSettings(scale: 1, now: PictureTests.now))
+        window.contentView = stage
+        stage.layoutSubtreeIfNeeded()
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        settle()
+        let field = try XCTUnwrap(MockupGateTests.findAll(MessageText.self, in: stage).first)
+        func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 1, windowNumber: window.windowNumber, context: nil,
+                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: code)!
+        }
+        XCTAssertFalse(model.canSend, "empty")
+        field.keyDown(with: key(36))
+        XCTAssertEqual(model.outbox, [], "Enter on nothing sends nothing")
+        field.put("by Enter")
+        settle()
+        XCTAssertTrue(model.canSend)
+        field.keyDown(with: key(36))
+        settle()
+        XCTAssertEqual(model.outbox, ["by Enter"], "queued while the orchestrator works")
+        XCTAssertEqual(field.string, "")
+        XCTAssertFalse(model.canSend)
+        field.put("by the button")
+        field.keyDown(with: key(36, .shift))
+        settle()
+        XCTAssertEqual(model.outbox, ["by Enter"], "Shift Enter sends nothing")
+        XCTAssertTrue(field.string.contains("\n"))
+        // What the button does.
+        model.sendMessage()
+        settle()
+        XCTAssertEqual(model.outbox, ["by Enter", "by the button"])
+        XCTAssertEqual(field.string, "")
+    }
+
     func testTheCursorIsInTheMessage() {
         let model = PictureTests().model()
         let window = MainWindow(
