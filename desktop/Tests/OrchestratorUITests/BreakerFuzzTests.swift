@@ -113,7 +113,7 @@ final class BreakerFuzzTests: XCTestCase {
                 }
                 last = Dictionary(frames.map { ($0.id, $0.frame) }) { a, _ in a }
                 lastPane = rig.stage.frames.pane
-                if step % 3 == 0, report(Oracles.places(rig)) { return out }
+                if step % 3 == 0, report(Oracles.places(rig) + Oracles.inside(rig)) { return out }
                 if !moves, step > 2 { explained = false; break }
             }
             stillMoves = explained
@@ -133,6 +133,7 @@ final class BreakerFuzzTests: XCTestCase {
         if report(Oracles.inSight(rig)) { return out }
         if report(Oracles.shortened(rig)) { return out }
         if report(Oracles.lastLine(rig)) { return out }
+        if report(Oracles.inside(rig)) { return out }
         if report(Oracles.askedElsewhere(rig)) { return out }
         if report(Oracles.form(rig)) { return out }
         if rig.cards.count <= 12 || item.seed % 10 == 0 || only?.hasPrefix("read:") == true, report(BreakerReader.check(rig)) { return out }

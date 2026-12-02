@@ -109,9 +109,9 @@ final class BreakerPlantTests: XCTestCase {
             // A short last line ('4,') that is not drawn: the reader can not see it is
             // gone, the ink that ends a line short does.
             Plant(rule: "a card's line is drawn outside its card") { rig in
-                // The card drawn a line shorter than its texts, as while it grows.
+                // The card clips its last line through the middle, as while it grows.
                 let (bottom, last, _) = Oracles.laidOut(rig.cards[1])
-                rig.cards[1].host.superview!.frame.size.height = bottom - last
+                rig.cards[1].host.superview!.frame.size.height = bottom - last / 2
             },
             Plant(rule: "a card's last line is not drawn") { rig in
                 self.recard(rig, 1) { row in row.name = "audit"; row.parentName = nil; row.state = .idle; row.activity = "error: could not parse session.json at line 4," }

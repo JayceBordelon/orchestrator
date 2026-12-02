@@ -571,10 +571,26 @@ enum Oracles {
     /// look-dark-photo on 79dc1004).
     static func inside(_ rig: BreakerRig) -> [Violation] {
         for card in rig.cards where card.card.form == .cards && card.frame.width > 40 {
-            guard (card.host.superview?.alphaValue ?? 0) > 0.5, card.host.superview?.isHidden == false else { continue }
-            let (bottom, last, lines) = laidOut(card)
-            if bottom - 0.25 * last > card.frame.height + 0.5 {
-                return [Violation(kind: "a card's line is drawn outside its card", detail: "\(card.id) \(card.card.row.name.prefix(30)): texts end at \(Int(bottom)), the card at \(Int(card.frame.height)), \(lines), laid out \(card.card.height.map { "\(Int($0))" } ?? "natural") high and \(Int(card.card.width)) wide, drawn \(Int(card.frame.width)) wide")]
+            guard let around = card.host.superview, around.alphaValue > 0.5, !around.isHidden else { continue }
+            // What shows of the texts ends where the card clips them and where its glass
+            // ends, both from the card's top. A card that grows reveals its lines inside
+            // both (seed 194). A line seen under the glass, or cut through by the clip,
+            // is a fault (B66).
+            let clip = around.bounds.height
+            let pane = rig.stage.shownPanes.filter { abs($0.frame.midX - card.frame.midX) < 1 && abs($0.frame.width - card.frame.width) < 1 }
+                .min { abs($0.frame.minY - card.frame.minY) < abs($1.frame.minY - card.frame.minY) }
+            let glass = pane.map { $0.frame.maxY - card.frame.minY } ?? clip
+            let host = card.host.frame, foot = host.height - 12
+            guard min(clip, foot) > 20, glass < host.height || clip < foot, let pixels = rig.ink(card.host, 1) else { continue }
+            func ink(_ from: CGFloat, _ to: CGFloat) -> Bool {
+                let a = max(0, from - host.minY), b = min(foot, to - host.minY)
+                return a < b && pixels.hasInk(CGRect(x: 8, y: a, width: host.width - 16, height: b - a))
+            }
+            let under = glass + 2 < clip && ink(glass + 2, min(clip, foot + host.minY))
+            let cut = clip < foot + host.minY && ink(clip - 2, clip) && ink(clip, clip + 2)
+            if under || cut {
+                let (bottom, _, lines) = laidOut(card)
+                return [Violation(kind: "a card's line is drawn outside its card", detail: "\(card.id) \(card.card.row.name.prefix(30)): \(under ? "ink under its glass" : "a line cut through"), glass ends at \(Int(glass)), the card clips at \(Int(clip)), texts end at \(Int(bottom)), host \(Int(host.minY)) to \(Int(host.maxY)), \(lines), laid out \(card.card.height.map { "\(Int($0))" } ?? "natural") high and \(Int(card.card.width)) wide, drawn \(Int(card.frame.width)) wide")]
             }
         }
         return []
