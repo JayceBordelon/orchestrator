@@ -308,6 +308,27 @@ enum CaptureSession {
 
     private static func wait(_ seconds: Double) async { try? await Task.sleep(for: .milliseconds(Int(seconds * 1000))) }
 
+    /// Whether what moves came to rest within so many seconds.
+    private static func rest(_ seconds: Double) async -> Bool {
+        guard let model = (NSApp.delegate as? AppDelegate)?.modelForTests else { return false }
+        let end = CACurrentMediaTime() + seconds
+        while !model.strands.isCalm, CACurrentMediaTime() < end { await wait(0.05) }
+        return model.strands.isCalm
+    }
+
+    /// The time between ticks while something moved. What can be seen moves at the
+    /// screen's rate, key or not, active or not: at 60 a frame is 16.7 ms.
+    private static func ticks(_ name: String, _ window: NSWindow) -> String {
+        let sorted = StrandView.ticks.sorted()
+        StrandView.ticks = []
+        guard sorted.count > 10 else { return "ticks while moving, \(name): too few (\(sorted.count))" }
+        let p99 = sorted[sorted.count * 99 / 100]
+        return String(
+            format: "%@ ticks while moving, %@: %d, p50 %.1f ms, p99 %.1f ms, max %.1f ms, key %@, active %@",
+            p99 <= 0.034 ? "ok" : "FAULT", name, sorted.count, sorted[sorted.count / 2] * 1000, p99 * 1000,
+            sorted[sorted.count - 1] * 1000, window.isKeyWindow ? "yes" : "no", NSApp.isActive ? "yes" : "no")
+    }
+
     /// Five seconds to take the hands off, in the window itself.
     private static func countdown(_ window: NSWindow) async {
         let panel = NSWindow(
@@ -352,6 +373,7 @@ enum CaptureSession {
         defer { Preferences.textScale = scale }
         func say(_ line: String) { report.append(line) }
         // In the order of what matters, in case it stops early.
+        StrandView.ticks = []
         window.setFrame(screen.visibleFrame.insetBy(dx: 60, dy: 40), display: true)
         // A program of the background has no menus and no full screen.
         NSApp.setActivationPolicy(.regular)
@@ -364,9 +386,15 @@ enum CaptureSession {
         for look in ["dark", "light"] {
             for backdrop in ["/System/Library/CoreServices/DefaultDesktop.heic", "white", "black", "red", "blue"] {
                 guard await show(backdrop, look, window) else { say("MISSING \(look) \(backdrop)"); continue }
-                picture("look-\(look)-\(backdrop.hasPrefix("/") ? "photo" : backdrop)", window, directory)
+                let name = "look-\(look)-\(backdrop.hasPrefix("/") ? "photo" : backdrop)"
+                // A picture of a row on its way says nothing of the row (F1).
+                if await !rest(2) { say("FAULT \(name): the row still moves after 2 s") }
+                picture(name, window, directory)
             }
         }
+        say(ticks("looks", window))
+        // A short run of the looks alone, when only they are asked for again.
+        guard ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_ONLY"] != "looks" else { return }
         // Light on strands, from real events the script makes meanwhile.
         _ = await show("warm", "dark", window)
         var begin = use()
@@ -377,7 +405,9 @@ enum CaptureSession {
         begin = use()
         await wait(8)
         say("at rest: " + since(begin) + ", strand pictures \(StrandView.drawn - before), world pictures \(WorldView.drawn - world)")
+        StrandView.ticks = []
         await resize(window)
+        say(ticks("resize", window))
         picture("resized", window, directory)
         // Only the half's own size. Another app's window is not ours to move.
         let whole = window.frame, seen = screen.visibleFrame
@@ -502,24 +532,35 @@ enum CaptureSession {
     /// What VoiceOver would be told of a window, in its order. VoiceOver itself is
     /// the person's, and is not turned on.
     private static func voice(_ window: NSWindow, _ directory: String, _ name: String) {
+        let (lines, silent) = spoken(window)
+        try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        try? lines.joined(separator: "\n").write(toFile: "\(directory)/voiceover-\(name).txt", atomically: true, encoding: .utf8)
+        // SwiftUI makes its elements only for a client such as VoiceOver itself, so
+        // what is read here is no proof either way. Jayce skipped the row (Dec 2).
+        report.append("NOT RUN voiceover \(name): skipped by Jayce, Dec 2 (\(lines.count) elements read in process, \(silent) controls without a word)")
+    }
+
+    /// The elements of a window in VoiceOver's order, and how many controls say nothing.
+    static func spoken(_ window: NSWindow) -> (lines: [String], silent: Int) {
         var lines: [String] = [], silent = 0
+        // Through the attributes, as VoiceOver asks: SwiftUI's own elements answer
+        // those, and are no NSAccessibilityProtocol.
         func walk(_ element: Any, _ depth: Int) {
-            guard depth < 24, lines.count < 2000, let item = element as? NSAccessibilityProtocol else { return }
-            if item.isAccessibilityElement() {
-                let role = item.accessibilityRole()?.rawValue ?? "", label = item.accessibilityLabel() ?? ""
-                let value = (item.accessibilityValue() as? String) ?? item.accessibilityTitle() ?? ""
+            guard depth < 24, lines.count < 2000, let item = element as? NSObject else { return }
+            func text(_ name: NSAccessibility.Attribute) -> String { (item.accessibilityAttributeValue(name) as? String) ?? "" }
+            if !item.accessibilityIsIgnored() {
+                let role = text(.role), label = text(.description)
+                let value = text(.value).isEmpty ? text(.title) : text(.value)
                 let acts = ["AXButton", "AXTextField", "AXTextArea", "AXCheckBox", "AXSlider", "AXPopUpButton"].contains(role)
                 // The window's own three are the system's to say.
-                let own = item.accessibilitySubrole() != nil
+                let own = !text(.subrole).isEmpty && role == "AXButton" && depth <= 1
                 if acts, !own, label.isEmpty, value.isEmpty { silent += 1 }
                 lines.append(String(repeating: " ", count: depth) + [role, label, String(value.prefix(80))].filter { !$0.isEmpty }.joined(separator: ", "))
             }
-            for child in item.accessibilityChildren() ?? [] { walk(child, depth + 1) }
+            for child in item.accessibilityAttributeValue(.children) as? [Any] ?? [] { walk(child, depth + 1) }
         }
         walk(window, 0)
-        try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
-        try? lines.joined(separator: "\n").write(toFile: "\(directory)/voiceover-\(name).txt", atomically: true, encoding: .utf8)
-        report.append("\(TestRun.isHidden ? "NOT PROVEN hidden:" : silent == 0 && lines.count > 10 ? "ok" : "FAULT") voiceover \(name): \(lines.count) elements, \(silent) controls without a word")
+        return (lines, silent)
     }
 
     private struct Use { var time: Double, cpu: Double }

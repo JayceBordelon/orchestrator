@@ -2,6 +2,7 @@
 # Every picture that needs the screen, in one run of at most five minutes.
 #   captures <out dir> --jayce-agreed
 #   captures <out dir> --prove           what can be proven without a window
+#   captures <out dir> --jayce-agreed looks   the ten looks alone, about a minute
 # Only when the person at the Mac says so. It builds first, then waits up to ten
 # minutes for an unlocked screen nobody touched for 20 seconds, counts five
 # seconds down, stops at any key or mouse move, and takes everything down.
@@ -49,7 +50,7 @@ for _ in $(seq 600); do
     sleep 1
 done
 [ $free = 1 ] || { echo "not started: the Mac was in use or locked for ten minutes" >&2; exit 3; }
-"$run" env ORCHESTRATOR_RT_UI_SESSION=1 ORCHESTRATOR_RT_UI_SHOTS="$out/shots" "$app/Contents/MacOS/orchestrator-desktop" >/dev/null 2>&1 & pid=$!
+"$run" env ORCHESTRATOR_RT_UI_SESSION=1 ORCHESTRATOR_RT_UI_ONLY="${3:-all}" ORCHESTRATOR_RT_UI_SHOTS="$out/shots" "$app/Contents/MacOS/orchestrator-desktop" >/dev/null 2>&1 & pid=$!
 begin=$(date +%s)
 while kill -0 "$pid" 2>/dev/null; do
     if [ -e "$out/shots/FILMING" ]; then
