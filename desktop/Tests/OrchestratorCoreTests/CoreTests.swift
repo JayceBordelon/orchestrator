@@ -188,6 +188,15 @@ final class QuestionTests: XCTestCase {
             "Both tests are red, so I look.")
         XCTAssertEqual(
             Activity.line(screen: "⏺ Three things:\n  1. one\n  2. two", state: .done), "Three things:")
+        // B58. A wrapped row that starts with an option of a command, a sign or a
+        // quote mark is the same sentence. Only a mark with a space after it is a list.
+        XCTAssertEqual(
+            Activity.line(screen: "⏺ ZAL https://example.com/a?b=c\n  --dangerously-skip-permissions --model claude-opus-5-5", state: .idle),
+            "ZAL https://example.com/a?b=c --dangerously-skip-permissions --model claude-opus-5-5")
+        XCTAssertEqual(Activity.line(screen: "⏺ It costs\n  +4 MB and\n  >3 s", state: .idle), "It costs +4 MB and >3 s")
+        XCTAssertEqual(Activity.line(screen: "⏺ Two things:\n  - one\n  + two", state: .done), "Two things:")
+        XCTAssertEqual(Activity.line(screen: "⏺ Here:\n  > quoted", state: .done), "Here:")
+        XCTAssertEqual(Activity.line(screen: "⏺ Before\n  ---", state: .done), "Before")
         let long = String(repeating: "word ", count: 30) + "end."
         XCTAssertEqual(Activity.line(screen: "⏺ \(long) And more.", state: .done), long)
         XCTAssertEqual(
