@@ -354,6 +354,16 @@ struct BreakerCase {
                 events.append(.progress(p.below(40), done, total, p.pick(["", "Reading the config", "n", Sample.said(&p), p.pick(Sample.sentences)]), p.pick([0, 1, 14, 15, 16, 47, 600, 100_000, -60])))
             }
         }
+        // One that finished, was told more and is gone before it began (state 'ended'), at
+        // any place among the events, sometimes back after that. Numbers of its own too.
+        var e = Seeded(seed ^ 0x65_6E64)
+        if e.chance(0.3) {
+            for _ in 0..<(1 + e.below(2)) {
+                let at = e.below(40), place = e.below(events.count + 1)
+                events.insert(.end(at), at: place)
+                if e.chance(0.3) { events.insert(.comeBack(at), at: place + 1 + e.below(events.count - place)) }
+            }
+        }
     }
 
     static func event(_ r: inout Seeded) -> BreakerWorld.Event {
