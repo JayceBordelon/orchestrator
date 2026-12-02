@@ -117,19 +117,6 @@ final class InputTests: XCTestCase {
         server.stop()
     }
 
-    func testAClickGivesTheTerminalTheKeys() {
-        let (server, window, host) = make()
-        window.makeFirstResponder(nil)
-        let event = NSEvent.mouseEvent(
-            with: .leftMouseDown, location: NSPoint(x: 200, y: 200), modifierFlags: [], timestamp: 5,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-        XCTAssertTrue(host.hitTest(NSPoint(x: 200, y: 200)) === host)
-        host.mouseDown(with: event)
-        XCTAssertTrue(window.firstResponder === host.screen)
-        host.disconnect()
-        server.stop()
-    }
-
     func testAHundredThousandCharactersArePastedWhole() {
         let (server, _, host) = make()
         let text = String(repeating: "0123456789", count: 10_000)
@@ -238,8 +225,9 @@ final class InputTests: XCTestCase {
             // There is no server here, so an idle one can not take it.
             try? await Task.sleep(for: .milliseconds(400))
             switch state {
-            case .working:
-                XCTAssertEqual(model.outbox, ["Look at the race."])
+            // While it asks itself, the answer is on its card and the text waits its turn.
+            case .working, .blocked:
+                XCTAssertEqual(model.outbox, ["Look at the race."], "\(state)")
                 XCTAssertEqual(model.draft, "")
                 model.editQueued(0)
                 XCTAssertEqual(model.draft, "Look at the race.")
@@ -405,138 +393,6 @@ final class InputTests: XCTestCase {
         return host
     }
 
-    /// In a window that is never shown: who has the cursor, at the start, after
-    /// a click in a pane, after a sheet, and when the orchestrator asks.
-    /// Send and Enter are one way, and there is nothing to send when the field is empty.
-    /// Shift Enter is a new line. In a window that is never shown.
-    func testSendAndEnterDoTheSame() throws {
-        let model = PictureTests().model()
-        model.store.show(phase: .live, rows: [], journal: [], master: PictureTests.master, masterState: .working)
-        let window = MainWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        let stage = StageView(model: model, settings: StageSettings(scale: 1, now: PictureTests.now))
-        window.contentView = stage
-        stage.layoutSubtreeIfNeeded()
-        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-        settle()
-        let field = try XCTUnwrap(MockupGateTests.findAll(MessageText.self, in: stage).first)
-        func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
-            NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 1, windowNumber: window.windowNumber, context: nil,
-                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: code)!
-        }
-        XCTAssertFalse(model.canSend, "empty")
-        field.keyDown(with: key(36))
-        XCTAssertEqual(model.outbox, [], "Enter on nothing sends nothing")
-        field.put("by Enter")
-        settle()
-        XCTAssertTrue(model.canSend)
-        field.keyDown(with: key(36))
-        settle()
-        XCTAssertEqual(model.outbox, ["by Enter"], "queued while the orchestrator works")
-        XCTAssertEqual(field.string, "")
-        XCTAssertFalse(model.canSend)
-        field.put("by the button")
-        field.keyDown(with: key(36, .shift))
-        settle()
-        XCTAssertEqual(model.outbox, ["by Enter"], "Shift Enter sends nothing")
-        XCTAssertTrue(field.string.contains("\n"))
-        // What the button does.
-        model.sendMessage()
-        settle()
-        XCTAssertEqual(model.outbox, ["by Enter", "by the button"])
-        XCTAssertEqual(field.string, "")
-    }
-
-    /// An input method has Enter and the arrows while it composes: nothing is sent and
-    /// nothing is recalled until the text is committed, then Enter sends it.
-    func testAnInputMethodKeepsItsKeys() throws {
-        let model = PictureTests().model()
-        model.store.show(phase: .live, rows: [], journal: [], master: PictureTests.master, masterState: .working)
-        let window = MainWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        let stage = StageView(model: model, settings: StageSettings(scale: 1, now: PictureTests.now))
-        window.contentView = stage
-        stage.layoutSubtreeIfNeeded()
-        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-        settle()
-        let field = try XCTUnwrap(MockupGateTests.findAll(MessageText.self, in: stage).first)
-        func key(_ code: UInt16) -> NSEvent {
-            NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
-                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: code)!
-        }
-        model.sent = ["an older message"]
-        field.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
-        XCTAssertTrue(field.hasMarkedText())
-        for code: UInt16 in [36, 76, 126] { field.keyDown(with: key(code)) }
-        settle()
-        XCTAssertEqual(model.outbox, [], "nothing is sent while it composes")
-        XCTAssertFalse(field.string.contains("an older message"), "nothing is recalled")
-        field.insertText("日本", replacementRange: field.markedRange())
-        XCTAssertFalse(field.hasMarkedText())
-        settle()
-        field.keyDown(with: key(36))
-        settle()
-        XCTAssertEqual(model.outbox, ["日本"])
-    }
-
-    func testTheCursorIsInTheMessage() {
-        let model = PictureTests().model()
-        let window = MainWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900), styleMask: [.titled], backing: .buffered,
-            defer: false)
-        window.isReleasedWhenClosed = false
-        let stage = StageView(model: model, settings: StageSettings(scale: 1, now: PictureTests.now))
-        window.contentView = stage
-        stage.layoutSubtreeIfNeeded()
-        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-        func holder() -> String {
-            window.firstResponder is MessageText ? "message" : window.firstResponder is ScreenView ? "terminal" : "nothing"
-        }
-        settle()
-        model.focusMessage()
-        settle()
-        XCTAssertEqual(holder(), "message")
-        let pane = model.pool.existing("w1:p1")!
-        let event = NSEvent.mouseEvent(
-            with: .leftMouseDown, location: NSPoint(x: 200, y: 200), modifierFlags: [], timestamp: 5,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-        pane.mouseDown(with: event)
-        XCTAssertEqual(holder(), "terminal", "to select")
-        pane.mouseUp(with: event)
-        settle()
-        XCTAssertEqual(holder(), "message", "after the click")
-        model.showsHistory = true
-        model.escape()
-        settle()
-        XCTAssertFalse(model.showsHistory)
-        XCTAssertEqual(holder(), "message", "after a sheet")
-        model.toggleTerminalKeys()
-        settle()
-        XCTAssertEqual(holder(), "terminal")
-        pane.mouseDown(with: event)
-        pane.mouseUp(with: event)
-        settle()
-        XCTAssertEqual(holder(), "terminal", "as long as the person wants it")
-        model.toggleTerminalKeys()
-        settle()
-        XCTAssertEqual(holder(), "message")
-        model.store.show(
-            phase: .live, rows: PictureTests.rows(), journal: [], master: PictureTests.master, masterState: .blocked)
-        settle()
-        XCTAssertEqual(holder(), "terminal", "the orchestrator asks")
-        model.store.show(
-            phase: .live, rows: PictureTests.rows(), journal: [], master: PictureTests.master, masterState: .idle)
-        settle()
-        XCTAssertEqual(holder(), "message")
-        window.contentView = nil
-    }
-
     func testKeysGoToTheTerminalOnlyWhenTheyHaveAUseThere() {
         let model = PictureTests().model()
         for (state, wants, expected) in [
@@ -602,45 +458,4 @@ final class FuzzTests: XCTestCase {
         }
     }
 
-    /// The same generator laid out for real, on every surface. Fewer, because
-    /// each one is a whole window.
-    func testGeneratedContentFits() {
-        var random = Seeded(state: 7)
-        Probes.on = true
-        defer { Probes.on = false }
-        let layout = LayoutTests()
-        for index in 0..<120 {
-            let sample = (
-                name: Text.clean(Self.text(&random, 8)), text: Text.clean(Self.text(&random, 30)),
-                place: Text.clean(Self.text(&random, 6))
-            )
-            let width = LayoutTests.widths.randomElement(using: &random)!
-            let scale = LayoutTests.scales.randomElement(using: &random)!
-            let model = layout.model(sample)
-            if Bool.random(using: &random) { model.show(open: ["w1:p6"]) }
-            model.showsHistory = Int.random(in: 0..<4, using: &random) == 0
-            layout.laidOut(model, width: width, height: 600, scale: scale) {
-                layout.check($0, CGSize(width: width, height: 600), agents: model.store.rows.count, "fuzz \(index), \(width), \(scale)")
-            }
-        }
-    }
-
-    /// Live resizes while rows change, the way a drag does it.
-    func testResizingWhileTextChanges() {
-        var random = Seeded(state: 99)
-        Probes.on = true
-        defer { Probes.on = false }
-        let layout = LayoutTests()
-        let model = layout.model(LayoutTests.samples[1])
-        for step in 0..<40 {
-            var rows = model.store.rows
-            for index in rows.indices { rows[index].activity = Text.clean(Self.text(&random, 14)) }
-            model.store.show(
-                phase: .live, rows: rows, journal: [], master: PictureTests.master, masterState: .working)
-            let width = 900 + CGFloat(step) * 40
-            layout.laidOut(model, width: width, height: 700, scale: 1) {
-                layout.check($0, CGSize(width: width, height: 700), agents: model.store.rows.count, "resize \(step)")
-            }
-        }
-    }
 }

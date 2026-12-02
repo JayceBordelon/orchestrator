@@ -76,8 +76,9 @@ extension AppModel {
         }
         switch store.masterState {
         case .blocked:
-            notice = "The orchestrator asks something itself. Answer that first, your text stays here."
-            focusMessage()
+            // It goes once the orchestrator's own question is answered.
+            outbox.append(text)
+            clearMessage()
         case .working:
             outbox.append(text)
             clearMessage()
@@ -169,7 +170,6 @@ extension AppModel {
                 notice = nil
                 sent.append(text)
                 if sent.count > 200 { sent.removeFirst() }
-                strands.sayFromPerson(length: Traffic.length(text))
             case let .refused(why):
                 // It was not sent, so it waits where it waited.
                 if fromQueue { outbox.insert(text, at: 0) } else { putBack(text) }

@@ -202,7 +202,7 @@ final class AwakeTests: XCTestCase {
                 view.cacheDisplay(in: view.bounds, to: image)
                 if let directory = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] {
                     try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
-                    try MockupGateTests.write(image, "\(directory)/awake-menu-\(name)-\(dark ? "dark" : "light").png")
+                    try Shots.write(image, "\(directory)/awake-menu-\(name)-\(dark ? "dark" : "light").png")
                 }
             }
         }

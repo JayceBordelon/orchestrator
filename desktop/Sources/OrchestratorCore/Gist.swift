@@ -12,6 +12,14 @@ public enum Gist {
         if let range = text.range(of: #"^\s*(From|from)\s+[\w.\- ]{1,40}:\s*"#, options: .regularExpression) {
             text.removeSubrange(range)
         }
+        // A bracket that holds any detail is a note for a log, gone as a whole.
+        let brackets = (try? NSRegularExpression(pattern: #"\([^()]*\)"#))?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []
+        for match in brackets.reversed() {
+            guard let range = Range(match.range, in: text),
+                text[range].split(whereSeparator: \.isWhitespace).contains(where: { Self.isDetail(String($0)) })
+            else { continue }
+            text.removeSubrange(range)
+        }
         let words = text.split(whereSeparator: \.isWhitespace).compactMap { word -> String? in
             Self.isDetail(String(word)) ? nil : String(word)
         }
@@ -36,7 +44,7 @@ public enum Gist {
     /// Whole sentences while they fit, else whole words and an ellipsis.
     public static func short(_ text: String, most: Int) -> String {
         guard text.count > most else { return text }
-        if let whole = Text.sentencePrefixes(text).last(where: { $0.count <= most }), whole.count >= most / 3 { return whole }
+        if let whole = Text.sentencePrefixes(text).last(where: { $0.count <= most }), whole.count >= min(most / 4, 24) { return whole }
         var out = ""
         for word in text.split(separator: " ") {
             if out.count + word.count + 1 > most - 1 { break }
@@ -54,6 +62,9 @@ public enum Gist {
         if word.split(separator: "/").count >= 3 { return true }
         if word.range(of: #"^[\w\-]+\.[a-z]{1,5}:\d+"#, options: .regularExpression) != nil { return true }
         if word.contains("/") && word.range(of: #"\.[a-z]{1,5}$"#, options: .regularExpression) != nil { return true }
+        // A file by its name, and a time of a log.
+        if word.range(of: #"^[\w\-]+\.(log|txt|md|json|jsonl|swift|rs|py|ts|js|sh|toml|ya?ml|plist|app|png|lock)$"#, options: .regularExpression) != nil { return true }
+        if word.range(of: #"^\d{1,2}:\d{2}(:\d{2})?$"#, options: .regularExpression) != nil { return true }
         // Hashes: hex with a digit and a letter, 7 or more.
         if word.count >= 7, word.allSatisfy(\.isHexDigit), word.contains(where: \.isNumber), word.contains(where: \.isLetter) { return true }
         // Versions such as 0.9.5, v1.2 or 0.9.5.93b09f21.

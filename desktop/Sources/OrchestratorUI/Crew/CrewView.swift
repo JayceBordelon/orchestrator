@@ -26,7 +26,7 @@ struct CrewView: View {
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     titleBar(narrow: narrow)
-                    if narrow, !store.rows.isEmpty, model.openRows.isEmpty { AgentChips(model: model, store: store) }
+                    if narrow, !store.rows.isEmpty, model.openRows.isEmpty { AgentChips(model: model, store: store).probe("chips") }
                     main(narrow: narrow)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -39,6 +39,7 @@ struct CrewView: View {
                         AgentList(model: model, store: store, now: now)
                     }
                     .frame(width: side)
+                    .probe("sidebar")
                     .background(Crew.side)
                     .transition(.move(edge: .trailing))
                 }
@@ -69,6 +70,7 @@ struct CrewView: View {
                 ConversationView(model: model, store: store, feed: feed, now: now)
                 EntryBox(model: model, store: store)
                     .frame(maxWidth: Crew.column)
+                    .probe("entry")
                     .padding(.horizontal, 28)
                     .padding(.bottom, 20)
                     .padding(.top, 4)
@@ -82,7 +84,7 @@ struct CrewView: View {
         VStack(spacing: 22) {
             Spacer(minLength: 0)
             MarkView(height: 44).opacity(0.35)
-            EntryBox(model: model, store: store, alone: true).frame(maxWidth: 600)
+            EntryBox(model: model, store: store, alone: true).frame(maxWidth: 600).probe("entry")
             Spacer(minLength: 0)
             Spacer(minLength: 0)
         }
@@ -94,7 +96,7 @@ struct CrewView: View {
         HStack(spacing: 10) {
             Color.clear.frame(width: Crew.lights - 10, height: 1)
             MarkView(height: 18)
-            SwiftUI.Text("Orchestrator").font(.system(size: 13 * scale, weight: .semibold)).foregroundStyle(Theme.text)
+            SwiftUI.Text("Orchestrator").font(Crew.font(13, scale, .semibold)).foregroundStyle(Theme.text)
             if TestRun.isOn { SwiftUI.Text("TEST, not the app").font(Crew.tiny(scale)).foregroundStyle(Theme.color(.needsYou)) }
             Spacer(minLength: 0)
             barButton("magnifyingglass", "Find an agent or write a message") { model.paletteShown.toggle() }
@@ -104,7 +106,7 @@ struct CrewView: View {
             }
             if !narrow {
                 barButton("sidebar.right", model.sidebarShown ? "Hide the agents" : "Show the agents") {
-                    withAnimation(.easeOut(duration: 0.18)) { model.sidebarShown.toggle() }
+                    withAnimation(.easeOut(duration: Crew.Motion.panel)) { model.sidebarShown.toggle() }
                 }
             }
         }
@@ -114,7 +116,7 @@ struct CrewView: View {
 
     private func barButton(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
+            Image(systemName: symbol).font(Crew.font(13, 1, .medium)).foregroundStyle(Theme.muted)
                 .frame(width: 28, height: 24).contentShape(Rectangle())
         }
         .buttonStyle(.plain)

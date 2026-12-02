@@ -11,13 +11,13 @@ struct AgentList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                SwiftUI.Text("AGENTS").font(.system(size: 11 * scale, weight: .semibold)).kerning(0.8).foregroundStyle(Theme.muted)
+                SwiftUI.Text("AGENTS").font(Crew.font(11, scale, .semibold)).kerning(0.8).foregroundStyle(Theme.muted)
                 Spacer(minLength: 0)
                 let waiting = store.waiting.count
                 if waiting > 0 {
                     SwiftUI.Text("\(waiting) need\(waiting == 1 ? "s" : "") you").font(Crew.tiny(scale)).foregroundStyle(Theme.color(.needsYou))
                 }
-                SwiftUI.Text("\(store.rows.count)").font(.system(size: 11 * scale, weight: .semibold)).foregroundStyle(Theme.muted)
+                SwiftUI.Text("\(store.rows.count)").font(Crew.font(11, scale, .semibold)).foregroundStyle(Theme.muted)
                     .padding(.horizontal, 7).padding(.vertical, 2)
                     .background(Capsule().fill(Theme.text.opacity(0.07)))
             }
@@ -63,8 +63,9 @@ struct AgentRowView: View {
             VStack(alignment: .leading, spacing: 5 * scale) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     StateDot(state: row.state).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
-                    SwiftUI.Text(row.shownName).font(.system(size: 14 * scale, weight: .semibold)).foregroundStyle(Theme.text)
-                        .lineLimit(1).truncationMode(.middle)
+                    SwiftUI.Text(row.shownName).font(Crew.font(14, scale, .semibold)).foregroundStyle(Theme.text)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                         .layoutPriority(1)
                     if let model = row.model { ModelTag(name: model) }
                     Spacer(minLength: 4)
@@ -85,20 +86,21 @@ struct AgentRowView: View {
             .padding(.horizontal, 10).padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: Crew.Radius.row, style: .continuous)
                     .fill(selected ? Theme.selected : (hover ? Theme.hover : .clear)))
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: Crew.Radius.row, style: .continuous)
                     .fill(Theme.color(.needsYou).opacity(pulse ? 0.16 : 0)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .probe("row")
         .onHover { hover = $0 }
         // Who comes to need you lights once.
         .onChange(of: row.state == .needsYou) { _, needs in
             guard needs, !TestRun.isOn else { return }
-            withAnimation(.easeOut(duration: 0.25)) { pulse = true }
-            withAnimation(.easeIn(duration: 0.9).delay(0.35)) { pulse = false }
+            withAnimation(.easeOut(duration: Crew.Motion.rise)) { pulse = true }
+            withAnimation(.easeIn(duration: Crew.Motion.fade).delay(0.35)) { pulse = false }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(row.shownName), \(row.model.map { "\($0), " } ?? "")\(row.state.word). \(Gist.of(row))")
@@ -117,7 +119,7 @@ struct StateDot: View {
     var body: some View {
         ZStack {
             if state == .done || state == .idle || state == .ended {
-                Circle().strokeBorder(Theme.color(state), lineWidth: 1.5)
+                Circle().strokeBorder(Theme.color(state), lineWidth: Crew.ring)
             } else {
                 Circle().fill(Theme.color(state))
             }
@@ -159,14 +161,15 @@ struct AgentChips: View {
                     Button { model.toggle(row.id) } label: {
                         HStack(spacing: 6) {
                             StateDot(state: row.state)
-                            SwiftUI.Text(row.shownName).font(.system(size: 13 * scale, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
+                            SwiftUI.Text(row.shownName.count > 24 ? row.shownName.prefix(23) + "…" : row.shownName)
+                                .font(Crew.font(13, scale, .medium)).foregroundStyle(Theme.text).lineLimit(1)
                             if let progress = row.progress, progress.total > 0, row.state != .done {
                                 SwiftUI.Text(progress.words).font(Crew.tiny(scale)).foregroundStyle(Theme.muted)
                             }
                         }
                         .padding(.horizontal, 11).padding(.vertical, 6)
-                        .background(Capsule().fill(model.open.contains(row.id) ? Theme.selected : Theme.text.opacity(0.06)))
-                        .background(Capsule().inset(by: -1).fill(row.state == .needsYou ? Theme.color(.needsYou).opacity(0.55) : .clear))
+                        .background(Capsule().fill(model.open.contains(row.id) ? Theme.selected
+                            : row.state == .needsYou ? Theme.color(.needsYou).opacity(0.14) : Theme.text.opacity(0.06)))
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)

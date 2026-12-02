@@ -10,9 +10,7 @@ public final class AppModel: ObservableObject {
     public let pool: TerminalPool
 
     /// The agent that is shown over the orchestrator, one at most.
-    @Published public private(set) var open: [String] = [] {
-        didSet { holdStrands() }
-    }
+    @Published public private(set) var open: [String] = []
     @Published public var showsHistory = false
     @Published public var paletteShown = false
     /// Whether anyone can see the window.
@@ -23,25 +21,16 @@ public final class AppModel: ObservableObject {
     @Published public var notice: String?
     @Published public var masterConnected = false
 
-    public let strands = StrandField()
     /// The orchestrator's conversation, from its transcript.
     public let feed = ConversationFeed()
     /// Questions answered with a card, by pane, with the fingerprint of what was asked.
     @Published public internal(set) var answered: [String: String] = [:]
     /// Whether the agents stand beside the conversation. Cmd 0.
     @Published public var sidebarShown = true
-    public var hovered: String? {
-        didSet { holdStrands() }
-    }
-
-    private func holdStrands() { strands.hold(Set(open).union([hovered].compactMap { $0 })) }
-
-    /// What a step sent, as light again.
-    func replay(_ entry: JournalEntry) {
-        if let pulse = Traffic.pulse(entry, master: store.master?.paneID), pulse.kind != .spawn {
-            strands.send(pulse)
-        }
-    }
+    /// The agent row under the pointer.
+    public var hovered: String?
+    /// What happened, for the menu bar item and VoiceOver.
+    public var onPulse: (Pulse) -> Void = { _ in }
 
 
     // MARK: Messages, see Messages.swift
@@ -90,9 +79,6 @@ public final class AppModel: ObservableObject {
     /// Whether there is anything to send.
     @Published private(set) var canSend = false
 
-    /// Whether agents run without permission questions. Nil until it is known.
-    @Published var bypass: ServerLauncher.Bypass?
-
     /// Whether the Mac stays awake. Nil while no runtime says it.
     @Published var awake: Awake?
 
@@ -131,16 +117,6 @@ public final class AppModel: ObservableObject {
         }
     }
 
-    func readBypass() async { bypass = await store.launcher.bypass() }
-
-    func setBypass(_ on: Bool) {
-        Task {
-            if let now = await store.launcher.setBypass(on) { bypass = now } else {
-                notice = "The setting could not be written, so agents still ask as before."
-            }
-        }
-    }
-
     private var socket: (location: RuntimeLocation, socket: AppSocket)?
 
     /// Is there for the orchestrator's `ui show`, beside the runtime it looks at.
@@ -168,10 +144,6 @@ public final class AppModel: ObservableObject {
         onSendChange()
     }
 
-    private var masterState = AgentState.unknown
-    private var isLive = false
-    /// A server that is gone has nobody who works.
-    private func lightMaster() { strands.masterWorks = masterState == .working && isLive }
 
     private var bag: Set<AnyCancellable> = []
     let defaults: UserDefaults
@@ -209,16 +181,9 @@ public final class AppModel: ObservableObject {
         }.store(in: &bag)
         feed.follow(store)
         store.$rows.sink { [weak self] rows in
-            self?.strands.follow(rows)
             self?.prune(rows)
         }.store(in: &bag)
-        store.$phase.sink { [weak self] phase in
-            self?.isLive = phase == .live
-            self?.lightMaster()
-        }.store(in: &bag)
         store.$masterState.sink { [weak self] state in
-            self?.masterState = state
-            self?.lightMaster()
             // After the store has it, so what follows reads the new state.
             DispatchQueue.main.async { self?.orchestratorChanged(to: state) }
         }.store(in: &bag)
@@ -232,7 +197,7 @@ public final class AppModel: ObservableObject {
             }
             for entry in entries {
                 if let pulse = Traffic.pulse(entry, master: self.store.master?.paneID, failed: failed) {
-                    self.strands.send(pulse)
+                    self.onPulse(pulse)
                 }
             }
         }

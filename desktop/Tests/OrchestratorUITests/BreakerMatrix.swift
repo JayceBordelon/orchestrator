@@ -1,4 +1,5 @@
 import CoreGraphics
+@testable import OrchestratorUI
 
 /// Screens and windows on them, in points. Scaled modes of Macs other than this
 /// one are from memory, off by a few points at most. Sizes are what counts here.
@@ -47,8 +48,8 @@ enum BreakerMatrix {
 
     static let special: [(String, CGSize)] = [
         ("very wide and short", CGSize(width: 1400, height: 500)), ("narrow and tall", CGSize(width: 520, height: 1200)),
-        ("smallest", LayoutProposal.least), ("smallest wide", CGSize(width: 1800, height: LayoutProposal.least.height)),
-        ("smallest tall", CGSize(width: LayoutProposal.least.width, height: 1400)),
+        ("smallest", Crew.least(1)), ("smallest wide", CGSize(width: 1800, height: Crew.least(1).height)),
+        ("smallest tall", CGSize(width: Crew.least(1).width, height: 1400)),
     ]
 
     /// Every different size, never under the smallest window, with where it is from.

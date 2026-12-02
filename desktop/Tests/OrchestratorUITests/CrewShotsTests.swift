@@ -134,7 +134,7 @@ final class CrewShotsTests: XCTestCase {
             XCTAssertGreaterThan(colors.count, 1, "\(name) is blank")
             if let directory = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] {
                 try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
-                try MockupGateTests.write(image, "\(directory)/\(name)-\(dark ? "dark" : "light").png")
+                try Shots.write(image, "\(directory)/\(name)-\(dark ? "dark" : "light").png")
             }
         }
     }

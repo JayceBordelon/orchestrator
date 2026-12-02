@@ -46,7 +46,7 @@ struct EntryBox: View {
                     .padding(.leading, alone ? 20 : 16)
                 Button { model.sendMessage() } label: {
                     Image(systemName: "arrow.up")
-                        .font(.system(size: 14 * scale, weight: .bold))
+                        .font(Crew.font(14, scale, .bold))
                         .foregroundStyle(model.canSend ? Crew.onAccent : Theme.muted)
                         .frame(width: 30 * scale, height: 30 * scale)
                         .background(Circle().fill(model.canSend ? Theme.accent : Theme.text.opacity(0.08)))
@@ -60,8 +60,8 @@ struct EntryBox: View {
                 .padding(.trailing, alone ? 12 : 9)
                 .padding(.bottom, alone ? 11 : 8)
             }
-            .background(RoundedRectangle(cornerRadius: alone ? 22 : 18, style: .continuous).fill(Crew.card))
-            .overlay(RoundedRectangle(cornerRadius: alone ? 22 : 18, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: alone ? Crew.Radius.alone : Crew.Radius.entry, style: .continuous).fill(Crew.card))
+            .overlay(RoundedRectangle(cornerRadius: alone ? Crew.Radius.alone : Crew.Radius.entry, style: .continuous).strokeBorder(Theme.line, lineWidth: Crew.hair))
             .shadow(color: Theme.black.opacity(alone ? 0.06 : 0.04), radius: alone ? 14 : 8, y: alone ? 4 : 2)
         }
         .accessibilityElement(children: .contain)

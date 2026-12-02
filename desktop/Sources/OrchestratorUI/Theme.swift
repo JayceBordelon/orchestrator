@@ -83,15 +83,6 @@ struct Fit: View {
     }
 }
 
-/// How everything stands in the window, nothing before it is known.
-private struct LayoutKey: EnvironmentKey { static let defaultValue: WindowLayout? = nil }
-
-extension EnvironmentValues {
-    var layout: WindowLayout? {
-        get { self[LayoutKey.self] }
-        set { self[LayoutKey.self] = newValue }
-    }
-}
 
 /// Whether anyone can see the window. A fade in one that no one sees never
 /// ends, and what fades out would be kept for as long.

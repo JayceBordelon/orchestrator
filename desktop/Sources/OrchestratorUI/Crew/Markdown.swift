@@ -93,7 +93,7 @@ enum Markdown {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
         var found = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
         for run in found.runs where run.inlinePresentationIntent?.contains(.code) == true {
-            found[run.range].font = .system(size: 13.5, design: .monospaced)
+            found[run.range].font = Crew.font(13.5, 1, mono: true)
             found[run.range].backgroundColor = Theme.text.opacity(0.07)
         }
         return found
@@ -122,7 +122,7 @@ struct MarkdownText: View {
             SwiftUI.Text(Markdown.inline(text)).font(Crew.body(scale)).foregroundStyle(color).lineSpacing(4 * scale)
                 .fixedSize(horizontal: false, vertical: true)
         case let .heading(text):
-            SwiftUI.Text(Markdown.inline(text)).font(.system(size: 15 * scale, weight: .semibold)).foregroundStyle(color)
+            SwiftUI.Text(Markdown.inline(text)).font(Crew.font(15, scale, .semibold)).foregroundStyle(color)
                 .fixedSize(horizontal: false, vertical: true)
         case let .item(marker, text, depth):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -134,11 +134,11 @@ struct MarkdownText: View {
             .padding(.leading, CGFloat(depth) * 18)
         case let .code(text):
             ScrollView(.horizontal, showsIndicators: false) {
-                SwiftUI.Text(text).font(.system(size: 13 * scale, design: .monospaced)).foregroundStyle(color)
+                SwiftUI.Text(text).font(Crew.font(13, scale, mono: true)).foregroundStyle(color)
                     .fixedSize()
                     .padding(12)
             }
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.text.opacity(0.05)))
+            .background(RoundedRectangle(cornerRadius: Crew.Radius.row, style: .continuous).fill(Theme.text.opacity(0.05)))
         case let .quote(text):
             SwiftUI.Text(Markdown.inline(text)).font(Crew.body(scale)).foregroundStyle(Theme.muted)
                 .padding(.leading, 12)

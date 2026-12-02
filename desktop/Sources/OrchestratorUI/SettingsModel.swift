@@ -326,7 +326,7 @@ final class SettingsModel: ObservableObject {
     var items: [String] {
         switch page {
         case .orchestrator:
-            (app.bypass == nil ? [] : ["bypass"]) + (app.awake.map { ["awake"] + AwakeChoice.switches($0).map(\.title) } ?? []) + rules.map(\.id)
+            (app.awake.map { ["awake"] + AwakeChoice.switches($0).map(\.title) } ?? []) + rules.map(\.id)
         case .memories: shownMemories.map(\.id)
         case .instructions: instructions.flatMap(\.files).map(\.id)
         case .skills:
@@ -421,7 +421,6 @@ final class SettingsModel: ObservableObject {
     /// What a click does too.
     func activate(_ id: String) {
         selected = id
-        if id == "bypass", let bypass = app.bypass { return app.setBypass(bypass != .on) }
         if let awake = app.awake, page == .orchestrator {
             if id == "awake" { return turnAwake(1) }
             if let choice = AwakeChoice.switches(awake).first(where: { $0.title == id }) {

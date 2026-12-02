@@ -16,7 +16,7 @@ struct AgentPage: View {
             VStack(alignment: .leading, spacing: 22 * scale) {
                 Button { model.dismiss(row.id) } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
+                        Image(systemName: "chevron.left").font(Crew.font(11, 1, .semibold))
                         SwiftUI.Text("Conversation").font(Crew.small(scale))
                     }
                     .foregroundStyle(Theme.muted)
@@ -28,7 +28,7 @@ struct AgentPage: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        SwiftUI.Text(row.shownName).font(.system(size: 24 * scale, weight: .semibold)).foregroundStyle(Theme.text)
+                        SwiftUI.Text(row.shownName).font(Crew.font(24, scale, .semibold)).foregroundStyle(Theme.text)
                         if let model = row.model { ModelTag(name: model) }
                     }
                     HStack(spacing: 7) {
@@ -39,7 +39,7 @@ struct AgentPage: View {
 
                 let sentence = Gist.of(row)
                 if !sentence.isEmpty {
-                    SwiftUI.Text(sentence).font(.system(size: 17 * scale)).foregroundStyle(Theme.text).lineSpacing(3)
+                    SwiftUI.Text(sentence).font(Crew.font(17, scale)).foregroundStyle(Theme.text).lineSpacing(3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -59,13 +59,13 @@ struct AgentPage: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 ForEach(Array(progress.assignments.enumerated()), id: \.offset) { _, item in
                                     HStack(alignment: .firstTextBaseline, spacing: 9) {
-                                        Circle().fill(DetailView.tone(item.state)).frame(width: 7, height: 7)
+                                        Circle().fill(AgentPage.tone(item.state)).frame(width: 7, height: 7)
                                         SwiftUI.Text(Gist.clean(item.text, most: 160).nonEmpty ?? item.text).font(Crew.small(scale))
                                             .foregroundStyle(item.state == .done ? Theme.muted : Theme.text)
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
                                     .accessibilityElement(children: .combine)
-                                    .accessibilityValue(DetailView.said(item.state))
+                                    .accessibilityValue(AgentPage.said(item.state))
                                 }
                             }
                             .padding(.top, 4)
@@ -96,7 +96,7 @@ struct AgentPage: View {
                 DisclosureGroup(isExpanded: $showsTerminal) {
                     TerminalSurface(pool: model.pool, paneID: row.id)
                         .frame(height: 380)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Crew.Radius.row, style: .continuous))
                         .overlay { LostView(model: model, pane: row.id) }
                         .padding(.top, 8)
                 } label: {
@@ -106,6 +106,7 @@ struct AgentPage: View {
             }
             .padding(.top, 20 * scale).padding(.bottom, 28)
             .frame(maxWidth: Crew.column, alignment: .leading)
+            .probe("page")
             .padding(.horizontal, 28)
             .frame(maxWidth: .infinity)
         }
@@ -122,7 +123,7 @@ struct AgentPage: View {
 
     @ViewBuilder private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            SwiftUI.Text(title.uppercased()).font(.system(size: 11 * scale, weight: .semibold)).kerning(0.8).foregroundStyle(Theme.muted)
+            SwiftUI.Text(title.uppercased()).font(Crew.font(11, scale, .semibold)).kerning(0.8).foregroundStyle(Theme.muted)
             content()
         }
     }
@@ -137,6 +138,24 @@ struct AgentPage: View {
         guard text.lowercased().hasPrefix(name.lowercased() + ":") else { return text }
         let rest = text.dropFirst(name.count + 1).trimmingCharacters(in: .whitespaces)
         return rest.prefix(1).uppercased() + rest.dropFirst()
+    }
+
+    static func tone(_ step: AgentProgress.Step) -> Color {
+        switch step {
+        case .done: Theme.color(.done)
+        case .current: Theme.color(.working)
+        case .blocked: Theme.color(.needsYou)
+        case .open, .unknown: Theme.button
+        }
+    }
+
+    static func said(_ step: AgentProgress.Step) -> String {
+        switch step {
+        case .done: "done"
+        case .current: "now"
+        case .blocked: "needs you"
+        case .open, .unknown: "open"
+        }
     }
 
     static func time(_ date: Date) -> String {

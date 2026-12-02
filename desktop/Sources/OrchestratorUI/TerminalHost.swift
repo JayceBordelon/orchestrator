@@ -454,10 +454,15 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     private var fontSize: CGFloat {
         let size = place?.font ?? Preferences.fontSize
         guard let watched, watched.columns > 1, watched.rows > 1, bounds.width > 40 else { return size }
-        let cell = WindowLayout.cell(size)
+        let cell = Self.cell(size)
         let across = (place?.width ?? bounds.width - 2 * Self.inset) / (CGFloat(watched.columns) * cell.width)
         let along = (bounds.height - (place?.bottom ?? 17) - (place?.top ?? 8)) / (CGFloat(watched.rows) * cell.height)
         return max(6, (size * min(1, across, along) * 4).rounded(.down) / 4)
+    }
+
+    /// One cell of the terminal font, rounded to whole pixels.
+    static func cell(_ font: CGFloat, pixels: CGFloat = 2) -> CGSize {
+        CGSize(width: (font * 0.60205 * pixels).rounded() / pixels, height: (font * 23 / 14).rounded())
     }
 
     public override func layout() {

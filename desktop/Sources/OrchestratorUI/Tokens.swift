@@ -388,3 +388,59 @@ enum TextStyle {
     }
 }
 
+/// The measures of the conversation and its crew.
+enum Crew {
+    /// The reading column.
+    static let column: CGFloat = 720
+    static let sidebar: CGFloat = 300
+    static let sidebarLeast: CGFloat = 280
+    static let sidebarMost: CGFloat = 320
+    /// Under this the sidebar is a row of chips.
+    static let narrow: CGFloat = 900
+    /// The title bar, with room for the window's buttons.
+    static let bar: CGFloat = 46
+    static let lights: CGFloat = 78
+    static let entryLines = 6
+    /// The least window: the column, a few lines of it and the entry box.
+    static func least(_ scale: CGFloat) -> CGSize { CGSize(width: 520, height: (380 + 80 * max(scale - 1, 0)).rounded(.up)) }
+    /// The middle of the first window button, from the top left.
+    static let buttons = CGPoint(x: 20, y: bar / 2)
+
+    static func body(_ scale: CGFloat) -> Font { .system(size: 15 * scale) }
+    static func small(_ scale: CGFloat) -> Font { .system(size: 13 * scale) }
+    static func tiny(_ scale: CGFloat) -> Font { .system(size: 11 * scale, weight: .medium) }
+    /// The other sizes of the conversation's type, all in this one place.
+    static func font(_ size: CGFloat, _ scale: CGFloat, _ weight: Font.Weight = .regular, mono: Bool = false) -> Font {
+        .system(size: size * scale, weight: weight, design: mono ? .monospaced : .default)
+    }
+
+    enum Radius {
+        static let row: CGFloat = 10
+        static let card: CGFloat = 14
+        static let pill: CGFloat = 16
+        static let entry: CGFloat = 18
+        static let alone: CGFloat = 22
+    }
+
+    /// A hairline, and the ring of a state that rests.
+    static let hair: CGFloat = 1
+    static let ring: CGFloat = 1.5
+
+    enum Motion {
+        /// The sidebar in and out.
+        static let panel = 0.18
+        /// A row that comes to need you lights, and fades.
+        static let rise = 0.25
+        static let fade = 0.9
+        /// The working dot, once in and out.
+        static let breath = 1.1
+    }
+
+    /// The ground of the window and of the sidebar beside it.
+    static let ground = Color(nsColor: Theme.dynamic(0xF3F8F7, 0x0B2226))
+    static let side = Color(nsColor: Theme.dynamic(0xE8F1EF, 0x0E2A2F))
+    static let pill = Color(nsColor: Theme.dynamic(0xDCEBE8, 0x16393E))
+    static let card = Color(nsColor: Theme.dynamic(0xFFFFFF, 0x102D32))
+    /// Text on the accent, dark where the accent is light.
+    static let onAccent = Color(nsColor: Theme.dynamic(0xFFFFFF, 0x062024))
+}

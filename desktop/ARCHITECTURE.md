@@ -6,7 +6,7 @@ It has no dependency on the network. SwiftTerm is under `vendor/`.
 
 ## What holds everywhere
 
-- The person types in one place, the message bar, and it goes to the orchestrator.
+- The person types in one place, the entry box, and it goes to the orchestrator.
   An agent takes no keys. The exceptions are in the Emergency menu, off at each start.
 - Nothing is sent without a key or a click of the person, and nothing by itself after a
   start. A message whose fate is not known goes back to the bar and is never sent twice.
@@ -27,25 +27,27 @@ is seen, and `TerminalHost` gives its bytes to the terminal view.
 `AppModel` holds what is open and what was said. `Messages` is the queue, kept in a file
 only the person can read. `Traffic` turns new journal entries into light.
 
-## The stage
+## The window
 
-`WindowLayout` is a pure function from the window's size, the cards and the bar to the
-places of everything at rest. `Stage` is where they are now. `RowMotion` moves them, with
-one critically damped spring for each place and width and one for the row. `StageView`
-hosts them in AppKit, so that a frame of motion lays out no text.
+`CrewView` is a conversation with the orchestrator and its crew beside it. The master's
+terminal is never shown: its host stays connected out of sight, so a key of the person
+still reaches its own questions.
 
-A card is a `CardHost` with two hosting views. SwiftUI makes a drawing view for each line
-of text, and AppKit keeps a dependency on it for ever, so a host is made anew behind the
-one in sight after 120 changes. `GrowthTests` measures that.
+`ConversationFeed` follows the master's transcript (`SessionStore.masterTranscript`) with
+`ConversationTail`, which reads each byte once, off the main thread. `Conversation` keeps
+what the person said, the master's replies, what agents reported (by the journal's sending
+pane) and one folded step of work. Tools, thinking and the program's own lines are never a
+message. `ConversationView` draws it in a column of at most 720 points, with question cards
+and the entry box under it, the only input. An agent's card answer goes to the master as a
+message, which passes it on with the runtime's answer API.
 
-`Lines` breaks text to whole words and remembers what it laid out. The key holds everything
-that the result depends on.
+`AgentList` has a row for each agent: its state, its model (`ModelName`, from the end of its
+transcript), one plain sentence (`Gist`, never a path, hash or version) and an n/m bar.
+Under 900 points it is a row of chips. `AgentPage` takes the conversation's place for one
+agent, with its terminal behind a disclosure. With nothing said and no agents only the
+entry box is there.
 
-## Light
-
-`WorldView` draws the ground and the panes of glass, `StrandView` draws the strands, the
-pulses and the light around who works. Each is one Metal layer that rests when nothing
-changes. Both renderers also draw into a texture, and the tests look at those pictures.
+`WorldView` draws the glass behind Settings and rests when nothing changes.
 
 ## The server behind it
 
@@ -63,11 +65,12 @@ own pane as the kernel names the caller.
 
 ## Tests
 
-Run everything through `scripts/clean-env`. It takes the runtime of the person out of reach
-and proves that before it runs anything. `MockupGateTests` compares places and pictures with
-the design. The `Breaker` tests draw seeds, scenes and every cell of size, text and setting,
-read the text from the pixels, and check rules. `PlantedTests` and `BreakerPlantTests` put
-faults in and prove that each rule sees its own.
+Run everything through `scripts/clean-env` (SwiftPM needs `--disable-sandbox` inside it). It
+takes the runtime of the person out of reach and proves that before it runs anything.
+`CrewShotsTests` draws the design's scenes, light and dark. `CrewMatrixTests` lays the window
+out at every size of `BreakerMatrix`, every count of agents, text size and shape of text, and
+judges where its parts are. `ConversationTests` holds the transcript reader, the sentences and
+the model names.
 
 A picture drawn by a test is no window. What only a window can show is in the script that
 `scripts/captures` runs when the person says so.

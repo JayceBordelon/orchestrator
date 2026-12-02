@@ -49,7 +49,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         openWindow()
         if !TestRun.isHidden { setUpStatusItem() }
         TestRun.leaveWhenTouched()
-        model.strands.onPulse = { [weak self] in self?.showPulse($0) }
+        model.onPulse = { [weak self] in self?.showPulse($0) }
         setUpNotifications()
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(
@@ -71,8 +71,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 Task { await self?.model.readAwake() }
             }
             .store(in: &bag)
+        // The orchestrator's conversation is read from its transcript.
+        store.claudeHome = ClaudeHome.forThisRun(
+            environment: ProcessInfo.processInfo.environment, isTest: TestRun.isOn,
+            home: FileManager.default.homeDirectoryForCurrentUser)
         store.start()
-        Task { await model.readBypass() }
         if bundledTestDirectory != nil {
             // A test window closes by itself.
             DispatchQueue.main.asyncAfter(deadline: .now() + 55) { NSApp.terminate(nil) }
@@ -351,7 +354,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc func larger(_ sender: Any?) { model.changeFont(by: 1) }
     @objc func smaller(_ sender: Any?) { model.changeFont(by: -1) }
     @objc func actualSize(_ sender: Any?) { model.changeFont(by: 0) }
-    @objc func toggleAgents(_ sender: Any?) { withAnimation(.easeOut(duration: 0.18)) { model.sidebarShown.toggle() } }
+    @objc func toggleAgents(_ sender: Any?) { withAnimation(.easeOut(duration: Crew.Motion.panel)) { model.sidebarShown.toggle() } }
     @objc func showSettings(_ sender: Any?) { SettingsWindow.show(model) }
     @objc func showLogs(_ sender: Any?) { NSWorkspace.shared.open(Log.shared.directory) }
     @objc func openAgent(_ sender: NSMenuItem) {

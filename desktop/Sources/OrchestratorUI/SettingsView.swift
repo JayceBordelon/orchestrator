@@ -462,15 +462,7 @@ private struct OrchestratorPage: View {
 
     var body: some View {
         if let master = model.master {
-            SettingsSection(title: master.model, note: master.effort.isEmpty ? "" : "Effort: \(master.effort)")
-        }
-        if let bypass = app.bypass {
-            SettingsRow(model: model, id: "bypass", act: { model.selected = "bypass" }) {
-                SettingsSwitch(
-                    title: "Run without permission questions",
-                    note: "For the orchestrator and every agent from its next start on. They can then run any command.",
-                    isOn: bypass == .on, set: { app.setBypass($0) })
-            }
+            SettingsSection(title: ModelName.plain(master.model) ?? master.model, note: master.effort.isEmpty ? "" : "Effort: \(master.effort)")
         }
         if let awake = app.awake { AwakeRows(model: model, app: app, awake: awake) }
         ForEach([("Never", model.extensions.deny), ("Ask first", model.extensions.ask), ("Always", model.extensions.allow)], id: \.0) { title, rules in
@@ -483,7 +475,7 @@ private struct OrchestratorPage: View {
             SettingsSection(title: "Rules")
             ForEach(model.rules) { FileRow(model: model, file: $0, now: now) }
         }
-        if model.master == nil, app.bypass == nil, model.rules.isEmpty {
+        if model.master == nil, model.rules.isEmpty {
             SettingsEmpty(model: model, text: "The orchestrator does not run, and it has no rules of its own.")
         }
     }

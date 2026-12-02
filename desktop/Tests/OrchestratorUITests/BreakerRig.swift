@@ -12,14 +12,22 @@ struct Violation: Equatable {
     var detail: String
 }
 
+/// Finding views and keeping pictures, for every test that draws.
+enum Shots {
+    static func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? { findAll(type, in: view).first }
+    static func findAll<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { findAll(type, in: $0) }
+    }
+
+    static func write(_ image: NSBitmapImageRep, _ path: String) throws {
+        try image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+    }
+}
+
 /// The app's real window, off screen and never ordered in, with what it draws.
 @MainActor
 final class BreakerRig {
-    static let renderer = WorldRenderer(device: MTLCreateSystemDefaultDevice())
-    static let lights = StrandRenderer(device: MTLCreateSystemDefaultDevice())
-
     let model: AppModel
-    let stage: StageView
     private(set) var dark: Bool
     let scale: CGFloat
     private let view: NSView
@@ -27,11 +35,9 @@ final class BreakerRig {
     var size: CGSize { view.bounds.size }
     private(set) var time = 1000.0
 
-    init(size: CGSize, scale: CGFloat, dark: Bool, moves: Bool, solid: Bool = false, moreContrast: Bool = false, eases: Bool = false, screen: String = "") throws {
+    init(size: CGSize, scale: CGFloat, dark: Bool, moves: Bool = false, screen: String = "") throws {
         Probes.on = true
         Probes.hosts = [:]
-        // Before anything is born, or it has the time of another clock.
-        StrandField.clock = { 1000 }
         self.dark = dark
         self.scale = scale
         let location = RuntimeLocation(directory: URL(fileURLWithPath: "/nonexistent"))
@@ -46,16 +52,8 @@ final class BreakerRig {
         window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        view.appearance = window.appearance
         window.contentView = view
-        view.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-        stage = try XCTUnwrap(MockupGateTests.find(StageView.self, in: view))
-        stage.isShown = { moves }
-        if solid { stage.settings.surfaces.reduceTransparency = true }
-        if moreContrast { stage.settings.surfaces.moreContrast = true }
-        // Fades of SwiftUI run on the wall's clock and the stage on the rig's, so
-        // together they would show what no one sees. BreakerMotionTests has both on one.
-        stage.settings.isSeen = eases
         turn()
         model.focusMessage()
     }
@@ -64,7 +62,6 @@ final class BreakerRig {
         model.saveMessagesNow()
         model.pool.closeAll()
         window.contentView = nil
-        StrandField.clock = nil
     }
 
     /// Lets everything that was asked for be laid out.
@@ -78,25 +75,7 @@ final class BreakerRig {
     func resize(_ size: CGSize) {
         window.setContentSize(size)
         view.frame = NSRect(origin: .zero, size: size)
-        // The stage has its size after a turn, as on the display's next frame.
-        for _ in 0..<20 where stage.bounds.size != size { turn(1) }
-    }
-
-    /// One frame of the display.
-    func frame(_ step: Double = 1.0 / 120) -> Bool {
-        time += step
-        StrandField.clock = { [time] in time }
-        return model.strands.advance(time) && !model.strands.isCalm
-    }
-
-    /// One tick of a display that fires once in `seconds`, as the real window's did
-    /// while the app was not active: the wall's clock runs, the stage sees one frame.
-    func tick(_ seconds: Double) {
-        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
-        time += seconds
-        StrandField.clock = { [time] in time }
-        _ = model.strands.advance(time)
-        view.layoutSubtreeIfNeeded()
+        turn(3)
     }
 
     /// Runs for so long by the wall's clock, as a display would.
@@ -105,8 +84,6 @@ final class BreakerRig {
         while CACurrentMediaTime() - began < seconds {
             RunLoop.main.run(until: Date().addingTimeInterval(0.004))
             time = start + CACurrentMediaTime() - began
-            StrandField.clock = { [time] in time }
-            _ = model.strands.advance(time)
             view.layoutSubtreeIfNeeded()
             try look(CACurrentMediaTime() - began)
         }
@@ -114,22 +91,10 @@ final class BreakerRig {
 
     // MARK: What there is
 
-    struct Card { var id: String; var frame: CGRect; var host: NSView; var card: AgentCard }
-
-    var cards: [Card] {
-        let hosts = MockupGateTests.findAll(NSHostingView<Staged<AgentCard>>.self, in: view)
-        return hosts.compactMap { host in
-            guard let around = host.superview, around.superview?.isHidden != true else { return nil }
-            let frame = around.convert(around.bounds, to: stage)
-            return Card(id: host.rootView.content.row.id, frame: frame, host: host, card: host.rootView.content)
-        }.sorted { $0.frame.minX < $1.frame.minX }
-    }
-
-    /// What VoiceOver is told in a view, and what shows under the pointer. Nil
-    /// where AppKit does not give it away.
+    /// What VoiceOver is told in a view.
     func spoken(_ view: NSView) -> [String] {
         func labels(_ element: Any, _ depth: Int) -> [String] {
-            guard depth < 8, let item = element as? NSAccessibilityProtocol else { return [] }
+            guard depth < 12, let item = element as? NSAccessibilityProtocol else { return [] }
             return [item.accessibilityLabel()].compactMap { $0 } + (item.accessibilityChildren() ?? []).flatMap { labels($0, depth + 1) }
         }
         return labels(view, 0)
@@ -141,30 +106,17 @@ final class BreakerRig {
 
     var root: NSView { view }
 
-    var strip: NSView? { MockupGateTests.findAll(NSHostingView<Staged<StripView>>.self, in: view).first }
-
-    /// Whether the count at an edge is warm, for one that asks and is out of sight.
-    func countWaits(left: Bool) -> Bool {
-        MockupGateTests.findAll(NSHostingView<Staged<EdgeCount>>.self, in: view).first { $0.rootView.content.isLeft == left }?.rootView.content.waits ?? false
+    /// The orchestrator's terminal. It is never in sight, so it is put in the window
+    /// here, as an agent's is behind Show terminal.
+    var terminal: TerminalHost? {
+        let host = model.pool.host("w1:p1")
+        if host.superview == nil {
+            host.frame = view.bounds
+            view.addSubview(host)
+            turn(2)
+        }
+        return host
     }
-
-    /// What a click on a count at the row's edge does.
-    func clickCount(left: Bool) {
-        MockupGateTests.findAll(NSHostingView<Staged<EdgeCount>>.self, in: view).first { $0.rootView.content.isLeft == left }?.rootView.content.act()
-    }
-
-    /// Cards drawn in the window at a place that is not theirs.
-    var ghosts: [String] {
-        let row = stage.frames.row
-        return cards.filter { card in
-            guard let around = card.host.superview, !around.isHidden, around.alphaValue > 0.1, let end = model.strands.ends[card.id] else { return false }
-            return card.frame.width > 4 && card.frame.minX < row.maxX && card.frame.maxX > row.minX
-                && max(abs(end.midX - card.frame.midX), abs(end.maxY - card.frame.maxY)) > 1
-        }.map { "\($0.card.row.name) drawn at \(Int($0.frame.minX)), belongs at \(Int(model.strands.ends[$0.id]!.minX))" }
-    }
-
-    var terminal: TerminalHost? { MockupGateTests.findAll(TerminalHost.self, in: view).first { $0.paneID == "w1:p1" } }
-    var said: [SaidView] { MockupGateTests.findAll(SaidView.self, in: view) }
 
     // MARK: Pictures
 
@@ -183,36 +135,11 @@ final class BreakerRig {
         return Pixels(bitmap, scale)
     }
 
-    func worldImage(_ scale: CGFloat) -> CGImage? {
-        Self.renderer?.image(
-            stage.shownPanes, .init(size: size, scale: scale, dark: dark, flat: stage.settings.surfaces.isSolid, drift: stage.drift))
-    }
-
     /// The window as a person would see it.
     func picture(_ scale: CGFloat = 2) throws -> NSBitmapImageRep {
-        let place = CGRect(origin: .zero, size: size)
-        let context = try XCTUnwrap(CGContext(
-            data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.scaleBy(x: scale, y: scale)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        if let world = worldImage(scale) { context.draw(world, in: place) }
-        let worlds = MockupGateTests.findAll(WorldView.self, in: view) as [NSView]
-        worlds.forEach { $0.isHidden = true }
-        defer { worlds.forEach { $0.isHidden = false } }
         let text = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        memset(text.bitmapData!, 0, text.bytesPerRow * text.pixelsHigh)
-        window.appearance?.performAsCurrentDrawingAppearance {
-            // The terminal is in the view tree, shifted by its layer while it moves.
-            view.cacheDisplay(in: view.bounds, to: text)
-        }
-        text.draw(in: place, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
-        if !model.paletteShown, let lights = Self.lights?.image(
-            model.strands, .init(size: size, scale: scale, now: time, dark: dark, still: false))
-        { context.draw(lights, in: place) }
-        return NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+        window.appearance?.performAsCurrentDrawingAppearance { view.cacheDisplay(in: view.bounds, to: text) }
+        return text
     }
 }
 

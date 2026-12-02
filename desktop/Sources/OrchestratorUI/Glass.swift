@@ -60,7 +60,7 @@ extension TestRun {
 class MainWindow: NSWindow {
     /// Larger text needs a larger window, so it grows where it is too small.
     func fitText(_ scale: CGFloat) {
-        minSize = WindowLayout.least(scale)
+        minSize = Crew.least(scale)
         let wide = max(frame.width, minSize.width), tall = max(frame.height, minSize.height)
         guard wide > frame.width || tall > frame.height, !styleMask.contains(.fullScreen) else { return }
         // Its top stays where it is.
@@ -112,12 +112,11 @@ class MainWindow: NSWindow {
     override func miniaturize(_ sender: Any?) { if !TestRun.isHidden { super.miniaturize(sender) } }
     override func toggleFullScreen(_ sender: Any?) { if !TestRun.isHidden { super.toggleFullScreen(sender) } }
 
-    /// The window's own buttons stand on the line of the logo, in from the edge
-    /// as far as the text of the first card. AppKit puts them back on its own
-    /// layout, so this follows each.
+    /// The window's own buttons stand in the middle of the title bar. AppKit puts
+    /// them back on its own layout, so this follows each.
     func placeButtons() {
         guard !styleMask.contains(.fullScreen) else { return }
-        let first = Stage.buttons(short: frame.height < 560)
+        let first = Crew.buttons
         for (index, kind) in [ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
             guard let button = standardWindowButton(kind), let bar = button.superview else { continue }
             let x = first.x + CGFloat(index) * 20 - button.frame.width / 2

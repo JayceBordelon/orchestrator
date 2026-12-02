@@ -29,6 +29,8 @@ you cannot go on without an answer.
 - Split your work into assignments first, each with a result that can be checked. Report
   `orchestrator progress <done> <total> "<now>"` at the start, after each one, and at the end.
   Equal numbers mean finished and checked, nothing else does.
+- Write `<now>` as one plain sentence a person reads at a glance, under about 80 characters:
+  what you are doing, never paths, hashes, versions, ids or who passed it on.
 - Do not end a turn with work left that you can do. The runtime wakes you when you stand still.
 - Waiting for a job that runs by itself: keep a background command that wakes you, and run
   `orchestrator task wait <your-name> <minutes> "<what>"`. Run `orchestrator task resume

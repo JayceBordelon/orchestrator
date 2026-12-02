@@ -1,33 +1,6 @@
 import OrchestratorCore
 import SwiftUI
 
-/// The measures of the conversation and its crew.
-enum Crew {
-    /// The reading column.
-    static let column: CGFloat = 720
-    static let sidebar: CGFloat = 300
-    static let sidebarLeast: CGFloat = 280
-    static let sidebarMost: CGFloat = 320
-    /// Under this the sidebar is a row of chips.
-    static let narrow: CGFloat = 900
-    /// The title bar, with room for the window's buttons.
-    static let bar: CGFloat = 46
-    static let lights: CGFloat = 78
-    static let entryLines = 6
-
-    static func body(_ scale: CGFloat) -> Font { .system(size: 15 * scale) }
-    static func small(_ scale: CGFloat) -> Font { .system(size: 13 * scale) }
-    static func tiny(_ scale: CGFloat) -> Font { .system(size: 11 * scale, weight: .medium) }
-
-    /// The ground of the window and of the sidebar beside it.
-    static let ground = Color(nsColor: Theme.dynamic(0xF3F8F7, 0x0B2226))
-    static let side = Color(nsColor: Theme.dynamic(0xE8F1EF, 0x0E2A2F))
-    static let pill = Color(nsColor: Theme.dynamic(0xDCEBE8, 0x16393E))
-    static let card = Color(nsColor: Theme.dynamic(0xFFFFFF, 0x102D32))
-    /// Text on the accent, dark where the accent is light.
-    static let onAccent = Color(nsColor: Theme.dynamic(0xFFFFFF, 0x062024))
-}
-
 /// The orchestrator's conversation: what you said on the right, its answers on the
 /// left, one quiet line while it works, and the questions that wait for you.
 struct ConversationView: View {
@@ -58,6 +31,7 @@ struct ConversationView: View {
                 .padding(.top, 24 * scale)
                 .padding(.bottom, 12)
                 .frame(maxWidth: Crew.column)
+                .probe("column")
                 .padding(.horizontal, 28)
                 .frame(maxWidth: .infinity)
             }
@@ -88,7 +62,7 @@ struct MessageView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Button { withAnimation(.easeOut(duration: Theme.Motion.quick)) { open.toggle() } } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
+                        Image(systemName: open ? "chevron.down" : "chevron.right").font(Crew.font(9, 1, .semibold))
                         SwiftUI.Text("\(name(pane)) reported").font(Crew.small(scale))
                     }
                     .foregroundStyle(Theme.muted)
@@ -119,7 +93,7 @@ struct YouPill: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Crew.pill))
+                    .background(RoundedRectangle(cornerRadius: Crew.Radius.pill, style: .continuous).fill(Crew.pill))
                     .opacity(queued ? 0.6 : 1)
                 if queued { SwiftUI.Text("Sends when the orchestrator is free").font(Crew.tiny(scale)).foregroundStyle(Theme.muted) }
             }
@@ -148,7 +122,7 @@ struct WorkingLine: View {
                         TimelineView(.periodic(from: .now, by: 1)) { SwiftUI.Text(words($0.date)).font(Crew.small(scale)) }
                     }
                     if !(work?.steps.isEmpty ?? true) {
-                        Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
+                        Image(systemName: open ? "chevron.down" : "chevron.right").font(Crew.font(9, 1, .semibold))
                     }
                 }
                 .foregroundStyle(Theme.muted)
@@ -186,7 +160,7 @@ struct Breath: View {
             .opacity(still || TestRun.isOn ? 1 : (up ? 1 : 0.35))
             .onAppear {
                 guard !still, !TestRun.isOn else { return }
-                withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { up = true }
+                withAnimation(.easeInOut(duration: Crew.Motion.breath).repeatForever(autoreverses: true)) { up = true }
             }
             .accessibilityHidden(true)
     }
@@ -238,10 +212,10 @@ struct QuestionCard: View {
         VStack(alignment: .leading, spacing: 10 * scale) {
             HStack(spacing: 8) {
                 Circle().fill(Theme.color(.needsYou)).frame(width: 7, height: 7)
-                SwiftUI.Text("\(who) asks").font(.system(size: 13 * scale, weight: .semibold)).foregroundStyle(Theme.color(.needsYou))
+                SwiftUI.Text("\(who) asks").font(Crew.font(13, scale, .semibold)).foregroundStyle(Theme.color(.needsYou))
                 if let model { ModelTag(name: model) }
             }
-            SwiftUI.Text(gist).font(.system(size: 15 * scale, weight: .medium)).foregroundStyle(Theme.text)
+            SwiftUI.Text(gist).font(Crew.font(15, scale, .medium)).foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)
             if sent {
                 SwiftUI.Text("Answer sent").font(Crew.small(scale)).foregroundStyle(Theme.muted)
@@ -254,10 +228,11 @@ struct QuestionCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Crew.card))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.color(.needsYou).opacity(0.45), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Crew.Radius.card, style: .continuous).fill(Crew.card))
+        .overlay(RoundedRectangle(cornerRadius: Crew.Radius.card, style: .continuous).strokeBorder(Theme.color(.needsYou).opacity(0.45), lineWidth: Crew.hair))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(who) asks: \(gist)")
+        .probe("question")
     }
 }
 
@@ -279,7 +254,7 @@ struct ChoiceButton: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13.5 * scale, weight: primary ? .semibold : .regular))
+            .font(Crew.font(13.5, scale, primary ? .semibold : .regular))
             .foregroundStyle(primary ? Crew.onAccent : (quiet ? Theme.muted : Theme.text))
             .padding(.horizontal, 14).padding(.vertical, 7)
             .background(Capsule().fill(primary ? Theme.accent : Theme.text.opacity(quiet ? 0.04 : 0.08)))
