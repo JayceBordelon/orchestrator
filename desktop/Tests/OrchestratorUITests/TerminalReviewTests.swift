@@ -240,6 +240,13 @@ final class TerminalReviewTests: XCTestCase {
         host.frame = NSRect(x: 0, y: 0, width: 1400, height: 1400)
         host.layoutSubtreeIfNeeded()
         let full = (0..<60).map { "\u{1b}[\($0 + 1);1H" + String(repeating: "word ", count: 22) }.joined()
+        // Out of a window nothing is looked at, it is owed until a window holds it.
+        let unseen = host.looks
+        host.handle((0..<200).map { _ in .frame(full: true, Data(full.utf8)) })
+        XCTAssertEqual(host.looks, unseen)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.contentView = host
+        XCTAssertEqual(host.looks, unseen + 1, "the owed look, once")
         let before = host.looks
         host.handle((0..<200).map { _ in .frame(full: true, Data(full.utf8)) })
         XCTAssertEqual(host.looks, before + 1)

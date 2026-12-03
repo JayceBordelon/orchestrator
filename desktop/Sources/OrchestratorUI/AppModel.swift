@@ -14,7 +14,13 @@ public final class AppModel: ObservableObject {
     @Published public var showsHistory = false
     @Published public var paletteShown = false
     /// Whether anyone can see the window.
-    @Published public var isSeen = true
+    @Published public var isSeen = true {
+        didSet {
+            guard isSeen != oldValue else { return }
+            store.isSeen = isSeen
+            feed.isSeen = isSeen
+        }
+    }
 
     /// An agent opened for typing, because master can not be used.
     @Published public private(set) var emergency: String?
@@ -197,6 +203,13 @@ public final class AppModel: ObservableObject {
             for entry in entries where Self.isShown(entry) {
                 let name = self.store.rows.first { $0.id == entry.paneID }?.name ?? entry.paneID
                 self.passed.insert(Self.told(entry, name: name), at: 0)
+            }
+            // Only two are shown and History keeps them all: the rest is not held for days,
+            // except what stays until it is closed by hand.
+            if self.passed.count > 40 {
+                let held = self.passed.filter(\.stays)
+                self.passed = Array((self.passed.filter { !$0.stays }.prefix(20) + held.prefix(20)))
+                    .sorted { $0.id > $1.id }
             }
             for entry in entries {
                 if let pulse = Traffic.pulse(entry, master: self.store.master?.paneID, failed: failed) {

@@ -62,6 +62,27 @@ again on every set, even to the value it had, so `SessionStore` sets only what c
 values, never the store, so a store change does not redraw the conversation. Markdown
 is parsed once per text (`Markdown` caches blocks and inline runs).
 
+The AppKit leak to know (the growth test, `scripts/growth-test`, rule in
+kept/desktop/growth/RULE.md). Each time SwiftUI puts a new AppKit view into a parent
+(`addSubview`), AppKit leaves an `NSKeyValueDependency` record in that parent that is
+freed only with the parent. SwiftUI puts in a new drawing view for every text whose
+content changed, and for every view that an `if` puts in or takes out. So:
+
+- Nothing animates by changing text. The turning glyph is fixed layers that are faded,
+  turned and scaled, and a live clock shows whole minutes (`Clock.live`).
+- A view that changes with state is one set of views whose opacity changes
+  (`StateDot`), and a timer is a paused `TimelineView`, never one an `if` adds.
+- What changes often lives in a scroll view that is made anew after so many changes
+  while nobody touches it (`AgentList.renewAfter`). The window's root hosting view is
+  never made anew, so nothing that changes often may draw straight into it.
+
+Measured on Dec 2: +560 records a minute with ten agents before, flat after.
+
+Unseen (`AppModel.isSeen`, from the window's occlusion), the store reads no screens of
+working agents and no models, the transcript is read every 15 s, and the glyph rests.
+A model is read again at most every 30 s, a transcript that is not found is searched
+for again after 30 s, and a runtime that stays away is asked about every 5 s.
+
 `AgentList` has a row for each agent: its state, its model (`ModelName`, from the end of its
 transcript), one plain sentence (`Gist`, never a path, hash or version) and an n/m bar.
 Under 900 points it is a row of chips. `AgentPage` takes the conversation's place for one

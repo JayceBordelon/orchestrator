@@ -186,7 +186,14 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
     func handle(_ events: [TerminalStream.Event]) {
         // Once for a batch, however many frames are in it.
         var isNew = false
-        defer { if isNew { showSaid() } }
+        // The master's host is kept out of sight, and no one sees what it would find:
+        // looking walks every cell of the screen, 5 to 10 times a second while it works.
+        // Out of a window it only notes that a look is owed.
+        defer {
+            if isNew {
+                if window != nil { showSaid() } else { owesLook = true }
+            }
+        }
         for event in events {
             switch event {
             case .connected:
@@ -285,7 +292,16 @@ public final class TerminalHost: NSView, TerminalViewDelegate {
 
     /// Finds the person's own lines on the screen and draws them as what they
     /// are. A selection shows the rows as they came.
+    /// Output came while no window held it.
+    private var owesLook = false
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil, owesLook { showSaid() }
+    }
+
     func showSaid() {
+        owesLook = false
         looks += 1
         let terminal = screen.getTerminal()
         let found = isMaster && screen.getSelection()?.isEmpty != false

@@ -42,7 +42,19 @@ public struct NewQuestion: Equatable, Sendable {
 /// Everything the interface shows, rebuilt from snapshots of the server.
 @MainActor
 public final class SessionStore: ObservableObject {
-    @Published public private(set) var phase: Phase = .starting
+    @Published public private(set) var phase: Phase = .starting {
+        didSet {
+            if phase == .live { notLiveSince = nil } else if notLiveSince == nil { notLiveSince = Date() }
+        }
+    }
+    /// Whether anyone sees the window. Unseen, only what notifications and the menu bar
+    /// need is read: no screens of working agents and no models, which nobody looks at.
+    public var isSeen = true {
+        didSet { if isSeen, !oldValue { Task { await refresh() } } }
+    }
+
+    /// Since when the runtime is not live, so a long absence is asked about slowly.
+    private var notLiveSince: Date? = Date()
     @Published public private(set) var rows: [AgentRow] = []
     @Published public private(set) var master: PaneInfo?
     @Published public private(set) var masterState: AgentState = .unknown
@@ -88,7 +100,13 @@ public final class SessionStore: ObservableObject {
     /// The model of each agent, in its plain name, from its transcript.
     private var models: [String: String] = [:]
     /// Each session's file and how large it was when its model was read.
-    private var modelReads: [String: (url: URL, size: Int)] = [:]
+    private var modelReads: [String: (url: URL, size: Int, at: Date)] = [:]
+    /// Sessions whose transcript was not found, and when it was looked for: the
+    /// search lists every project folder, so it is not done on every refresh.
+    private var modelMisses: [String: Date] = [:]
+    /// A model is read again at most this often. It hardly ever changes, and the
+    /// read parses the last 256 KB of a transcript that grows every second.
+    nonisolated static let modelEvery: TimeInterval = 30
     /// The orchestrator's own transcript, where its conversation is read.
     @Published public private(set) var masterTranscript: URL?
     /// What the orchestrator asks on its own screen, while it asks.
@@ -120,6 +138,7 @@ public final class SessionStore: ObservableObject {
     /// Who opened whose task, and at which step of the journal that was read.
     private var parents: [String: TaskParent] = [:]
     private var parentsAt: UInt64?
+    private var parentsRead = false
     private var startingSince = Date()
     /// Who has the socket. For tests.
     var holder: @Sendable (String) -> UnixSocket.Holder = { UnixSocket.holder(of: $0) } { didSet { lastLook = nil } }
@@ -171,7 +190,12 @@ public final class SessionStore: ObservableObject {
 
     /// Milliseconds to the next look.
     private var pace: Int {
-        guard phase == .live else { return 300 }
+        guard phase == .live else {
+            // At once while it comes up. A runtime that stays away is asked about less
+            // often: each look connects, and may walk every process for the socket.
+            let away = notLiveSince.map { Date().timeIntervalSince($0) } ?? 0
+            return away < 10 ? 300 : away < 60 ? 1000 : 5000
+        }
         guard events != nil else { return 1000 }
         let busy = masterState == .working || rows.contains { $0.state == .working } || settling.values.contains { $0.reads > 0 }
         return busy ? 1000 : Self.restPace
@@ -245,6 +269,7 @@ public final class SessionStore: ObservableObject {
     }
 
     private func refreshOnce() async {
+        lastRefresh = Date()
         let snapshot: SessionSnapshot
         do {
             snapshot = try await api.snapshot()
@@ -275,9 +300,11 @@ public final class SessionStore: ObservableObject {
         startAttempted = false
         wasLive = true
         // Rarely changes, and then with an event of the journal.
-        if parents.isEmpty || journal.last?.seq != parentsAt {
+        // Asked again only when the journal moved, an empty answer included.
+        if !parentsRead || journal.last?.seq != parentsAt {
             parents = await api.parents()
             parentsAt = journal.last?.seq
+            parentsRead = true
         }
         if let entries = try? await api.history(after: journal.last?.seq ?? 0) {
             // What happened before the app looked is history, not traffic.
@@ -448,12 +475,18 @@ public final class SessionStore: ObservableObject {
     private func soon() {
         guard !pending else { return }
         pending = true
+        // A burst of events makes one refresh, and refreshes stay 250 ms apart: a busy
+        // agent sends events far faster than anything on screen can use.
+        let since = lastRefresh.map { Date().timeIntervalSince($0) } ?? 1
+        let wait = max(0.06, 0.25 - since)
         Task {
-            try? await Task.sleep(for: .milliseconds(60))
+            try? await Task.sleep(for: .milliseconds(Int(wait * 1000)))
             pending = false
             await refresh()
         }
     }
+
+    private var lastRefresh: Date?
 
     private func readScreens(_ snapshot: SessionSnapshot) async {
         // One whose program ended has its last words on its screen.
@@ -470,10 +503,13 @@ public final class SessionStore: ObservableObject {
         turn &+= 1
         let resting = snapshot.agents.filter { $0.agentStatus != .working && $0.agentStatus != .blocked }
         let next = resting.isEmpty ? nil : resting[turn % resting.count].paneID
+        let seen = isSeen
         let wanted = snapshot.agents.filter {
+            // Unseen, only one that asks is read, for its question.
+            if !seen { return $0.agentStatus == .blocked }
             // The orchestrator's own screen only while it asks, for its question, and
             // while it works, for the word it turns.
-            $0.paneID == snapshot.masterPane?.paneID ? ($0.agentStatus == .blocked || $0.agentStatus == .working) : ($0.agentStatus == .blocked || screenRevisions[$0.paneID] != $0.revision
+            return $0.paneID == snapshot.masterPane?.paneID ? ($0.agentStatus == .blocked || $0.agentStatus == .working) : ($0.agentStatus == .blocked || screenRevisions[$0.paneID] != $0.revision
                     || $0.agentStatus == .working || $0.paneID == next || settling[$0.paneID]?.reads ?? 0 > 0)
         }
         let api = self.api
@@ -494,8 +530,12 @@ public final class SessionStore: ObservableObject {
             }
         }
         let alive = Set(snapshot.panes.map(\.paneID))
+        // Everything kept by pane goes with the pane, or it grows for as long as the app runs.
         screens = screens.filter { alive.contains($0.key) }
         settling = settling.filter { alive.contains($0.key) }
+        if !screenRevisions.keys.allSatisfy(alive.contains) { screenRevisions = screenRevisions.filter { alive.contains($0.key) } }
+        if !firstSeen.keys.allSatisfy(alive.contains) { firstSeen = firstSeen.filter { alive.contains($0.key) } }
+        if !announced.keys.allSatisfy(alive.contains) { announced = announced.filter { alive.contains($0.key) } }
     }
 
     private func readPlaces(_ snapshot: SessionSnapshot) async {
@@ -515,31 +555,59 @@ public final class SessionStore: ObservableObject {
     /// Each agent's model from the end of its transcript, read again only when the
     /// file grew. Nothing is read without a home.
     private func readModels(_ snapshot: SessionSnapshot) async {
-        guard let home = claudeHome else { return }
+        guard let home = claudeHome, isSeen || masterTranscript == nil else { return }
         let master = snapshot.masterPane?.paneID
         let wanted = snapshot.agents.compactMap { agent -> (pane: String, session: String, cwd: String?)? in
             guard agent.session?.kind == "id", let session = agent.session?.value else { return nil }
             return (agent.paneID, session, agent.cwd ?? agent.foregroundCwd)
         }
         let known = modelReads
-        let found = await Task.detached { () -> [(String, String, URL, Int, String?)] in
-            var out: [(String, String, URL, Int, String?)] = []
+        let misses = modelMisses
+        let had = models
+        let now = Date()
+        let found = await Task.detached { () -> [(String, String, URL?, Int, String?)] in
+            var out: [(String, String, URL?, Int, String?)] = []
             for agent in wanted {
-                guard let url = known[agent.session]?.url ?? Transcript.file(agent.session, in: home, cwd: agent.cwd) else { continue }
+                let kept = known[agent.session]
+                if kept == nil, let missed = misses[agent.session], now.timeIntervalSince(missed) < Self.modelEvery {
+                    out.append((agent.pane, agent.session, nil, 0, nil))
+                    continue
+                }
+                guard let url = kept?.url ?? Transcript.file(agent.session, in: home, cwd: agent.cwd) else {
+                    out.append((agent.pane, agent.session, nil, 0, nil))
+                    continue
+                }
                 let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-                if known[agent.session]?.size == size { out.append((agent.pane, agent.session, url, size, nil)); continue }
+                let fresh = kept.map { now.timeIntervalSince($0.at) < Self.modelEvery } ?? false
+                if let kept, kept.size == size || (fresh && had[agent.pane] != nil) {
+                    out.append((agent.pane, agent.session, url, kept.size, nil))
+                    continue
+                }
                 out.append((agent.pane, agent.session, url, size, ModelName.plain(Transcript.lastModel(url, size: size))))
             }
             return out
         }.value
         var transcript: URL?
         for (pane, session, url, size, model) in found {
-            modelReads[session] = (url, size)
+            guard let url else {
+                if modelReads[session] == nil, modelMisses[session] == nil || now.timeIntervalSince(modelMisses[session]!) >= Self.modelEvery {
+                    modelMisses[session] = now
+                }
+                if pane == master { transcript = masterTranscript }
+                continue
+            }
+            modelMisses[session] = nil
+            if model != nil || modelReads[session] == nil {
+                modelReads[session] = (url, size, now)
+            }
             if let model { models[pane] = model }
             if pane == master { transcript = url }
         }
         let alive = Set(wanted.map(\.pane))
+        let sessions = Set(wanted.map(\.session))
         models = models.filter { alive.contains($0.key) }
+        modelReads = modelReads.filter { sessions.contains($0.key) }
+        modelMisses = modelMisses.filter { sessions.contains($0.key) }
         if masterTranscript != transcript { masterTranscript = transcript }
     }
 

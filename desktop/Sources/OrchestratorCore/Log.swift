@@ -29,6 +29,9 @@ public final class Log: @unchecked Sendable {
 
     public var file: URL { directory.appendingPathComponent("desktop.log") }
 
+    /// Only used on the log's own queue.
+    private nonisolated(unsafe) static let stamp = ISO8601DateFormatter()
+
     public func info(_ text: String) { write("INFO", text) }
     public func error(_ text: String) { write("ERROR", text) }
     public func flush() { queue.sync { try? handle?.synchronize() } }
@@ -36,7 +39,7 @@ public final class Log: @unchecked Sendable {
     private func write(_ level: String, _ text: String) {
         let now = Date()
         queue.async { [self] in
-            let stamp = ISO8601DateFormatter().string(from: now)
+            let stamp = Self.stamp.string(from: now)
             // What another program said may be in it.
             let clean = Masked.text(text).replacingOccurrences(of: "\n", with: " ")
             let line = Data("\(stamp) \(level) \(clean)\n".utf8)

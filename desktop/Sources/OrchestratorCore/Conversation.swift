@@ -162,6 +162,8 @@ public struct Conversation: Equatable, Sendable {
                 }
                 var now = work ?? Work(began: date)
                 now.steps.append(Self.step(name, input))
+                // A long turn of its own makes thousands of steps, the last are what is shown.
+                if now.steps.count > 60 { now.steps.removeFirst(now.steps.count - 60) }
                 now.last = date ?? now.last
                 now.waits = true
                 work = now
@@ -245,10 +247,17 @@ public struct Conversation: Equatable, Sendable {
         }
     }
 
-    static func date(_ text: String) -> Date? {
+    /// Made once: a formatter per line cost more than the line (the tail reads on one queue).
+    private nonisolated(unsafe) static let fractional: ISO8601DateFormatter = {
         let form = ISO8601DateFormatter()
         form.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return form.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+        return form
+    }()
+    private nonisolated(unsafe) static let whole = ISO8601DateFormatter()
+    private static let formLock = NSLock()
+
+    static func date(_ text: String) -> Date? {
+        formLock.withLock { fractional.date(from: text) ?? whole.date(from: text) }
     }
 }
 

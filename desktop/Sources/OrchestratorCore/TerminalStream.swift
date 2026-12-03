@@ -183,6 +183,9 @@ public final class TerminalStream: @unchecked Sendable {
 
     private func run() {
         var delay = 0.05
+        // A runtime that is gone is tried again for as long as the host lives: each
+        // failure is said once, not every second of the day, and the tries slow down.
+        var told: String?
         while !isClosed {
             do {
                 let again = try session()
@@ -197,8 +200,11 @@ public final class TerminalStream: @unchecked Sendable {
                     return
                 }
                 delay = 0.05
+                told = nil
             } catch {
-                Log.shared.info("terminal \(target): \(error)")
+                let said = "\(error)"
+                if said != told { Log.shared.info("terminal \(target): \(said)") }
+                told = said
             }
             condition.lock()
             let wasLive = live
@@ -207,7 +213,7 @@ public final class TerminalStream: @unchecked Sendable {
             if !closed { condition.wait(until: Date().addingTimeInterval(delay)) }
             condition.unlock()
             if wasLive { onEvents([.disconnected]) }
-            delay = min(delay * 2, 1)
+            delay = min(delay * 2, told == nil ? 1 : 5)
         }
     }
 

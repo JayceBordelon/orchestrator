@@ -215,10 +215,13 @@ final class RowTests: XCTestCase {
         AgentRow(id: id, name: id, state: state, since: Date())
     }
 
-    func testUrgencySortsAndAgeBreaksTies() {
+    func testWhatNeedsYouLeadsAndTheRestKeepsItsPlace() {
         var order = RowOrder()
-        let rows = [row("a", .done), row("b", .working), row("c", .needsYou), row("d", .working)]
-        XCTAssertEqual(order.update(rows, frozen: false).map(\.id), ["c", "b", "d", "a"])
+        let rows = [row("a", .done), row("b", .working), row("c", .needsYou), row("d", .failed), row("e", .working)]
+        XCTAssertEqual(order.update(rows, frozen: false).map(\.id), ["c", "d", "a", "b", "e"])
+        // A turn between working and done moves nobody.
+        let turned = [row("a", .working), row("b", .done), row("c", .needsYou), row("d", .failed), row("e", .idle)]
+        XCTAssertEqual(order.update(turned, frozen: false).map(\.id), ["c", "d", "a", "b", "e"])
     }
 
     func testNothingMovesWhileFrozen() {

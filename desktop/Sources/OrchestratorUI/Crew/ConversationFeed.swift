@@ -25,9 +25,26 @@ public final class ConversationFeed: ObservableObject {
             self?.senders = Conversation.Senders(journal: journal, master: store?.master?.paneID)
         }.store(in: &bag)
         store.$masterState.removeDuplicates().sink { [weak self] state in
-            self?.pace(state == .working || state == .blocked ? 0.5 : 3)
+            self?.state = state
+            self?.repace()
             self?.read()
         }.store(in: &bag)
+    }
+
+    private var state: AgentState = .unknown
+
+    /// Unseen, the transcript is read every 15 s, and at once when the window shows.
+    var isSeen = true {
+        didSet {
+            guard isSeen != oldValue else { return }
+            repace()
+            if isSeen { read() }
+        }
+    }
+
+    private func repace() {
+        guard isSeen else { return pace(15) }
+        pace(state == .working || state == .blocked ? 0.5 : 3)
     }
 
     private func pace(_ seconds: TimeInterval) {

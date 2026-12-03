@@ -79,7 +79,13 @@ public struct Masked: Equatable, Sendable {
         kept.lock.withLock {
             if let known = kept.texts[text] { return known }
             let shown = Masked(text).shown
-            if kept.texts.count > 400 { kept.texts.removeAll(keepingCapacity: true) }
+            // The oldest half goes, not all: a full clear made every resting agent's
+            // screen be scanned again each minute while others worked.
+            if kept.texts.count > 400 {
+                for old in kept.order.prefix(200) { kept.texts[old] = nil }
+                kept.order.removeFirst(min(200, kept.order.count))
+            }
+            kept.order.append(text)
             kept.texts[text] = shown
             return shown
         }
@@ -88,6 +94,7 @@ public struct Masked: Equatable, Sendable {
     private final class Kept: @unchecked Sendable {
         let lock = NSLock()
         var texts: [String: String] = [:]
+        var order: [String] = []
     }
     private static let kept = Kept()
 }

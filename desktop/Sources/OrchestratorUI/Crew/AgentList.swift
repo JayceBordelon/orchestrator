@@ -1,3 +1,4 @@
+import AppKit
 import OrchestratorCore
 import SwiftUI
 
@@ -7,6 +8,13 @@ struct AgentList: View {
     @ObservedObject var store: SessionStore
     var now: Date?
     @Environment(\.textScale) private var scale
+    /// AppKit keeps a record in a scroll view's container of every drawing view SwiftUI
+    /// puts there, one for each text that changed, and frees them only with the
+    /// container. After this many changes the list gets a new scroll view, while the
+    /// pointer is not on it and no button is down (the growth test, kept/desktop/growth).
+    static let renewAfter = 300
+    @State private var generation = 0
+    @State private var changes = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -37,10 +45,19 @@ struct AgentList: View {
                 }
                 .padding(.horizontal, 8).padding(.bottom, 12)
             }
+            .id(generation)
+            .onChange(of: store.rows) { renewWhenQuiet() }
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Agents")
+    }
+
+    private func renewWhenQuiet() {
+        changes += 1
+        guard changes >= Self.renewAfter, model.hovered == nil, NSEvent.pressedMouseButtons == 0 else { return }
+        changes = 0
+        generation += 1
     }
 
     /// Who needs you first, then the rest as the store has them.
@@ -62,29 +79,26 @@ struct AgentRowView: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 5 * scale) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    if row.state == .working {
-                        Spinner(compact: true).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
-                    } else {
-                        StateDot(state: row.state).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
-                    }
+                    StateDot(state: row.state).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
                     SwiftUI.Text(row.shownName).font(Crew.font(14, scale, .semibold)).foregroundStyle(Theme.text)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                         .layoutPriority(1)
                     if let model = row.model { ModelTag(name: model) }
                     Spacer(minLength: 4)
-                    if row.state == .working, now == nil {
-                        TimelineView(.periodic(from: .now, by: 1)) { context in label(context.date) }
-                    } else {
-                        label(now ?? Date())
+                    // Always the same views, only paused: a view put in and taken out on every
+                    // change of state leaves a record in AppKit for good (the growth test).
+                    TimelineView(.animation(minimumInterval: 1, paused: !(row.state == .working && now == nil))) { context in
+                        label(now ?? context.date)
                     }
                 }
                 let sentence = Gist.of(row)
-                if !sentence.isEmpty {
-                    SwiftUI.Text(sentence).font(Crew.small(scale)).foregroundStyle(row.state == .done ? Theme.muted : Theme.text.opacity(0.82))
-                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, 15)
-                }
+                SwiftUI.Text(sentence).font(Crew.small(scale)).foregroundStyle(row.state == .done ? Theme.muted : Theme.text.opacity(0.82))
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 15)
+                    .frame(height: sentence.isEmpty ? 0 : nil, alignment: .top)
+                    .opacity(sentence.isEmpty ? 0 : 1)
+                    .accessibilityHidden(sentence.isEmpty)
                 if let progress = row.progress, progress.total > 0 {
                     ProgressBar(done: progress.done, total: progress.total, state: row.state).padding(.leading, 15).padding(.top, 2)
                 }
@@ -134,25 +148,29 @@ struct AgentRowView: View {
         var word = row.state.word
         if row.state == .working {
             let live = Self.liveWord(row) ?? "working"
-            word = timed ? "\(live) \(Clock.short(max(now.timeIntervalSince(row.since), 0)))" : live
+            let time = timed ? Clock.live(max(now.timeIntervalSince(row.since), 0)) : nil
+            word = time.map { "\(live) \($0)" } ?? live
         }
         guard let progress = row.progress, progress.total > 0, row.state != .done else { return word }
         return "\(word) \(progress.words)"
     }
 }
 
+/// The state as a dot, a ring, or the turning glyph while it works. One set of views
+/// for every state, only their opacity changes: a view put in and taken out for each
+/// change leaves a record in AppKit's parent view that is never freed.
 struct StateDot: View {
     let state: RowState
 
     var body: some View {
+        let ring = state == .done || state == .idle || state == .ended
+        let working = state == .working
         ZStack {
-            if state == .done || state == .idle || state == .ended {
-                Circle().strokeBorder(Theme.color(state), lineWidth: Crew.ring)
-            } else {
-                Circle().fill(Theme.color(state))
-            }
+            Circle().fill(Theme.color(state)).opacity(!ring && !working ? 1 : 0)
+            Circle().strokeBorder(Theme.color(state), lineWidth: Crew.ring).opacity(ring ? 1 : 0)
+            Spinner(compact: true, active: working).opacity(working ? 1 : 0)
         }
-        .frame(width: 8, height: 8)
+        .frame(width: Crew.dot, height: Crew.dot)
         .accessibilityHidden(true)
     }
 }

@@ -205,29 +205,43 @@ struct WorkingLine: View {
 /// The glyph that turns while the orchestrator works, the way Claude Code's does:
 /// it grows and shrinks through its shapes. It rests for reduced motion.
 struct Spinner: View {
-    static let shapes = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"]
+    /// The shapes it grows through, each drawn once and only faded: a glyph that changed
+    /// its text 8 times a second made AppKit keep a record of every frame (28,800 an hour).
+    static let shapes = ["✢", "✳", "✶", "✻", "✽"]
     /// In the place of a state dot: as large as the dot, whatever the text size.
     var compact = false
     var size: CGFloat = 13
+    /// Paused, it shows its fullest shape and draws nothing more.
+    var active = true
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.textScale) private var scale
-    /// Nobody sees the window: it turns no frame (it would be 8 a second per agent).
+    /// Nobody sees the window: it turns no frame.
     @Environment(\.isSeen) private var isSeen
+    @State private var turning = false
+
+    private var moves: Bool { active && !still && !TestRun.isOn && isSeen }
 
     var body: some View {
-        Group {
-            if still || TestRun.isOn || !isSeen {
-                glyph(Self.shapes[4])
-            } else {
-                TimelineView(.periodic(from: .now, by: 0.12)) { context in
-                    let tick = Int(context.date.timeIntervalSinceReferenceDate / 0.12)
-                    glyph(Self.shapes[tick % Self.shapes.count])
-                }
+        ZStack {
+            ForEach(Array(Self.shapes.enumerated()), id: \.offset) { index, shape in
+                glyph(shape).opacity(opacity(index))
             }
         }
-        // Compact, it holds the place of a state dot and never grows with the text.
+        // Core Animation turns and breathes it, SwiftUI draws nothing per frame.
+        .rotationEffect(.degrees(turning ? 180 : 0))
+        .scaleEffect(turning ? 1 : 0.82)
         .frame(width: compact ? Crew.dot : (size + 1) * scale, height: compact ? Crew.dot : nil)
+        .onAppear { turning = moves }
+        .onChange(of: moves) { _, now in turning = now }
+        .animation(moves ? .easeInOut(duration: Crew.Motion.spin).repeatForever(autoreverses: true) : .default, value: turning)
         .accessibilityHidden(true)
+    }
+
+    /// Paused, only the fullest shape shows. Turning, the shapes cross into each other.
+    private func opacity(_ index: Int) -> Double {
+        guard moves else { return index == 3 ? 1 : 0 }
+        let lead = turning ? Self.shapes.count - 1 : 0
+        return index == lead ? 1 : (abs(index - lead) == 1 ? 0.25 : 0)
     }
 
     private func glyph(_ shape: String) -> some View {

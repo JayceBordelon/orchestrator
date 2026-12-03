@@ -438,6 +438,8 @@ enum Crew {
     enum Motion {
         /// The sidebar in and out.
         static let panel = 0.18
+        /// The turning glyph, one way.
+        static let spin = 0.9
         /// A row that comes to need you lights, and fades.
         static let rise = 0.25
         static let fade = 0.9

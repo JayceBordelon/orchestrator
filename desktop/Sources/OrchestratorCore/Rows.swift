@@ -238,8 +238,12 @@ public struct RowOrder: Equatable, Sendable {
             let new = rows.map(\.id).filter { !kept.contains($0) }
             ids = kept + new
         } else {
+            // What needs the person comes first, then what failed. The rest keeps its
+            // place: rows that changed places on every turn between working and done
+            // jumped about, and each move left a record in AppKit (the growth test).
+            func tier(_ state: RowState) -> Int { state == .needsYou ? 0 : state == .failed ? 1 : 2 }
             ids = rows.enumerated()
-                .sorted { ($0.element.state, $0.offset) < ($1.element.state, $1.offset) }
+                .sorted { (tier($0.element.state), $0.offset) < (tier($1.element.state), $1.offset) }
                 .map(\.element.id)
         }
         return Self.joined(ids.compactMap { byID[$0] })
@@ -308,6 +312,13 @@ public struct Place: Equatable, Sendable {
 
 /// How long something has been so, in the shortest form that reads well.
 public enum Clock {
+    /// For a time that is drawn live: nothing under a minute, then whole minutes. Each
+    /// new text drawn leaves a record in AppKit for good, so a live clock in seconds
+    /// would leave 3,600 an hour. Nil under a minute.
+    public static func live(_ interval: TimeInterval) -> String? {
+        interval < 60 ? nil : short(interval)
+    }
+
     public static func short(_ interval: TimeInterval) -> String {
         let seconds = max(0, Int(interval))
         switch seconds {
