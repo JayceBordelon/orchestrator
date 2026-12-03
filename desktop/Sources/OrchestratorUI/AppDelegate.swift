@@ -383,6 +383,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
     @objc func stopOrchestrator(_ sender: Any?) { model.stopOrchestrator() }
     @objc func toggleFiles(_ sender: Any?) { model.workbench?.treeShown.toggle() }
+    @objc func toggleFollow(_ sender: Any?) { model.workbench?.toggleFollow() }
     @objc func nextTab(_ sender: Any?) { model.workbench?.step(1) }
     @objc func previousTab(_ sender: Any?) { model.workbench?.step(-1) }
     @objc func saveFile(_ sender: Any?) { model.workbench?.bridge?.tell(.save(id: nil)) }
@@ -451,6 +452,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         case #selector(toggleFiles(_:)): {
             item.title = model.workbench?.treeShown == false ? "Show Files" : "Hide Files"
             return model.workbench != nil
+        }()
+        case #selector(toggleFollow(_:)): {
+            let bench = model.workbench
+            item.title = bench == nil || bench?.follow == .off || bench?.followPaused == true ? "Follow the Agents" : "Stop Following the Agents"
+            return bench != nil
         }()
         case #selector(closeProject(_:)), #selector(quickOpen(_:)): model.workbench != nil
         case #selector(saveFile(_:)): model.workbench?.active != nil
@@ -612,6 +618,7 @@ enum MenuBuilder {
         var agents = [
             item("Write to the Orchestrator", #selector(AppDelegate.focusEntry(_:)), "l"),
             item("Stop the Orchestrator", #selector(AppDelegate.stopOrchestrator(_:)), "."),
+            item("Follow the Agents", #selector(AppDelegate.toggleFollow(_:)), "f", [.command, .shift]),
             item("Next That Needs You", #selector(AppDelegate.nextWaiting(_:)), "j"),
             .separator(),
             item("Orchestrator", #selector(AppDelegate.selectNumber(_:)), "1", tag: 1),

@@ -50,7 +50,8 @@ enum StageFixture {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try text.write(to: url, atomically: true, encoding: .utf8)
         }
-        return URL(fileURLWithPath: root.path.replacingOccurrences(of: "/private/var/", with: "/var/")).resolvingSymlinksInPath().standardizedFileURL
+        // By the name the system itself gives it, as a project has it.
+        return URL(fileURLWithPath: PathKey.canonical(root.path))
     }
 }
 
@@ -136,6 +137,19 @@ final class StageRig {
         bench.bridge?.tell(command) { reply = $0 }
         story.wait(for: "the page's answer to \(command.name)", seconds: 15, file: file, line: line) { reply != nil }
         return reply ?? EditorReply([:])
+    }
+
+    /// Runs a script in the page, as a person's hand would act on it.
+    @discardableResult
+    func script(_ source: String) -> Any? {
+        var done = false
+        var value: Any?
+        bench.bridge?.view.evaluateJavaScript(source) { result, _ in
+            value = result
+            done = true
+        }
+        story.wait(for: "a script in the page", seconds: 10) { done }
+        return value
     }
 
     var probes: [ProbeFrame] { Probes.last }

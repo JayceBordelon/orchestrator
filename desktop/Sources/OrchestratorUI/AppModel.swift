@@ -228,6 +228,8 @@ public final class AppModel: ObservableObject {
         }.store(in: &bag)
         store.onTraffic = { [weak self] entries in
             guard let self else { return }
+            // What an agent wrote gets its name in the editor.
+            self.workbench?.heard(entries)
             let failed = Set(self.store.rows.filter { $0.state == .failed }.map(\.id))
             // What the person did themselves is in History only.
             for entry in entries where Self.isShown(entry) {

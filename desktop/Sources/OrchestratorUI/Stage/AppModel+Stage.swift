@@ -6,6 +6,8 @@ import OrchestratorCore
 extension AppModel {
     static let projectKey = "stageProject"
     static let tabsKey = "stageTabs"
+    /// Tests that change files on disk without an editor page switch this on.
+    nonisolated(unsafe) static var watchesProjects = false
 
     /// Whether he is typing in the editor now, so nothing takes the keys from it.
     var editorHasKeys: Bool {
@@ -25,26 +27,28 @@ extension AppModel {
             notice = why
             return false
         }
-        if workbench?.project.root == url {
+        let project = Project(root: url)
+        if workbench?.project == project {
             // Asked again, as after a runtime that was started anew.
             if runtimeProject == nil { attachProject() }
             return true
         }
-        let bench = Workbench(project: Project(root: url), bridge: bridge)
+        let bench = Workbench(project: project, bridge: bridge, watches: bridge != nil || Self.watchesProjects)
         bench.onKey = { [weak self] key, reference in self?.editorKey(key, reference) }
-        let key = Self.tabsKey + ":" + url.path
+        bench.nameOf = { [weak self] pane in self?.store.rows.first { $0.id == pane }?.shownName }
+        let key = Self.tabsKey + ":" + project.root.path
         bench.onTabs = { [weak self] tabs, active in
             self?.defaults.set(["tabs": tabs, "active": active ?? ""], forKey: key)
         }
         let kept = defaults.dictionary(forKey: key)
         workbench = bench
-        defaults.set(url.path, forKey: Self.projectKey)
+        defaults.set(project.root.path, forKey: Self.projectKey)
         // What was open the last time opens again, where it is still there.
         let tabs = (kept?["tabs"] as? [String] ?? []).filter { FileManager.default.fileExists(atPath: $0) }
         let active = kept?["active"] as? String
         for path in tabs.prefix(20) { bench.open(path, focus: false) }
         if let active, tabs.contains(active) { bench.select(active, focus: false) }
-        Log.shared.info("opened the project \(url.path)")
+        Log.shared.info("opened the project \(project.root.path)")
         attachProject()
         return true
     }
@@ -91,7 +95,8 @@ extension AppModel {
         case .nextTab: workbench.step(1)
         case .palette: paletteShown.toggle()
         case .openFolder: NSApp.sendAction(#selector(AppDelegate.openFolder(_:)), to: nil, from: nil)
-        case .compare, .follow, .escape: break
+        case .follow: workbench.toggleFollow()
+        case .compare, .escape: break
         }
     }
 }
