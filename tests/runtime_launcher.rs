@@ -1641,8 +1641,14 @@ fn a_runtime_that_stands_keeps_its_sockets_when_its_queue_is_full() {
         "{said}"
     );
     wait_until("it to answer", || home.server_pid(None) == Some(server));
-    let stream = UnixStream::connect(&client).unwrap();
-    assert_eq!(peer_pid(&stream), Some(server));
+    // The two sockets are taken from by two loops. The API answering does not say
+    // that the client socket's queue, which this test filled, has room again.
+    let mut stream = None;
+    wait_until("its client socket to take a connection again", || {
+        stream = UnixStream::connect(&client).ok();
+        stream.is_some()
+    });
+    assert_eq!(stream.as_ref().and_then(peer_pid), Some(server));
     home.run(&["runtime", "teardown", "--foreground", "--grace", "0"]);
 }
 

@@ -474,6 +474,10 @@ enum Stage {
     /// Under this the tree goes first, then the rail lies over the editor.
     static let narrow: CGFloat = 900
     static let tabs: CGFloat = 36
+    /// The line under the tabs that says whose copy of a file is shown.
+    static let lanes: CGFloat = 28
+    /// A copy that a checkout does not have is this faint.
+    static let absent = 0.45
     static let row: CGFloat = 24
     static let indent: CGFloat = 12
     static let tabMost: CGFloat = 200
@@ -529,7 +533,7 @@ enum Stage {
     static let codeFamily = "ui-monospace, 'SF Mono', Menlo, monospace"
     static let codeSize: CGFloat = 13
     static let codeLine: CGFloat = 20
-    static func tiny(_ scale: CGFloat) -> Font { .system(size: 11 * scale, weight: .medium) }
+    static func tiny(_ scale: CGFloat, _ weight: Font.Weight = .medium) -> Font { .system(size: 11 * scale, weight: weight) }
     static func label(_ scale: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: 13 * scale, weight: weight) }
     static func icon(_ scale: CGFloat) -> Font { .system(size: 11 * scale, weight: .medium) }
 

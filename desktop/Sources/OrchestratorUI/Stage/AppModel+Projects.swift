@@ -90,6 +90,10 @@ extension AppModel {
             .combineLatest($workbench.map { $0?.project.root.path }.removeDuplicates())
             .sink { [weak self] workers, root in self?.readLanes(root: root, workers: workers) }
             .store(in: &lanesBag)
+        // The stage of the window watches the lanes' folders and shows their files.
+        $lanes.combineLatest($workbench)
+            .sink { lanes, bench in if let bench, bench.lanes != lanes { bench.lanes = lanes } }
+            .store(in: &lanesBag)
     }
 
     private func readLanes(root: String?, workers: [LaneWorker]) {

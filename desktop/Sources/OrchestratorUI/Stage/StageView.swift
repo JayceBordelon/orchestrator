@@ -31,7 +31,7 @@ struct StageView: View {
                 bar
                 Hairline()
                 HStack(spacing: 0) {
-                    FileTreeView(bench: bench, tree: bench.tree, marks: bench.marks)
+                    FileTreeView(bench: bench, tree: bench.tree, marks: bench.live)
                         .frame(width: max(widths.tree, Stage.treeLeast), alignment: .leading)
                         .frame(width: widths.tree, alignment: .leading)
                         .clipped()
@@ -46,6 +46,7 @@ struct StageView: View {
                     VStack(spacing: 0) {
                         TabBar(bench: bench)
                         Hairline()
+                        LaneSwitcher(bench: bench)
                         ChoiceBar(bench: bench)
                         NoticeBar(bench: bench)
                         EditorArea(bench: bench)
@@ -313,7 +314,7 @@ struct TabBar: View {
                     ForEach(bench.tabs) { tab in
                         TabView(
                             id: tab.id, name: tab.name, path: bench.project.relative(tab.id), isShown: tab.id == bench.active,
-                            isDirty: bench.dirty.contains(tab.id), marks: bench.marks,
+                            isDirty: bench.dirty.contains(tab.id), marks: bench.live, lane: bench.laneLabels[tab.id],
                             select: { bench.select(tab.id) }, close: { bench.close(tab.id) })
                             .id(tab.id)
                             .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -372,6 +373,8 @@ struct TabView: View {
     let isShown: Bool
     let isDirty: Bool
     @ObservedObject var marks: StageMarks
+    /// Whose copy it is, where it is not his own: "scout's copy".
+    var lane: String?
     let select: () -> Void
     let close: () -> Void
     @Environment(\.textScale) private var scale
@@ -389,6 +392,7 @@ struct TabView: View {
                 .lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: Stage.tabMost * scale, alignment: .leading)
                 .fixedSize(horizontal: true, vertical: false)
+            if let lane { LaneChip(text: lane) }
             // The same two views always: the dot of unsaved text, and the x under the pointer.
             ZStack {
                 Circle().fill(Theme.muted).frame(width: 7, height: 7).opacity(isDirty && !hover ? 1 : 0)
@@ -410,10 +414,10 @@ struct TabView: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         .onHover { hover = $0 }
-        .help(path)
+        .help(lane.map { "\($0): \(path)" } ?? path)
         .probe("tab")
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(name)\(isDirty ? ", not saved" : "")\(changes > 0 ? ", \(changes) change\(changes == 1 ? "" : "s") you have not seen" : "")")
+        .accessibilityLabel("\(name)\(lane.map { ", \($0)" } ?? "")\(isDirty ? ", not saved" : "")\(changes > 0 ? ", \(changes) change\(changes == 1 ? "" : "s") you have not seen" : "")")
         .accessibilityHint(path)
         .accessibilityAddTraits(isShown ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction { select() }
@@ -443,7 +447,9 @@ struct FileTreeView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(tree.rows) { row in
-                            FileRowView(row: row, isShown: row.entry.path == bench.active, scale: scale, changes: Self.changes(row, marks.shown)) {
+                            // With lanes a change in a lane's copy counts on the project's own file.
+                            FileRowView(row: row, isShown: row.entry.path == bench.frontInProject, scale: scale,
+                                changes: Self.changes(row, bench.lanes.lanes.isEmpty ? marks.shown : bench.marks)) {
                                 if row.entry.isFolder { tree.toggle(row.entry.path) } else { bench.open(row.entry.path) }
                             }
                             .equatable()
@@ -648,7 +654,7 @@ struct AgentInStage: View {
 
     var body: some View {
         if let bench {
-            Watching(bench: bench, marks: bench.marks, model: model, row: row, scale: scale)
+            Watching(bench: bench, marks: bench.live, model: model, row: row, scale: scale)
         } else {
             CompactAgentRow(row: row, selected: model.open.contains(row.id), scale: scale) { model.toggle(row.id) }
         }

@@ -192,11 +192,11 @@ say NOTE "ending the runtime that this script started (pid $server)"
 "$dev" server stop >/dev/null 2>&1
 for _ in $(seq 1 50); do kill -0 "$server" 2>/dev/null || break; sleep 0.2; done
 kill "$server" 2>/dev/null
-cp "$directory/orchestrator-server.log" "$run/runtime-$$.log" 2>/dev/null
+cp "${directory:?}/orchestrator-server.log" "${run:?}/runtime-$$.log" 2>/dev/null
 if [ "$failed" = 0 ]; then
     say PASS "every check held"
-    mv "$DEV_HOME" "$DEV_HOME.done" 2>/dev/null
-    /bin/rm -r "$DEV_HOME.done"
+    # Its own home under /tmp, named with this script's pid. Never an empty path.
+    /bin/rm -r "/tmp/orch-ip-$$"
 else
     say FAIL "$failed checks failed. The home is kept for a look: $DEV_HOME"
 fi

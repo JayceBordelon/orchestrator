@@ -152,16 +152,16 @@ final class Workbench: ObservableObject {
     @Published private(set) var followPaused = false
     /// What changes with every write of an agent. It is an object of its own, watched
     /// only by the dots and the agents' rows, so a write does not draw the window again.
-    let marks = StageMarks()
+    let live = StageMarks()
     /// How many changes each file got that he has not looked at.
     private(set) var unseen: [String: Int] {
-        get { marks.unseen }
-        set { if marks.unseen != newValue { marks.unseen = newValue } }
+        get { live.unseen }
+        set { if live.unseen != newValue { live.unseen = newValue } }
     }
     /// Where each agent wrote last: the file, the line, and when.
     private(set) var lastEdit: [String: Edit] {
-        get { marks.lastEdit }
-        set { marks.set(newValue) }
+        get { live.lastEdit }
+        set { live.set(newValue) }
     }
     /// Where each open file stands between his text and what is on disk: a change that
     /// waits for him because he has unsaved text, or a file that is gone.
@@ -212,6 +212,22 @@ final class Workbench: ObservableObject {
 
     /// In a test run that asks for it: what the stage showed, written down.
     private var trace: StageTrace?
+
+    // MARK: Lanes. What they do is in Workbench+Lanes.swift.
+
+    /// The agents that write in a checkout of their own. Their folders are watched
+    /// too, and a file of theirs opens as a tab like any other, by its own path.
+    @Published var lanes: LaneSet = .none {
+        didSet { if lanes != oldValue { lanesChanged() } }
+    }
+    /// Changes he has not seen, by the project's own path: in his files and in every
+    /// lane's copy of them. Only kept while there are lanes, see `marks`.
+    @Published var laneMarks: [String: Int] = [:]
+    /// The file in front in every checkout that has it: his own and each lane's.
+    @Published var copies: [FileCopy] = []
+    /// Whose copy each open file is, where it is a lane's: "scout's copy".
+    @Published var laneLabels: [String: String] = [:]
+    var laneBag: Set<AnyCancellable> = []
 
     /// Keys of the page that are the window's to act on.
     var onKey: (EditorKey, EditorReference?) -> Void = { _, _ in }
@@ -563,6 +579,7 @@ final class Workbench: ObservableObject {
             }
         }
         for change in batch.changes { take(change) }
+        lanesHeard(batch)
     }
 
     private func take(_ change: DiskChange) {

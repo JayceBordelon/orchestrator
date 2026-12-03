@@ -229,6 +229,16 @@ public final class ProjectWatcher: @unchecked Sendable {
         watcher = nil
     }
 
+    /// The folders that are watched beside the project's own, from now on: the
+    /// lanes of the agents. The same folders again change nothing.
+    public func also(_ folders: [String]) {
+        guard let watcher, Array(watcher.roots.dropFirst()) != folders else { return }
+        if !watcher.watch([root] + folders) { Log.shared.error("the system refused to watch \(folders.joined(separator: ", ")) beside \(root)") }
+    }
+
+    /// What is watched beside the project's own folder.
+    public var alsoWatched: [String] { Array((watcher?.roots ?? []).dropFirst()) }
+
     /// A file is open with this text: its changes come as hunks from here on.
     public func track(_ path: String, text: String) {
         lock.withLock {
