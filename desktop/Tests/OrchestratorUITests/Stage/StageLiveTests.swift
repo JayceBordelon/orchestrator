@@ -130,6 +130,8 @@ final class StageLiveTests: XCTestCase {
         story.wait(for: "cart.ts to be marked as changed", seconds: 5) { rig.bench.unseen[cart] == 1 }
         story.expect(rig.bench.active ?? "", longPath, "the editor stays where he is")
         story.when("he asks to go on following, and the agent writes a file that is not open at all")
+        // Following stays with a file for a moment before it goes to another.
+        rig.turn(Stage.Motion.stay + 0.1)
         rig.bench.toggleFollow()
         story.expect(rig.bench.followPaused, false, "following goes on")
         rig.model.workbench?.heard([Self.edited(3, "w1:p5", checkout)])

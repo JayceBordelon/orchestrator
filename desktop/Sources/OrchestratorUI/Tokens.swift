@@ -496,6 +496,9 @@ enum Stage {
         static let wash = 2.4
         /// He stopped typing for this long, so his text is written.
         static let autosave = 1.0
+        /// Following stays with one file at least this long, so that several agents
+        /// writing at once do not make the editor jump between their files.
+        static let stay = 1.5
 
         /// Layout tests judge where things are at once, so nothing may be on its way.
         nonisolated(unsafe) static var still = false
