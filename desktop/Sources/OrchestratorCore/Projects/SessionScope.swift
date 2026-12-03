@@ -6,11 +6,17 @@ public enum SessionScope: Equatable, Hashable, Sendable {
     case home
     case project(workspaceID: String)
 
+    /// A window on a folder before the runtime said which workspace it is: nothing
+    /// of the runtime belongs to it yet, so it never shows another orchestrator.
+    public static let pending = SessionScope.project(workspaceID: "")
+
     /// The file its orchestrator's stream host writes, beside the runtime's socket.
     /// As `live_file` in `src/stream_master/mod.rs`.
     public var liveFile: String {
         switch self {
         case .home: return "master-live.jsonl"
+        // No host writes this one, so a window that waits shows no one's reply.
+        case .project(workspaceID: ""): return "master-live-pending.jsonl"
         case let .project(workspaceID):
             let plain = !workspaceID.isEmpty && workspaceID.unicodeScalars.allSatisfy { $0.isASCII && CharacterSet.alphanumerics.contains($0) }
             return plain ? "master-live-\(workspaceID).jsonl" : "master-live.jsonl"

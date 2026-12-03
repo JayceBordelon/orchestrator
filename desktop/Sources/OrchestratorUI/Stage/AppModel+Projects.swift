@@ -68,6 +68,8 @@ extension AppModel {
     /// socket. The same as File, Open Folder.
     func openFromOutside(_ path: String) async -> AppSocket.Answer {
         if let why = Project.refusal(path) { return .refused(code: "not_a_folder", message: why) }
+        // Where each project has a window of its own, the folder goes to its window.
+        if let windows = AppModel.windows { return windows.answer(path) }
         let url = URL(fileURLWithPath: path)
         onOpenFromOutside?(url)
         guard openProject(url) else {
