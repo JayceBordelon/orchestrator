@@ -199,13 +199,14 @@ public enum RowBuilder {
             let told = steps[(last.map { $0 + 1 } ?? 0)...].last { $0.kind == .prompted }
             return told.map { isLeave($0.text ?? "") } ?? true ? .done : .ended
         }
+        // A finished turn is no finished task: with its own n below m it waits.
+        let unfinished = agent.progress.map { $0.total > 0 && $0.done < $0.total } ?? false
         switch agent.agentStatus {
         case .blocked: return .needsYou
         case .working: return .working
-        case .done: return .done
+        case .done: return unfinished ? .idle : .done
         case .idle, .unknown:
-            // A finished turn is no finished task: with its own n below m it waits.
-            if let told = agent.progress, told.total > 0, told.done < told.total { return .idle }
+            if unfinished { return .idle }
             if agent.completionSeq != nil { return .done }
             let last = steps.last { Self.ofWork.contains($0.kind) || Self.begins.contains($0.kind) }?.kind
             return last == .finished ? .done : .idle

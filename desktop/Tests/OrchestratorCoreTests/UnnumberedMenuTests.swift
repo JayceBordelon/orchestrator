@@ -92,3 +92,12 @@ final class ProgramTextTests: XCTestCase {
         XCTAssertEqual(conversation.messages.map(\.text), ["fix the app"])
     }
 }
+
+final class UnfinishedTaskTests: XCTestCase {
+    /// Dec 2: the desktop card said done with its bar at 4 of 7.
+    func testAFinishedTurnBelowItsNOfMIsNotDone() throws {
+        let json = #"{"pane_id":"w1:pM","terminal_id":"t","workspace_id":"w1","tab_id":"w1:tM","agent_status":"done","state_change_seq":1,"completion_seq":3,"revision":1,"progress":{"at_ms":1,"done":4,"now":"waiting","total":7}}"#
+        let agent = try JSONDecoder().decode(AgentInfo.self, from: Data(json.utf8))
+        XCTAssertEqual(RowBuilder.state(agent: agent, steps: []), .idle)
+    }
+}
