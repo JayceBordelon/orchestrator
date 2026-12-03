@@ -30,6 +30,22 @@ public struct KeptProjects: Codable, Equatable, Sendable {
         if recent.count > Self.mostRecent { recent.removeLast(recent.count - Self.mostRecent) }
     }
 
+    /// What a request for a folder does where each project has a window of its own.
+    public enum Asked: Equatable, Sendable {
+        /// It has a window already, which comes forward. Nothing is opened twice.
+        case focus(String)
+        /// A new window on it.
+        case open(String)
+    }
+
+    /// A folder was asked for, however it was written: one folder is one window.
+    public mutating func ask(_ path: String) -> Asked {
+        let root = PathKey.canonical(path)
+        let had = open.contains(root)
+        opened(root)
+        return had ? .focus(root) : .open(root)
+    }
+
     /// Its window was closed. It stays among the recent ones.
     public mutating func closed(_ root: String) {
         open.removeAll { $0 == root }

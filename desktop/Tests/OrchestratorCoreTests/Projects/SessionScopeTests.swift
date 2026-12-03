@@ -119,7 +119,8 @@ final class SessionScopeTests: XCTestCase {
             (.project(workspaceID: "w2"), "master-live-w2.jsonl"),
             (.project(workspaceID: "wAb9"), "master-live-wAb9.jsonl"),
             (.project(workspaceID: "../x"), "master-live.jsonl"),
-            (.project(workspaceID: ""), "master-live.jsonl"),
+            // A window that waits for its workspace reads a file no host writes, never home's.
+            (.pending, "master-live-pending.jsonl"),
         ] {
             story.expect(scope.liveFile, expected, "the live file of \(scope)")
         }
