@@ -79,7 +79,9 @@ final class StageRig {
         store.show(phase: .live, rows: rows, journal: CrewShotsTests.journal, master: PictureTests.master, masterState: state)
         model.feed.show(conversation)
         let bridge = page ? EditorBridge() : nil
-        if let bridge, !visible {
+        // Also for the window in front: in a test process WebKit does not come to know
+        // that its window is seen, and would draw nothing.
+        if let bridge {
             let selector = Selector(("_setWindowOcclusionDetectionEnabled:"))
             if let method = class_getInstanceMethod(WKWebView.self, selector) {
                 typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
