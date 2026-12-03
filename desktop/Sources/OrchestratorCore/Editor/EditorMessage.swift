@@ -78,7 +78,8 @@ public enum EditorCommand: Equatable, Sendable {
     case state(id: String? = nil)
     case text(id: String)
     case colors
-    case startMeasure
+    /// Counts frames. With `scroll` the view moves that many points every frame.
+    case startMeasure(scroll: Double = 0)
     case endMeasure
     case type(String)
     case select(startLine: Int, startColumn: Int, endLine: Int, endColumn: Int)
@@ -181,7 +182,9 @@ public enum EditorCommand: Equatable, Sendable {
             out["range"] = [startLine, startColumn, endLine, endColumn]
         case let .scroll(top):
             out["top"] = top
-        case .endCompare, .clearFlag, .focus, .blur, .find, .undo, .redo, .colors, .startMeasure, .endMeasure:
+        case let .startMeasure(scroll):
+            out["scroll"] = scroll
+        case .endCompare, .clearFlag, .focus, .blur, .find, .undo, .redo, .colors, .endMeasure:
             break
         }
         return out

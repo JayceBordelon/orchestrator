@@ -112,6 +112,9 @@
       if (active) { active.view = editor.saveViewState(); }
       finishTyping();
       active = file;
+      // Folding is found anew from every line after each change, which in a very
+      // large file takes longer than a frame. There it is left out.
+      editor.updateOptions({ folding: file.model.getLineCount() <= foldingMost });
       editor.setModel(file.model);
       if (file.view) { editor.restoreViewState(file.view); }
       placeFlag(true);
@@ -150,10 +153,16 @@
       file.dirty = dirty;
       post('dirty', { id: file.id, dirty: dirty });
     }
+    busy = performance.now();
     if (measure && measure.key !== null) {
-      var pressed = measure.key;
+      var pressed = measure.key, tick = measure.tick;
       measure.key = null;
-      requestAnimationFrame(function (now) { if (measure) { measure.keys.push(now - pressed); } });
+      measure.handled.push(busy - pressed);
+      requestAnimationFrame(function (now) {
+        if (!measure) { return; }
+        measure.keys.push(now - pressed);
+        measure.waited.push(measure.tick - tick);
+      });
     }
     if (file.timer) { clearTimeout(file.timer); }
     if (dirty && config.autosave > 0) {
@@ -564,12 +573,29 @@
     return { ok: true, ids: ids, drawn: drawn, missing: missing, given: Object.keys(theme.themeData.colors || {}).length };
   }
 
-  function startMeasure() {
-    measure = { frames: [], keys: [], applies: [], key: null, last: null, on: true };
+  // Frames, for the tests of smoothness: how long each took, how long the page worked
+  // in it (its scripts, style, layout and paint, until the next task runs), and how
+  // long a key took to be on screen. With `scroll` the view moves that many points a frame.
+  function startMeasure(m) {
+    var channel = new MessageChannel();
+    measure = {
+      frames: [], work: [], keys: [], waited: [], handled: [], applies: [], key: null, last: null, on: true, began: 0, tick: 0,
+      scroll: (m && m.scroll) || 0, way: 1
+    };
+    channel.port1.onmessage = function () { if (measure && measure.on) { measure.work.push(performance.now() - measure.began); } };
     function frame(now) {
       if (!measure || !measure.on) { return; }
+      measure.began = performance.now();
+      measure.tick += 1;
       if (measure.last !== null) { measure.frames.push(now - measure.last); }
       measure.last = now;
+      if (measure.scroll && editor.getModel()) {
+        var top = editor.getScrollTop(), most = editor.getScrollHeight() - editor.getLayoutInfo().height;
+        if (top >= most) { measure.way = -1; } else if (top <= 0) { measure.way = 1; }
+        editor.setScrollTop(top + measure.way * measure.scroll, 1);
+        busy = measure.began;
+      }
+      channel.port2.postMessage(0);
       requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);
@@ -577,11 +603,15 @@
   }
 
   function endMeasure() {
-    var found = measure || { frames: [], keys: [], applies: [] };
+    var found = measure || { frames: [], work: [], keys: [], waited: [], handled: [], applies: [] };
     if (measure) { measure.on = false; }
     measure = null;
     var heap = window.performance && performance.memory ? performance.memory.usedJSHeapSize : null;
-    return { ok: true, frames: found.frames, keys: found.keys, applies: found.applies, heap: heap, models: monaco.editor.getModels().length, nodes: document.getElementsByTagName('*').length };
+    return {
+      ok: true, frames: found.frames, work: found.work, keys: found.keys, waited: found.waited, handled: found.handled,
+      applies: found.applies, heap: heap,
+      models: monaco.editor.getModels().length, nodes: document.getElementsByTagName('*').length
+    };
   }
 
   // Keys typed by a test, as the keyboard would send them.
@@ -664,9 +694,60 @@
     post('key', { key: name });
   }
 
+  // MARK: Work that can wait
+
+  // Monaco does what can wait (coloring the lines far from view) when the page is idle.
+  // Where the browser has no idle callback, Monaco takes 15 ms at a time, which is two
+  // frames lost. So the page gives it one of its own: a short slice after each frame.
+  var idleSlice = 2.5;
+  var idleQuiet = 48;
+  var busy = 0;
+  var foldingMost = 5000;
+
+  function installIdle() {
+    if (typeof window.requestIdleCallback === 'function' && typeof window.cancelIdleCallback === 'function') { return; }
+    var waiting = new Map(), next = 1, scheduled = false;
+    var channel = new MessageChannel();
+    function run() {
+      scheduled = false;
+      var began = performance.now();
+      // His keys and his scrolling come first: what can wait waits for a quiet frame.
+      if (began - busy < idleQuiet) { return schedule(); }
+      var slice = idleSlice;
+      var deadline = { didTimeout: false, timeRemaining: function () { return Math.max(0, slice - (performance.now() - began)); } };
+      var ids = Array.from(waiting.keys());
+      for (var i = 0; i < ids.length; i++) {
+        var work = waiting.get(ids[i]);
+        if (!work) { continue; }
+        waiting.delete(ids[i]);
+        try { work(deadline); } catch (error) { log('idle work failed: ' + error); }
+        if (performance.now() - began >= slice) { break; }
+      }
+      if (waiting.size) { schedule(); }
+    }
+    channel.port1.onmessage = run;
+    function schedule() {
+      if (scheduled) { return; }
+      scheduled = true;
+      var fired = false;
+      function fire() { if (!fired) { fired = true; channel.port2.postMessage(0); } }
+      // After the frame is drawn. A page nobody sees gets no frames, so a timer stands in.
+      requestAnimationFrame(fire);
+      setTimeout(fire, 100);
+    }
+    window.requestIdleCallback = function (work) {
+      var id = next++;
+      waiting.set(id, work);
+      schedule();
+      return id;
+    };
+    window.cancelIdleCallback = function (id) { waiting.delete(id); };
+  }
+
   // MARK: Start
 
   function start() {
+    installIdle();
     require.config({ paths: { vs: 'vs' } });
     window.MonacoEnvironment = {
       getWorkerUrl: function () { return new URL('vs/base/worker/workerMain.js', document.baseURI).href; }
@@ -680,16 +761,21 @@
       monaco.languages.typescript.javascriptDefaults.setDiagnosticsOptions(quiet);
       editor = monaco.editor.create(document.getElementById('stage'), {
         model: null, automaticLayout: true, minimap: { enabled: false }, smoothScrolling: true, scrollBeyondLastLine: false,
-        renderLineHighlight: 'line', renderLineHighlightOnlyWhenFocus: true, cursorSmoothCaretAnimation: 'on', cursorBlinking: 'solid',
+        renderLineHighlight: 'none', cursorSmoothCaretAnimation: 'on', cursorBlinking: 'solid',
         contextmenu: false, links: false, padding: { top: 8, bottom: 8 }, lineNumbersMinChars: 4, lineDecorationsWidth: 12,
         glyphMargin: false, folding: true, showFoldingControls: 'mouseover', overviewRulerBorder: false, hideCursorInOverviewRuler: true,
         guides: { indentation: true }, stickyScroll: { enabled: false }, occurrencesHighlight: 'off', unicodeHighlight: { ambiguousCharacters: false },
         scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10, useShadows: false }, wordWrap: 'off', tabSize: 4,
-        fixedOverflowWidgets: true, accessibilitySupport: 'auto', ariaLabel: 'Editor'
+        fixedOverflowWidgets: true, accessibilitySupport: 'auto', ariaLabel: 'Editor',
+        // Nothing that works on every key or every frame without a language server
+        // behind it: a key is on screen in the next frame, also in a very large file.
+        quickSuggestions: false, wordBasedSuggestions: 'off', suggestOnTriggerCharacters: false, parameterHints: { enabled: false },
+        bracketPairColorization: { enabled: false }, codeLens: false, colorDecorators: false, inlayHints: { enabled: 'off' },
+        selectionHighlight: false, matchBrackets: 'near', lightbulb: { enabled: 'off' }, dropIntoEditor: { enabled: false }
       });
       var node = document.getElementById('stage');
       // Only what he does himself stops the editor from following an agent.
-      node.addEventListener('wheel', function () { pause('scroll'); }, { passive: true, capture: true });
+      node.addEventListener('wheel', function () { busy = performance.now(); pause('scroll'); }, { passive: true, capture: true });
       node.addEventListener('mousedown', function () { pause('click'); }, { capture: true });
       node.addEventListener('keydown', function (event) {
         if (measure) { measure.key = performance.now(); }
