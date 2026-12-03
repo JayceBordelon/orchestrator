@@ -25,7 +25,11 @@ extension AppModel {
             notice = why
             return false
         }
-        if workbench?.project.root == url { return true }
+        if workbench?.project.root == url {
+            // Asked again, as after a runtime that was started anew.
+            if runtimeProject == nil { attachProject() }
+            return true
+        }
         let bench = Workbench(project: Project(root: url), bridge: bridge)
         bench.onKey = { [weak self] key, reference in self?.editorKey(key, reference) }
         let key = Self.tabsKey + ":" + url.path
@@ -41,6 +45,7 @@ extension AppModel {
         for path in tabs.prefix(20) { bench.open(path, focus: false) }
         if let active, tabs.contains(active) { bench.select(active, focus: false) }
         Log.shared.info("opened the project \(url.path)")
+        attachProject()
         return true
     }
 
@@ -48,6 +53,8 @@ extension AppModel {
         guard workbench != nil else { return }
         workbench = nil
         defaults.removeObject(forKey: Self.projectKey)
+        // The project lives on in the runtime. The window is the home orchestrator's again.
+        attachProject()
         focusMessage()
     }
 

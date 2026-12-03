@@ -551,6 +551,7 @@ impl App {
             cjk_ime_cursor_shape: config.experimental.cjk_ime_cursor_shape.to_decscusr(),
             kitty_graphics_enabled: config.kitty_graphics_enabled(),
             bypass_permissions: config.agents.bypasses(),
+            master_command: config.master_command.clone(),
             default_shell: config.terminal.default_shell.clone(),
             shell_mode: config.terminal.shell_mode,
             new_terminal_cwd: config.terminal.new_cwd.clone(),
@@ -1048,6 +1049,7 @@ impl App {
         // A setting that can not be read never loosens anything, it stays.
         if !invalid_section("agents") {
             self.state.bypass_permissions = config.agents.bypasses();
+            self.state.master_command = config.master_command.clone();
         }
 
         if !invalid_section("terminal") {

@@ -27,6 +27,7 @@ mod handoff;
 mod integration;
 mod machine;
 pub(crate) mod notification;
+mod open;
 pub(crate) mod pane;
 pub(crate) mod plugin;
 pub(crate) mod projection;
@@ -141,6 +142,7 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         "rules" => tasks::run_rules_command(&args[2..])?,
         "master" => crate::stream_master::run(&args[2..])?,
         "ui" => ui::run_ui_command(&args[2..])?,
+        "open" => open::run_open_command(&args[2..])?,
         "session" => run_session_command(&args[2..])?,
         _ => return Ok(CommandOutcome::NotCli),
     };

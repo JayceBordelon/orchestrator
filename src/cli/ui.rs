@@ -70,7 +70,7 @@ pub(super) fn run_ui_command(args: &[String]) -> std::io::Result<i32> {
 
 /// `orchestrator.sock` and `orchestrator-app.sock` stand side by side, and so do
 /// those of the name of before and of a socket a person chose.
-fn app_socket(api: &Path) -> PathBuf {
+pub(super) fn app_socket(api: &Path) -> PathBuf {
     let stem = api
         .file_stem()
         .and_then(|stem| stem.to_str())
@@ -78,7 +78,7 @@ fn app_socket(api: &Path) -> PathBuf {
     api.with_file_name(format!("{stem}-app.sock"))
 }
 
-fn ask(path: &Path, request: &serde_json::Value) -> Result<serde_json::Value, String> {
+pub(super) fn ask(path: &Path, request: &serde_json::Value) -> Result<serde_json::Value, String> {
     let not_running = || format!("the {PRODUCT_NAME} app is not running");
     own_socket(path).map_err(|why| why.unwrap_or_else(not_running))?;
     let mut stream = crate::ipc::connect_local_stream(path).map_err(|_| not_running())?;

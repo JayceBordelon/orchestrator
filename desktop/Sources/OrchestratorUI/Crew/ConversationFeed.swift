@@ -25,9 +25,9 @@ public final class ConversationFeed: ObservableObject {
     /// orchestrator works at.
     func follow(_ store: SessionStore) {
         store.$masterTranscript.removeDuplicates().sink { [weak self] url in self?.open(url) }.store(in: &bag)
-        store.$location.map(\.directory).removeDuplicates().sink { [weak self] directory in
-            self?.live.follow(directory.appendingPathComponent(LiveFeed.file))
-        }.store(in: &bag)
+        // Each orchestrator's stream host writes a file of its own.
+        store.$location.map(\.directory).combineLatest(store.$scope).map { $0.appendingPathComponent($1.liveFile) }
+            .removeDuplicates().sink { [weak self] file in self?.live.follow(file) }.store(in: &bag)
         // A turn that ended is in the transcript now: read it, so the finished reply
         // takes the live one's place at once.
         live.onTurnEnded = { [weak self] in self?.read() }

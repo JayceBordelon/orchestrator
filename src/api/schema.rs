@@ -162,6 +162,7 @@ operations::define_operations! {
     AwakeGet(EmptyParams) => "awake.get", false, false;
     AwakeSet(AwakeSetParams) => "awake.set", false, false;
     AwakeGuard(EmptyParams) => "awake.guard", false, false;
+    ProjectOpen(ProjectOpenParams) => "project.open", true, false;
 }
 
 #[cfg(test)]

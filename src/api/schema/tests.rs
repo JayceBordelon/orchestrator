@@ -805,6 +805,7 @@ fn worktree_request_and_response_round_trip() {
                 active_tab_id: "w_1:1".into(),
                 agent_status: AgentStatus::Unknown,
                 tokens: HashMap::new(),
+                project_root: None,
                 worktree: Some(WorkspaceWorktreeInfo {
                     repo_key: "/repo/build/.git".into(),
                     repo_name: "build".into(),
@@ -892,6 +893,7 @@ fn worktree_lifecycle_events_round_trip() {
         active_tab_id: "w_2:1".into(),
         agent_status: AgentStatus::Unknown,
         tokens: HashMap::new(),
+        project_root: None,
         worktree: Some(WorkspaceWorktreeInfo {
             repo_key: "/repo/build/.git".into(),
             repo_name: "build".into(),

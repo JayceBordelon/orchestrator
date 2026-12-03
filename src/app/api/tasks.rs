@@ -36,7 +36,7 @@ impl App {
                 false => Caller::Nobody,
             };
         };
-        if Some(&pane) == self.master_public_pane().as_ref() {
+        if self.is_master(&pane) {
             return Caller::Orchestrator;
         }
         Caller::Agent(self.agent_key(&pane), pane)
@@ -66,16 +66,28 @@ impl App {
     }
 
     fn live_agents(&self) -> Vec<Seen> {
-        let master = self.master_public_pane();
+        let masters = self.master_public_panes();
         self.collect_agent_infos_light()
             .into_iter()
-            .filter(|info| Some(&info.pane_id) != master.as_ref())
+            .filter(|info| !masters.contains(&info.pane_id))
             .map(|info| Seen {
                 agent: info.name.unwrap_or_else(|| info.pane_id.clone()),
                 pane_id: info.pane_id,
                 status: info.agent_status,
             })
             .collect()
+    }
+
+    /// The master that hears of a task: the one of its agent's own project, and
+    /// the home master for an agent that is gone. The key begins with the agent.
+    fn master_of_told(&self, key: &str) -> Option<String> {
+        let agent = key.split('\n').next().unwrap_or_default();
+        let pane = self
+            .live_agent(agent)
+            .map(|live| live.pane_id)
+            .or_else(|| self.tasks.get(agent).and_then(|task| task.pane_id.clone()));
+        pane.and_then(|pane| self.master_of(&pane))
+            .or_else(|| self.master_public_pane())
     }
 
     fn live_agent(&self, agent: &str) -> Option<Seen> {
@@ -140,7 +152,19 @@ impl App {
             Some(Caller::Agent(agent, _)) => (Role::Agent, Some(agent)),
             Some(Caller::Person | Caller::Nobody) | None => (Role::Outside, None),
         };
-        encode_success(id, ResponseResult::AgentRole { role, agent })
+        // Only a project's own master is told its project.
+        let project = (role == Role::Orchestrator)
+            .then(|| self.pane_of_process(&asked))
+            .flatten()
+            .and_then(|pane| self.project_of_master(&pane));
+        encode_success(
+            id,
+            ResponseResult::AgentRole {
+                role,
+                agent,
+                project,
+            },
+        )
     }
 
     /// An agent with a task that did not get the rules when it started, because its
@@ -320,9 +344,9 @@ impl App {
                 // An agent that a sleep cut off is told to go on by that, not twice.
                 Act::Wake { pane_id, .. } if self.after_sleep.has_in_hand(pane_id) => false,
                 Act::Wake { pane_id, text, .. } => self.prompt_pane(pane_id.clone(), text.clone()),
-                Act::Tell { text, .. } => {
+                Act::Tell { key, text } => {
                     !told
-                        && self.master_public_pane().is_some_and(|master| {
+                        && self.master_of_told(key).is_some_and(|master| {
                             told = self.prompt_pane(master, text.clone());
                             told
                         })

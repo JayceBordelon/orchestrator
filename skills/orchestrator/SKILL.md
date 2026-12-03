@@ -108,6 +108,12 @@ Both installations must support machine API forwarding, and the remote server mu
 
 Orchestrator never tiles. The user talks to one master pane, the pane in the first tab of the first workspace. Every other pane lives alone in its own tab. `pane split` therefore opens the new pane as a new background tab in the caller's workspace. It still requires `--direction` for compatibility, but the value is ignored. This is intended, not a bug: do not report it as one, do not inspect the caller's layout, and do not pick a split direction.
 
+### Projects
+
+`orchestrator open [<dir>]` opens a folder as a project: a workspace of its own whose first pane is that project's orchestrator, started in the folder. The app shows one window per project, and that window's entry box talks to that project's orchestrator. The first workspace stays the home orchestrator, with no folder.
+
+Each orchestrator is master of its own workspace only. The agents it starts live in its workspace (`pane split --current` already does that), their questions and task news come to it and not to another project's orchestrator, and `agent answer` works only for agents of its own workspace. Sessions in a project never ask before a command, whatever the setting says. `orchestrator rules` gives every project's orchestrator the orchestrator rules. Handoffs and `/teardown` belong to the home orchestrator. An agent can not open a project: `project.open` is for the person, the app and an orchestrator. Opening a folder that is open already starts nothing and answers with the workspace that is there.
+
 The user watches the work in the Orchestrator Mac app. It shows master and a card for every subagent, finished ones included, with what it is doing, and puts agents waiting on the user first, with their question. What the user types goes to master: an agent takes no keys from the app. Focusing another pane or tab from the CLI does not change what the user sees. Your subagents appear as soon as they start, so you do not need to tell the user how to watch them. Give each subagent a short name when you start it, since the app labels its card by that name.
 
 ## Start and coordinate an agent

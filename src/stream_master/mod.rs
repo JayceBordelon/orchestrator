@@ -104,7 +104,7 @@ pub(crate) fn run(args: &[String]) -> io::Result<i32> {
 
     let terminal = Terminal::open();
     let mut host = Host {
-        live: Live::open(&dir.join(LIVE_FILE)),
+        live: Live::open(&dir.join(live_file(project_of_this_pane().as_deref()))),
         turn: Turn::default(),
         draft: Draft::default(),
         keys: Keys::default(),
@@ -363,6 +363,26 @@ impl Host {
     }
 }
 
+/// The file of this master: the one of always for the home master, and one of its
+/// own for the master of a project, named by the project's workspace.
+pub(crate) fn live_file(project: Option<&str>) -> String {
+    let plain = |id: &&str| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric());
+    match project.filter(plain) {
+        Some(workspace) => format!("master-live-{workspace}.jsonl"),
+        None => LIVE_FILE.to_string(),
+    }
+}
+
+/// The project whose master runs here, as the runtime knows it from the kernel.
+/// None for the home master, and when no runtime answers.
+fn project_of_this_pane() -> Option<String> {
+    let socket = std::env::var_os("ORCHESTRATOR_RT_SOCKET_PATH").map(PathBuf::from)?;
+    let role = crate::runtime_teardown::request(&socket, "agent.role", json!({})).ok()?;
+    let project = role["project"].as_str().map(str::to_string);
+    log(&format!("project: {project:?}"));
+    project
+}
+
 /// Tells the runtime this pane holds the session, and how to start it again.
 fn report_session(session: &str, resume: Vec<String>) {
     let (Some(pane), Some(socket)) = (
@@ -460,6 +480,24 @@ impl Drop for Terminal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_home_master_keeps_its_file_and_a_project_has_one_of_its_own() {
+        for (project, expected) in [
+            (None, "master-live.jsonl"),
+            (Some("w2"), "master-live-w2.jsonl"),
+            (Some("wAb9"), "master-live-wAb9.jsonl"),
+            // Never a name that leaves the folder.
+            (Some("../x"), "master-live.jsonl"),
+            (Some(""), "master-live.jsonl"),
+        ] {
+            assert_eq!(
+                live_file(project),
+                expected,
+                "the live file of the master of project {project:?}"
+            );
+        }
+    }
 
     fn words(line: &str) -> Vec<String> {
         line.split(' ').map(str::to_string).collect()

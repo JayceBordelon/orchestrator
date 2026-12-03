@@ -1098,6 +1098,13 @@
               "minimum": 0,
               "type": "integer"
             },
+            "project_root": {
+              "description": "The folder this workspace was opened on as a project. Such a workspace has a\nmaster of its own, its first pane.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "tab_count": {
               "format": "uint",
               "minimum": 0,
@@ -4021,6 +4028,19 @@
           ],
           "type": "object"
         },
+        "ProjectOpenParams": {
+          "description": "Opens a folder as a project: a workspace of its own whose first pane is the\nproject's master. A folder that is open already is answered with what is there.",
+          "properties": {
+            "path": {
+              "description": "An absolute path of a folder.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
         "ReadFormat": {
           "enum": [
             "text",
@@ -6828,6 +6848,22 @@
             },
             "params": {
               "$ref": "#/schemas/request/$defs/EmptyParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "project.open",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/ProjectOpenParams"
             }
           },
           "required": [
@@ -10002,6 +10038,26 @@
             }
           ]
         },
+        "ProjectInfo": {
+          "properties": {
+            "master_pane_id": {
+              "type": "string"
+            },
+            "root": {
+              "description": "The folder, canonical.",
+              "type": "string"
+            },
+            "workspace_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "workspace_id",
+            "master_pane_id",
+            "root"
+          ],
+          "type": "object"
+        },
         "ReadFormat": {
           "enum": [
             "text",
@@ -11316,6 +11372,13 @@
                     "null"
                   ]
                 },
+                "project": {
+                  "description": "The workspace of the project whose master the caller is.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "role": {
                   "$ref": "#/schemas/success_response/$defs/Role"
                 },
@@ -11327,6 +11390,27 @@
               "required": [
                 "type",
                 "role"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "created": {
+                  "description": "False when the project was open already and nothing was started.",
+                  "type": "boolean"
+                },
+                "project": {
+                  "$ref": "#/schemas/success_response/$defs/ProjectInfo"
+                },
+                "type": {
+                  "const": "project_opened",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "project",
+                "created"
               ],
               "type": "object"
             },
@@ -11739,6 +11823,13 @@
               "format": "uint",
               "minimum": 0,
               "type": "integer"
+            },
+            "project_root": {
+              "description": "The folder this workspace was opened on as a project. Such a workspace has a\nmaster of its own, its first pane.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "tab_count": {
               "format": "uint",

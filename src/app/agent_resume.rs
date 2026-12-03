@@ -224,8 +224,13 @@ impl App {
     }
 
     /// What is run to bring an agent back, also one that told its own command.
-    fn resume_argv(&self, plan: &crate::agent_resume::AgentResumePlan) -> Vec<String> {
-        crate::agent_bypass::argv(plan.argv.clone(), self.state.bypass_permissions)
+    fn resume_argv(
+        &self,
+        plan: &crate::agent_resume::AgentResumePlan,
+        pane_id: crate::layout::PaneId,
+    ) -> Vec<String> {
+        let ws_idx = self.find_pane(pane_id).map(|(ws_idx, _)| ws_idx);
+        crate::agent_bypass::argv(plan.argv.clone(), self.bypasses_in(ws_idx))
     }
 
     fn start_pending_agent_resume(
@@ -243,7 +248,8 @@ impl App {
             return false;
         }
 
-        let Some(resume_command) = shell_command_from_argv(&self.resume_argv(&plan)) else {
+        let Some(resume_command) = shell_command_from_argv(&self.resume_argv(&plan, pane_id))
+        else {
             tracing::warn!(
                 pane = pane_id.raw(),
                 terminal = %terminal_id,
@@ -405,6 +411,8 @@ mod tests {
     #[tokio::test]
     async fn an_agent_that_comes_back_honors_the_setting() {
         let mut app = test_app();
+        // In no workspace, so only the setting counts.
+        let nowhere = crate::layout::PaneId::from_raw(u32::MAX);
         let session = crate::agent_resume::AgentSessionRef::id("abc").unwrap();
         let plans = [
             crate::agent_resume::plan("orchestrator:claude", "claude", &session).unwrap(),
@@ -417,16 +425,16 @@ mod tests {
         ];
         for plan in plans {
             app.state.bypass_permissions = false;
-            assert_eq!(app.resume_argv(&plan), plan.argv);
+            assert_eq!(app.resume_argv(&plan, nowhere), plan.argv);
             app.state.bypass_permissions = true;
             assert_eq!(
-                app.resume_argv(&plan)[1],
+                app.resume_argv(&plan, nowhere)[1],
                 "--dangerously-skip-permissions",
                 "{plan:?}"
             );
         }
         let codex = crate::agent_resume::plan("orchestrator:codex", "codex", &session).unwrap();
-        assert_eq!(app.resume_argv(&codex), codex.argv);
+        assert_eq!(app.resume_argv(&codex, nowhere), codex.argv);
     }
 
     #[tokio::test]

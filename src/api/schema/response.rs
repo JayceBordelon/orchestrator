@@ -290,6 +290,14 @@ pub enum ResponseResult {
         role: super::Role,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
+        /// The workspace of the project whose master the caller is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+    },
+    ProjectOpened {
+        project: super::ProjectInfo,
+        /// False when the project was open already and nothing was started.
+        created: bool,
     },
     TaskList {
         tasks: Vec<super::TaskInfo>,

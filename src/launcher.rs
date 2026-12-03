@@ -77,6 +77,15 @@ pub(crate) fn open_app() -> io::Result<i32> {
 /// plain launch it ends nothing: a running runtime is left as it is, and a
 /// saved session is restored instead of set aside.
 fn start() -> io::Result<i32> {
+    start_saying(true)
+}
+
+/// The same for `open`, which says what it did in its own words.
+pub(crate) fn start_quietly() -> io::Result<i32> {
+    start_saying(false)
+}
+
+fn start_saying(say: bool) -> io::Result<i32> {
     let data_dir = crate::session::data_dir();
     std::fs::create_dir_all(&data_dir)?;
     let runtime = active_runtime();
@@ -86,12 +95,16 @@ fn start() -> io::Result<i32> {
     });
     match found(&runtime)? {
         Found::Serves => {
-            println!("running");
+            if say {
+                println!("running");
+            }
             return Ok(0);
         }
         // It lives, so nothing failed and nothing is started beside it.
         Found::Silent(holder) => {
-            println!("not answering yet");
+            if say {
+                println!("not answering yet");
+            }
             let why = crate::server::autodetect::silent_server(holder);
             eprintln!("{PRODUCT_NAME}: {why}.");
             return Ok(0);
@@ -105,7 +118,9 @@ fn start() -> io::Result<i32> {
         master_argv(&config.master_command, config.agents.bypasses())
     };
     start_server(startup, &data_dir)?;
-    println!("started");
+    if say {
+        println!("started");
+    }
     Ok(0)
 }
 

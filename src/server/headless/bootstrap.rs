@@ -165,7 +165,7 @@ fn seed_startup_workspace_if_empty(app: &mut app::App) {
     }
 
     let created = match argv {
-        Some(argv) => app.create_workspace_with_argv(cwd.clone(), &argv),
+        Some(argv) => app.create_workspace_with_argv(cwd.clone(), &argv, true),
         None => app.create_workspace_with_options(cwd.clone(), true),
     };
     match created {

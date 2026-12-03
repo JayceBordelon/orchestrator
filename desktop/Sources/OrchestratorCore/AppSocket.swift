@@ -1,9 +1,11 @@
 import Darwin
 import Foundation
 
-/// Where the app is asked to show a page. One request and one answer, a line of
-/// JSON each, and only from the orchestrator's own pane: who asks is said by the
-/// kernel and judged by the runtime, never by the request.
+/// Where the app is asked to show a page or to open a folder. One request and one
+/// answer, a line of JSON each. A page is shown only for an orchestrator's own
+/// pane: who asks is said by the kernel and judged by the runtime, never by the
+/// request. A folder is opened for any process of the same user, which the kernel
+/// says too (`getpeereid`), because `orchestrator open` is run by the person.
 public final class AppSocket: @unchecked Sendable {
     public struct Ask: Equatable, Sendable {
         public var page: String?
@@ -12,8 +14,19 @@ public final class AppSocket: @unchecked Sendable {
 
     public enum Answer: Equatable, Sendable {
         case shown(page: String, found: Bool)
+        /// The folder has a window now, or will have one in a moment.
+        case opened(path: String)
         case refused(code: String, message: String)
     }
+
+    /// Opens a folder as a project. The path is absolute and plain, nothing else is
+    /// known of it yet.
+    public typealias Open = @Sendable (String) async -> Answer
+    /// The user at the other end of a connection, from the kernel. Nil when it does
+    /// not say.
+    typealias PeerUser = @Sendable (Int32) -> uid_t?
+    /// The longest path that is taken.
+    static let mostPath = 4096
 
     /// Whether the process of this number is the orchestrator's.
     public typealias Judge = @Sendable (pid_t) -> Bool
@@ -23,6 +36,9 @@ public final class AppSocket: @unchecked Sendable {
     private let path: String
     private let judge: Judge
     private let show: Show
+    private let open: Open?
+    /// Other than the kernel's only in tests, where no second user is at hand.
+    var peerUser: PeerUser = AppSocket.user(of:)
     private let refused: @Sendable () -> Void
     private let lock = NSLock()
     private var listener: Int32 = -1
@@ -30,10 +46,14 @@ public final class AppSocket: @unchecked Sendable {
     // Who asks and waits can not pile up threads here.
     private let slots = DispatchSemaphore(value: 4)
 
-    public init(path: String, judge: @escaping Judge, show: @escaping Show, refused: @escaping @Sendable () -> Void = {}) {
+    public init(
+        path: String, judge: @escaping Judge, show: @escaping Show, open: Open? = nil,
+        refused: @escaping @Sendable () -> Void = {}
+    ) {
         self.path = path
         self.judge = judge
         self.show = show
+        self.open = open
         self.refused = refused
     }
 
@@ -116,6 +136,7 @@ public final class AppSocket: @unchecked Sendable {
         setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
         // Before a byte is read, so a process that ends meanwhile can not be another.
         let caller = Self.caller(client)
+        let user = peerUser(client)
         let end = Date().addingTimeInterval(2)
         var data = Data(), buffer = [UInt8](repeating: 0, count: 8192)
         while !data.contains(0x0A) {
@@ -127,10 +148,11 @@ public final class AppSocket: @unchecked Sendable {
         let line = data.prefix { $0 != 0x0A }
         let request = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
         let id = (request?["id"] as? String).flatMap { $0.utf8.count <= 256 ? $0 : nil } ?? ""
-        let answer = answer(request, caller)
+        let answer = request?["method"] as? String == "project.open" ? opening(request, user) : answer(request, caller)
         var object: [String: Any] = ["id": id]
         switch answer {
         case let .shown(page, found): object["result"] = ["type": "ui_shown", "page": page, "found": found] as [String: Any]
+        case let .opened(path): object["result"] = ["type": "project_opened", "path": path]
         case let .refused(code, message): object["error"] = ["code": code, "message": message]
         }
         guard var out = try? JSONSerialization.data(withJSONObject: object) else { return }
@@ -162,6 +184,41 @@ public final class AppSocket: @unchecked Sendable {
         }
         _ = done.wait(timeout: .now() + 2)
         return box.answer ?? .refused(code: "busy", message: "The app did not answer in time.")
+    }
+
+    /// `project.open`: from this user, whoever it is, and for a plain absolute path.
+    /// Whether it is a folder is the opener's to say, which also asks the runtime.
+    private func opening(_ request: [String: Any]?, _ user: uid_t?) -> Answer {
+        guard Self.isSameUser(user, me: getuid()) else {
+            refused()
+            return .refused(code: "not_allowed", message: "Only you open a folder in your own app.")
+        }
+        guard let open else { return .refused(code: "unsupported", message: "This app opens no folders.") }
+        guard let params = request?["params"] as? [String: Any], let path = params["path"] as? String, Self.isPath(path) else {
+            return .refused(code: "invalid_path", message: "A folder is named by its absolute path, up to \(Self.mostPath) bytes without control characters.")
+        }
+        let done = DispatchSemaphore(value: 0), box = Box()
+        Task {
+            box.answer = await open(path)
+            done.signal()
+        }
+        // Longer than a page: the runtime may start the project's orchestrator first.
+        _ = done.wait(timeout: .now() + 8)
+        return box.answer ?? .refused(code: "busy", message: "The app did not answer in time.")
+    }
+
+    /// Only the same user, and only when the kernel said who it is.
+    static func isSameUser(_ peer: uid_t?, me: uid_t) -> Bool { peer == me }
+
+    static func isPath(_ path: String) -> Bool {
+        path.hasPrefix("/") && path.utf8.count <= mostPath
+            && path.unicodeScalars.allSatisfy { $0.properties.generalCategory != .control }
+    }
+
+    /// Who is at the other end, as the kernel knows it from the connection itself.
+    static func user(of client: Int32) -> uid_t? {
+        var user: uid_t = 0, group: gid_t = 0
+        return getpeereid(client, &user, &group) == 0 ? user : nil
     }
 
     private final class Box: @unchecked Sendable {

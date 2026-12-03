@@ -125,7 +125,16 @@ public struct AgentInfo: Codable, Equatable, Sendable {
 public struct WorkspaceInfo: Codable, Equatable, Sendable {
     public var workspaceID: String
     public var label: String?
-    enum CodingKeys: String, CodingKey { case workspaceID = "workspace_id", label }
+    /// The folder the workspace was opened on as a project. Such a workspace has an
+    /// orchestrator of its own, see `SessionScope`.
+    public var projectRoot: String?
+    enum CodingKeys: String, CodingKey { case workspaceID = "workspace_id", label, projectRoot = "project_root" }
+
+    public init(workspaceID: String, label: String? = nil, projectRoot: String? = nil) {
+        self.workspaceID = workspaceID
+        self.label = label
+        self.projectRoot = projectRoot
+    }
 }
 
 public struct TabInfo: Codable, Equatable, Sendable {

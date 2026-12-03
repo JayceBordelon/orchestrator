@@ -45,6 +45,7 @@ mod plugin_installations;
 mod plugin_paths;
 mod popup_size;
 mod product_announcements;
+mod project_master;
 // The client half of the frozen wire codec (decoders, conversions) stays with it
 // and its round trip tests, though no client of this binary decodes any more.
 #[allow(dead_code)]
@@ -625,6 +626,7 @@ fn run() -> io::Result<()> {
         println!("       orchestrator task <subcommand> ...");
         println!("       orchestrator rules [agent|orchestrator]");
         println!("       orchestrator ui show settings [<page>]");
+        println!("       orchestrator open [<dir>]");
         println!("       orchestrator skill <install|print> teardown");
         println!();
         println!("Common commands:");
@@ -787,6 +789,7 @@ fn run() -> io::Result<()> {
                 "rules",
                 "master",
                 "ui",
+                "open",
                 "session",
                 "integration",
             ]

@@ -97,8 +97,32 @@ entry box is there.
 `UnixSocket.holder` asks the kernel who has a socket, because a busy listener refuses a
 connection as a dead one does. Its third answer is `unknown`, which is never taken for
 nobody. A runtime of the old name is only watched: its terminals are observed and get
-nothing. `AppSocket` takes one request, to show a page, and only from the orchestrator's
-own pane as the kernel names the caller.
+nothing. `AppSocket` takes two requests. `ui.show` shows a page, and only for an
+orchestrator's own pane as the kernel names the caller. `project.open` opens a folder, for
+any process of the same user (`getpeereid`), because `orchestrator open` is run by the person.
+
+## Projects and lanes
+
+A folder that is open is a project of the runtime: a workspace with `project_root` and an
+orchestrator of its own in its first pane (`project.open`, see `CLAUDE.md`). The app's part
+is in `OrchestratorCore/Projects` and `Stage/AppModel+Projects.swift`.
+
+- `SessionScope` is what one window is about: `.home` or `.project(workspaceID)`.
+  `SessionSnapshot.scoped(to:)` keeps only that, after which `masterPane` is the scope's own
+  orchestrator by the rule it always had. `SessionStore.scope` applies it where a snapshot is
+  taken and to the journal, so rows, questions, the conversation and the entry box of a
+  window belong to its project. Never add a second notion of master: scope the snapshot.
+- Opening a folder (`AppModel.openProject`) also opens it in the runtime (`attachProject`)
+  and sets the scope. A runtime that is not up yet is waited for by its phase. A runtime
+  that refuses (an older one) leaves the window on home and says why once. Closing the
+  project ends nothing in the runtime.
+- Each orchestrator's stream host writes a live file of its own (`SessionScope.liveFile`,
+  the same rule as `live_file` in `src/stream_master/mod.rs`).
+- A lane is an agent of the window that works in another checkout of the project's
+  repository. `LaneSet` maps a lane's file to the project's path and back, over `PathKey`
+  (one name for a file through links, `..` and case). `AppModel.lanes` is read again only
+  when who works where changes: git is never started on a timer.
+- `KeptProjects` is the list of open and recent folders for windows that are plural.
 
 ## Settings
 

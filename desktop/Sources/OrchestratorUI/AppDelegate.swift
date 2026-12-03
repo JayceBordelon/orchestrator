@@ -79,6 +79,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         model.$workbench.map { $0?.project }.removeDuplicates()
             .sink { [weak self] project in self?.fitProject(project) }
             .store(in: &bag)
+        model.onOpenFromOutside = { [weak self] _ in self?.openWindow() }
         if !TestRun.isOn { model.restoreProject() }
         if bundledTestDirectory != nil {
             // A test window closes by itself.

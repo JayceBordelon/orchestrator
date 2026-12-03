@@ -42,7 +42,13 @@ Names that stay on purpose, do not rename them:
 
 One master pane, subagents fan out. `pane.split` opens the new pane as its own tab
 (the layout is never tiled). The master is the pane in the first tab of the first
-workspace. The Mac app (`desktop/ARCHITECTURE.md`) is the only view. It speaks the
+workspace. A folder opened with `orchestrator open` (`project.open`) is a project: a
+workspace with `project_root` whose first pane is a master of its own, and the first
+workspace stays the home master. `src/app/api/masters.rs` is the one place that says
+who a master is and which master answers for a pane (`is_master`, `master_of`). Use
+it, never the position. Design: `kept/ide/PROJECTS-DESIGN.md` in the work folder.
+
+The Mac app (`desktop/ARCHITECTURE.md`) is the only view. It speaks the
 JSON API and, for the terminals it shows, the client socket: the wire enums in
 `src/protocol/wire.rs` keep their variant order and `PROTOCOL_VERSION` must match the
 app's `Identity.clientProtocol`. `mod protocol` allows dead code because its client

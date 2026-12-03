@@ -94,6 +94,28 @@ pub struct WorkspaceInfo {
     pub tokens: HashMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<WorkspaceWorktreeInfo>,
+    /// The folder this workspace was opened on as a project. Such a workspace has a
+    /// master of its own, its first pane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_root: Option<String>,
+}
+
+/// Opens a folder as a project: a workspace of its own whose first pane is the
+/// project's master. A folder that is open already is answered with what is there.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ProjectOpenParams {
+    /// An absolute path of a folder.
+    pub path: String,
+    #[serde(skip)]
+    pub caller_pid: Option<crate::peer::Peer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ProjectInfo {
+    pub workspace_id: String,
+    pub master_pane_id: String,
+    /// The folder, canonical.
+    pub root: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
