@@ -464,6 +464,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if let site = windows.key { site.window?.performClose(sender) } else { home.closeProject() }
     }
     @objc func quickOpen(_ sender: Any?) { model.workbench?.showQuickOpen() }
+    @objc func findInFiles(_ sender: Any?) { model.workbench?.showSearch() }
     @objc func focusEntry(_ sender: Any?) {
         openWindow()
         model.focusEntry()
@@ -555,7 +556,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }()
         case #selector(takeTheirs(_:)): model.workbench.flatMap { bench in bench.active.flatMap { bench.conflicts[$0]?.incoming } } != nil
         case #selector(keepMine(_:)): model.workbench.flatMap { bench in bench.active.flatMap { bench.conflicts[$0]?.asks } } == true
-        case #selector(closeProject(_:)), #selector(quickOpen(_:)): model.workbench != nil
+        case #selector(closeProject(_:)), #selector(quickOpen(_:)), #selector(findInFiles(_:)): model.workbench != nil
         case #selector(saveFile(_:)): model.workbench?.active != nil
         case #selector(nextTab(_:)), #selector(previousTab(_:)): (model.workbench?.tabs.count ?? 0) > 1
         case #selector(stopOrchestrator(_:)): store.masterState == .working
@@ -684,6 +685,7 @@ enum MenuBuilder {
             item("Open Folder…", #selector(AppDelegate.openFolder(_:)), "o"),
             recent,
             item("Open File by Name", #selector(AppDelegate.quickOpen(_:)), "p"),
+            item("Find in Files", #selector(AppDelegate.findInFiles(_:)), "f", [.command, .option]),
             .separator(),
             item("Save", #selector(AppDelegate.saveFile(_:)), "s"),
             .separator(),

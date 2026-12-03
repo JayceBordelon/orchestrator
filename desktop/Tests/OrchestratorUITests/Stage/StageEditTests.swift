@@ -244,7 +244,7 @@ final class StageEditTests: XCTestCase {
         }
         story.given("the app's menu")
         let wanted = [
-            ("Open Folder…", "command o"), ("Open File by Name", "command p"), ("Save", "command s"), ("Close", "command w"),
+            ("Open Folder…", "command o"), ("Open File by Name", "command p"), ("Find in Files", "option command f"), ("Save", "command s"), ("Close", "command w"),
             ("Close Project", "shift command w"), ("Show Changes", "command d"), ("Take Theirs", "option command t"), ("Keep Mine", "option command k"),
             ("Next File", "shift command ]"), ("Previous File", "shift command ["), ("Show Files", "command b"), ("Show Agents", "command 0"),
             ("Write to the Orchestrator", "command l"), ("Stop the Orchestrator", "command ."), ("Follow the Agents", "shift command f"),

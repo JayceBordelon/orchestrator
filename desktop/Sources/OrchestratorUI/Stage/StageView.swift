@@ -84,7 +84,20 @@ struct StageView: View {
                 .transition(.opacity)
             }
         }
+        .overlay(alignment: .top) {
+            if bench.searchShown {
+                GeometryReader { proxy in
+                    let top = min(10 * Theme.unit, proxy.size.height * 0.1)
+                    SearchInFilesView(bench: bench, most: proxy.size.height - 2 * top)
+                        .frame(maxWidth: 720).padding(.horizontal, 38)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, top)
+                }
+                .transition(.opacity)
+            }
+        }
         .animation(Stage.Motion.ease(Stage.Motion.quick, reduced: reduced), value: bench.quickOpenShown)
+        .animation(Stage.Motion.ease(Stage.Motion.quick, reduced: reduced), value: bench.searchShown)
     }
 
     /// How wide the tree and the rail are. In a narrow window the tree goes first, and
@@ -860,5 +873,105 @@ struct QuickOpenView: View {
     private func run() {
         guard found.indices.contains(index) else { return }
         bench.open(bench.project.root.appendingPathComponent(found[index].path).path)
+    }
+}
+
+/// Option Command F: a text in the files of the project, each line that has it.
+struct SearchInFilesView: View {
+    @ObservedObject var bench: Workbench
+    var most: CGFloat = 520
+    @State private var query = ""
+    @State private var index = 0
+    @FocusState private var focused: Bool
+    @Environment(\.textScale) private var scale
+
+    var body: some View {
+        let hits = bench.hits
+        VStack(spacing: 0) {
+            TextField("", text: $query)
+                .textFieldStyle(.plain)
+                .modifier(Prompt(text: "Find a text in the files of this project", isEmpty: query.isEmpty))
+                .font(TextStyle.field.font(scale))
+                .padding(2 * Theme.unit)
+                .focused($focused)
+                .onSubmit { run(hits) }
+                .onKeyPress(.downArrow) { move(1, hits.count) }
+                .onKeyPress(.upArrow) { move(-1, hits.count) }
+                .onKeyPress(.escape) {
+                    bench.searchShown = false
+                    bench.focusEditor()
+                    return .handled
+                }
+                .accessibilityLabel("Find a text in the files of this project")
+            Hairline()
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(hits.enumerated()), id: \.element.id) { row, hit in
+                            Button {
+                                index = row
+                                run(hits)
+                            } label: {
+                                HStack(alignment: .firstTextBaseline, spacing: Theme.unit) {
+                                    SwiftUI.Text("\((hit.path as NSString).lastPathComponent):\(hit.line)").font(Stage.label(scale, .medium)).foregroundStyle(Theme.text)
+                                        .lineLimit(1).truncationMode(.middle).fixedSize()
+                                    SwiftUI.Text(hit.text).font(Crew.font(12, scale, mono: true)).foregroundStyle(Theme.muted)
+                                        .lineLimit(1).truncationMode(.tail)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 2 * Theme.unit)
+                                .frame(height: 3.5 * Theme.unit)
+                                .background(
+                                    RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+                                        .fill(row == index ? Theme.selected : Theme.clear).padding(.horizontal, Theme.unit))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .id(row)
+                            .help("\(hit.path), line \(hit.line): \(hit.text)")
+                            .accessibilityLabel("\(hit.path), line \(hit.line): \(hit.text)")
+                            .accessibilityAddTraits(row == index ? .isSelected : [])
+                        }
+                        if hits.isEmpty {
+                            SwiftUI.Text(words).font(Crew.small(scale)).foregroundStyle(Theme.muted)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 2 * Theme.unit).padding(.vertical, Theme.unit)
+                        }
+                    }
+                    .padding(.top, Theme.unit / 2)
+                }
+                .frame(maxHeight: 460)
+                .onChange(of: index) { _, row in reader.scrollTo(row) }
+            }
+        }
+        .padding(.bottom, Theme.unit)
+        .frame(maxHeight: most, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Panel { Theme.clear })
+        .shadow(color: Theme.black.opacity(0.25), radius: 30, y: 14)
+        .onAppear { focused = true }
+        .onChange(of: query) {
+            index = 0
+            bench.search(query)
+        }
+        .probe("search")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Find in files")
+    }
+
+    /// What stands where no line is found: why.
+    private var words: String {
+        if query.trimmingCharacters(in: .whitespaces).count < 2 { return "Write two letters or more." }
+        return bench.searching ? "Looking through the files." : "No line of this project has this text."
+    }
+
+    private func move(_ step: Int, _ count: Int) -> KeyPress.Result {
+        if count > 0 { index = (index + step + count) % count }
+        return .handled
+    }
+
+    private func run(_ hits: [TextSearch.Hit]) {
+        guard hits.indices.contains(index) else { return }
+        bench.open(hits[index])
     }
 }

@@ -808,9 +808,51 @@ final class Workbench: ObservableObject {
         }
     }
 
+    // MARK: Find in files
+
+    @Published var searchShown = false
+    @Published private(set) var hits: [TextSearch.Hit] = []
+    /// Whether an answer to the newest query is still on its way.
+    @Published private(set) var searching = false
+    private var searchTask: Task<Void, Never>?
+
+    func showSearch() {
+        quickOpenShown = false
+        searchShown = true
+        refreshIndex()
+    }
+
+    /// Looks for a text in the project's files. Only the newest query's answer is taken.
+    func search(_ query: String) {
+        searchTask?.cancel()
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.count >= 2 else {
+            hits = []
+            searching = false
+            return
+        }
+        searching = true
+        let root = project.root.path, files = index
+        searchTask = Task { [weak self] in
+            // A moment after the last key, so each letter does not start a search.
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            let found = await Task.detached(priority: .userInitiated) { TextSearch.search(query, root: root, files: files) }.value
+            guard let self, !Task.isCancelled else { return }
+            self.hits = found
+            self.searching = false
+        }
+    }
+
+    func open(_ hit: TextSearch.Hit) {
+        searchShown = false
+        open(project.root.appendingPathComponent(hit.path).path, line: hit.line)
+    }
+
     // MARK: Quick open
 
     func showQuickOpen() {
+        searchShown = false
         quickOpenShown = true
         refreshIndex()
     }
