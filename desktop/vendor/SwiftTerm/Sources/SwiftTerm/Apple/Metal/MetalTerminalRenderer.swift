@@ -1284,10 +1284,9 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
                 var anchorOrdinal = -1
                 var anchorX: CGFloat = 0
                 for glyphRun in run.shaperRun.glyphRuns {
-                    let scaledFont = scaledFontFor(font: glyphRun.font, scale: scale)
                     for i in 0..<glyphRun.glyphs.count {
                         let glyph = glyphRun.glyphs[i]
-                        guard let entry = glyphEntry(for: scaledFont, glyph: glyph) else {
+                        guard let entry = glyphEntry(for: glyphRun.font, scale: scale, glyph: glyph) else {
                             continue
                         }
                         if entry.size.width <= 0 || entry.size.height <= 0 {
@@ -1574,14 +1573,17 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         }
     }
 
-    private func glyphEntry(for font: CTFont, glyph: CGGlyph) -> GlyphEntry? {
+    /// A glyph of `font` for a screen of `scale`. Text is drawn from the font scaled up,
+    /// a color glyph (emoji) at its own size in a larger context, as CoreGraphics does.
+    private func glyphEntry(for font: CTFont, scale: CGFloat, glyph: CGGlyph) -> GlyphEntry? {
         let key = GlyphKey(fontName: CTFontCopyPostScriptName(font) as String,
-                           size: CTFontGetSize(font),
+                           size: CTFontGetSize(font) * scale,
                            glyph: glyph)
         if let cached = glyphCache[key] {
             return cached
         }
-        guard let bitmap = rasterizer.rasterize(font: font, glyph: glyph) else {
+        guard let bitmap = Self.rasterize(rasterizer, font: font, scale: scale, glyph: glyph,
+                                          scaled: scaledFontFor(font: font, scale: scale)) else {
             return nil
         }
         let atlasKind: GlyphAtlasKind = bitmap.isColor ? .color : .grayscale
@@ -1600,6 +1602,14 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
                                atlasKind: atlasKind)
         glyphCache[key] = entry
         return entry
+    }
+
+    /// Text from the font scaled up, a color glyph at its own size in a larger context.
+    static func rasterize(_ rasterizer: CoreTextGlyphRasterizer, font: CTFont, scale: CGFloat, glyph: CGGlyph,
+                          scaled: CTFont) -> GlyphBitmap? {
+        CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs)
+            ? rasterizer.rasterize(font: font, glyph: glyph, scale: scale)
+            : rasterizer.rasterize(font: scaled, glyph: glyph)
     }
 
     private func scaledFontFor(font: CTFont, scale: CGFloat) -> CTFont {
@@ -2424,7 +2434,6 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
             let runAttributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
             let runFont = runAttributes[.font] as? TTFont ?? terminalView.fontSet.normal
             let ctFont = runFont as CTFont
-            let scaledFont = scaledFontFor(font: ctFont, scale: scale)
 
             let runGlyphs = [CGGlyph](unsafeUninitializedCapacity: runGlyphsCount) { bufferPointer, count in
                 CTRunGetGlyphs(run, CFRange(), bufferPointer.baseAddress!)
@@ -2435,7 +2444,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
 
             for i in 0..<runGlyphsCount {
                 let glyph = runGlyphs[i]
-                guard let entry = glyphEntry(for: scaledFont, glyph: glyph) else {
+                guard let entry = glyphEntry(for: ctFont, scale: scale, glyph: glyph) else {
                     continue
                 }
                 if entry.size.width <= 0 || entry.size.height <= 0 {

@@ -5,9 +5,15 @@ import CoreText
 final class CoreTextGlyphRasterizer {
     var fontSmoothing: Bool = true
 
-    func rasterize(font: CTFont, glyph: CGGlyph) -> GlyphBitmap? {
+    /// `scale` draws `font` at its own size into a context that many times larger. Color
+    /// glyphs need that: Apple Color Emoji is drawn smaller at twice the size than twice
+    /// as large at its size, so a glyph from a font scaled up came out about a quarter
+    /// smaller than the CoreGraphics path draws it (orchestrator, Dec 2).
+    func rasterize(font: CTFont, glyph: CGGlyph, scale: CGFloat = 1) -> GlyphBitmap? {
         var glyphVar = glyph
-        let rect = CTFontGetBoundingRectsForGlyphs(font, .default, &glyphVar, nil, 1)
+        let unscaled = CTFontGetBoundingRectsForGlyphs(font, .default, &glyphVar, nil, 1)
+        let rect = CGRect(x: unscaled.origin.x * scale, y: unscaled.origin.y * scale,
+                          width: unscaled.width * scale, height: unscaled.height * scale)
         if rect.width <= 0 || rect.height <= 0 {
             return nil
         }
@@ -59,7 +65,8 @@ final class CoreTextGlyphRasterizer {
             context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
             context.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
 
-            var positions = [CGPoint(x: -minX, y: -minY)]
+            context.scaleBy(x: scale, y: scale)
+            var positions = [CGPoint(x: -minX / scale, y: -minY / scale)]
             CTFontDrawGlyphs(font, &glyphVar, &positions, 1, context)
             return true
         }
