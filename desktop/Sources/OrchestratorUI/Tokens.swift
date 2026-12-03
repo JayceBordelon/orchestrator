@@ -546,8 +546,14 @@ enum Stage {
                 number: 0x8A5600, type: 0x0B7068, tag: 0xB8303A)
     }
 
+    /// An ink as the page writes it: #RRGGBB, with its share after it where it is not whole.
+    static func hex(_ rgb: UInt32, _ share: UInt32 = Share.whole) -> String {
+        share >= Share.whole ? String(format: "#%06X", rgb & 0xFFFFFF) : String(format: "#%06X%02X", rgb & 0xFFFFFF, share & 0xFF)
+    }
+
     /// How much of an ink shows where it lies over the ground, in parts of 255.
     enum Share {
+        static let whole: UInt32 = 0xFF
         static let wash: UInt32 = 0x2E
         static let gone: UInt32 = 0x24
         static let selection: UInt32 = 0x40

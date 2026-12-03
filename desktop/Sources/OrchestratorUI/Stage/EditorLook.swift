@@ -5,9 +5,7 @@ import OrchestratorCore
 /// knows, so none of its own defaults is left, and the page gets the same motion
 /// scale and curve as the app.
 enum EditorLook {
-    static func hex(_ rgb: UInt32, _ share: UInt32 = 0xFF) -> String {
-        share >= 0xFF ? String(format: "#%06X", rgb & 0xFFFFFF) : String(format: "#%06X%02X", rgb & 0xFFFFFF, share & 0xFF)
-    }
+    static func hex(_ rgb: UInt32, _ share: UInt32 = Stage.Share.whole) -> String { Stage.hex(rgb, share) }
 
     /// Nothing at all, in the ground's own tone.
     static func none(_ ink: Stage.Ink) -> String { hex(ink.ground, 0) }

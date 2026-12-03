@@ -621,6 +621,8 @@ struct CompactAgentRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // A name or a sentence that is cut in its row is whole where the pointer rests.
+        .help("\(row.shownName). \(sentence)\(file.map { ". \($0)" } ?? "")")
         .overlay(alignment: .topTrailing) {
             // The eye: the editor follows only this agent. It shows under the pointer, and stays while it is on.
             if let follow {
