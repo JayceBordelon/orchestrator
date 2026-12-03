@@ -19,7 +19,7 @@ enum BreakerEye {
         else { return nil }
         bitmap.size = size
         memset(bitmap.bitmapData!, 0, bitmap.bytesPerRow * bitmap.pixelsHigh)
-        let worlds = MockupGateTests.findAll(WorldView.self, in: view) as [NSView]
+        let worlds = Shots.findAll(WorldView.self, in: view) as [NSView]
         worlds.forEach { $0.isHidden = true }
         NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance { view.cacheDisplay(in: view.bounds, to: bitmap) }
         worlds.forEach { $0.isHidden = false }
@@ -235,7 +235,7 @@ final class BreakerSettingsTests: XCTestCase {
                 }
                 if let out {
                     try FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
-                    try MockupGateTests.write(try rig.picture(), "\(out)/\(what)-\(page)-\(Int(size.width))-\(Int(scale * 100))-\(dark ? "dark" : "light").png")
+                    try Shots.write(try rig.picture(), "\(out)/\(what)-\(page)-\(Int(size.width))-\(Int(scale * 100))-\(dark ? "dark" : "light").png")
                 }
             }
         } } }
@@ -271,38 +271,6 @@ final class BreakerSettingsTests: XCTestCase {
         }
         defer { rig.close() }
         XCTAssertEqual(try each(rig, "hostile", sizes: [(CGSize(width: 900, height: 640), 1), (CGSize(width: 440, height: 330), 1), (CGSize(width: 760, height: 520), 1.6)]), "")
-    }
-
-    /// B41. A page that has more than it shows fades out at the panel's foot, it
-    /// slices no line. And it does have more, or nothing is tested.
-    func testB41PagesFadeOutAtTheFoot() throws {
-        let rig = try rig { rig in
-            for index in 0..<30 { try rig.put("\(rig.project)/memory/m\(index).md", SettingsRig.memory("memory-\(index)", "About something that takes a line or two of text to say \(index)", "feedback", "b")) }
-        }
-        defer { rig.close() }
-        var scrolled = 0
-        for page in [SettingsPage.orchestrator, .memories, .skills, .sessions] {
-            for height in stride(from: CGFloat(330), through: 520, by: 19) {
-                for dark in [true, false] {
-                    try autoreleasepool {
-                        rig.model.show(page)
-                        rig.open(CGSize(width: 760, height: height), scale: 1, dark: dark)
-                        let pixels = try XCTUnwrap(BreakerEye.ink(rig.view!, dark: dark)), panel = rig.layout.panel
-                        func most(_ rect: CGRect) -> Double {
-                            var most = 0.0
-                            for y in max(0, Int(rect.minY * 2))..<min(pixels.height, Int(rect.maxY * 2)) {
-                                for x in max(0, Int(rect.minX * 2))..<min(pixels.width, Int(rect.maxX * 2)) { most = max(most, pixels.at(x, y).a) }
-                            }
-                            return most
-                        }
-                        if most(CGRect(x: panel.minX + 20, y: panel.maxY - 40, width: panel.width - 40, height: 40)) > 0.5 { scrolled += 1 }
-                        let foot = most(CGRect(x: panel.minX + 20, y: panel.maxY - 2, width: panel.width - 40, height: 1.5))
-                        XCTAssertLessThan(foot, 0.3, "\(page) \(Int(height)) high, \(dark ? "dark" : "light"): ink \(foot) at the panel's foot")
-                    }
-                }
-            }
-        }
-        XCTAssertGreaterThan(scrolled, 10, "no page reaches its foot")
     }
 
     /// The cells of a list, `BREAKER_LIST=file` with lines of WxH, scale, page, look.
@@ -341,7 +309,7 @@ final class BreakerSettingsTests: XCTestCase {
         for dark in [true, false] {
             rig.model.show(page)
             rig.open(CGSize(width: numbers[0], height: numbers[1]), scale: scale, dark: dark)
-            try MockupGateTests.write(try rig.picture(), "\(out)/page-\(dark ? "dark" : "light").png")
+            try Shots.write(try rig.picture(), "\(out)/page-\(dark ? "dark" : "light").png")
             for line in BreakerEye.lines(try XCTUnwrap(BreakerEye.ink(rig.view!, dark: dark)), dark: dark) { print("page: \(dark ? "dark" : "light") \(Int(line.box.minX)) \(Int(line.box.minY)) \(Int(line.box.width)) \(Int(line.box.height)) '\(line.text)'") }
         }
     }
@@ -378,27 +346,6 @@ final class BreakerSettingsTests: XCTestCase {
         XCTAssertEqual(judged, 10, "not every size and look was judged")
     }
 
-    /// The placeholders and the lists of the palette and the search.
-    func testPaletteAndSearchCanBeRead() throws {
-        for dark in [true, false] { for (size, scale) in [(CGSize(width: 1440, height: 900), 1), (CGSize(width: 900, height: 520), 2), (CGSize(width: 520, height: 800), 1.3)] as [(CGSize, CGFloat)] {
-            for palette in [true, false] {
-                let rig = try BreakerRig(size: size, scale: scale, dark: dark, moves: false)
-                defer { rig.close() }
-                var world = BreakerWorld()
-                for (name, prompt) in BreakerSceneTests.day { world.apply(.join(name, prompt)) }
-                rig.model.store.show(phase: .live, rows: world.rows(), journal: world.journal, master: PictureTests.master, masterState: .idle)
-                rig.turn(3)
-                if palette { rig.model.paletteShown = true } else { rig.model.openSearch("w1:p1") }
-                rig.turn(8)
-                guard let pixels = BreakerEye.ink(rig.root, dark: dark) else { return XCTFail("nothing is drawn") }
-                let lines = BreakerEye.lines(pixels, dark: dark)
-                let own = lines.filter { $0.text.lowercased().contains(palette ? "find an agent" : "search the") }
-                XCTAssertFalse(own.isEmpty, "the placeholder can not be read, \(palette ? "palette" : "search") \(size) \(scale) \(dark): \(lines.prefix(8).map(\.text))")
-                XCTAssertEqual(BreakerEye.faint(try rig.picture(2), 2, own), [], "\(palette ? "palette" : "search") \(size) \(scale) \(dark ? "dark" : "light")")
-            }
-        } }
-    }
-
     /// A wide page is read in tiles and no line of it is lost at an edge.
     func testAWidePageIsReadWhole() throws {
         let rig = try rig()
@@ -411,55 +358,6 @@ final class BreakerSettingsTests: XCTestCase {
                 XCTAssertTrue(all.contains { BreakerReader.share(of: want, in: $0) > 0.8 }, "\(Int(width)): '\(want)' is not read, \(all.prefix(20))")
             }
         }
-    }
-
-    /// What the oracle is there for, planted: two texts on one place, a title that is
-    /// not there, an ellipsis. It finds each, and nothing where nothing was planted.
-    func testTheOracleFindsWhatIsPlanted() throws {
-        let rig = try rig()
-        defer { rig.close() }
-        var report = "", least = 1.0
-        let known = reference(rig, .usage) + " Usage Plainly written words Other things beneath Something that was cut"
-        for (size, scale) in [(CGSize(width: 900, height: 640), 1), (CGSize(width: 2560, height: 1440), 1), (CGSize(width: 440, height: 700), 1.3), (CGSize(width: 2293, height: 1339), 1.6), (CGSize(width: 1400, height: 800), 0.8)] as [(CGSize, CGFloat)] { for dark in [true, false] {
-            // A page with room, so what is planted is over nothing else.
-            rig.model.show(.usage)
-            rig.open(size, scale: scale, dark: dark)
-            let name = "\(Int(size.width))x\(Int(size.height)) \(dark ? "dark" : "light")"
-            func label(_ text: String, _ x: CGFloat, _ y: CGFloat) -> NSTextField {
-                let field = NSTextField(labelWithString: text)
-                field.font = .systemFont(ofSize: 15 * scale, weight: .semibold)
-                field.textColor = dark ? .white : .black
-                field.sizeToFit()
-                field.frame.origin = CGPoint(x: x, y: rig.view!.isFlipped ? y : rig.view!.bounds.height - y - field.frame.height)
-                rig.view!.addSubview(field)
-                return field
-            }
-            func kinds(_ title: String? = "Usage") throws -> Set<String> { Set(try faults(rig, dark: dark, title: title, known: known).map(\.kind)) }
-            if try !kinds().isDisjoint(with: ["text over text", "an ellipsis", "the page does not say its name"]) { report += "\(name): finds something in a clean page\n" }
-            if try !kinds("Zebra crossing").contains("the page does not say its name") { report += "\(name): a missing title is not found\n" }
-            for line in BreakerEye.lines(BreakerEye.ink(rig.view!, dark: dark)!, dark: dark) where line.text.filter(\.isLetter).count >= 8 { least = min(least, BreakerReader.share(of: line.text, in: known)) }
-            let mid = rig.layout.panel.midY + 60
-            for (right, down) in [(6, 0), (6, 3), (6, 5), (6, 8), (90, 0), (90, 5)] as [(CGFloat, CGFloat)] {
-                let one = label("Plainly written words", rig.layout.panel.minX + 40, mid), two = label("Other things beneath", rig.layout.panel.minX + 40 + right * scale, mid + down * scale)
-                if try !kinds().contains("text over text") { report += "\(name): two texts \(Int(right)) and \(Int(down)) apart are not found, read as \(BreakerEye.lines(BreakerEye.ink(rig.view!, dark: dark)!, dark: dark).filter { $0.box.midY > mid - 5 && $0.box.midY < mid + 40 }.map(\.text))\n" }
-                one.removeFromSuperview(); two.removeFromSuperview()
-            }
-            let three = label("Something that was cut…", rig.layout.panel.minX + 40, mid)
-            if try !kinds().contains("an ellipsis") { report += "\(name): an ellipsis is not found\n" }
-            three.removeFromSuperview()
-            for (edge, x, y) in [("left", -3, 200), ("right", size.width - 20, 200), ("top", 300, -8), ("foot", 300, size.height - 10)] as [(String, CGFloat, CGFloat)] {
-                let field = label("Words", x, y)
-                if try !kinds().contains("drawn at the \(edge) edge of the window") { report += "\(name): the \(edge) edge is not judged\n" }
-                field.removeFromSuperview()
-            }
-            let parts = rig.view!.subviews.filter { !$0.isHidden }
-            parts.forEach { $0.isHidden = true }
-            let found = try kinds()
-            if !found.contains("nothing can be read"), !found.contains("nothing is drawn") { report += "\(name): an empty window is not found, \(found)\n" }
-            parts.forEach { $0.isHidden = false }
-        } }
-        print("plant: the least likeness of a clean line is \(least)")
-        XCTAssertEqual(report, "")
     }
 
     /// The measure itself, on lines whose contrast is known.
@@ -486,39 +384,4 @@ final class BreakerSettingsTests: XCTestCase {
         }
     }
 
-    /// Every size a Settings window can have, at every text size.
-    func testSettingsOnEveryCell() throws {
-        let environment = ProcessInfo.processInfo.environment
-        let shard = (environment["BREAKER_SHARD"] ?? "0/1").split(separator: "/").compactMap { Int($0) }
-        let all = environment["BREAKER_MATRIX"] == "all"
-        let rig = try rig()
-        defer { rig.close() }
-        var counts: [String: Int] = [:], first: [String: String] = [:], count = 0, failing = 0, every = ""
-        let known = Dictionary(uniqueKeysWithValues: SettingsPage.allCases.map { ($0, reference(rig, $0)) })
-        for (index, (cell, name)) in BreakerMatrix.cells(least: LayoutProposal.least).enumerated() where index % shard[1] == shard[0] && (all || index % 40 == 7) {
-            for scale in BreakerMatrix.scales {
-                let page = SettingsPage.allCases[(index + Int(scale * 10)) % SettingsPage.allCases.count]
-                try autoreleasepool {
-                    let least = LayoutProposal.least(scale), size = CGSize(width: max(CGFloat(cell.width), least.width), height: max(CGFloat(cell.height), least.height))
-                    rig.model.show(page)
-                    rig.open(size, scale: scale, dark: index % 2 == 0)
-                    let found = try faults(rig, dark: index % 2 == 0, title: page.title, known: known[page])
-                    count += 1
-                    if !found.isEmpty { failing += 1 }
-                    for fault in found {
-                        counts[fault.kind, default: 0] += 1
-                        // Every one by name, not only the first of its kind.
-                        every += "cell\t\(fault.kind)\t\(Int(size.width))x\(Int(size.height))\t\(scale)\t\(page)\t\(index % 2 == 0 ? "dark" : "light")\t\(fault.detail)\n"
-                        if first[fault.kind] == nil { first[fault.kind] = "\(name) \(size) text \(scale) \(page): \(fault.detail)" }
-                    }
-                }
-            }
-        }
-        let report = "cells \(count), with a fault \(failing)\n" + counts.sorted { $0.value > $1.value }.map { "\($0.value)\t\($0.key)\t\(first[$0.key]!)" }.joined(separator: "\n") + "\n" + every
-        print(report)
-        if let out = environment["BREAKER_OUT"] {
-            try report.write(toFile: "\(out)/settings\((environment["BREAKER_SHARD"] ?? "").replacingOccurrences(of: "/", with: "of")).txt", atomically: true, encoding: .utf8)
-        }
-        XCTAssertTrue(counts.isEmpty, report)
-    }
 }

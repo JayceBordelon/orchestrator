@@ -9,6 +9,7 @@ import XCTest
 /// Settings in a home of the test's own, in the app's real views, off screen.
 @MainActor
 final class SettingsRig {
+    static let world = WorldRenderer(device: MTLCreateSystemDefaultDevice())
     let root: URL
     let app: AppModel
     private(set) var model: SettingsModel
@@ -89,7 +90,6 @@ final class SettingsRig {
         for (id, title) in [("1", "Make the renderer faster"), ("2", "Find the race in the socket code"), ("3", "Write the config reference")] {
             try put("\(project)/\(id).jsonl", "{\"type\":\"user\",\"cwd\":\"/x\",\"message\":{\"content\":\"Look at the atlas please, then say what you found\"}}\n{\"type\":\"ai-title\",\"aiTitle\":\"\(title)\"}\n")
         }
-        app.bypass = .on
     }
 
     /// Until everything asked for is read.
@@ -145,10 +145,10 @@ final class SettingsRig {
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
         defer { NSGraphicsContext.restoreGraphicsState() }
         let part = SettingsWorld.part(layout.panel, dark: dark, solid: false)
-        if let world = BreakerRig.renderer?.image([part], .init(size: size, scale: pixels, dark: dark, flat: false, drift: 0)) {
+        if let world = SettingsRig.world?.image([part], .init(size: size, scale: pixels, dark: dark, flat: false, drift: 0)) {
             context.draw(world, in: place)
         }
-        for world in MockupGateTests.findAll(WorldView.self, in: view) as [NSView] { world.isHidden = true }
+        for world in Shots.findAll(WorldView.self, in: view) as [NSView] { world.isHidden = true }
         let text = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         memset(text.bitmapData!, 0, text.bytesPerRow * text.pixelsHigh)
         window!.appearance?.performAsCurrentDrawingAppearance { view.cacheDisplay(in: view.bounds, to: text) }
@@ -218,7 +218,7 @@ final class SettingsTests: XCTestCase {
                     let image = try rig.picture()
                     if let directory = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] {
                         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
-                        try MockupGateTests.write(image, "\(directory)/settings-\(page.rawValue)-\(name)-\(dark ? "dark" : "light").png")
+                        try Shots.write(image, "\(directory)/settings-\(page.rawValue)-\(name)-\(dark ? "dark" : "light").png")
                     }
                 }
             }
@@ -231,7 +231,7 @@ final class SettingsTests: XCTestCase {
             rig.open(CGSize(width: 900, height: 620), dark: dark)
             let image = try rig.picture()
             if let directory = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] {
-                try MockupGateTests.write(image, "\(directory)/settings-conflict-\(dark ? "dark" : "light").png")
+                try Shots.write(image, "\(directory)/settings-conflict-\(dark ? "dark" : "light").png")
             }
             rig.model.discard()
             try rig.memories()
@@ -240,7 +240,7 @@ final class SettingsTests: XCTestCase {
             rig.open(CGSize(width: 900, height: 620), dark: dark)
             let notice = try rig.picture()
             if let directory = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] {
-                try MockupGateTests.write(notice, "\(directory)/settings-notice-\(dark ? "dark" : "light").png")
+                try Shots.write(notice, "\(directory)/settings-notice-\(dark ? "dark" : "light").png")
             }
             try rig.memories()
         }
@@ -527,7 +527,8 @@ final class SettingsTests: XCTestCase {
         rig.model.activate("hooks")
         XCTAssertFalse(rig.model.extensions.hooksRun)
         read(.orchestrator)
-        XCTAssertEqual(rig.model.items.first, "bypass")
+        // Running without permission questions is implied, never a setting.
+        XCTAssertFalse(rig.model.items.contains("bypass"))
         read(.sessions)
         _ = rig.press(125)
         XCTAssertTrue(rig.press(36, "\r", command: true))

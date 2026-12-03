@@ -221,6 +221,21 @@ public enum Transcript {
 
     // MARK: Usage
 
+    /// The model of the last answer, read from the end of the file only.
+    public static func lastModel(_ url: URL, size: Int) -> String? {
+        var found: String?
+        let tail = UInt64(256 << 10)
+        lines(url, from: UInt64(size) > tail ? UInt64(size) - tail : 0) { line in
+            guard line.has("\"model\":"), line.has("\"assistant\""), let read = object(line),
+                read["type"] as? String == "assistant", read["isSidechain"] as? Bool != true,
+                let model = (read["message"] as? [String: Any])?["model"] as? String, model != "<synthetic>"
+            else { return true }
+            found = model
+            return true
+        }
+        return found
+    }
+
     /// Only what the file says. An answer of several lines counts once.
     public static func usage(_ url: URL) -> SessionUsage? {
         var found: SessionUsage?

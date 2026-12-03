@@ -1,7 +1,21 @@
 import OrchestratorCore
 import SwiftUI
 
-/// The window: what is behind everything, the stage, and the palette over it.
+/// What the window's views need from it.
+@MainActor
+final class StageSettings: ObservableObject {
+    @Published var surfaces = SolidSurfaces()
+    @Published var scale: CGFloat
+    @Published var isSeen = true
+    let now: Date?
+
+    init(scale: CGFloat, now: Date?) {
+        self.scale = scale
+        self.now = now
+    }
+}
+
+/// The window: the conversation, its crew, and the palette over them.
 public struct MainView: View {
     @ObservedObject var model: AppModel
     let store: SessionStore
@@ -14,20 +28,20 @@ public struct MainView: View {
     }
 
     public var body: some View {
-        StageHolder(model: model, settings: settings)
-            .overlay(alignment: .top) { title }
+        CrewView(model: model, now: settings.now)
             .overlay(alignment: .top) {
                 if model.paletteShown {
                     GeometryReader { proxy in
                         let top = min(10 * Theme.unit, proxy.size.height * 0.1)
                         PaletteView(model: model, store: store, most: proxy.size.height - 2 * top)
-                            .frame(maxWidth: 600).padding(.horizontal, 2 * (settings.layout?.edge ?? 19))
+                            .frame(maxWidth: 600).padding(.horizontal, 38)
                             .frame(maxWidth: .infinity)
                             .padding(.top, top)
                     }
                 }
             }
             .ignoresSafeArea()
+            .onPreferenceChange(ProbeKey.self) { if Probes.on { Probes.last = $0 } }
             .environment(\.surfaces, settings.surfaces)
             .environment(\.textScale, settings.scale)
             .environment(\.isSeen, model.isSeen)
@@ -41,17 +55,7 @@ public struct MainView: View {
                 settings.scale = Preferences.textScale
                 model.pool.restyle()
                 for window in NSApp.windows { (window as? MainWindow)?.fitText(settings.scale) }
-                model.strands.wake()
             }
-    }
-
-    private var title: some View {
-        HStack(spacing: Theme.unit) {
-            MarkView(height: (settings.layout?.isShort ?? false) ? 20 : 30)
-            if TestRun.isOn { Fit("TEST, not the app", .title, color: Theme.color(.needsYou)).fixedSize() }
-        }
-        .frame(height: settings.layout?.chrome ?? 49)
-        .accessibilityHidden(true)
     }
 }
 

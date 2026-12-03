@@ -162,7 +162,6 @@ struct HistoryView: View {
                             }
                             .buttonStyle(.plain)
                             .id(entry.seq)
-                            .onHover { if $0 { model.replay(entry) } }
                             .disabled(only != nil || !store.rows.contains { $0.id == entry.paneID })
                         }
                     }

@@ -76,8 +76,9 @@ extension AppModel {
         }
         switch store.masterState {
         case .blocked:
-            notice = "The orchestrator asks something itself. Answer that first, your text stays here."
-            focusMessage()
+            // It goes once the orchestrator's own question is answered.
+            outbox.append(text)
+            clearMessage()
         case .working:
             outbox.append(text)
             clearMessage()
@@ -87,6 +88,25 @@ extension AppModel {
             if isSending || !outbox.isEmpty {
                 outbox.append(text)
                 // One that was refused waits for this.
+                sendNext(asked: true)
+            } else {
+                deliver(text, fromQueue: false)
+            }
+        }
+    }
+
+    /// A sentence of the app that the person asked for with a click, sent as a
+    /// message is: queued while the orchestrator works, never twice.
+    func send(_ text: String) {
+        guard !store.location.isWatched else {
+            notice = "The app only watches this runtime until it is switched. Nothing was sent."
+            return
+        }
+        switch store.masterState {
+        case .blocked, .working: outbox.append(text)
+        case .idle, .done, .unknown:
+            if isSending || !outbox.isEmpty {
+                outbox.append(text)
                 sendNext(asked: true)
             } else {
                 deliver(text, fromQueue: false)
@@ -150,7 +170,6 @@ extension AppModel {
                 notice = nil
                 sent.append(text)
                 if sent.count > 200 { sent.removeFirst() }
-                strands.sayFromPerson(length: Traffic.length(text))
             case let .refused(why):
                 // It was not sent, so it waits where it waited.
                 if fromQueue { outbox.insert(text, at: 0) } else { putBack(text) }

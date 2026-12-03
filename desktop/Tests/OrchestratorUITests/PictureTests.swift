@@ -156,48 +156,42 @@ final class PictureTests: XCTestCase {
         bitmap.draw(in: place, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 
-    private static func strands(_ model: AppModel, _ size: NSSize, dark: Bool) -> CGImage? {
-        let field = model.strands
-        guard let renderer = StrandRenderer(device: MTLCreateSystemDefaultDevice()) else { return nil }
-        field.dark = dark
-        var now = StrandField.now
-        let ids = field.states.keys.sorted()
-        if let first = ids.first, let last = ids.last, ids.count > 2 {
-            field.send(Pulse(id: 1, from: .master, to: .agent(ids[ids.count / 2]), kind: .prompt, length: 0.4))
-            field.send(Pulse(id: 2, from: .agent(first), to: .agent(last), kind: .message, length: 0.3))
-            field.sayFromPerson(length: 0.35)
+    /// The window drawn as AppKit draws it.
+    static func render(_ model: AppModel, size: NSSize, dark: Bool) -> NSBitmapImageRep {
+        let view = NSHostingView(rootView: MainView(model: model, now: now, scale: 1))
+        view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        view.frame = NSRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = view.appearance
+        window.contentView = view
+        for _ in 0..<6 {
+            view.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.03))
         }
-        for _ in 0..<100 {
-            now += 1.0 / 60
-            _ = field.advance(now)
-        }
-        return renderer.image(field, .init(size: size, scale: 2, now: now, dark: dark, still: false))
+        let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+        view.cacheDisplay(in: view.bounds, to: image)
+        window.contentView = nil
+        return image
+    }
+
+    /// Whether a picture has more than its ground.
+    static func isDrawn(_ image: NSBitmapImageRep) -> Bool {
+        Set(stride(from: 0, to: image.pixelsHigh, by: 29).flatMap { y in
+            stride(from: 0, to: image.pixelsWide, by: 37).map { image.colorAt(x: $0, y: y)?.description ?? "" }
+        }).count > 1
     }
 
     func picture(
         _ name: String, size: NSSize = NSSize(width: 1440, height: 880), _ make: () -> AppModel
     ) throws {
-        // For the atlas, two more sizes where the pictures are kept.
-        let atlas = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] != nil && size == NSSize(width: 1440, height: 880)
-        let sizes = atlas ? [(size, ""), (NSSize(width: 1180, height: 760), "-1180"), (NSSize(width: 900, height: 600), "-900")] : [(size, "")]
-        for (size, wide) in sizes {
-        for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            let suffix = suffix + wide
-            let model = make()
-            let parts = try MockupGateTests.Composite(model, size: size, dark: appearance == .darkAqua)
-            XCTAssertFalse(parts.stage.shownPanes.isEmpty, name)
-            // The lights in the middle of a prompt, a message between two agents
-            // and something the person said.
-            let lights = Self.strands(model, size, dark: appearance == .darkAqua)
-            let image = try parts.draw(on: size, lights: lights)
-            XCTAssertGreaterThan(Set(stride(from: 0, to: image.pixelsWide, by: 37).map {
-                image.colorAt(x: $0, y: image.pixelsHigh / 2)?.description ?? ""
-            }).count, 1, "\(name) \(suffix) is blank")
+        for (suffix, dark) in [("light", false), ("dark", true)] {
+            let image = Self.render(make(), size: size, dark: dark)
+            XCTAssertTrue(Self.isDrawn(image), "\(name) \(suffix) is blank")
             if let directory = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] {
                 try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
-                try MockupGateTests.write(image, "\(directory)/\(name)-\(suffix).png")
+                try Shots.write(image, "\(directory)/\(name)-\(suffix).png")
             }
-        }
         }
     }
 
@@ -207,14 +201,6 @@ final class PictureTests: XCTestCase {
         try picture("detail") {
             let model = model()
             model.show(open: ["w1:p4"])
-            return model
-        }
-    }
-
-    func testTheQuestionAboutPermissions() throws {
-        try picture("bypass") {
-            let model = model()
-            model.bypass = .unset
             return model
         }
     }

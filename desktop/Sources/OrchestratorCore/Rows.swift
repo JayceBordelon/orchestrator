@@ -40,6 +40,8 @@ public struct AgentRow: Equatable, Identifiable, Sendable {
     public var terminalID: String
     /// Nil where the agent never said.
     public var progress: AgentProgress?
+    /// Its model in a plain name, such as "Opus 5.5". Nil while it is not known.
+    public var model: String?
 
     /// Its name as it is drawn. The name itself is a key and is never changed.
     public var shownName: String { Masked.seen(name) }

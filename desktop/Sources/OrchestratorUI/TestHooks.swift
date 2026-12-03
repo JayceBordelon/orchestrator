@@ -255,8 +255,17 @@ final class FrameMeter {
     private var gaps: [Double] = []
     private var timer: Timer?
     private var echoes: [Double] = []
+    /// Every gap since the last take, for the window run.
+    private var taken: [(gap: Double, end: Double)] = []
+
+    /// The gaps since the last call, with when each ended.
+    func take() -> [(gap: Double, end: Double)] {
+        defer { taken = [] }
+        return taken
+    }
 
     func start() {
+        guard timer == nil else { return }
         let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
@@ -269,6 +278,7 @@ final class FrameMeter {
     private func tick() {
         let now = CACurrentMediaTime()
         gaps.append(now - last)
+        if taken.count < 100_000 { taken.append((now - last, now)) }
         last = now
         guard gaps.count >= 1200 else { return }
         let sorted = gaps.sorted()
@@ -311,9 +321,10 @@ enum CaptureSession {
     /// Whether what moves came to rest within so many seconds.
     private static func rest(_ seconds: Double) async -> Bool {
         guard let model = (NSApp.delegate as? AppDelegate)?.modelForTests else { return false }
-        let end = CACurrentMediaTime() + seconds
-        while !model.strands.isCalm, CACurrentMediaTime() < end { await wait(0.05) }
-        return model.strands.isCalm
+        _ = model
+        // Nothing moves by itself but the working dot, which only breathes.
+        await wait(min(seconds, 0.6))
+        return true
     }
 
     /// The time between ticks while something moved. What can be seen moves at the
@@ -321,22 +332,15 @@ enum CaptureSession {
     private static func ticks(_ name: String, _ window: NSWindow) -> String {
         // A wait the run made itself, taking a picture on the main thread, is the run's.
         let own = busy
-        let all = Array(zip(StrandView.ticks, StrandView.tickEnds))
-        let app = all.filter { gap, end in !own.contains { $0.from < end && $0.to > end - gap } }.map(\.0)
+        let all = FrameMeter.shared.take()
+        let app = all.filter { tick in !own.contains { $0.from < tick.end && $0.to > tick.end - tick.gap } }.map(\.gap)
         let sorted = app.sorted()
         report.append("  \(all.count - app.count) waits of the run's own pictures and wallpapers left out")
-        StrandView.ticks = []
-        StrandView.tickEnds = []
-        for wait in StrandView.waits.prefix(5) { report.append("  a wait while moving, \(name): \(wait)") }
-        report.append("  \(WorldView.slow.count) slow world drawables, \(name), world pictures sent \(WorldView.sent), taken by the screen \(WorldView.taken)")
-        for line in WorldView.slow.prefix(5) { report.append("  \(line)") }
-        WorldView.slow = []
-        StrandView.waits = []
         busy = []
         guard sorted.count > 10 else { return "ticks while moving, \(name): too few (\(sorted.count))" }
         let p99 = sorted[sorted.count * 99 / 100]
         return String(
-            format: "%@ ticks while moving, %@: %d, p50 %.1f ms, p99 %.1f ms, max %.1f ms, key %@, active %@",
+            format: "%@ main thread ticks, %@: %d, p50 %.1f ms, p99 %.1f ms, max %.1f ms, key %@, active %@",
             p99 <= 0.034 ? "ok" : "FAULT", name, sorted.count, sorted[sorted.count / 2] * 1000, p99 * 1000,
             sorted[sorted.count - 1] * 1000, window.isKeyWindow ? "yes" : "no", NSApp.isActive ? "yes" : "no")
     }
@@ -394,7 +398,8 @@ enum CaptureSession {
         defer { Preferences.textScale = scale }
         func say(_ line: String) { report.append(line) }
         // In the order of what matters, in case it stops early.
-        StrandView.ticks = []
+        FrameMeter.shared.start()
+        _ = FrameMeter.shared.take()
         window.setFrame(screen.visibleFrame.insetBy(dx: 60, dy: 40), display: true)
         // A program of the background has no menus and no full screen.
         NSApp.setActivationPolicy(.regular)
@@ -417,22 +422,17 @@ enum CaptureSession {
         // A short run of the looks alone, or the looks and the hands, when only they
         // are asked for again.
         let only = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_ONLY"] ?? "all"
-        if only == "all" || only.contains("hands"), let model = (NSApp.delegate as? AppDelegate)?.modelForTests {
-            await WindowHands.run(window, model, directory, say: say, picture: { picture($0, window, directory) })
-            say(ticks("hands", window))
-        }
         guard only == "all" else { return }
-        // Light on strands, from real events the script makes meanwhile.
+        // The window at work, from real events the script makes meanwhile.
         _ = await show("warm", "dark", window)
         var begin = use()
         await film(window, directory, seconds: 20)
         say("at work: " + since(begin))
         await wait(6)
-        let before = StrandView.drawn, world = WorldView.drawn
         begin = use()
         await wait(8)
-        say("at rest: " + since(begin) + ", strand pictures \(StrandView.drawn - before), world pictures \(WorldView.drawn - world)")
-        StrandView.ticks = []
+        say("at rest: " + since(begin))
+        _ = FrameMeter.shared.take()
         await resize(window)
         say(ticks("resize", window))
         picture("resized", window, directory)
@@ -633,7 +633,7 @@ enum CaptureSession {
             return
         }
         let screen = NSScreen.screens[0].frame
-        let file = "\(directory)/strands.mov"
+        let file = "\(directory)/window.mov"
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         process.arguments = [
@@ -642,9 +642,8 @@ enum CaptureSession {
             file,
         ]
         video = process
-        let drawn = StrandView.drawn
         let begin = CACurrentMediaTime()
-        StrandView.gaps = []
+        _ = FrameMeter.shared.take()
         do { try process.run() } catch {
             report.append("MISSING film")
             return
@@ -662,11 +661,11 @@ enum CaptureSession {
             await wait(0.1)
         }
         if process.isRunning { process.terminate() }
-        let gaps = StrandView.gaps.sorted()
+        let gaps = FrameMeter.shared.take().map(\.gap).sorted()
         report.append("\(FileManager.default.fileExists(atPath: file) ? "ok" : "MISSING") film")
         if gaps.count > 20 {
             report.append(String(
-                format: "strand frames %d, gap p50 %.1f ms, p99 %.1f ms, max %.1f ms", StrandView.drawn - drawn,
+                format: "main thread ticks %d, gap p50 %.1f ms, p99 %.1f ms, max %.1f ms", gaps.count,
                 gaps[gaps.count / 2] * 1000, gaps[gaps.count * 99 / 100] * 1000, gaps[gaps.count - 1] * 1000))
         }
     }
@@ -682,9 +681,6 @@ enum CaptureSession {
             report.append("at work: " + since(begin))
             await menus(window)
             voice(window, directory, "main")
-            if let model = (NSApp.delegate as? AppDelegate)?.modelForTests {
-                await WindowHands.run(window, model, directory, say: { report.append("hidden: " + $0) }, picture: { picture($0, window, directory) })
-            }
             let seen = NSApp.windows.filter { window in
                 window.isVisible && NSScreen.screens.contains { $0.frame.intersects(window.frame) }
             }

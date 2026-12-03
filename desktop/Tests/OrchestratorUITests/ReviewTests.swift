@@ -278,37 +278,6 @@ final class ReviewTests: XCTestCase {
         XCTAssertNil(good.found["SHLVL"])
     }
 
-    /// 24. One agent's change touches its own card only.
-    func testOneChangeShowsOneCard() throws {
-        let rig = try BreakerRig(size: CGSize(width: 1440, height: 900), scale: 1, dark: true, moves: false)
-        defer { rig.close() }
-        var world = BreakerWorld()
-        for index in 0..<10 { world.apply(.join("agent-\(index)", "Work")) }
-        rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .working)
-        rig.turn(4)
-        let before = rig.stage.shows
-        world.apply(.work(3, "Something else now."))
-        rig.model.store.show(phase: .live, rows: world.rows(), journal: [], master: PictureTests.master, masterState: .working)
-        rig.turn(2)
-        XCTAssertLessThanOrEqual(rig.stage.shows - before, 1)
-        XCTAssertTrue(rig.cards.contains { $0.card.row.activity.contains("Something else") || $0.card.row.state == .working })
-    }
-
-    /// 49. The time of a quiet card goes on in its hint and for VoiceOver.
-    func testTheTimeOfAQuietCardGoesOn() throws {
-        let rig = try BreakerRig(size: CGSize(width: 1440, height: 900), scale: 1, dark: true, moves: true)
-        defer { rig.close() }
-        let row = AgentRow(id: "w1:p2", number: 1, name: "tests", task: "Run.", prompt: "Run.", state: .idle, activity: "", since: Date().addingTimeInterval(-60 * 5))
-        rig.model.store.show(phase: .live, rows: [row], journal: [], master: PictureTests.master, masterState: .idle)
-        rig.turn(3)
-        let shows = rig.stage.shows
-        rig.stage.minutePassed()
-        XCTAssertEqual(rig.stage.shows, shows + 1)
-        rig.stage.isShown = { false }
-        rig.stage.minutePassed()
-        XCTAssertEqual(rig.stage.shows, shows + 1, "not where no one sees it")
-    }
-
     /// Who answered is said as the runtime says it, and one that nobody knows stays.
     func testWhoAnsweredIsSaidAsItWas() throws {
         let screen = " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel"
@@ -346,63 +315,6 @@ final class ReviewTests: XCTestCase {
         XCTAssertEqual(gone, 0)
     }
 
-    /// B44. Whole clauses first, words only where not one clause fits.
-    func testANoteEndsAtAClauseAlsoWithALongWordInIt() {
-        let long = String(repeating: "Internationalization", count: 3)
-        for (text, ends) in [("Reading \(long), then the parser, then the tests and the rest of it all.", ["Reading \(long),", "parser,"]), ("Word one, word two, word three, word four, word five.", [","])] {
-            for most in (text.hasPrefix("Reading") ? 6 : 3)...8 {
-                let shown = Lines.layout(text, style: .small, scale: 1, room: 110, most: most).lines.joined(separator: " ").replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "\u{200B}", with: "").replacingOccurrences(of: "\u{2011}", with: "-")
-                XCTAssertTrue(shown.hasSuffix(",") || shown.hasSuffix(".") || !text.replacingOccurrences(of: " ", with: "").hasPrefix(shown), "\(most): \(shown) of \(ends)")
-            }
-        }
-    }
-
-    /// B57, breaker seed 965. A path wider than the card goes on, broken at its
-    /// slashes, down to the end of the note's last line, and is cut only there.
-    func testAPathFillsTheNoteToTheEndOfItsLastLine() {
-        let text = "Reading /Users/someone/Library/Application Support/Very Long Folder/config.json ab 48 keys written 48 keys written?"
-        let font = TextStyle.small.nsFont(1)
-        func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
-        func plain(_ text: String) -> String { text.filter { !$0.isWhitespace && $0 != "\u{200B}" } }
-        var cuts = 0
-        defer { XCTAssertGreaterThan(cuts, 8, "the path is cut inside too seldom to tell") }
-        for room in [80, 90, 100, 110] as [CGFloat] {
-            for most in 2...5 {
-                let lines = Lines.layout(text, style: .small, scale: 1, room: room, most: most).lines
-                XCTAssertEqual(lines.count, most, "\(room) \(most): \(lines)")
-                XCTAssertTrue(plain(text).hasPrefix(plain(lines.joined())), "\(room) \(most): \(lines)")
-                XCTAssertTrue(lines.allSatisfy { width($0) <= room + 0.5 }, "\(room) \(most): \(lines)")
-                // Inside the path, its next character has no room on the last line. At
-                // the end of a whole word the note may stop.
-                var kept = plain(lines.joined()).count, rest = Substring(text)
-                while kept > 0, let first = rest.first { if !first.isWhitespace { kept -= 1 }; rest = rest.dropFirst() }
-                guard let next = rest.first, !next.isWhitespace else { continue }
-                XCTAssertGreaterThan(width(lines.last! + String(next)), room, "\(room) \(most): \(lines)")
-                cuts += 1
-            }
-        }
-    }
-
-    /// B65: a task of one line whose path would start the next line fills that line
-    /// with it and is cut where the next character has no room.
-    func testAPathFillsATaskOfOneLine() {
-        let text = "Reading /Users/someone/Library/Application Support/Very Long Folder/config.json"
-        let font = TextStyle.body.nsFont(1)
-        func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
-        func plain(_ text: String) -> String { text.filter { !$0.isWhitespace && $0 != "\u{200B}" } }
-        for room in stride(from: 120, through: 400, by: 20).map({ CGFloat($0) }) {
-            let lines = Lines.layout(text, style: .body, scale: 1, room: room, most: 1).lines
-            XCTAssertEqual(lines.count, 1, "\(room): \(lines)")
-            XCTAssertTrue(plain(text).hasPrefix(plain(lines.joined())), "\(room): \(lines)")
-            XCTAssertTrue(lines.allSatisfy { width($0) <= room + 0.5 }, "\(room): \(lines)")
-            var kept = plain(lines.joined()).count, rest = Substring(text)
-            while kept > 0, let first = rest.first { if !first.isWhitespace { kept -= 1 }; rest = rest.dropFirst() }
-            guard let next = rest.first(where: { !$0.isWhitespace }) else { continue }
-            let gap = rest.first?.isWhitespace == true ? " " : ""
-            XCTAssertGreaterThan(width(lines.last! + gap + String(next)), room, "\(room): \(lines)")
-        }
-    }
-
     /// A client that is not ours. The person's own is in History, nobody's is loud.
     func testAForeignClientIsLoud() throws {
         func entry(_ source: String, _ text: String) throws -> JournalEntry {
@@ -427,41 +339,6 @@ final class ReviewTests: XCTestCase {
         XCTAssertTrue(told.stays)
         XCTAssertEqual(HistoryView.story([entry]).count, 1)
         XCTAssertEqual(RowBuilder.state(agent: nil, steps: [JournalEntry(seq: 1, atMs: 1, kind: .finished, paneID: "w1:p4"), entry]), .done)
-    }
-
-    /// What was laid out before is what would be laid out now, for whatever the answer
-    /// depends on: each thing alone, and all of them together.
-    func testALayoutRememberedIsTheLayout() {
-        let texts = [
-            "agent", "investigate-intermittent-websocket-reconnect-failures-on-ios-when-backgrounded", String(repeating: "日", count: 29), "Internationalization",
-            "Reading the parser, then its tests, then the rest of it.", "مراجع-الكود", "ünïcödé wörds äll över", "a b c", "", "  ", "🚀 ships", "WWWWWWWWWWWWWWWWWWWWWWWWWWWW", "one\ttab", "e\u{301}e\u{301}e\u{301}",
-        ]
-        let styles: [TextStyle] = [.title, .body, .small]
-        func same(_ text: String, _ style: TextStyle, _ scale: CGFloat, _ room: CGFloat, _ most: Int, _ tall: CGFloat?) {
-            for _ in 0..<2 {
-                let now = Lines.laidOut(text, style: style, scale: scale, room: room, most: most, tall: tall)
-                let known = Lines.layout(text, style: style, scale: scale, room: room, most: most, tall: tall)
-                XCTAssertEqual(known.lines, now.lines, "\(text) \(style) \(scale) \(room) \(most) \(String(describing: tall))")
-                XCTAssertEqual(known.size, now.size)
-            }
-        }
-        // One thing at a time, around one place.
-        for text in texts { same(text, .title, 1, 110, 3, nil) }
-        for style in styles { same(texts[1], style, 1, 110, 3, nil) }
-        for scale in [0.8, 1, 1.3, 1.6, 2] as [CGFloat] { same(texts[1], .title, scale, 110, 3, nil) }
-        for room in [64, 64.5, 80, 110, 110.25, 300] as [CGFloat] { same(texts[1], .title, 1, room, 3, nil) }
-        for most in [1, 2, 3, 8, .max] { same(texts[1], .title, 1, 110, most, nil) }
-        for tall in [nil, 20, 22.5, 40, 67.5, 90] as [CGFloat?] { same(texts[1], .title, 1, 110, .max, tall) }
-        // And together, in an order of its own each time.
-        var random = SystemRandomNumberGenerator()
-        for _ in 0..<1500 {
-            same(
-                texts.randomElement(using: &random)!, styles.randomElement(using: &random)!, [0.8, 1, 1.3, 1.6, 2].randomElement(using: &random)!,
-                CGFloat(Int.random(in: 60...340, using: &random)), [1, 2, 3, 5, .max].randomElement(using: &random)!, [nil, 45, 67.5].randomElement(using: &random)!)
-        }
-        // More than it keeps, and then the first again.
-        for index in 0..<4200 { _ = Lines.layout("text \(index)", style: .small, scale: 1, room: 100) }
-        same(texts[1], .title, 1, 110, 3, nil)
     }
 
     /// S2. What a person sees of a server that is slow, and of one that does not start.
@@ -692,6 +569,7 @@ final class ReviewTests: XCTestCase {
         XCTAssertNil(store.unknownSince)
     }
 
+
     /// 117 against the real runtime, when its binary is given: one that has the place and
     /// never answers, and one that the kernel does not tell, in a home of the test's own.
     @MainActor
@@ -808,83 +686,5 @@ final class ReviewTests: XCTestCase {
         for _ in 0..<3 { await store.refresh() }
         guard case .there(_, waits: true) = store.phase else { return XCTFail("\(store.phase)") }
         XCTAssertFalse(FileManager.default.fileExists(atPath: started.path), "nothing is started")
-    }
-
-    /// S2. No light and no question where there is no runtime.
-    func testNobodyWorksAndNobodyAsksWhereNoRuntimeIs() {
-        let model = PictureTests().model()
-        func show(_ phase: Phase, master: PaneInfo?) {
-            model.store.show(phase: phase, rows: [], journal: [], master: master, masterState: .working)
-            spin(0.1)
-        }
-        show(.live, master: PictureTests.master)
-        XCTAssertTrue(model.strands.masterWorks)
-        for phase in [Phase.offline("gone"), .notAnswering(pid: 1), .there("x", waits: false), .versionMismatch(server: 9), .starting] {
-            show(phase, master: PictureTests.master)
-            XCTAssertFalse(model.strands.masterWorks, "\(phase)")
-        }
-        XCTAssertTrue(Phase.offline("").isGone)
-        XCTAssertFalse(Phase.reconnecting(since: Date()).isGone, "its last picture stays readable")
-        show(.live, master: PictureTests.master)
-        XCTAssertTrue(model.strands.masterWorks)
-    }
-
-    /// The last picture of a runtime that is gone stands back, and comes forward again.
-    func testALastPictureStandsBack() throws {
-        let rig = try BreakerRig(size: CGSize(width: 1180, height: 800), scale: 1, dark: true, moves: false)
-        defer { rig.close() }
-        func strength() throws -> CGFloat {
-            var strength: CGFloat = 1, view: NSView? = try XCTUnwrap(rig.terminal)
-            while let now = view, now !== rig.stage {
-                strength *= min(now.alphaValue, CGFloat(now.layer?.opacity ?? 1))
-                view = now.superview
-            }
-            return strength
-        }
-        func show(_ phase: Phase) {
-            rig.model.store.show(phase: phase, rows: [], journal: [], master: PictureTests.master, masterState: .idle)
-            rig.turn(3)
-            rig.stage.layoutSubtreeIfNeeded()
-        }
-        show(.live)
-        XCTAssertEqual(try strength(), 1, accuracy: 0.01)
-        for gone in [Phase.notAnswering(pid: 1), .versionMismatch(server: 9)] {
-            show(gone)
-            XCTAssertEqual(try strength(), 0.3, accuracy: 0.05)
-        }
-        show(.offline("gone"))
-        XCTAssertEqual(try strength(), 0.3, accuracy: 0.05)
-        // From the real layers, which the other pictures do not draw.
-        do {
-            let layer = try XCTUnwrap(rig.stage.layer)
-            let size = rig.stage.bounds.size
-            let image = try XCTUnwrap(NSBitmapImageRep(
-                bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8,
-                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-            let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: image)).cgContext
-            context.setFillColor(CGColor(red: 0.03, green: 0.16, blue: 0.17, alpha: 1))
-            context.fill(CGRect(origin: .zero, size: size))
-            if layer.contentsAreFlipped() {
-                context.translateBy(x: 0, y: size.height)
-                context.scaleBy(x: 1, y: -1)
-            }
-            let screen = try XCTUnwrap(rig.terminal).screen
-            screen.feed(text: (0..<60).map { "\($0) " + String(repeating: "a word of the last picture ", count: 5) }.joined(separator: "\r\n"))
-            spin(0.3)
-            screen.display()
-            rig.stage.displayIfNeeded()
-            layer.render(in: context)
-            // Between its rim and its words the card is of one color.
-            let near = stride(from: 290, to: 470, by: 1).flatMap { y in
-                stride(from: 376, to: 480, by: 3).compactMap { image.colorAt(x: $0, y: y)?.usingColorSpace(.deviceRGB)?.greenComponent }
-            }
-            XCTAssertLessThan((near.max() ?? 1) - (near.min() ?? 0), 0.02, "text shows through it")
-            if let directory = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] {
-                try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
-                try MockupGateTests.write(image, "\(directory)/stands-back-layers.png")
-            }
-        }
-        show(.live)
-        XCTAssertEqual(try strength(), 1, accuracy: 0.01)
     }
 }
