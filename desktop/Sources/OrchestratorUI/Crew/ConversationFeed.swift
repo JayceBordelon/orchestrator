@@ -102,8 +102,19 @@ extension AppModel {
     /// transcript first and the screen after, so this must too: the two sources name the
     /// same question with different ids, and comparing across them refuses every answer.
     var shownMasterQuestion: String? {
-        if let asked = feed.conversation.asked, !asked.options.isEmpty { return asked.id }
+        if let ask = shownMasterAsk { return ask.id }
         return store.masterQuestion?.fingerprint
+    }
+
+    /// The part of the orchestrator's own ask that its screen shows now. One ask can hold
+    /// several questions: after the first is answered the screen moves to the next, and the
+    /// card must follow it. Nil when the screen shows none of them (the review at the end),
+    /// then the card reads the screen.
+    var shownMasterAsk: (id: String, part: Conversation.Asked.Part)? {
+        guard let asked = feed.conversation.asked, let now = asked.current(screen: store.masterQuestion?.text),
+            !now.part.options.isEmpty
+        else { return nil }
+        return now
     }
 
     /// The orchestrator's own question takes the keys of its menu on its own terminal,
