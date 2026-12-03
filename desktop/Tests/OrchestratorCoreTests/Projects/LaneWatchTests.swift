@@ -67,6 +67,53 @@ final class LaneWatchTests: XCTestCase {
         story.expect(heard.paths.dropFirst(before).contains(base + "/shop-scout/src/a.ts"), false, "scout's folder is not watched any more")
     }
 
+    @discardableResult
+    private func git(_ folder: String, _ arguments: String...) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = ["-C", folder, "-c", "user.name=t", "-c", "user.email=t@t.invalid", "-c", "commit.gpgsign=false"] + arguments
+        process.environment = ["PATH": "/usr/bin:/bin", "HOME": base, "GIT_CONFIG_NOSYSTEM": "1"]
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardError = out
+        try process.run()
+        process.waitUntilExit()
+        let text = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        XCTAssertEqual(process.terminationStatus, 0, "git \(arguments.joined(separator: " ")) in \(folder) failed: \(text)")
+        return text
+    }
+
+    func testWhatALanesOwnGitignoreLeavesOutIsNotToldAndALaneUnderAFolderNamedTargetIsNotLeftOutWhole() throws {
+        let story = Story()
+        story.given("a repository with *.log ignored, and a worktree of it that lies under a folder called target")
+        let repo = base + "/repo", lane = base + "/target/repo-scout"
+        try FileManager.default.createDirectory(atPath: repo + "/src", withIntermediateDirectories: true)
+        try "*.log\nout/\n".write(toFile: repo + "/.gitignore", atomically: false, encoding: .utf8)
+        try "one\n".write(toFile: repo + "/src/a.ts", atomically: false, encoding: .utf8)
+        try git(repo, "init", "-q", "-b", "main")
+        try git(repo, "add", ".")
+        try git(repo, "commit", "-q", "-m", "first")
+        try FileManager.default.createDirectory(atPath: base + "/target", withIntermediateDirectories: true)
+        try git(repo, "worktree", "add", "-q", "-b", "scout", lane)
+        for name in ["build.log", "out/bundle.js", "src/b.ts", "node_modules/pkg/i.js"] {
+            try FileManager.default.createDirectory(atPath: ((lane + "/" + name) as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try "x\n".write(toFile: lane + "/" + name, atomically: false, encoding: .utf8)
+        }
+        let watcher = ProjectWatcher(root: repo) { _ in }
+        watcher.also([lane])
+        let modified = UInt32(kFSEventStreamEventFlagItemModified)
+        story.when("the system says that five files of the lane changed: a log, a bundle in out, a module, src/a.ts and a new src/b.ts")
+        let names = ["build.log", "out/bundle.js", "node_modules/pkg/i.js", "src/a.ts", "src/b.ts"]
+        let batch = watcher.process(names.map { FileEvent(path: lane + "/" + $0, flags: modified) })
+        story.expect(batch.changes.map { String($0.path.dropFirst(lane.count + 1)) }.sorted(), ["src/a.ts", "src/b.ts"], "only the two source files are changes: the lane's .gitignore and the names tools keep are honored, and the folder target above the lane leaves nothing out")
+        story.when("the lane's .gitignore stops ignoring logs")
+        try "out/\n".write(toFile: lane + "/.gitignore", atomically: false, encoding: .utf8)
+        _ = watcher.process([FileEvent(path: lane + "/.gitignore", flags: modified)])
+        try "y\n".write(toFile: lane + "/build.log", atomically: false, encoding: .utf8)
+        let after = watcher.process([FileEvent(path: lane + "/build.log", flags: modified)])
+        story.expect(after.changes.map { String($0.path.dropFirst(lane.count + 1)) }, ["build.log"], "the log is a change now: what git said before is forgotten when a .gitignore changes")
+    }
+
     func testAnOpenFileOfALaneComesAsHunksLikeAFileOfTheProject() throws {
         let story = Story()
         let watcher = ProjectWatcher(root: base + "/shop") { _ in }

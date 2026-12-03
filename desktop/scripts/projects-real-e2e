@@ -1,0 +1,274 @@
+#!/bin/bash
+# Projects and lanes end to end with REAL Claude Code (Haiku), proven from outside:
+# two projects open at once in a hidden debug build of the app, each with its own
+# orchestrator, and an agent in a git worktree of its own as a lane.
+#
+# Never the runtime the person works in: a debug binary, config and state in a
+# folder of its own under /tmp, and the whole run inside desktop/scripts/clean-env,
+# whose sandbox denies the live sockets and files. HOME is the person's, because
+# Claude Code is logged in there. Its user settings are left out
+# (--setting-sources project,local), so no hook of the live setup runs. The only
+# hook is this checkout's own `edited`, from the scratch repositories' settings.
+#
+#   clean-env projects-real-e2e [<folder for the run>]
+# It costs a few small Haiku turns. Nothing is shown on the screen.
+set -u
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+bin="$root/target/debug/orchestrator"
+app="$root/desktop/.build/debug/OrchestratorDesktop"
+run=${1:-$HOME/.local/state/orchestrator-work/kept/ide/test-runs/$(date +%Y-%m-%d)-projects-real-e2e}
+mkdir -p "$run"
+log="$run/real-$(date +%H%M%S).log"
+# Short, because socket paths are limited to about 100 bytes.
+scratch="/tmp/orch-real-$$"
+directory="$scratch/x/orchestrator-dev"
+failed=0
+began=$(date +%s)
+server=0
+appid=0
+
+say() { printf '[%4ss] %-5s %s\n' "$(( $(date +%s) - began ))" "$1" "$2" | tee -a "$log"; }
+expect() { # expect <what> <expected> <actual>
+    if [ "$2" = "$3" ]; then say OK "$1"; else
+        say FAIL "$1"; say "" "  expected: $2"; say "" "  actual:   $3"; failed=$((failed + 1))
+    fi
+}
+holds() { # holds <what> <command...>
+    local what=$1; shift
+    if "$@" >/dev/null 2>&1; then say OK "$what"; else say FAIL "$what"; failed=$((failed + 1)); fi
+}
+field() { python3 -c 'import json,sys
+value = json.load(sys.stdin)
+for key in sys.argv[1].split("."):
+    if isinstance(value, list): value = value[int(key)] if int(key) < len(value) else None
+    else: value = value.get(key)
+    if value is None: break
+print("" if value is None else value if isinstance(value, str) else json.dumps(value))' "$1"; }
+wait_for() { # wait_for <what> <seconds> <command...>
+    local what=$1 end=$(( $(date +%s) + $2 )); shift 2
+    while ! "$@" >/dev/null 2>&1; do
+        if [ "$(date +%s)" -ge "$end" ]; then say FAIL "waited for $what, and it did not come"; failed=$((failed + 1)); return 1; fi
+        sleep 0.5
+    done
+    say OK "$what"
+}
+
+[ -x "$bin" ] || { echo "no debug binary at $bin, run cargo build" >&2; exit 2; }
+[ -x "$app" ] || { echo "no debug app at $app, run swift build in desktop" >&2; exit 2; }
+claude=$(command -v claude) || { echo "claude is not on the PATH" >&2; exit 2; }
+if env | grep -E '^(ORCHESTRATOR_RT|BUILD_RT)_(SOCKET|ENV|PANE)' >/dev/null; then
+    echo "refused: runtime variables of a live pane are set. Run this through desktop/scripts/clean-env" >&2
+    exit 2
+fi
+mkdir -p "$scratch/x" "$scratch/s" "$scratch/tmp" "$scratch/work" "$scratch/hook" || exit 2
+chmod 700 "$scratch"
+
+# One clean environment for the runtime, its panes and the app. bash, so the
+# person's own shell setup can not put another `orchestrator` first on the PATH.
+clean=(env -i "HOME=$HOME" "USER=$USER" SHELL=/bin/bash LANG=en_US.UTF-8 TERM=xterm-256color
+    "PATH=$root/target/debug:$(dirname "$claude"):/usr/bin:/bin:/usr/sbin:/sbin"
+    "XDG_CONFIG_HOME=$scratch/x" "XDG_STATE_HOME=$scratch/s" "TMPDIR=$scratch/tmp"
+    ORCHESTRATOR_RT_TEST_OWNER=projects-real BASH_SILENCE_DEPRECATION_WARNING=1)
+o() { "${clean[@]}" "$bin" "$@"; }
+
+finish() {
+    [ "$appid" -gt 1 ] && kill "$appid" 2>/dev/null
+    if [ "$server" -gt 1 ]; then
+        o server stop >/dev/null 2>&1
+        for _ in $(seq 1 40); do kill -0 "$server" 2>/dev/null || break; sleep 0.25; done
+        kill "$server" 2>/dev/null
+    fi
+    cp "${directory:?}/orchestrator-server.log" "${run:?}/runtime.log" 2>/dev/null
+    cp "${directory:?}/desktop-logs/desktop.log" "${run:?}/app.log" 2>/dev/null
+    cp "${directory:?}/master-host.log" "${run:?}/master-host.log" 2>/dev/null
+    if [ "$failed" = 0 ]; then /bin/rm -r "/tmp/orch-real-$$"; else say NOTE "the scratch folder is kept for a look: $scratch"; fi
+}
+trap finish EXIT
+
+say TEST "projects and lanes with real Claude Code, $("$claude" --version 2>/dev/null | head -1), model haiku"
+help=$(o --help 2>&1)
+case "$help" in
+    *"$directory"*) say OK "the debug binary keeps its runtime in $directory, not in the person's" ;;
+    *) say FAIL "the binary does not use $directory, nothing is started"; failed=1; exit 1 ;;
+esac
+
+# The `edited` hook of this checkout, so the journal says which pane wrote which file.
+cp "$root/src/integration/assets/claude/orchestrator-agent-state.sh" "$scratch/hook/orchestrator-agent-state.sh"
+chmod +x "$scratch/hook/orchestrator-agent-state.sh"
+settings='{"hooks":{"PostToolUse":[{"matcher":"Edit|Write|MultiEdit|NotebookEdit","hooks":[{"type":"command","command":"'"$scratch"'/hook/orchestrator-agent-state.sh edited","timeout":10}]}]}}'
+
+project() { # project <name>: a repository of about 30 small files
+    local at="$scratch/work/$1"
+    mkdir -p "$at/src/api" "$at/tests" "$at/.claude"
+    for n in $(seq -w 1 24); do printf 'export const value%s = %s;\n\nexport function double%s(n: number) {\n  return n * 2;\n}\n' "$n" "$n" "$n" > "$at/src/f$n.ts"; done
+    for n in 1 2 3; do printf 'import { value01 } from "../f01";\n\nexport const route%s = value01 + %s;\n' "$n" "$n" > "$at/src/api/r$n.ts"; done
+    printf 'test("doubles", () => expect(2).toBe(2));\n' > "$at/tests/a.test.ts"
+    printf '# %s\n\nA small project for a test with real agents.\n' "$1" > "$at/README.md"
+    printf '{ "name": "%s", "version": "1.0.0" }\n' "$1" > "$at/package.json"
+    printf '%s\n' "$settings" > "$at/.claude/settings.json"
+    git -C "$at" init -q -b main
+    git -C "$at" -c user.name=t -c user.email=t@t.invalid -c commit.gpgsign=false add -A
+    git -C "$at" -c user.name=t -c user.email=t@t.invalid -c commit.gpgsign=false commit -q -m first
+}
+say GIVEN "two repositories of 30 files each, alpha and beta, and a worktree alpha-scout for an agent"
+project alpha
+project beta
+git -C "$scratch/work/alpha" worktree add -q -b scout "$scratch/work/alpha-scout"
+real=$(cd "$scratch" && pwd -P)
+alpha="$real/work/alpha"; beta="$real/work/beta"; lane="$real/work/alpha-scout"
+expect "files in alpha, beside the settings with the hook" 30 "$(git -C "$alpha" ls-files | grep -vc '^.claude/')"
+
+printf 'onboarding = false\nmaster_command = "%s master --model haiku --setting-sources project,local --dangerously-skip-permissions"\n\n[agents]\nbypass_permissions = true\n' "$bin" > "$scratch/x/orchestrator-dev-config.toml"
+mkdir -p "$directory"
+mv "${scratch:?}/x/orchestrator-dev-config.toml" "${directory:?}/config.toml"
+
+say GIVEN "a debug runtime of its own, and the debug app, hidden"
+"${clean[@]}" "ORCHESTRATOR_RT_TEST_PERSON=$$" "$bin" server > "$run/server-out.log" 2>&1 &
+server=$!
+wait_for "the runtime answers" 40 o api snapshot || exit 1
+"${clean[@]}" "ORCHESTRATOR_RT_DESKTOP_DIR=$directory" ORCHESTRATOR_RT_DESKTOP_QUIET=1 "ORCHESTRATOR_RT_UI_SHOTS=$run/shots" "$app" > "$run/app-out.log" 2>&1 &
+appid=$!
+wait_for "the app made its socket" 60 test -S "$directory/orchestrator-app.sock" || exit 1
+applog="$directory/desktop-logs/desktop.log"
+
+ask_app() { # ask_app <path>: what `orchestrator open` asks the app, from outside
+    python3 - "$directory/orchestrator-app.sock" "$1" <<'PY'
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(20)
+s.connect(sys.argv[1])
+s.sendall((json.dumps({"id": "real", "method": "project.open", "params": {"path": sys.argv[2]}}) + "\n").encode())
+data = b""
+while not data.endswith(b"\n"):
+    more = s.recv(65536)
+    if not more: break
+    data += more
+print(data.decode().strip())
+PY
+}
+status() { o agent get "$1" 2>/dev/null | field result.agent.agent_status; }
+idle() { case "$(status "$1")" in idle|done) return 0 ;; *) return 1 ;; esac; }
+journal() { o api snapshot >/dev/null; python3 - "$directory/orchestrator.sock" <<'PY'
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(10)
+s.connect(sys.argv[1])
+s.sendall((json.dumps({"id": "j", "method": "orchestration.history", "params": {}}) + "\n").encode())
+data = b""
+while not data.endswith(b"\n"):
+    more = s.recv(1 << 20)
+    if not more: break
+    data += more
+for entry in json.loads(data)["result"]["entries"]:
+    if entry.get("kind") == "edited": print(entry.get("pane_id"), entry.get("text"))
+PY
+}
+
+say WHEN "the app is asked to open alpha and then beta, as orchestrator open asks it"
+a=$(ask_app "$scratch/work/alpha"); b=$(ask_app "$scratch/work/beta")
+expect "alpha: the app's answer" project_opened "$(echo "$a" | field result.type)"
+expect "beta: the app's answer" project_opened "$(echo "$b" | field result.type)"
+wait_for "the app's log says both folders are projects of the runtime" 90 sh -c "grep -q 'the project $alpha is the workspace' '$applog' && grep -q 'the project $beta is the workspace' '$applog'"
+ws_a=$(sed -n "s|.*the project $alpha is the workspace \([^,]*\),.*|\1|p" "$applog" | tail -1)
+ws_b=$(sed -n "s|.*the project $beta is the workspace \([^,]*\),.*|\1|p" "$applog" | tail -1)
+say NOTE "the app: alpha is workspace $ws_a, beta is workspace $ws_b"
+expect "the app has a window on each project" 2 "$(grep -c 'a window on the project' "$applog")"
+expect "two different workspaces" true "$([ -n "$ws_a" ] && [ -n "$ws_b" ] && [ "$ws_a" != "$ws_b" ] && echo true || echo false)"
+snapshot=$(o api snapshot)
+roots=$(echo "$snapshot" | python3 -c 'import json,sys
+for w in json.load(sys.stdin)["result"]["snapshot"]["workspaces"]: print(w["workspace_id"], w.get("project_root", "-"))')
+expect "the runtime: the same two workspaces with their folders" "$(printf '%s %s\n%s %s' "$ws_a" "$alpha" "$ws_b" "$beta" | sort)" "$(echo "$roots" | grep -v ' -$' | sort)"
+master_a="$ws_a:p1"; master_b="$ws_b:p1"
+wait_for "alpha's orchestrator (real Claude, stream host) is ready" 120 idle "$master_a"
+wait_for "beta's orchestrator is ready" 120 idle "$master_b"
+holds "alpha's stream host writes a live file of its own" test -e "$directory/master-live-$ws_a.jsonl"
+holds "beta's stream host writes a live file of its own" test -e "$directory/master-live-$ws_b.jsonl"
+
+say WHEN "alpha's orchestrator is asked to change three files itself"
+o agent prompt "$master_a" "Edit exactly three files in this folder with your Edit tool and do nothing else, no questions, no other commands: in src/f01.ts change 'export const value01 = 01;' to 'export const value01 = 101;'. In src/f02.ts change 'export const value02 = 02;' to 'export const value02 = 102;'. In src/api/r1.ts change 'value01 + 1' to 'value01 + 11'. Then answer with the one word done." >/dev/null 2>>"$log"
+wait_for "the three files are changed on disk" 240 sh -c "grep -q 'value01 = 101' '$alpha/src/f01.ts' && grep -q 'value02 = 102' '$alpha/src/f02.ts' && grep -q 'value01 + 11' '$alpha/src/api/r1.ts'"
+wait_for "its turn ended" 120 idle "$master_a"
+edits=$(journal | sort)
+expect "the journal: alpha's orchestrator edited exactly these three files" "$(printf '%s %s\n%s %s\n%s %s' "$master_a" "$alpha/src/api/r1.ts" "$master_a" "$alpha/src/f01.ts" "$master_a" "$alpha/src/f02.ts" | sort)" "$edits"
+# Following stays with a file for a moment, so of edits a second apart the editor
+# goes to the first. Each one is still known by its writer.
+wait_for "the app's editor in alpha's window followed the orchestrator to the first file it wrote" 30 sh -c "grep -Eq 'opened (src/f01.ts|src/f02.ts|src/api/r1.ts), [0-9]+ lines' '$applog'"
+for file in src/f01.ts src/f02.ts src/api/r1.ts; do
+    wait_for "the app's log names the writer of $file by its pane" 30 grep -q "$master_a is writing in $file\$" "$applog"
+done
+expect "beta's files are untouched" "" "$(git -C "$beta" status --porcelain)"
+expect "beta's window heard of no writer" 0 "$(grep -c "$master_b is writing" "$applog")"
+
+say WHEN "an agent named scout is started in alpha's workspace, in its own worktree, by a pane split beside alpha's orchestrator"
+first=$(o pane split "$master_a" --direction right --cwd "$lane" --no-focus | field result.pane.pane_id)
+expect "the agent's pane is in alpha's workspace" "$ws_a" "${first%%:*}"
+o agent start scout-interactive --kind claude --pane "$first" --timeout 45000 -- --model haiku --setting-sources project,local >/dev/null 2>>"$log"
+pane=$first
+ready=0
+for _ in $(seq 1 40); do if idle "$first"; then ready=1; break; fi; sleep 0.5; done
+if [ "$ready" = 1 ]; then
+    say OK "interactive Claude Code is ready in the worktree"
+    o agent rename "$first" scout >/dev/null 2>>"$log"
+else
+    say NOTE "interactive Claude Code is not ready in the worktree: $(status "$first"). Its screen, which this script never answers:"
+    o pane read "$first" --source detection --format text 2>&1 | python3 -c 'import json,sys
+raw = sys.stdin.read()
+try: print(json.loads(raw)["result"]["read"]["text"].rstrip()[-1500:])
+except Exception: print(raw[:600])' | tee -a "$log"
+    say NOTE "its pane is closed, and scout runs through the stream host instead: the same Claude Code, in print mode, which has no such prompt"
+    o pane close "$first" >/dev/null 2>>"$log"
+    pane=$(o pane split "$master_a" --direction right --cwd "$lane" --no-focus | field result.pane.pane_id)
+    expect "scout's pane is in alpha's workspace" "$ws_a" "${pane%%:*}"
+    o pane run "$pane" "$bin master --model haiku --setting-sources project,local --dangerously-skip-permissions" >/dev/null 2>>"$log"
+    wait_for "scout (real Claude Code, stream host) is ready in its worktree" 120 idle "$pane" || exit 1
+    o agent rename "$pane" scout >/dev/null 2>>"$log"
+fi
+wait_for "the app's log says scout is a lane of alpha" 60 grep -q "lanes: scout in $lane" "$applog"
+
+say WHEN "scout changes src/f03.ts and makes src/tax.ts in its worktree, while beta's orchestrator changes README.md in beta, both at once"
+o agent prompt "$pane" "Do exactly two things in this folder and nothing else, no questions, no other commands: with your Edit tool change 'export const value03 = 03;' to 'export const value03 = 303;' in src/f03.ts. With your Write tool make the new file src/tax.ts with the one line 'export const rate = 0.0825;'. Then answer with the one word done." >/dev/null 2>>"$log"
+o agent prompt "$master_b" "With your Edit tool change the line 'A small project for a test with real agents.' in README.md to 'Beta was here.' and do nothing else, no questions, no other commands. Then answer with the one word done." >/dev/null 2>>"$log"
+wait_for "scout's two files are written in its worktree" 240 sh -c "grep -q 'value03 = 303' '$lane/src/f03.ts' && grep -q 'rate = 0.0825' '$lane/src/tax.ts'"
+wait_for "beta's README is changed" 240 grep -q 'Beta was here.' "$beta/README.md"
+wait_for "scout's turn ended" 120 idle "$pane"
+wait_for "beta's orchestrator's turn ended" 120 idle "$master_b"
+edits=$(journal | sort)
+expect "the journal: every edit with the pane that made it, six in all" "$(printf '%s\n' "$master_a $alpha/src/api/r1.ts" "$master_a $alpha/src/f01.ts" "$master_a $alpha/src/f02.ts" "$pane $lane/src/f03.ts" "$pane $lane/src/tax.ts" "$master_b $beta/README.md" | sort)" "$edits"
+expect "alpha's own src/f03.ts is untouched: scout wrote in its copy" "export const value03 = 03;" "$(head -1 "$alpha/src/f03.ts")"
+expect "alpha's own checkout has no src/tax.ts" false "$([ -e "$alpha/src/tax.ts" ] && echo true || echo false)"
+wait_for "alpha's window followed scout into its copy, to the first file it wrote there" 30 sh -c "grep -Eq 'opened $lane/src/(f03|tax).ts, [0-9]+ lines' '$applog'"
+for file in src/f03.ts src/tax.ts; do
+    wait_for "the app's log says scout writes $file in scout's copy" 30 grep -q "scout is writing in $lane/$file (scout's copy)" "$applog"
+done
+wait_for "beta's window opened README.md as its orchestrator wrote it" 30 grep -q "opened README.md, " "$applog"
+wait_for "beta's window names its own orchestrator as the writer" 30 grep -q "$master_b is writing in README.md\$" "$applog"
+
+say THEN "from the journal's time of each edit to the app's line that names its writer (the app's log has whole seconds)"
+python3 - "$directory/orchestrator.sock" "$applog" <<'PY' | tee -a "$log"
+import datetime, json, re, socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(10); s.connect(sys.argv[1])
+s.sendall((json.dumps({"id": "j", "method": "orchestration.history", "params": {}}) + "\n").encode())
+data = b""
+while not data.endswith(b"\n"):
+    more = s.recv(1 << 20)
+    if not more: break
+    data += more
+lines = open(sys.argv[2], encoding="utf-8", errors="replace").read().splitlines()
+for entry in json.loads(data)["result"]["entries"]:
+    if entry.get("kind") != "edited": continue
+    name = entry["text"].rsplit("/", 1)[-1]
+    found = [line for line in lines if "is writing in" in line and line.rstrip().split(" (")[0].endswith(name)]
+    m = re.match(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})Z", found[0]) if found else None
+    if not m:
+        print(f"         {entry['pane_id']} {name}: the app has no line for it")
+        continue
+    # The app's stamp is the start of a second, in UTC.
+    stamp = datetime.datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc).timestamp()
+    late = stamp + 1 - entry["at_ms"] / 1000
+    print(f"         {entry['pane_id']} {name}: named in the app at most {max(late, 0):.1f} s after the journal's entry")
+PY
+
+if [ "$failed" = 0 ]; then say PASS "every check held"; else say FAIL "$failed checks failed"; fi
+echo "the whole story: $log"
+exit "$((failed > 0))"

@@ -206,9 +206,24 @@ public final class ProjectWatcher: @unchecked Sendable {
     public static let recent = 64
     private var recentOrder: [String] = []
     private var pinned: Set<String> = []
+    private let git: String
+    /// The ignore rules of each folder that is watched beside the project's: a lane.
+    private var laneRules: [String: IgnoreRules] = [:]
+
+    /// The lane a path is in, with the path from its root. The deepest where one
+    /// lane's folder lies in another's.
+    private func lane(of path: String, in rules: [String: IgnoreRules]) -> (rules: IgnoreRules, relative: String)? {
+        var best: (root: String, rules: IgnoreRules, relative: String)?
+        for (root, rule) in rules {
+            guard let relative = PathKey.relative(path, to: root), !relative.isEmpty, root.count > (best?.root.count ?? -1) else { continue }
+            best = (root, rule, relative)
+        }
+        return best.map { ($0.rules, $0.relative) }
+    }
 
     public init(root: String, git: String = "/usr/bin/git", onBatch: @escaping @Sendable (DiskBatch) -> Void) {
         self.root = PathKey.canonical(root)
+        self.git = git
         rules = IgnoreRules(root: self.root, git: git)
         self.onBatch = onBatch
     }
@@ -232,6 +247,13 @@ public final class ProjectWatcher: @unchecked Sendable {
     /// The folders that are watched beside the project's own, from now on: the
     /// lanes of the agents. The same folders again change nothing.
     public func also(_ folders: [String]) {
+        // Each lane is a checkout with ignore rules of its own. What git said of one
+        // that stays is kept.
+        lock.withLock {
+            var rules: [String: IgnoreRules] = [:]
+            for folder in folders { rules[folder] = laneRules[folder] ?? IgnoreRules(root: folder, git: git) }
+            laneRules = rules
+        }
         guard let watcher, Array(watcher.roots.dropFirst()) != folders else { return }
         if !watcher.watch([root] + folders) { Log.shared.error("the system refused to watch \(folders.joined(separator: ", ")) beside \(root)") }
     }
@@ -271,12 +293,23 @@ public final class ProjectWatcher: @unchecked Sendable {
         var files: [String] = []
         var seen: Set<String> = []
         var rescan = false
+        let lanes = lock.withLock { laneRules }
+        // The files of each lane, to ask that lane's own rules about them.
+        var inLanes: [ObjectIdentifier: (rules: IgnoreRules, files: [String])] = [:]
         for event in events {
             if event.mustRescan { rescan = true }
             let path = event.path
             guard let relative = PathKey.relative(path, to: root), !relative.isEmpty else {
-                // A folder beside the project that is watched too (a lane).
-                if event.changesContent, !event.isFolder, !IgnoreRules.byName(path), seen.insert(path).inserted { files.append(path) }
+                // A folder beside the project that is watched too (a lane). What is left out
+                // by its name is judged from the lane's own root, so a lane that lies
+                // under a folder called `target` or `dist` is not left out whole.
+                guard event.changesContent, !event.isFolder else { continue }
+                let found = lane(of: path, in: lanes)
+                if IgnoreRules.byName(found?.relative ?? path) { continue }
+                if let found, (found.relative as NSString).lastPathComponent == ".gitignore" { found.rules.forget() }
+                guard seen.insert(path).inserted else { continue }
+                files.append(path)
+                if let found { inLanes[ObjectIdentifier(found.rules), default: (found.rules, [])].files.append(path) }
                 continue
             }
             if IgnoreRules.byName(relative) { continue }
@@ -292,7 +325,8 @@ public final class ProjectWatcher: @unchecked Sendable {
             batch.folders.insert(root)
         }
         guard !files.isEmpty else { return batch }
-        let ignored = rules.ignored(files.filter { $0.hasPrefix(root + "/") })
+        var ignored = rules.ignored(files.filter { $0.hasPrefix(root + "/") })
+        for (rules, files) in inLanes.values { ignored.formUnion(rules.ignored(files)) }
         var marked: [DiskChange] = []
         for path in files where !ignored.contains(path) {
             let before = lock.withLock { known[path] }
