@@ -8549,3 +8549,163 @@ async fn a_question_on_the_screen_counts_before_the_detector_says_so() {
     assert!(!send(&mut server).contains("agent_asks"));
     shutdown_test_runtimes(&mut server);
 }
+
+/// What the api answers to `pane.report_edit`, as JSON.
+fn report_edit_answer(
+    server: &mut HeadlessServer,
+    pane: &str,
+    path: &str,
+    sender: crate::api::schema::Sender,
+) -> serde_json::Value {
+    let (respond_to, response) = std::sync::mpsc::channel();
+    server.handle_api_request_with_shutdown_check(api::ApiRequestMessage {
+        request: api::schema::Request {
+            id: "edit".into(),
+            method: api::schema::Method::PaneReportEdit(api::schema::PaneReportEditParams {
+                pane_id: pane.to_owned(),
+                source: "orchestrator:claude".into(),
+                path: path.to_owned(),
+                sender,
+            }),
+        },
+        respond_to,
+        response_write_complete: None,
+    });
+    serde_json::from_str(&response.recv().unwrap()).unwrap()
+}
+
+fn edited_entries(server: &HeadlessServer) -> Vec<api::schema::OrchestrationEntry> {
+    server
+        .app
+        .orchestration
+        .after(0, 10_000)
+        .into_iter()
+        .filter(|entry| entry.kind == api::schema::OrchestrationKind::Edited)
+        .collect()
+}
+
+#[test]
+fn report_edit_writes_one_edited_entry_with_pane_absolute_path_and_server_time() {
+    let event_hub = api::EventHub::default();
+    let mut server = test_headless_server_with_event_hub(event_hub.clone());
+    server.app.state.workspaces = vec![crate::workspace::Workspace::test_new("one")];
+    server.app.state.ensure_test_terminals();
+    let pane_id = server.app.state.workspaces[0].tabs[0].root_pane;
+    let pane = server.app.public_pane_id(0, pane_id).unwrap();
+    let before = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+
+    let answer = report_edit_answer(
+        &mut server,
+        &pane,
+        "/work/repo/src/main.rs",
+        crate::api::schema::Sender::Test,
+    );
+
+    assert_eq!(
+        answer["result"]["type"], "ok",
+        "answer to a good report: {answer}"
+    );
+    let entries = edited_entries(&server);
+    assert_eq!(entries.len(), 1, "one edited entry, got {entries:?}");
+    let entry = &entries[0];
+    assert_eq!(
+        entry.pane_id, pane,
+        "the entry names the pane that reported"
+    );
+    assert_eq!(entry.text.as_deref(), Some("/work/repo/src/main.rs"));
+    assert!(
+        entry.at_ms >= before && entry.at_ms < before + 5_000,
+        "at_ms is the server clock at the report, expected near {before}, got {}",
+        entry.at_ms
+    );
+    assert_eq!(
+        pane_updated_events(&event_hub),
+        1,
+        "a pane.updated event tells subscribed clients to ask the journal again"
+    );
+}
+
+#[test]
+fn report_edit_refuses_a_relative_path_and_an_unknown_pane_and_writes_nothing() {
+    let mut server = test_headless_server();
+    server.app.state.workspaces = vec![crate::workspace::Workspace::test_new("one")];
+    server.app.state.ensure_test_terminals();
+    let pane_id = server.app.state.workspaces[0].tabs[0].root_pane;
+    let pane = server.app.public_pane_id(0, pane_id).unwrap();
+
+    let relative = report_edit_answer(
+        &mut server,
+        &pane,
+        "src/main.rs",
+        crate::api::schema::Sender::Test,
+    );
+    let unknown = report_edit_answer(
+        &mut server,
+        "w99:p99",
+        "/abs/a.rs",
+        crate::api::schema::Sender::Test,
+    );
+
+    assert_eq!(
+        relative["error"]["code"], "invalid_path",
+        "a relative path is refused, got {relative}"
+    );
+    assert_eq!(
+        unknown["error"]["code"], "pane_not_found",
+        "an unknown pane is refused, got {unknown}"
+    );
+    assert!(
+        edited_entries(&server).is_empty(),
+        "a refused report writes nothing"
+    );
+}
+
+#[test]
+fn report_edit_from_a_process_outside_the_pane_is_refused_and_writes_nothing() {
+    let mut server = test_headless_server();
+    server.app.state.workspaces = vec![crate::workspace::Workspace::test_new("one")];
+    server.app.state.ensure_test_terminals();
+    let pane_id = server.app.state.workspaces[0].tabs[0].root_pane;
+    let pane = server.app.public_pane_id(0, pane_id).unwrap();
+    let stranger = crate::api::schema::Sender::Process(crate::peer::Peer::new(
+        crate::peer::Seen::test(4_000_001),
+        None,
+    ));
+
+    let answer = report_edit_answer(&mut server, &pane, "/abs/a.rs", stranger);
+
+    assert_eq!(
+        answer["error"]["code"], "not_your_pane",
+        "a process of no pane may not report an edit for one, got {answer}"
+    );
+    assert!(edited_entries(&server).is_empty(), "nothing was written");
+}
+
+#[test]
+fn edited_entries_are_capped_in_memory_and_never_reach_the_file() {
+    let mut server = test_headless_server();
+    for n in 0..5_000 {
+        server
+            .app
+            .orchestration
+            .record_edit("w1:p1", &format!("/abs/{n}.rs"));
+    }
+    let entries = edited_entries(&server);
+    assert!(
+        entries.len() <= 1_000 && entries.len() >= 100,
+        "the newest edits stay and the rest go, expected a bounded count, got {}",
+        entries.len()
+    );
+    assert_eq!(
+        entries.last().and_then(|entry| entry.text.as_deref()),
+        Some("/abs/4999.rs"),
+        "the newest edit is kept"
+    );
+    assert!(
+        entries.windows(2).all(|pair| pair[0].seq < pair[1].seq),
+        "entries stay in order of seq"
+    );
+}

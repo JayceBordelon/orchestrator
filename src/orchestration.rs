@@ -14,6 +14,9 @@ const MAX_FILE_LINES: usize = MAX_ENTRIES * 2;
 const MAX_TEXT_BYTES: usize = 8 * 1024;
 /// Reads are many and say little, so few are kept and none reach the disk.
 const MAX_READS: usize = 64;
+/// An agent can edit thousands of times and a client reads each within moments, so only
+/// the newest are kept and none reach the disk.
+const MAX_EDITS: usize = 512;
 /// Characters of one answer.
 const MAX_ANSWER: usize = 200;
 const READ_BATCH_MS: u64 = 2000;
@@ -36,30 +39,39 @@ pub(crate) fn screen_fingerprint(screen: &str) -> String {
 /// the row.
 pub(crate) fn answer_keys(screen: &str, option: u8) -> Result<Vec<String>, String> {
     let lines: Vec<&str> = screen.lines().collect();
-    let inner = |line: &str| line.trim_matches(|c: char| c == '\u{2502}' || c == '\u{2503}').to_string();
+    let inner = |line: &str| {
+        line.trim_matches(|c: char| c == '\u{2502}' || c == '\u{2503}')
+            .to_string()
+    };
     let marked = |line: &str| {
         let text = inner(line);
         let text = text.trim_start();
         text.starts_with("\u{276f} ") || text.starts_with("\u{203a} ")
     };
     // The input box is a marked row between two rules, and no menu.
-    let rule = |line: Option<&&str>| line.is_some_and(|line| line.trim_start().starts_with('\u{2500}'));
-    let Some(at) = (0..lines.len())
-        .rev()
-        .find(|&at| marked(lines[at]) && !(at > 0 && rule(lines.get(at - 1)) && rule(lines.get(at + 1))))
-    else {
+    let rule =
+        |line: Option<&&str>| line.is_some_and(|line| line.trim_start().starts_with('\u{2500}'));
+    let Some(at) = (0..lines.len()).rev().find(|&at| {
+        marked(lines[at]) && !(at > 0 && rule(lines.get(at - 1)) && rule(lines.get(at + 1)))
+    }) else {
         return Ok(vec![option.to_string()]);
     };
     let label = inner(lines[at]);
     let label = label.trim_start().chars().skip(2).collect::<String>();
-    if label.trim_start().split_once('.').is_some_and(|(number, _)| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit())) {
+    if label
+        .trim_start()
+        .split_once('.')
+        .is_some_and(|(number, _)| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
+    {
         return Ok(vec![option.to_string()]);
     }
     // Its rows stand together, set in, between empty lines.
     // What a tool printed under a prompt is set in too, and is no option.
     let is_row = |line: &str| {
         let text = inner(line);
-        !text.trim().is_empty() && text.starts_with(' ') && !text.trim_start().starts_with('\u{23bf}')
+        !text.trim().is_empty()
+            && text.starts_with(' ')
+            && !text.trim_start().starts_with('\u{23bf}')
     };
     let mut first = at;
     while first > 0 && is_row(lines[first - 1]) {
@@ -77,7 +89,9 @@ pub(crate) fn answer_keys(screen: &str, option: u8) -> Result<Vec<String>, Strin
     let now = at - first;
     let wanted = usize::from(option).saturating_sub(1);
     if option == 0 || wanted >= count {
-        return Err(format!("the question has {count} options, there is no option {option}"));
+        return Err(format!(
+            "the question has {count} options, there is no option {option}"
+        ));
     }
     let step = if wanted > now { "Down" } else { "Up" };
     let mut keys = vec![step.to_string(); wanted.abs_diff(now)];
@@ -109,6 +123,7 @@ pub(crate) struct Answer {
 pub(crate) struct Journal {
     entries: VecDeque<OrchestrationEntry>,
     reads: VecDeque<OrchestrationEntry>,
+    edits: VecDeque<OrchestrationEntry>,
     next_seq: u64,
     last_status: HashMap<String, AgentStatus>,
     /// The step in which an agent made a pane that still stands. Kept however long
@@ -309,6 +324,27 @@ impl Journal {
         }
     }
 
+    /// An agent edited the file at `path`, which is absolute. Kept in memory only and
+    /// never batched, because each edit is a fact a client joins to a change on disk.
+    pub(crate) fn record_edit(&mut self, pane_id: &str, path: &str) {
+        self.next_seq += 1;
+        self.edits.push_back(OrchestrationEntry {
+            seq: self.next_seq,
+            at_ms: now_ms(),
+            kind: OrchestrationKind::Edited,
+            pane_id: pane_id.to_owned(),
+            parent_pane_id: None,
+            source: None,
+            by: None,
+            name: None,
+            from_pane_id: None,
+            text: Some(path.to_owned()),
+        });
+        while self.edits.len() > MAX_EDITS {
+            self.edits.pop_front();
+        }
+    }
+
     /// Records a status only when it is a step of the work.
     pub(crate) fn record_status(
         &mut self,
@@ -352,6 +388,7 @@ impl Journal {
             .entries
             .iter()
             .chain(&self.reads)
+            .chain(&self.edits)
             .filter(|entry| entry.seq > after_seq)
             .collect::<Vec<_>>();
         found.sort_by_key(|entry| entry.seq);
@@ -560,6 +597,72 @@ mod tests {
         assert_eq!(entries[1].from_pane_id.as_deref(), Some("w1:p3"));
         let file = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap();
         assert_eq!(file.lines().count(), 1);
+    }
+
+    #[test]
+    fn edits_are_ordered_with_the_rest_capped_and_never_written() {
+        let dir = temp_dir("edits");
+        let mut journal = Journal::open(&dir);
+        journal.record_edit("w1:p2", "/abs/first.rs");
+        journal.record_from(
+            OrchestrationKind::Prompted,
+            "w1:p2",
+            None,
+            None,
+            Some("go"),
+            None,
+        );
+        for n in 0..(MAX_EDITS + 10) {
+            journal.record_edit("w1:p2", &format!("/abs/{n}.rs"));
+        }
+        let entries = journal.after(0, 10_000);
+        let edits: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.kind == OrchestrationKind::Edited)
+            .collect();
+        assert_eq!(
+            edits.len(),
+            MAX_EDITS,
+            "edits are capped at {MAX_EDITS}, got {}",
+            edits.len()
+        );
+        assert!(
+            edits
+                .iter()
+                .all(|entry| entry.text.as_deref() != Some("/abs/first.rs")),
+            "the oldest edit is the one that went"
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.kind == OrchestrationKind::Prompted),
+            "edits never push a step of the work out"
+        );
+        assert!(
+            entries.windows(2).all(|pair| pair[0].seq < pair[1].seq),
+            "seq is ordered across kinds"
+        );
+        let file = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap();
+        assert_eq!(file.lines().count(), 1, "only the prompt reached the file");
+    }
+
+    #[test]
+    fn the_edited_kind_is_serialized_as_edited_and_an_older_client_reads_other() {
+        assert_eq!(
+            serde_json::to_string(&OrchestrationKind::Edited).unwrap(),
+            "\"edited\""
+        );
+        // A client of before this kind existed has `Other` for what it does not know.
+        let entry: OrchestrationEntry = serde_json::from_str(
+            r#"{"seq":1,"at_ms":2,"kind":"from_a_newer_version","pane_id":"w1:p1"}"#,
+        )
+        .unwrap();
+        assert_eq!(entry.kind, OrchestrationKind::Other);
+        let edited: OrchestrationEntry = serde_json::from_str(
+            r#"{"seq":1,"at_ms":2,"kind":"edited","pane_id":"w1:p1","text":"/a/b.rs"}"#,
+        )
+        .unwrap();
+        assert_eq!(edited.kind, OrchestrationKind::Edited);
     }
 
     #[test]

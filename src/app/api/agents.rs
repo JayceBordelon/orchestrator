@@ -166,7 +166,11 @@ impl App {
                 "agent prompt must not be empty",
             ));
         }
-        if let Some(bad) = params.attachments.iter().find(|path| !attachment_is_usable(path)) {
+        if let Some(bad) = params
+            .attachments
+            .iter()
+            .find(|path| !attachment_is_usable(path))
+        {
             return Err(encode_error(
                 id,
                 "invalid_attachment",
@@ -362,7 +366,9 @@ impl App {
             Err(why) => return encode_error(id, "invalid_answer", why),
         };
         let sent = if keys == [option.to_string()] {
-            runtime.try_send_own_bytes(Bytes::from(option.to_string())).map_err(|err| err.to_string())
+            runtime
+                .try_send_own_bytes(Bytes::from(option.to_string()))
+                .map_err(|err| err.to_string())
         } else {
             match super::super::api_helpers::encode_api_keys(runtime, &keys) {
                 Ok(encoded) => encoded
@@ -1099,7 +1105,8 @@ mod tests {
     #[tokio::test]
     async fn agent_prompt_pastes_each_attachment_alone_before_the_text() {
         let (mut app, target, mut rx) = prompted_app();
-        let folder = std::env::temp_dir().join(format!("orchestrator-attach-{}", std::process::id()));
+        let folder =
+            std::env::temp_dir().join(format!("orchestrator-attach-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let first = folder.join("one.png");
         let second = folder.join("two.png");
@@ -1119,7 +1126,10 @@ mod tests {
         )
         .recv_timeout(Duration::from_secs(1))
         .expect("agent prompt responds after submission");
-        assert!(serde_json::from_str::<SuccessResponse>(&response).is_ok(), "{response}");
+        assert!(
+            serde_json::from_str::<SuccessResponse>(&response).is_ok(),
+            "{response}"
+        );
         let expected = format!(
             "\x1b[200~{first}\x1b[201~\x1b[200~{second}\x1b[201~\x1b[200~What is in these?\x1b[201~"
         );
@@ -1131,7 +1141,8 @@ mod tests {
     #[tokio::test]
     async fn agent_prompt_sends_a_picture_alone() {
         let (mut app, target, mut rx) = prompted_app();
-        let folder = std::env::temp_dir().join(format!("orchestrator-alone-{}", std::process::id()));
+        let folder =
+            std::env::temp_dir().join(format!("orchestrator-alone-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let picture = folder.join("one.png");
         std::fs::write(&picture, b"png").unwrap();
@@ -1149,8 +1160,14 @@ mod tests {
         )
         .recv_timeout(Duration::from_secs(1))
         .expect("agent prompt responds after submission");
-        assert!(serde_json::from_str::<SuccessResponse>(&response).is_ok(), "{response}");
-        assert_eq!(rx.try_recv().unwrap(), Bytes::from(format!("\x1b[200~{picture}\x1b[201~")));
+        assert!(
+            serde_json::from_str::<SuccessResponse>(&response).is_ok(),
+            "{response}"
+        );
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            Bytes::from(format!("\x1b[200~{picture}\x1b[201~"))
+        );
         assert_eq!(rx.try_recv().unwrap(), Bytes::from_static(b"\r"));
         std::fs::remove_dir_all(&folder).unwrap();
         let empty = start_deferred_agent_prompt(
@@ -1175,7 +1192,10 @@ mod tests {
         let folder = std::env::temp_dir();
         for bad in [
             "relative.png".to_string(),
-            folder.join("orchestrator-no-such-file.png").display().to_string(),
+            folder
+                .join("orchestrator-no-such-file.png")
+                .display()
+                .to_string(),
             folder.display().to_string(),
             "/etc/hosts\n/etc/hosts".to_string(),
         ] {
@@ -1192,7 +1212,10 @@ mod tests {
             )
             .recv_timeout(Duration::from_secs(1))
             .expect("a refused prompt answers at once");
-            assert!(response.contains("invalid_attachment"), "{bad:?}: {response}");
+            assert!(
+                response.contains("invalid_attachment"),
+                "{bad:?}: {response}"
+            );
         }
         assert!(rx.try_recv().is_err(), "nothing reaches the agent");
     }

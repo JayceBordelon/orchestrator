@@ -501,6 +501,20 @@ crate::cli::projection::cli_params! {
     }
 }
 
+/// An agent in the pane edited a file. The journal records it as `edited`, so a client
+/// that sees the file change on disk can say which agent wrote.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PaneReportEditParams {
+    pub pane_id: String,
+    #[serde(deserialize_with = "crate::old_name::source_tag")]
+    pub source: String,
+    /// Absolute path of the file. A relative path is refused.
+    pub path: String,
+    /// Who reports. Never from the wire.
+    #[serde(skip)]
+    pub sender: super::common::Sender,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PaneClearAgentAuthorityParams {
     pub pane_id: String,
