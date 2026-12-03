@@ -196,14 +196,26 @@ final class Workbench: ObservableObject {
     /// Files that are open and not in front whose newest text the page does not have
     /// yet. A file nobody looks at is not given every write of an agent one by one: it
     /// gets the newest text when it comes to the front.
-    private var behind: [String: String] = [:]
+    private var behind: [String: (text: String, agent: String?)] = [:]
+    /// The text the page holds of each open file, as far as the app gave it. What a
+    /// file that is behind gets is the change from this to its newest text.
+    private var pageText: [String: String] = [:]
 
-    /// Gives the page the newest text of a file that is behind.
+    /// Gives the page what changed in a file that is behind, as hunks from what the page
+    /// holds, so that it comes to the front with the wash on everything he has not seen
+    /// and the lines typing in.
     private func catchUp(_ path: String) {
-        guard let text = behind.removeValue(forKey: path), let bridge else { return }
-        bridge.tell(.replace(id: path, text: text)) { [weak self] reply in
-            if reply.reason == "dirty" { self?.hold(path, text, nil) }
+        guard let entry = behind.removeValue(forKey: path), let bridge else { return }
+        guard let held = pageText[path], held.utf8.count <= FileText.most else {
+            pageText[path] = entry.text
+            bridge.tell(.replace(id: path, text: entry.text)) { [weak self] reply in
+                if reply.reason == "dirty" { self?.hold(path, entry.text, entry.agent) }
+            }
+            return
         }
+        let diff = LineDiff.edits(from: held, to: entry.text)
+        trace?.note("caught up", ["path": path, "agent": entry.agent ?? ""])
+        put(path, entry.text, diff, agent: entry.agent, follow: false, heard: Date())
     }
 
     /// Every file that is behind gets its newest text now, for what reads the page's
@@ -288,6 +300,7 @@ final class Workbench: ObservableObject {
                 self.tabs[at].body = .text
                 self.watcher?.track(path, text: text)
                 self.seenText[path] = text
+                self.pageText[path] = text
                 let shows = self.active == path
                 self.bridge?.tell(.open(id: path, path: path, text: text, show: shows, line: line, focus: shows && focus)) { reply in
                     let ms = Int(Date().timeIntervalSince(began) * 1000)
@@ -305,8 +318,9 @@ final class Workbench: ObservableObject {
         look(id)
         if changed { tabsChanged() }
         if tab.body == .text {
-            catchUp(id)
+            // Shown first, so what it missed comes in before his eyes.
             bridge?.tell(.show(id: id, line: line, focus: focus))
+            catchUp(id)
         }
     }
 
@@ -319,6 +333,7 @@ final class Workbench: ObservableObject {
         dirty.remove(id)
         conflicts[id] = nil
         behind[id] = nil
+        pageText[id] = nil
         seenText[id] = nil
         if comparing == id { comparing = nil }
         watcher?.untrack(id)
@@ -425,8 +440,10 @@ final class Workbench: ObservableObject {
         case let .apply(text, _):
             // What waited goes in now that his text is the saved one again.
             behind[path] = nil
+            pageText[path] = text
             bridge?.tell(.replace(id: path, text: text))
         case let .replaceEditor(text):
+            pageText[path] = text
             bridge?.tell(.replace(id: path, text: text, force: true))
             dirty.remove(path)
         case .write:
@@ -503,6 +520,7 @@ final class Workbench: ObservableObject {
             send(path, .saved)
             bridge?.tell(.saved(id: path, version: version))
             seenText[path] = text
+            pageText[path] = text
         } catch {
             if let known { watcher?.expect(path, text: known) }
             let words = "\((path as NSString).lastPathComponent) could not be saved: \(error.localizedDescription) Your text stays in the editor."
@@ -622,9 +640,10 @@ final class Workbench: ObservableObject {
                 if path == active {
                     put(path, new, diff, agent: name, follow: follows, heard: change.at)
                 } else {
-                    // Not in front: it gets the newest text when it is shown.
-                    behind[path] = new
+                    // Not in front: it is marked now, and gets what changed when it is shown.
+                    behind[path] = (new, name)
                     Self.onScreen?(path, Date().timeIntervalSince(change.at))
+                    trace?.note("marked", ["path": path, "agent": name ?? "", "ms": Date().timeIntervalSince(change.at) * 1000])
                 }
             }
         }
@@ -635,6 +654,7 @@ final class Workbench: ObservableObject {
     /// there the change waits for him.
     private func put(_ path: String, _ new: String, _ diff: LineDiff.Result, agent: String?, follow: Bool, heard: Date) {
         guard let bridge else { return }
+        pageText[path] = new
         let whole = diff.whole || diff.endsChanged
         let command: EditorCommand = whole
             ? .replace(id: path, text: new)
@@ -684,6 +704,7 @@ final class Workbench: ObservableObject {
             let isOpen = tabs.contains { $0.id == edit.path && $0.body == .text }
             let follows = follows(claim.pane) && (!isOpen || mayGo(to: edit.path, at: edit.at))
             if isOpen {
+                if behind[edit.path] != nil, behind[edit.path]?.agent == nil { behind[edit.path]?.agent = nameOf(claim.pane) ?? "an agent" }
                 if var state = conflicts[edit.path], state.incoming != nil {
                     state.named(nameOf(claim.pane) ?? "an agent")
                     conflicts[edit.path] = state

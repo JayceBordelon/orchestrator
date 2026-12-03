@@ -38,24 +38,27 @@ for event in trace:
 # Who wrote each file, as the editor showed it: the agent of an applied change, or the
 # name that came a moment after it.
 def writers(file):
-    return sorted({e["agent"] for e in by_file.get(file, []) if e["kind"] in ("applied", "named", "wrote", "held") and e.get("agent")})
+    return sorted({e["agent"] for e in by_file.get(file, []) if e["kind"] in ("applied", "named", "wrote", "held", "marked", "caught up") and e.get("agent")})
 
 
 print("         scenario 1: scout changed three files")
 for file in ("src/cart.ts", "src/api/checkout.ts", "README.md"):
     events = by_file.get(file, [])
-    holds(f"{file}: its change came to the editor", any(e["kind"] == "applied" for e in events), [e["kind"] for e in events])
+    holds(f"{file}: its change came to the editor, in front as hunks or as a mark on a file that is not in front", any(e["kind"] in ("applied", "marked") for e in events), [e["kind"] for e in events])
     expect(f"{file}: the editor showed it as scout's", ["scout"], writers(file))
 
 print("         scenario 2: scout and fixer at once")
 for file, who in (("src/format.ts", "scout"), ("src/types.ts", "scout"), ("tests/cart.test.ts", "fixer")):
     events = by_file.get(file, [])
-    holds(f"{file}: its change came to the editor", any(e["kind"] == "applied" for e in events), [e["kind"] for e in events])
+    holds(f"{file}: its change came to the editor, in front as hunks or as a mark on a file that is not in front", any(e["kind"] in ("applied", "marked") for e in events), [e["kind"] for e in events])
     expect(f"{file}: the editor showed it as {who}'s", [who], writers(file))
 
-times = [e["ms"] for e in trace if e["kind"] == "applied"]
-holds(f"every change was in the editor within 100 ms of being heard from the disk ({len(times)} changes, the slowest {max(times) if times else 0:.0f} ms)",
+times = [e["ms"] for e in trace if e["kind"] in ("applied", "marked")]
+holds(f"every change was in the editor or marked within 100 ms of being heard from the disk ({len(times)} changes, the slowest {max(times) if times else 0:.0f} ms)",
       bool(times) and max(times) < 100, times)
+
+hunks = [e for e in trace if e["kind"] == "applied"]
+holds(f"what he was shown in front came as hunks that the wash lies on, not as a text put in whole ({len(hunks)} times)", len(hunks) >= 3, len(hunks))
 
 # The runtime's word for each write, and when the editor had it.
 journal = []
@@ -68,7 +71,7 @@ holds(f"the runtime's journal has an edited entry for each write of an agent ({l
 late = []
 for entry in journal:
     file = name(entry.get("text", ""))
-    shown = [e["at"] * 1000 for e in by_file.get(file, []) if e["kind"] in ("applied", "held", "wrote")]
+    shown = [e["at"] * 1000 for e in by_file.get(file, []) if e["kind"] in ("applied", "held", "wrote", "marked")]
     if not shown:
         late.append((file, "never shown"))
         continue
