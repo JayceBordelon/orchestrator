@@ -1,0 +1,22 @@
+#!/bin/bash
+# Runs tests of the desktop package out of reach of the live runtime, and keeps the
+# whole output, the stories of the tests and their pictures in the folder of the run.
+#   ide-test [--run <folder>] [swift test arguments ...]
+# Without --run the folder is kept/ide/test-runs/<date>-<commit> beside the work notes.
+set -u
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+run=""
+if [ "${1:-}" = --run ]; then run=$2; shift 2; fi
+if [ -z "$run" ]; then
+    commit=$(git -C "$here" rev-parse --short HEAD 2>/dev/null || echo unknown)
+    run="$HOME/.local/state/orchestrator-work/kept/ide/test-runs/$(date +%Y-%m-%d)-$commit"
+fi
+mkdir -p "$run"
+export ORCHESTRATOR_RT_TEST_RUN="$run"
+cd "$here/.."
+log="$run/output-$(date +%H%M%S).log"
+"$here/clean-env" swift test --disable-sandbox "$@" > "$log" 2>&1
+status=$?
+grep -E "^\[ *[0-9.]+ s\] FAIL|error: |Executed [0-9]+ tests|Test Suite '.*' (passed|failed)" "$log" | grep -v "warning" | tail -60
+echo "the whole output: $log"
+exit $status

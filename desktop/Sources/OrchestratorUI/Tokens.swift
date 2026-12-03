@@ -77,6 +77,7 @@ enum Theme {
 
     /// Where only the shape counts.
     static let maskNS = NSColor.black
+    static let clearNS = NSColor.clear
     static let white = Color.white
     static let black = Color.black
     static let clear = Color.clear
@@ -454,4 +455,101 @@ enum Crew {
     static let card = Color(nsColor: Theme.dynamic(0xFFFFFF, 0x102D32))
     /// Text on the accent, dark where the accent is light.
     static let onAccent = Color(nsColor: Theme.dynamic(0xFFFFFF, 0x062024))
+}
+
+/// The editor stage: the project's files in the middle of the window, and the rail
+/// with the agents and the conversation beside it. The page of the editor gets these
+/// same values (`EditorLook`), so nothing there has a value of its own.
+enum Stage {
+    /// The file tree, and how far it can be dragged.
+    static let tree: CGFloat = 232
+    static let treeLeast: CGFloat = 176
+    static let treeMost: CGFloat = 400
+    /// The rail with the agents and the conversation.
+    static let rail: CGFloat = 344
+    static let railLeast: CGFloat = 304
+    static let railMost: CGFloat = 520
+    /// The least the editor keeps between them.
+    static let editorLeast: CGFloat = 320
+    /// Under this the tree goes first, then the rail lies over the editor.
+    static let narrow: CGFloat = 900
+    static let tabs: CGFloat = 36
+    static let row: CGFloat = 24
+    static let indent: CGFloat = 12
+    static let tabMost: CGFloat = 200
+    /// The agents in the rail take this share of its height at most.
+    static let agentsShare: CGFloat = 0.38
+    static let agentRow: CGFloat = 44
+    static func least(_ scale: CGFloat) -> CGSize { CGSize(width: 640, height: Crew.least(scale).height) }
+
+    /// One curve for everything that moves, and a short scale of durations in seconds.
+    enum Motion {
+        static let curve: [Double] = [0.2, 0.7, 0.2, 1]
+        /// Fades and hovers.
+        static let quick = 0.12
+        /// Panels, and the flag of an agent gliding to its next line.
+        static let panel = 0.22
+        /// The most a hunk takes to type in.
+        static let hunk = 0.4
+        /// The wash on changed lines stays so long, then fades so long.
+        static let hold = 5.6
+        static let wash = 2.4
+        /// He stopped typing for this long, so his text is written.
+        static let autosave = 1.0
+
+        static func ease(_ seconds: Double, reduced: Bool = false) -> Animation {
+            reduced ? .linear(duration: seconds == quick ? quick : 0) : .timingCurve(curve[0], curve[1], curve[2], curve[3], duration: seconds)
+        }
+    }
+
+    enum Radius {
+        static let row: CGFloat = 6
+        static let tab: CGFloat = 8
+        static let tag: CGFloat = 4
+    }
+
+    /// The ground of the editor, and of the chrome around it. The code is the brightest.
+    static let groundNS = Theme.dynamic(0xF3F8F7, 0x0B2226)
+    static let chromeNS = Theme.dynamic(0xE8F1EF, 0x0E2A2F)
+    static let ground = Color(nsColor: groundNS)
+    static let chrome = Color(nsColor: chromeNS)
+    /// The mark of the tab that is shown.
+    static let tabMark: CGFloat = 2
+    static let faint = Theme.text.opacity(0.55)
+
+    /// The type of code.
+    static let codeFamily = "ui-monospace, 'SF Mono', Menlo, monospace"
+    static let codeSize: CGFloat = 13
+    static let codeLine: CGFloat = 20
+    static func tiny(_ scale: CGFloat) -> Font { .system(size: 11 * scale, weight: .medium) }
+    static func label(_ scale: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: 13 * scale, weight: weight) }
+    static func icon(_ scale: CGFloat) -> Font { .system(size: 11 * scale, weight: .medium) }
+
+    /// The inks of code and of what an agent leaves in it, light and dark.
+    struct Ink {
+        var ground, chrome, text, muted, accent, gold, warm, bad, ok: UInt32
+        var keyword, string, function, comment, number, type, tag: UInt32
+    }
+
+    static func ink(dark: Bool) -> Ink {
+        dark
+            ? Ink(ground: 0x0B2226, chrome: 0x0E2A2F, text: 0xEAFAF6, muted: 0xB6D5D0, accent: 0x5FE0C8, gold: 0xFFCF70, warm: 0xFFA780,
+                bad: 0xFF7A85, ok: 0x8FF0A4, keyword: 0xD9B8FF, string: 0xB4F7C2, function: 0x8FC7FF, comment: 0x7FA39D,
+                number: 0xFFDE96, type: 0xA6F2E0, tag: 0xFF9AA2)
+            : Ink(ground: 0xF3F8F7, chrome: 0xE8F1EF, text: 0x0B2A2C, muted: 0x35585A, accent: 0x05695D, gold: 0x9A6200, warm: 0x9C370F,
+                bad: 0xB0202E, ok: 0x15602E, keyword: 0x7A3E9D, string: 0x1F7A3D, function: 0x0B5CAD, comment: 0x5E7A7C,
+                number: 0x8A5600, type: 0x0B7068, tag: 0xB8303A)
+    }
+
+    /// How much of an ink shows where it lies over the ground, in parts of 255.
+    enum Share {
+        static let wash: UInt32 = 0x2E
+        static let gone: UInt32 = 0x24
+        static let selection: UInt32 = 0x40
+        static let quiet: UInt32 = 0x1A
+        static let hover: UInt32 = 0x0D
+        static let line: UInt32 = 0x21
+        static let faint: UInt32 = 0x8C
+        static let match: UInt32 = 0x55
+    }
 }

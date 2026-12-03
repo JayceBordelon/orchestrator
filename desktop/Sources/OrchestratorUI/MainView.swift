@@ -28,7 +28,13 @@ public struct MainView: View {
     }
 
     public var body: some View {
-        CrewView(model: model, now: settings.now)
+        Group {
+            if let bench = model.workbench {
+                StageView(model: model, bench: bench, now: settings.now)
+            } else {
+                CrewView(model: model, now: settings.now)
+            }
+        }
             .overlay(alignment: .top) {
                 if model.paletteShown {
                     GeometryReader { proxy in

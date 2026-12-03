@@ -16,7 +16,9 @@ let package = Package(
             dependencies: ["OrchestratorCore", .product(name: "SwiftTerm", package: "SwiftTerm")]
         ),
         .executableTarget(name: "OrchestratorDesktop", dependencies: ["OrchestratorUI", "OrchestratorCore"]),
-        .testTarget(name: "OrchestratorCoreTests", dependencies: ["OrchestratorCore"]),
-        .testTarget(name: "OrchestratorUITests", dependencies: ["OrchestratorUI", "OrchestratorCore"]),
+        // What every test of the editor stage tells its story with.
+        .target(name: "OrchestratorTestSupport", path: "Tests/Support"),
+        .testTarget(name: "OrchestratorCoreTests", dependencies: ["OrchestratorCore", "OrchestratorTestSupport"]),
+        .testTarget(name: "OrchestratorUITests", dependencies: ["OrchestratorUI", "OrchestratorCore", "OrchestratorTestSupport"]),
     ]
 )

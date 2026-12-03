@@ -1,0 +1,42 @@
+/* The editor page. Every color, duration and curve here is a variable that
+   editor.js sets from the theme the app sends (Tokens.swift). None is named here. */
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+#stage, #compare { position: absolute; inset: 0; }
+#compare { display: none; }
+body.comparing #compare { display: block; }
+body.comparing #stage { visibility: hidden; }
+#over { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+
+/* Lines an agent just wrote. The steps are set by editor.js, one rule each. */
+.oc-wash { background: var(--oc-wash); opacity: var(--oc-step, 1); }
+.oc-changed { background: var(--oc-marker); width: 3px !important; margin-left: 4px; border-radius: 1.5px; opacity: var(--oc-step, 1); }
+.oc-seen { background: var(--oc-marker); width: 3px !important; margin-left: 4px; border-radius: 1.5px; opacity: 0.45; }
+.oc-untyped { opacity: 0; }
+
+/* Lines that went, shown over where they were while they fade. */
+.oc-gone {
+  background: var(--oc-ground);
+  box-shadow: inset 0 0 0 999px var(--oc-gone);
+  white-space: pre; overflow: hidden; pointer-events: none;
+  color: var(--oc-muted);
+  animation: oc-leave var(--oc-panel) var(--oc-ease) forwards;
+}
+@keyframes oc-leave { from { opacity: 1; } to { opacity: 0; } }
+
+/* Who wrote last, at the line it wrote. It glides to its next line. */
+#flag {
+  position: absolute; left: 0; top: 0; padding: 1px 7px; border-radius: 4px 4px 4px 0;
+  font: 500 11px -apple-system, system-ui, sans-serif; white-space: nowrap;
+  background: var(--oc-flag); color: var(--oc-flag-text);
+  opacity: 0; transition: opacity var(--oc-quick) var(--oc-ease), transform var(--oc-panel) var(--oc-ease);
+  will-change: transform, opacity;
+}
+#flag.shown { opacity: 1; }
+#flag.still { transition: opacity var(--oc-quick) var(--oc-ease); }
+
+body.reduced .oc-gone { animation-duration: var(--oc-quick); }
+body.reduced #flag, body.reduced #flag.still { transition: opacity var(--oc-quick) var(--oc-ease); }
+
+/* Monaco's own chrome follows the app: no shadow line under a scrolled top. */
+.monaco-editor .scroll-decoration { box-shadow: none !important; }
+.monaco-editor, .monaco-editor .overflow-guard { outline: none !important; }

@@ -12,6 +12,8 @@ extension AppModel {
         // After the view that holds it exists.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            // In a project the keys stay in the editor while he is in it.
+            if self.editorHasKeys { return }
             if self.keysGoToTerminal, let id = self.store.master?.paneID, let host = self.pool.existing(id),
                 host.window != nil
             {
@@ -288,6 +290,8 @@ extension AppModel {
     /// Closes what lies over the orchestrator, or stops its turn.
     public func escape() {
         if paletteShown || showsHistory || searching != nil || !open.isEmpty { return closeAll() }
+        // In a project Escape goes back to the editor. Stopping a turn is Command Period.
+        if let workbench { return workbench.focusEditor() }
         if store.masterState == .working { keyToOrchestrator("\u{1b}") }
     }
 

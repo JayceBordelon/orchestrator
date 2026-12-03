@@ -10,17 +10,29 @@ struct CrewView: View {
     @ObservedObject var store: SessionStore
     @ObservedObject var feed: ConversationFeed
     var now: Date?
+    /// In the rail beside the editor: only the conversation, without the bar and the crew.
+    var embedded = false
     @Environment(\.textScale) private var scale
+    @Environment(\.crewGutter) private var gutter
     @AppStorage("sidebarWidth") private var sidebarWidth = Double(Crew.sidebar)
 
-    init(model: AppModel, now: Date? = nil) {
+    init(model: AppModel, now: Date? = nil, embedded: Bool = false) {
         self.model = model
         store = model.store
         feed = model.feed
         self.now = now
+        self.embedded = embedded
     }
 
     var body: some View {
+        if embedded {
+            main(narrow: true).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            whole
+        }
+    }
+
+    private var whole: some View {
         GeometryReader { proxy in
             let narrow = proxy.size.width < Crew.narrow
             let side = narrow || !model.sidebarShown || isEmpty ? 0 : min(max(sidebarWidth, Crew.sidebarLeast), Crew.sidebarMost)
@@ -72,8 +84,8 @@ struct CrewView: View {
                 EntryBox(model: model, store: store)
                     .frame(maxWidth: Crew.column)
                     .probe("entry")
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, 20)
+                    .padding(.horizontal, gutter)
+                    .padding(.bottom, embedded ? 14 : 20)
                     .padding(.top, 4)
                     .frame(maxWidth: .infinity)
             }
@@ -90,7 +102,7 @@ struct CrewView: View {
             Spacer(minLength: 0)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 28)
+        .padding(.horizontal, gutter)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 

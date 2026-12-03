@@ -10,6 +10,7 @@ struct EntryBox: View {
     /// Alone in an empty window, larger and with nothing around it.
     var alone = false
     @Environment(\.textScale) private var scale
+    @Environment(\.crewGutter) private var gutter
     @State private var textHeight: CGFloat = 20
 
     private var line: CGFloat { 22.5 * scale }
@@ -79,6 +80,7 @@ struct EntryBox: View {
         guard store.master != nil, store.phase == .live else { return "Message" }
         if store.masterState == .blocked { return "Answer above, or write what it should do" }
         if alone { return "What should get done?" }
-        return store.masterState == .working ? "Message, it sends when the orchestrator is free" : "Message"
+        // In the rail there is no room for the longer one, and the queue says it anyway.
+        return store.masterState == .working && gutter >= 28 ? "Message, it sends when the orchestrator is free" : "Message"
     }
 }
