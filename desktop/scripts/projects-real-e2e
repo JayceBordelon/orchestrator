@@ -224,6 +224,7 @@ judge_applied() { # judge_applied <path> <what>
     expect "every such change was in the editor within 100 ms of being heard" 0 "$slow"
 }
 opened=$(sed -En 's/.*INFO opened (src\/f01.ts|src\/f02.ts|src\/api\/r1.ts), [0-9]+ lines.*/\1/p' "$applog" | head -1)
+[ -n "$opened" ] || { say FAIL "the app's log has no file of alpha that was opened"; failed=$((failed + 1)); exit 1; }
 say WHEN "alpha's orchestrator writes once more into $opened, the file that is open in alpha's editor now"
 o agent prompt "$master_a" "With your Edit tool add the line '// seen live' as the very first line of $opened and do nothing else, no questions, no other commands. Then answer with the one word done." >/dev/null 2>>"$log"
 wait_for "the line is in the file on disk" 240 sh -c "head -1 '$alpha/$opened' | grep -q '// seen live'"
@@ -272,7 +273,8 @@ wait_for "alpha's window followed scout into its copy, to the first file it wrot
 for file in src/f03.ts src/tax.ts; do
     wait_for "the app's log says scout writes $file in scout's copy" 30 grep -q "scout is writing in $lane/$file (scout's copy)" "$applog"
 done
-laneopened=$(sed -En "s|.*INFO opened $lane/(src/f03.ts|src/tax.ts), [0-9]+ lines.*|\\1|p" "$applog" | head -1)
+laneopened=$(sed -En "s#.*INFO opened $lane/(src/f03.ts|src/tax.ts), [0-9]+ lines.*#\\1#p" "$applog" | head -1)
+[ -n "$laneopened" ] || { say FAIL "the app's log has no lane file that was opened"; failed=$((failed + 1)); exit 1; }
 say WHEN "scout writes once more into its copy of $laneopened, which is open in alpha's editor now"
 o agent prompt "$pane" "With your Edit tool add the line '// scout was here' as the very first line of $laneopened and do nothing else, no questions, no other commands. Then answer with the one word done." >/dev/null 2>>"$log"
 wait_for "the line is in scout's copy on disk" 240 sh -c "head -1 '$lane/$laneopened' | grep -q '// scout was here'"
