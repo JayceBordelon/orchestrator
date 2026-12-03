@@ -63,7 +63,9 @@ and text as lines of their own, so an index within the message is no key).
 `LiveFeed` tells the view at most every 33 ms, and `LiveBlocksView` draws each block in a
 hosting view of its own (`LiveText`), so the AppKit records of a changing text go with it.
 When the transcript has the block, the finished reply takes its place with the same text,
-the same size and the same place, and a reply cut off by Escape goes with its turn. The
+the same size and the same place, and a reply cut off by Escape goes with its turn. A live
+block's view id is never the finished reply's: text after a tool result is block 0 in both,
+and two views with one id in a lazy stack keep an old drawing (`LiveSwapTests`). The
 transcript stays the record. The host's screen speaks Claude Code's shapes, so states,
 the turning word and question cards come from the terminal as before.
 

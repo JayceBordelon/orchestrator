@@ -31,6 +31,9 @@ public final class AppModel: ObservableObject {
     public let feed = ConversationFeed()
     /// Questions answered with a card, by pane, with the fingerprint of what was asked.
     @Published public internal(set) var answered: [String: String] = [:]
+    /// Card answers that wait in the queue, with the agent and the question they answer.
+    /// One whose question ended meanwhile is not sent.
+    var queuedAnswers: [String: (pane: String, question: String)] = [:]
     /// Whether the agents stand beside the conversation. Cmd 0.
     @Published public var sidebarShown = true
     /// The agent row under the pointer.
