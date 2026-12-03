@@ -20,6 +20,29 @@ final class KeptProjectsTests: XCTestCase {
         story.expect(kept.recent, ["/p/alpha", "/p/beta"], "recent: a closed folder stays recent")
     }
 
+    func testAFolderThatHasAWindowIsBroughtForwardHoweverItIsWritten() throws {
+        let story = Story()
+        story.given("a folder under /tmp, which has two spellings on macOS, and a link to it")
+        let base = "/tmp/kept-\(UUID().uuidString.prefix(8))"
+        try FileManager.default.createDirectory(atPath: base + "/alpha/src", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: base + "/beta", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: base + "/link", withDestinationPath: base + "/alpha")
+        defer { try? FileManager.default.removeItem(atPath: base) }
+        let alpha = PathKey.canonical(base + "/alpha"), beta = PathKey.canonical(base + "/beta")
+        var kept = KeptProjects()
+        story.when("alpha is asked for the first time")
+        story.expect(kept.ask(base + "/alpha"), .open(alpha), "a new window on alpha, under its canonical path")
+        for (written, what) in [(alpha, "as the kernel names it"), (base + "/alpha/src/..", "with .."), (base + "/link", "through a link"), (base + "/alpha/", "with a slash at its end")] {
+            story.expect(kept.ask(written), .focus(alpha), "alpha asked for again, written \(what): its window comes forward")
+        }
+        story.expect(kept.ask(base + "/beta"), .open(beta), "beta is another folder and gets a window of its own")
+        story.expect(kept.open, [alpha, beta], "two windows, one per folder")
+        story.when("alpha's window is closed and alpha is asked for again")
+        kept.closed(alpha)
+        story.expect(kept.ask(base + "/alpha"), .open(alpha), "it is opened anew")
+        story.expect(kept.open, [beta, alpha], "and is the last of the open ones now")
+    }
+
     func testOnlyTheTwelveMostRecentAreKept() {
         let story = Story()
         var kept = KeptProjects()

@@ -164,6 +164,30 @@ kept=$(python3 -c 'import json,sys
 for w in json.load(open(sys.argv[1]))["workspaces"]: print(w.get("project_root", "-"))' "$directory/session.json" 2>>"$log")
 expect "the saved workspaces and their project folders" "$(printf -- '%s%s\n%s\n%s' "$home_dash" "$real/work/alpha" "$real/work/beta" "$real/work/gamma")" "$kept"
 
+say WHEN "the runtime is stopped and started again"
+before_restart=$("$dev" api snapshot | python3 -c 'import json,sys
+for w in json.load(sys.stdin)["result"]["snapshot"]["workspaces"]: print(w["workspace_id"], w.get("project_root", "-"))')
+"$dev" server stop >/dev/null 2>&1
+for _ in $(seq 1 50); do kill -0 "$server" 2>/dev/null || break; sleep 0.2; done
+kill "$server" 2>/dev/null
+expect "the first runtime is gone" gone "$(kill -0 "$server" 2>/dev/null && echo there || echo gone)"
+DEV_PERSON=$$ "$dev" serve > "$run/server-$$-second.log" 2>&1 &
+server=$!
+wait_for "the second runtime answers" 30 "$dev" api snapshot
+after_restart=$("$dev" api snapshot | python3 -c 'import json,sys
+for w in json.load(sys.stdin)["result"]["snapshot"]["workspaces"]: print(w["workspace_id"], w.get("project_root", "-"))')
+expect "after the restart: the same workspaces with the same project folders" "$before_restart" "$after_restart"
+again=$("$dev" open "$DEV_HOME/work/alpha" --no-app --json 2>>"$log")
+expect "after the restart: alpha is open already, nothing is started" false "$(echo "$again" | field created)"
+expect "after the restart: alpha is the same workspace" "$ws_a" "$(echo "$again" | field project.workspace_id)"
+expect "after the restart: alpha has the same master pane" "$master_a" "$(echo "$again" | field project.master_pane_id)"
+"$dev" pane run "$master_b" "orchestrator rules | head -1 > \$HOME/roles/restored-beta.rules" >/dev/null 2>>"$log"
+wait_for "after the restart: beta's first pane asked for its rules" 30 test -s "$DEV_HOME/roles/restored-beta.rules"
+expect "after the restart: beta's first pane is still its orchestrator" "# You are the orchestrator of this runtime" "$(cat "$DEV_HOME/roles/restored-beta.rules" 2>/dev/null)"
+"$dev" pane run "$pane_b" "orchestrator rules | head -1 > \$HOME/roles/restored-beta-agent.rules" >/dev/null 2>>"$log"
+wait_for "after the restart: beta's other pane asked for its rules" 30 test -s "$DEV_HOME/roles/restored-beta-agent.rules"
+expect "after the restart: beta's other pane is still an agent" "# You are an agent session inside the orchestrator's runtime" "$(cat "$DEV_HOME/roles/restored-beta-agent.rules" 2>/dev/null)"
+
 say NOTE "ending the runtime that this script started (pid $server)"
 "$dev" server stop >/dev/null 2>&1
 for _ in $(seq 1 50); do kill -0 "$server" 2>/dev/null || break; sleep 0.2; done
