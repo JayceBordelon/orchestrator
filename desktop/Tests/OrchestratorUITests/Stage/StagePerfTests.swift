@@ -274,7 +274,9 @@ final class StagePerfTests: XCTestCase {
         if scenario.agents > 0 || scenario.inFront { agents.start(editsASecond: scenario.editsASecond) }
         let began = CACurrentMediaTime()
         var typed = 0, burst = false
-        let letters = Array("let total = items.reduce(0) { $0 + $1.price } ")
+        // Lines as a person writes them, each ended with Return. One line that grows for
+        // minutes would make every key slower than the one before, which nobody types.
+        let letters = Array("let total = items.reduce(0) { $0 + $1.price }\n")
         while CACurrentMediaTime() - began < scenario.seconds {
             let now = CACurrentMediaTime() - began
             if typed < Int(now * scenario.keysASecond) {
