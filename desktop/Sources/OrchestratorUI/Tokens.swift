@@ -425,6 +425,15 @@ enum Crew {
     /// A hairline, and the ring of a state that rests.
     static let hair: CGFloat = 1
     static let ring: CGFloat = 1.5
+    /// The size of a state dot, and of the spinner in its place.
+    static let dot: CGFloat = 8
+    /// The dashed edge that says a drop is taken.
+    static let dropEdge = StrokeStyle(lineWidth: 2, dash: [7, 5])
+    /// Text fades over this height under the title bar instead of being cut.
+    static let topFade: CGFloat = 18
+    /// The opaque and the clear end of a mask.
+    static let maskSolid = Color.black
+    static let maskClear = Color.clear
 
     enum Motion {
         /// The sidebar in and out.

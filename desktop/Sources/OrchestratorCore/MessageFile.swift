@@ -18,7 +18,8 @@ public struct MessageFile: Sendable {
 
         /// All of it as one text, in the order it was written.
         public var all: String {
-            ([sending].compactMap { $0 } + queue + [draft]).filter { !$0.isEmpty }.joined(separator: "\n\n")
+            // Each queued message is a line of its own, not a paragraph (Dec 2).
+            ([sending].compactMap { $0 } + queue + [draft]).filter { !$0.isEmpty }.joined(separator: "\n")
         }
     }
 

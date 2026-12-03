@@ -49,6 +49,56 @@ extension AppModel {
         }
     }
 
+    /// A file that would not last, kept beside the runtime and named in the message.
+    func putCopy(of url: URL) {
+        guard !store.location.isWatched else {
+            notice = "The app only watches this runtime, so the file was not kept."
+            return focusMessage()
+        }
+        do {
+            let path = try PictureStore(directory: store.location.directory).add(copyOf: url)
+            putInMessage(TerminalHost.quoted(path) + " ")
+        } catch {
+            notice = "The file could not be kept, so it is not in your message."
+            focusMessage()
+        }
+    }
+
+    /// Whether a drag holds something the message can take.
+    static func takes(_ board: NSPasteboard) -> Bool {
+        let types = Set(board.types ?? [])
+        return !types.isDisjoint(with: [.fileURL, .URL, .png, .tiff]) || !types.isDisjoint(with: NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) })
+    }
+
+    /// A drop on the message or anywhere on the conversation: files by their path,
+    /// pictures as a file, and files that are only promised (Photos, a screenshot's
+    /// thumbnail, Mail) once they arrive.
+    func takeDrop(_ board: NSPasteboard) -> Bool {
+        if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            putInMessage(urls.map { TerminalHost.quoted($0.path) }.joined(separator: " ") + " ")
+            return true
+        }
+        if let promises = board.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver], !promises.isEmpty {
+            let inbox = PictureStore(directory: store.location.directory).inbox
+            try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            for promise in promises {
+                promise.receivePromisedFiles(atDestination: inbox, options: [:], operationQueue: .main) { [weak self] url, error in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        if error != nil {
+                            self.notice = "A dropped file did not arrive, so it is not in your message."
+                            return
+                        }
+                        self.putCopy(of: url)
+                        try? FileManager.default.removeItem(at: url)
+                    }
+                }
+            }
+            return true
+        }
+        return put(from: board)
+    }
+
     /// Files, pictures and text from a pasteboard. False when there is none.
     func put(from board: NSPasteboard) -> Bool {
         if let urls = board.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
@@ -70,6 +120,8 @@ extension AppModel {
         let text = (messageText?.string ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         store.dismissAnswerProblem()
+        // A note about what was before is old once the person says something new.
+        if notice != nil { notice = nil }
         guard !store.location.isWatched else {
             notice = "The app only watches this runtime until it is switched. Nothing was sent, your text stays here."
             return focusMessage()
@@ -123,7 +175,7 @@ extension AppModel {
     /// back in the bar, for the person to send.
     func takeBackQueue(_ why: String) {
         guard !outbox.isEmpty else { return }
-        putBack(outbox.joined(separator: "\n\n"))
+        putBack(outbox.joined(separator: "\n"))
         outbox = []
         saveMessagesNow()
         notice = "\(why), so what was queued is back here and was not sent."
@@ -134,6 +186,12 @@ extension AppModel {
         let now = messageText?.string ?? draft
         let both = now.isEmpty ? text : text + "\n\n" + now
         if let field = messageText { field.put(both, replacing: true) } else { draft = both }
+    }
+
+    /// Takes a queued message out, unsent.
+    public func removeQueued(_ index: Int) {
+        guard outbox.indices.contains(index) else { return }
+        outbox.remove(at: index)
     }
 
     /// Takes a queued message back to the bar.
@@ -167,7 +225,10 @@ extension AppModel {
             sending = nil
             switch told {
             case .sent:
-                notice = nil
+                if notice != nil { notice = nil }
+                echoes.append(.init(text: text, at: Date()))
+                // The transcript has it within seconds, an echo never stays.
+                echoes.removeAll { Date().timeIntervalSince($0.at) > 90 }
                 sent.append(text)
                 if sent.count > 200 { sent.removeFirst() }
             case let .refused(why):
@@ -176,7 +237,8 @@ extension AppModel {
                 notice = why
             case .unknown:
                 // What waits behind it may build on it.
-                putBack(([text] + outbox).joined(separator: "\n\n"))
+                // Each queued message is a line of its own, not a paragraph (Dec 2).
+                putBack(([text] + outbox).joined(separator: "\n"))
                 outbox = []
                 notice = "It is not certain that this was sent. Look at the orchestrator before you send it again."
             }

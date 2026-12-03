@@ -1,5 +1,6 @@
 import OrchestratorCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The window: a conversation with the orchestrator, and its crew beside it. The
 /// entry box under the conversation is the only input. With nothing said and no
@@ -64,7 +65,7 @@ struct CrewView: View {
         } else if store.phase != .live || store.master == nil {
             PhaseView(store: store)
         } else if isEmpty {
-            empty
+            empty.modifier(DropsIntoMessage(model: model))
         } else {
             VStack(spacing: 0) {
                 ConversationView(model: model, store: store, feed: feed, now: now)
@@ -76,6 +77,7 @@ struct CrewView: View {
                     .padding(.top, 4)
                     .frame(maxWidth: .infinity)
             }
+            .modifier(DropsIntoMessage(model: model))
         }
     }
 
@@ -132,5 +134,64 @@ struct CrewView: View {
             .gesture(DragGesture(minimumDistance: 1).onChanged { drag in
                 sidebarWidth = min(max(sidebarWidth - drag.translation.width, Crew.sidebarLeast), Crew.sidebarMost)
             })
+    }
+}
+
+
+/// Pictures, videos and files dropped anywhere on the conversation go into the
+/// message by their path, as they do in Claude Code. Nothing is sent by the drop.
+struct DropsIntoMessage: ViewModifier {
+    let model: AppModel
+    @State private var over = false
+    @Environment(\.textScale) private var scale
+
+    func body(content: Content) -> some View {
+        content
+            .onDrop(of: [.fileURL, .image, .movie, .audiovisualContent, .pdf], isTargeted: $over) { providers in
+                take(providers)
+            }
+            .overlay {
+                if over {
+                    RoundedRectangle(cornerRadius: Crew.Radius.card, style: .continuous)
+                        .strokeBorder(Theme.accent, style: Crew.dropEdge)
+                        .background(RoundedRectangle(cornerRadius: Crew.Radius.card, style: .continuous).fill(Theme.accent.opacity(0.06)))
+                        .overlay {
+                            SwiftUI.Text("Drop to add it to your message").font(Crew.font(14, scale, .semibold)).foregroundStyle(Theme.accent)
+                        }
+                        .padding(12)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: Theme.Motion.quick), value: over)
+    }
+
+    private func take(_ providers: [NSItemProvider]) -> Bool {
+        var took = false
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                took = true
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    DispatchQueue.main.async { model.putInMessage(TerminalHost.quoted(url.path) + " ") }
+                }
+            } else if let type = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .image) == true || UTType($0)?.conforms(to: .audiovisualContent) == true || UTType($0)?.conforms(to: .pdf) == true }) {
+                took = true
+                // The file is gone when this returns, so it is copied at once.
+                provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
+                    guard let url else {
+                        DispatchQueue.main.async { model.notice = "A dropped file did not arrive, so it is not in your message." }
+                        return
+                    }
+                    let keep = FileManager.default.temporaryDirectory.appendingPathComponent("drop-\(UUID().uuidString).\(url.pathExtension)")
+                    guard (try? FileManager.default.copyItem(at: url, to: keep)) != nil else { return }
+                    DispatchQueue.main.async {
+                        model.putCopy(of: keep)
+                        try? FileManager.default.removeItem(at: keep)
+                    }
+                }
+            }
+        }
+        return took
     }
 }

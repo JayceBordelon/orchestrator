@@ -17,13 +17,21 @@ struct ConversationView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18 * scale) {
                     ForEach(conversation.messages) { message in
-                        MessageView(message: message, store: store).id(message.id)
+                        MessageView(message: message, from: reporter(message)).equatable().id(message.id)
                     }
-                    ForEach(Array(model.outbox.enumerated()), id: \.offset) { _, text in
-                        YouPill(text: text, queued: true)
+                    // What you sent shows at once, as on claude.ai, until the transcript has it.
+                    ForEach(echoes, id: \.self) { text in
+                        YouPill(text: text)
+                    }
+                    ForEach(Array(model.outbox.enumerated()), id: \.offset) { index, text in
+                        YouPill(text: text, queued: true, caption: index == model.outbox.count - 1 ? queueCaption : nil)
+                            .contextMenu {
+                                Button("Edit") { model.editQueued(index) }
+                                Button("Remove") { model.removeQueued(index) }
+                            }
                     }
                     if store.masterState == .working {
-                        WorkingLine(work: conversation.work, since: lastSaid, now: now).id("working")
+                        WorkingLine(work: conversation.work, since: store.masterWorkingSince ?? lastSaid, activity: store.masterActivity, now: now).id("working")
                     }
                     QuestionCards(model: model, store: store, feed: feed)
                     Color.clear.frame(height: 1).id("end")
@@ -37,33 +45,77 @@ struct ConversationView: View {
             }
             .scrollIndicators(.automatic)
             .defaultScrollAnchor(.bottom)
+            // Text that scrolls away fades under the title bar, it is never cut in half.
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [Crew.maskClear, Crew.maskSolid], startPoint: .top, endPoint: .bottom).frame(height: Crew.topFade)
+                    Crew.maskSolid
+                }
+            }
             .onChange(of: conversation.messages.last?.id) { reader.scrollTo("end", anchor: .bottom) }
+            // The transcript is read after the view is there, and a lazy stack lays out
+            // late: the window opens on what was said last, not somewhere above it.
+            .onAppear { settle(reader) }
+            .onChange(of: conversation.messages.isEmpty) { settle(reader) }
             .onChange(of: store.waiting.count) { reader.scrollTo("end", anchor: .bottom) }
+            .onChange(of: model.outbox.count) { reader.scrollTo("end", anchor: .bottom) }
+            .onChange(of: store.masterState) { reader.scrollTo("end", anchor: .bottom) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Conversation with the orchestrator")
+    }
+
+    private func settle(_ reader: ScrollViewProxy) {
+        for delay in [0.05, 0.3, 0.8] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { reader.scrollTo("end", anchor: .bottom) }
+        }
+    }
+
+    /// Said once, under the last queued message, with why it waits.
+    private var queueCaption: String {
+        let many = model.outbox.count > 1 ? "These send" : "Sends"
+        switch store.masterState {
+        case .blocked: return "\(many) once the question below is answered or dismissed"
+        default: return "\(many) when the orchestrator is free"
+        }
+    }
+
+    private func reporter(_ message: Conversation.Message) -> String? {
+        guard case let .reported(pane) = message.kind else { return nil }
+        return store.rows.first { $0.id == pane }?.shownName ?? "An agent"
+    }
+
+    /// Sent, or on its way, and not yet in the transcript.
+    private var echoes: [String] {
+        let said = Set(conversation.messages.suffix(30).compactMap { $0.kind == .you ? $0.text : nil })
+        return (model.echoes.map(\.text) + [model.sending].compactMap { $0 }).filter { !said.contains($0) }
     }
 
     /// When the last thing was said, where the work that follows began.
     private var lastSaid: Date? { conversation.messages.last?.date }
 }
 
-struct MessageView: View {
+struct MessageView: View, Equatable {
     let message: Conversation.Message
-    @ObservedObject var store: SessionStore
+    /// The name of the agent that reported it, for a report.
+    var from: String?
     @Environment(\.textScale) private var scale
     @State private var open = false
+
+    static func == (a: MessageView, b: MessageView) -> Bool {
+        a.message.id == b.message.id && a.message.text == b.message.text && a.from == b.from
+    }
 
     var body: some View {
         switch message.kind {
         case .you: YouPill(text: message.text)
-        case .reply: MarkdownText(text: message.text).frame(maxWidth: .infinity, alignment: .leading)
-        case let .reported(pane):
+        case .reply: MarkdownText(text: message.text).equatable().frame(maxWidth: .infinity, alignment: .leading)
+        case .reported:
             VStack(alignment: .leading, spacing: 6) {
                 Button { withAnimation(.easeOut(duration: Theme.Motion.quick)) { open.toggle() } } label: {
                     HStack(spacing: 6) {
                         Image(systemName: open ? "chevron.down" : "chevron.right").font(Crew.font(9, 1, .semibold))
-                        SwiftUI.Text("\(name(pane)) reported").font(Crew.small(scale))
+                        SwiftUI.Text("\(from ?? "An agent") reported").font(Crew.small(scale))
                     }
                     .foregroundStyle(Theme.muted)
                     .contentShape(Rectangle())
@@ -73,16 +125,13 @@ struct MessageView: View {
             }
         }
     }
-
-    private func name(_ pane: String) -> String {
-        store.rows.first { $0.id == pane }?.shownName ?? "An agent"
-    }
 }
 
 /// What you said, a quiet pill on the right.
 struct YouPill: View {
     let text: String
     var queued = false
+    var caption: String?
     @Environment(\.textScale) private var scale
 
     var body: some View {
@@ -95,7 +144,7 @@ struct YouPill: View {
                     .padding(.horizontal, 14).padding(.vertical, 9)
                     .background(RoundedRectangle(cornerRadius: Crew.Radius.pill, style: .continuous).fill(Crew.pill))
                     .opacity(queued ? 0.6 : 1)
-                if queued { SwiftUI.Text("Sends when the orchestrator is free").font(Crew.tiny(scale)).foregroundStyle(Theme.muted) }
+                if queued, let caption { SwiftUI.Text(caption).font(Crew.tiny(scale)).foregroundStyle(Theme.muted) }
             }
         }
         .accessibilityElement(children: .combine)
@@ -107,6 +156,8 @@ struct YouPill: View {
 struct WorkingLine: View {
     let work: Conversation.Work?
     let since: Date?
+    /// Claude Code's own word for it, as "Gestating…".
+    var activity: String?
     var now: Date?
     @Environment(\.textScale) private var scale
     @State private var open = false
@@ -115,20 +166,20 @@ struct WorkingLine: View {
         VStack(alignment: .leading, spacing: 6) {
             Button { withAnimation(.easeOut(duration: Theme.Motion.quick)) { open.toggle() } } label: {
                 HStack(spacing: 8) {
-                    Breath()
+                    Spinner()
                     if let now {
-                        SwiftUI.Text(words(now)).font(Crew.small(scale))
+                        SwiftUI.Text(words(now)).font(Crew.font(14, scale, .medium))
                     } else {
-                        TimelineView(.periodic(from: .now, by: 1)) { SwiftUI.Text(words($0.date)).font(Crew.small(scale)) }
+                        TimelineView(.periodic(from: .now, by: 1)) { SwiftUI.Text(words($0.date)).font(Crew.font(14, scale, .medium)) }
                     }
                     if !(work?.steps.isEmpty ?? true) {
                         Image(systemName: open ? "chevron.down" : "chevron.right").font(Crew.font(9, 1, .semibold))
                     }
                 }
-                .foregroundStyle(Theme.muted)
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(Capsule().fill(Theme.text.opacity(0.05)))
-                .contentShape(Capsule())
+                // As Claude Code shows it: the turning glyph and its word, in its color.
+                .foregroundStyle(Theme.accent)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("The orchestrator is working")
@@ -144,8 +195,42 @@ struct WorkingLine: View {
     }
 
     private func words(_ now: Date) -> String {
-        guard let began = work?.began ?? since else { return "working" }
-        return "working · \(Clock.short(now.timeIntervalSince(began)))"
+        let word = activity ?? "Working…"
+        // From when it turned to working, which the store saw, before what the transcript says.
+        guard let began = since ?? work?.began else { return word }
+        return "\(word) (\(Clock.short(max(now.timeIntervalSince(began), 0))))"
+    }
+}
+
+/// The glyph that turns while the orchestrator works, the way Claude Code's does:
+/// it grows and shrinks through its shapes. It rests for reduced motion.
+struct Spinner: View {
+    static let shapes = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"]
+    /// In the place of a state dot: as large as the dot, whatever the text size.
+    var compact = false
+    var size: CGFloat = 13
+    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.textScale) private var scale
+
+    var body: some View {
+        Group {
+            if still || TestRun.isOn {
+                glyph(Self.shapes[4])
+            } else {
+                TimelineView(.periodic(from: .now, by: 0.12)) { context in
+                    let tick = Int(context.date.timeIntervalSinceReferenceDate / 0.12)
+                    glyph(Self.shapes[tick % Self.shapes.count])
+                }
+            }
+        }
+        // Compact, it holds the place of a state dot and never grows with the text.
+        .frame(width: compact ? Crew.dot : (size + 1) * scale, height: compact ? Crew.dot : nil)
+        .accessibilityHidden(true)
+    }
+
+    private func glyph(_ shape: String) -> some View {
+        SwiftUI.Text(shape).font(compact ? Crew.font(10, 1, .bold) : Crew.font(size, scale, .semibold)).foregroundStyle(Theme.accent)
+            .fixedSize()
     }
 }
 
@@ -177,11 +262,18 @@ struct QuestionCards: View {
             if let asked = feed.conversation.asked, !asked.options.isEmpty {
                 QuestionCard(who: "The orchestrator", model: nil, gist: asked.question, options: asked.options,
                     sent: model.answered[store.master?.paneID ?? ""] == asked.id,
-                    answer: { model.answerMaster($0, shown: asked.id) }, other: { model.answerInWords(nil) })
+                    answer: { model.answerMaster($0, shown: asked.id) }, other: { model.answerInWords(nil) },
+                    dismiss: { model.dismissMasterQuestion() })
             } else if let question = store.masterQuestion {
                 QuestionCard(who: "The orchestrator", model: nil, gist: question.gist, options: question.options,
                     sent: model.answered[store.master?.paneID ?? ""] == question.fingerprint,
-                    answer: { model.answerMaster($0, shown: question.fingerprint) }, other: { model.answerInWords(nil) })
+                    answer: { model.answerMaster($0, shown: question.fingerprint) }, other: { model.answerInWords(nil) },
+                    dismiss: { model.dismissMasterQuestion() })
+            } else {
+                QuestionCard(who: "The orchestrator", model: nil, gist: "The orchestrator is waiting on a question of its own.", options: [],
+                    sent: model.answered[store.master?.paneID ?? ""] == "",
+                    answer: { _ in }, other: { model.answerInWords(nil) },
+                    dismiss: { model.dismissMasterQuestion() })
             }
         }
         ForEach(store.waiting) { row in
@@ -206,6 +298,8 @@ struct QuestionCard: View {
     var sent = false
     let answer: (Int) -> Void
     let other: () -> Void
+    /// Puts the question away without an answer, for the orchestrator's own.
+    var dismiss: (() -> Void)?
     @Environment(\.textScale) private var scale
 
     var body: some View {
@@ -237,13 +331,28 @@ struct QuestionCard: View {
 }
 
 extension QuestionCard {
+    /// The options to show, each with its own number. Claude Code's own last rows,
+    /// "Type something." and "Chat about this", are what Other and the entry box are,
+    /// so they are not shown as answers (Dec 2).
+    static func choices(_ options: [String]) -> [(number: Int, text: String)] {
+        let own = ["type something", "chat about this"]
+        return options.prefix(9).enumerated().map { (number: $0.offset + 1, text: $0.element) }
+            .filter { option in !own.contains { option.text.lowercased().hasPrefix($0) } }
+    }
+
     @ViewBuilder var buttons: some View {
-        ForEach(Array(options.prefix(9).enumerated()), id: \.offset) { index, option in
-            Button { answer(index + 1) } label: { SwiftUI.Text(Gist.short(option, most: 60)).fixedSize(horizontal: false, vertical: true) }
-                .buttonStyle(ChoiceButton(primary: index == 0))
-                .accessibilityLabel("Answer \(option)")
+        ForEach(Self.choices(options), id: \.number) { choice in
+            Button { answer(choice.number) } label: { SwiftUI.Text(Gist.short(choice.text, most: 60)).fixedSize(horizontal: false, vertical: true) }
+                .buttonStyle(ChoiceButton(primary: choice.number == 1))
+                .accessibilityLabel("Answer \(choice.text)")
         }
         Button("Other…", action: other).buttonStyle(ChoiceButton(primary: false, quiet: true))
+        if let dismiss {
+            // The way out of a question whose options keep it open, as Esc in Claude Code.
+            Button("Dismiss  Esc", action: dismiss).buttonStyle(ChoiceButton(primary: false, quiet: true))
+                .keyboardShortcut(.cancelAction)
+                .accessibilityLabel("Dismiss the question without an answer")
+        }
     }
 }
 

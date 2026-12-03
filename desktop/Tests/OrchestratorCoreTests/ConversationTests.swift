@@ -37,6 +37,15 @@ final class ConversationTests: XCTestCase {
         XCTAssertFalse(said.messages.contains { $0.text.contains("rm -rf") || $0.text.contains("secret") })
     }
 
+    /// What the person pasted is their message: Claude Code records a paste with marks
+    /// around it, and the message was dropped as the program's own (Dec 2, 18:39).
+    func testAPastedMessageIsShown() {
+        var said = Conversation()
+        said.take(line("user", "\n\n<pasted_content id=\"e5d8\">\nhello\nwhy are you stuck\n</pasted_content id=\"e5d8\">", at: 0))
+        XCTAssertEqual(said.messages.map(\.kind), [.you])
+        XCTAssertEqual(said.messages.first?.text, "hello\nwhy are you stuck")
+    }
+
     func testTheProgramsOwnLinesAreNeverShown() {
         var said = Conversation()
         said.take(line("user", "<command-name>/clear</command-name>"))

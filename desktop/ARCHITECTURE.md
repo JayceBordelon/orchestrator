@@ -39,7 +39,28 @@ what the person said, the master's replies, what agents reported (by the journal
 pane) and one folded step of work. Tools, thinking and the program's own lines are never a
 message. `ConversationView` draws it in a column of at most 720 points, with question cards
 and the entry box under it, the only input. An agent's card answer goes to the master as a
-message, which passes it on with the runtime's answer API.
+message, which passes it on with the runtime's answer API. The orchestrator's own question takes
+keys on its hidden terminal: a digit for a numbered menu, the arrows and Return for one
+without numbers (`Question.numbered`, `Question.keys(for:)`), since Claude Code ignores a
+digit there. "Answer sent" is checked 4 seconds later and the card comes back if the same
+question still stands. Its card also has Dismiss (Escape). A queued message says why it
+waits, once, under the last one.
+
+Files, pictures and videos dropped on the conversation or the entry box go into the
+message by their path. Promised files (Photos, a screenshot's thumbnail) are copied into
+`pictures/` beside the runtime first. While the orchestrator works, the working line shows
+Claude Code's own turning word (`Activity.live`, as "Gestating…") with a turning glyph,
+and so does the card of each working agent (`AgentRow.live`).
+
+It should feel as quick as a chat with one model, with its own look: what you send
+shows at once (`AppModel.echoes`, until the transcript has it), and nothing waits on a
+poll that an event can say sooner.
+
+Performance rules. A `@Published` value makes every view that watches its object draw
+again on every set, even to the value it had, so `SessionStore` sets only what changed
+(a quiet refresh must publish nothing). Message views are `Equatable` and take plain
+values, never the store, so a store change does not redraw the conversation. Markdown
+is parsed once per text (`Markdown` caches blocks and inline runs).
 
 `AgentList` has a row for each agent: its state, its model (`ModelName`, from the end of its
 transcript), one plain sentence (`Gist`, never a path, hash or version) and an n/m bar.

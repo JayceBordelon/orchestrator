@@ -62,16 +62,22 @@ struct AgentRowView: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 5 * scale) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    StateDot(state: row.state).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                    if row.state == .working {
+                        Spinner(compact: true).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                    } else {
+                        StateDot(state: row.state).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                    }
                     SwiftUI.Text(row.shownName).font(Crew.font(14, scale, .semibold)).foregroundStyle(Theme.text)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                         .layoutPriority(1)
                     if let model = row.model { ModelTag(name: model) }
                     Spacer(minLength: 4)
-                    SwiftUI.Text(stateWords).font(Crew.tiny(scale))
-                        .foregroundStyle(row.state == .needsYou ? Theme.color(.needsYou) : Theme.muted)
-                        .lineLimit(1).fixedSize()
+                    if row.state == .working, now == nil {
+                        TimelineView(.periodic(from: .now, by: 1)) { context in label(context.date) }
+                    } else {
+                        label(now ?? Date())
+                    }
                 }
                 let sentence = Gist.of(row)
                 if !sentence.isEmpty {
@@ -107,9 +113,31 @@ struct AgentRowView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private var stateWords: String {
-        guard let progress = row.progress, progress.total > 0, row.state != .done else { return row.state.word }
-        return "\(row.state.word) \(progress.words)"
+    /// Claude Code's own word while it works ("Gestating…"), as one word with its dots.
+    static func liveWord(_ row: AgentRow) -> String? {
+        guard row.state == .working else { return nil }
+        return row.live ?? (row.activity.hasSuffix("…") && !row.activity.contains(" ") ? row.activity : nil)
+    }
+
+    /// The state on the right. Where it does not fit, it says less rather than
+    /// pushing the row out of the sidebar: first without its time, then the state alone.
+    private func label(_ now: Date) -> some View {
+        let color = row.state == .needsYou ? Theme.color(.needsYou) : row.state == .working ? Theme.accent : Theme.muted
+        return ViewThatFits(in: .horizontal) {
+            ForEach(Array([words(now), words(now, timed: false), row.state.word].enumerated()), id: \.offset) { _, text in
+                SwiftUI.Text(text).font(Crew.tiny(scale)).foregroundStyle(color).lineLimit(1).fixedSize()
+            }
+        }
+    }
+
+    private func words(_ now: Date, timed: Bool = true) -> String {
+        var word = row.state.word
+        if row.state == .working {
+            let live = Self.liveWord(row) ?? "working"
+            word = timed ? "\(live) \(Clock.short(max(now.timeIntervalSince(row.since), 0)))" : live
+        }
+        guard let progress = row.progress, progress.total > 0, row.state != .done else { return word }
+        return "\(word) \(progress.words)"
     }
 }
 

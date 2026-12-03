@@ -98,7 +98,9 @@ public struct Conversation: Equatable, Sendable {
 
     /// Takes one line of the transcript. A line that is not understood is skipped.
     public mutating func take(_ line: [String: Any], senders: Senders = Senders()) {
+        // The summary Claude Code writes when it compacts is its own, never the person's.
         guard line["isSidechain"] as? Bool != true, line["isMeta"] as? Bool != true,
+            line["isCompactSummary"] as? Bool != true, line["isVisibleInTranscriptOnly"] as? Bool != true,
             let type = line["type"] as? String, type == "user" || type == "assistant",
             let message = line["message"] as? [String: Any]
         else { return }
@@ -174,13 +176,34 @@ public struct Conversation: Equatable, Sendable {
 
     /// The person's words, without what the program or the runtime put around them.
     static func spoken(_ raw: String) -> String {
-        var text = cleanLines(raw).trimmingCharacters(in: .whitespacesAndNewlines)
-        // Hooks, commands and reminders of the program.
-        guard !text.hasPrefix("<"), !text.hasPrefix("Caveat:"), !text.hasPrefix("[Request interrupted") else { return "" }
+        var text = withoutPasteMarks(withoutReminders(cleanLines(raw))).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Hooks, commands, reminders and the compaction summary of the program.
+        guard !text.hasPrefix("<"), !text.hasPrefix("Caveat:"), !text.hasPrefix("[Request interrupted"),
+            !text.hasPrefix("This session is being continued from a previous conversation")
+        else { return "" }
         if text.hasPrefix("[Orchestrator]"), let end = text.range(of: "\n\n") {
             text = String(text[end.upperBound...])
         }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// What the person pasted, without the marks the program puts around a paste. With
+    /// them the message began with "<" and was taken for the program's own (Dec 2).
+    static func withoutPasteMarks(_ text: String) -> String {
+        text.replacingOccurrences(of: #"</?pasted_content[^>]*>"#, with: "", options: .regularExpression)
+    }
+
+    /// The program's reminders, which it may put after what the person typed.
+    static func withoutReminders(_ text: String) -> String {
+        var rest = text
+        while let open = rest.range(of: "<system-reminder>") {
+            guard let close = rest.range(of: "</system-reminder>", range: open.upperBound..<rest.endIndex) else {
+                rest.removeSubrange(open.lowerBound...)
+                break
+            }
+            rest.removeSubrange(open.lowerBound..<close.upperBound)
+        }
+        return rest
     }
 
     /// Untrusted text made safe line by line, so its lines stay.

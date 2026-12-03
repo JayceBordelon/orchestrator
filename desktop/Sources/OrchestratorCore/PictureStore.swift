@@ -26,6 +26,28 @@ public struct PictureStore: Sendable {
         return file.path
     }
 
+    /// Videos and pictures may be large, a dropped file is kept up to this.
+    public static let largestFile = 2_000_000_000
+
+    /// A copy of a file that would not last, as one promised by a drag from Photos or
+    /// a screenshot's thumbnail. Its kind stays in its name.
+    public func add(copyOf source: URL, now: Date = Date()) throws -> String {
+        let size = (try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard size <= Self.largestFile else { throw CocoaError(.fileWriteOutOfSpace) }
+        try FileManager.default.createDirectory(
+            at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        removeOld(now)
+        let ext = source.pathExtension.filter { $0.isLetter || $0.isNumber }.prefix(8)
+        let name = "picture-\(Int(now.timeIntervalSince1970 * 1000))-\(UInt32.random(in: 0...UInt32.max))" + (ext.isEmpty ? "" : ".\(ext)")
+        let file = folder.appendingPathComponent(name)
+        try FileManager.default.copyItem(at: source, to: file)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        return file.path
+    }
+
+    /// Where promised files are received before they are kept.
+    public var inbox: URL { folder.appendingPathComponent("inbox") }
+
     private func removeOld(_ now: Date) {
         let files = try? FileManager.default.contentsOfDirectory(
             at: folder, includingPropertiesForKeys: [.contentModificationDateKey])

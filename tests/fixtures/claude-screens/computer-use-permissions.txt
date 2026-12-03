@@ -1,0 +1,17 @@
+───────────────────────────────────────────────────────────────────────────
+  Computer use needs macOS permissions
+
+
+   Accessibility: ✘ not granted
+   Screen Recording: ✘ not granted
+
+   Grant the missing permissions in System Settings, then select "Try
+   again". macOS may require you to restart Claude Code after granting
+   Screen Recording.
+
+   ❯ Open System Settings → Accessibility
+     Open System Settings → Screen Recording
+     Try again
+
+
+  Enter to confirm · Esc to cancel

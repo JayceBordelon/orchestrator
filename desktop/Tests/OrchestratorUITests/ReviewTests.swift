@@ -120,7 +120,7 @@ final class ReviewTests: XCTestCase {
         spin(0.8)
         XCTAssertEqual(runtime.prompts, ["delete the old branch"])
         XCTAssertEqual(model.outbox, [])
-        XCTAssertEqual(model.draft, "delete the old branch\n\nthen push")
+        XCTAssertEqual(model.draft, "delete the old branch\nthen push")
         runtime.cut = false
         for state in [AgentState.working, .idle, .done, .working, .idle] {
             show(model, state)
@@ -142,7 +142,7 @@ final class ReviewTests: XCTestCase {
             spin(0.4)
         }
         XCTAssertEqual(runtime.prompts, [])
-        XCTAssertEqual(model.draft, "one\n\ntwo\n\nmore")
+        XCTAssertEqual(model.draft, "one\ntwo\nmore")
         XCTAssertEqual(model.notice?.contains("not certain"), true)
     }
 

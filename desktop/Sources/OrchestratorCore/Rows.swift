@@ -42,6 +42,8 @@ public struct AgentRow: Equatable, Identifiable, Sendable {
     public var progress: AgentProgress?
     /// Its model in a plain name, such as "Opus 5.5". Nil while it is not known.
     public var model: String?
+    /// Claude Code's own turning word while it works, as "Gestating…".
+    public var live: String?
 
     /// Its name as it is drawn. The name itself is a key and is never changed.
     public var shownName: String { Masked.seen(name) }
@@ -145,6 +147,7 @@ public enum RowBuilder {
                 question: state == .needsYou ? Question.detect(screen: screen) : nil,
                 terminalID: pane.terminalID))
             rows[rows.count - 1].progress = agent?.progress.map { progress(for: $0, state: state, now: now) }
+            rows[rows.count - 1].live = state == .working ? Activity.live(screen: screen) : nil
         }
         // Its parent is who opened its task, else the pane it was split from. The
         // orchestrator is nobody's parent here, and nobody is its own.
@@ -201,6 +204,8 @@ public enum RowBuilder {
         case .working: return .working
         case .done: return .done
         case .idle, .unknown:
+            // A finished turn is no finished task: with its own n below m it waits.
+            if let told = agent.progress, told.total > 0, told.done < told.total { return .idle }
             if agent.completionSeq != nil { return .done }
             let last = steps.last { Self.ofWork.contains($0.kind) || Self.begins.contains($0.kind) }?.kind
             return last == .finished ? .done : .idle

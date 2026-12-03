@@ -81,8 +81,9 @@ public final class ConversationFeed: ObservableObject {
 
 /// Answers the person gives on a question card.
 extension AppModel {
-    /// The orchestrator's own question takes the digit on its own terminal, as a
-    /// key of the person at it. Only while the question is still the one shown.
+    /// The orchestrator's own question takes the keys of its menu on its own terminal,
+    /// as a person at it would press them: a digit where the menu is numbered, the
+    /// arrows and Return where it is not. Only while the question is still the one shown.
     public func answerMaster(_ option: Int, shown: String) {
         guard store.masterState == .blocked, let id = store.master?.paneID else {
             notice = "The orchestrator does not ask any more, so nothing was sent."
@@ -92,8 +93,34 @@ extension AppModel {
             notice = "The question changed, so nothing was sent. Look at it again."
             return
         }
-        pool.host(id).send(key: String(option))
+        let keys = store.masterQuestion?.keys(for: option) ?? [String(option)]
+        let host = pool.host(id)
+        for key in keys { host.send(key: key) }
         answered[id] = shown
+        checkTaken(pane: id, shown: shown)
+    }
+
+    /// Escape on the orchestrator's own question: it is put away, nothing is chosen,
+    /// and what waits in the queue can go.
+    public func dismissMasterQuestion() {
+        guard store.masterState == .blocked, let id = store.master?.paneID else { return }
+        let shown = store.masterQuestion?.fingerprint ?? feed.conversation.asked?.id ?? ""
+        pool.host(id).send(key: "\u{1b}")
+        answered[id] = shown
+        checkTaken(pane: id, shown: shown)
+    }
+
+    /// "Answer sent" is said only while it is true. When the same question still
+    /// stands a moment later, the keys did not reach it: the card comes back.
+    private func checkTaken(pane: String, shown: String) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, self.answered[pane] == shown, self.store.masterState == .blocked,
+                (self.store.masterQuestion?.fingerprint ?? self.feed.conversation.asked?.id) == shown
+            else { return }
+            self.answered[pane] = nil
+            self.notice = "The orchestrator did not take that answer. Pick again, or dismiss the question."
+        }
     }
 
     /// An agent's question goes through the orchestrator, which passes the answer

@@ -70,7 +70,10 @@ public final class AppModel: ObservableObject {
     var sent: [String] = []
     var isSending: Bool { sending != nil }
     /// On its way. On disk before it goes, so a crash does not send it again.
-    var sending: String?
+    @Published var sending: String?
+    /// Sent and shown at once, until the transcript has it.
+    @Published var echoes: [Echo] = []
+    struct Echo: Equatable { let text: String; let at: Date }
     /// The person wants the keys in the terminal, for a menu or a picker.
     @Published public var wantsTerminal = false
     /// The height of the bar with what stands over it, and of its field.

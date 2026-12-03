@@ -25,6 +25,7 @@ struct MessageField: NSViewRepresentable {
         view.textContainer?.lineFragmentPadding = 0
         view.textContainerInset = .zero
         view.setAccessibilityLabel("Message to the orchestrator")
+        view.registerForDraggedTypes(view.readablePasteboardTypes)
         view.onHeight = { found in DispatchQueue.main.async { height = found } }
         let scroll = NSScrollView()
         scroll.drawsBackground = false
@@ -94,8 +95,24 @@ final class MessageText: NSTextView {
         pasteAsPlainText(sender)
     }
 
+    /// Files, pictures, videos and promised files can be dropped here, not only text.
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        super.readablePasteboardTypes + [.fileURL, .png, .tiff]
+            + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if AppModel.takes(sender.draggingPasteboard) { return .copy }
+        return super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if AppModel.takes(sender.draggingPasteboard) { return .copy }
+        return super.draggingUpdated(sender)
+    }
+
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        if model?.put(from: sender.draggingPasteboard) == true { return true }
+        if AppModel.takes(sender.draggingPasteboard), model?.takeDrop(sender.draggingPasteboard) == true { return true }
         return super.performDragOperation(sender)
     }
 

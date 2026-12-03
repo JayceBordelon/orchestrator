@@ -5,8 +5,29 @@ import Foundation
 public struct Question: Equatable, Sendable {
     /// The exact lines of the dialog, without its frame.
     public var text: [String]
-    /// Options that a digit answers. Empty when the dialog has none.
+    /// Options of the menu. Empty when the dialog has none.
     public var options: [String]
+    /// Whether a digit picks an option. A menu without numbers, as the one Claude
+    /// Code shows for macOS permissions, takes the arrows and Return instead.
+    public var numbered = true
+    /// The option the menu's marker stands on, from 0, when it is seen.
+    public var selected: Int?
+
+    public init(text: [String], options: [String], numbered: Bool = true, selected: Int? = nil) {
+        self.text = text
+        self.options = options
+        self.numbered = numbered
+        self.selected = selected
+    }
+
+    /// The keys that pick an option (from 1) the way the menu takes it.
+    public func keys(for option: Int) -> [String] {
+        if numbered { return [String(option)] }
+        let from = selected ?? 0
+        let step = option - 1 - from
+        let arrow = step > 0 ? "\u{1b}[B" : "\u{1b}[A"
+        return Array(repeating: arrow, count: abs(step)) + ["\r"]
+    }
 
     /// Two reads with the same fingerprint show the same question.
     public var fingerprint: String { (text + ["\u{0}"] + options).joined(separator: "\n") }
@@ -83,6 +104,7 @@ public struct Question: Equatable, Sendable {
         else { return nil }
 
         var run: [(row: Int, number: Int, text: String)] = []
+        var numbered = true
         for row in stride(from: last, through: 0, by: -1) {
             guard let (number, text) = option(lines[row]) else { continue }
             if let previous = run.last {
@@ -96,6 +118,7 @@ public struct Question: Equatable, Sendable {
         // and the rows set in beside it.
         if !(run.count >= 2 && run[0].number == 1), let rows = marked(lines, last: last) {
             run = rows.enumerated().map { (row: $0.element, number: $0.offset + 1, text: unmarked(lines[$0.element])) }
+            numbered = false
         }
         let isMenu = run.count >= 2 && run[0].number == 1
         let first = isMenu ? run[0].row : last
@@ -113,7 +136,8 @@ public struct Question: Equatable, Sendable {
         while text.first?.isEmpty == true { text.removeFirst() }
         while text.last?.isEmpty == true { text.removeLast() }
         if text.isEmpty && !isMenu { return nil }
-        return Question(text: text, options: isMenu ? run.map(\.text) : [])
+        let selected = isMenu ? run.firstIndex { isMarker(lines[$0.row]) } : nil
+        return Question(text: text, options: isMenu ? run.map(\.text) : [], numbered: isMenu ? numbered : true, selected: selected)
     }
 
     /// The rows of the menu whose row is marked, from the bottom: not the input box, a
@@ -134,6 +158,11 @@ public struct Question: Equatable, Sendable {
         while first > 0, isRow(first - 1) { first -= 1 }
         while end < last, isRow(end + 1) { end += 1 }
         return end > first ? Array(first...end) : nil
+    }
+
+    private static func isMarker(_ line: String) -> Bool {
+        let text = unframed(line)
+        return text.hasPrefix("\u{276f}") || text.hasPrefix("\u{203a}") || text.hasPrefix(">")
     }
 
     private static func unmarked(_ line: String) -> String {
@@ -164,6 +193,20 @@ public struct Question: Equatable, Sendable {
 public enum Activity {
     private static let actions: Set<Character> = ["⏺", "●", "•"]
     private static let spinners: Set<Character> = ["✻", "✳", "✶", "✢", "✽", "✺", "·", "*"]
+
+    /// The word Claude Code turns while it works, as "Gestating…", without its timer.
+    /// Nil when no such line is on the screen.
+    public static func live(screen: String) -> String? {
+        let rows = screen.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { Text.clean(String($0)).trimmingCharacters(in: .whitespaces) }
+        guard let line = rows.last(where: { $0.first.map(spinners.contains) == true && $0.contains("…") }) else { return nil }
+        let text = strip(line, spinners)
+        guard let end = text.firstIndex(of: "…") else { return nil }
+        let word = String(text[...end]).trimmingCharacters(in: .whitespaces)
+        // A word or two, never a sentence the program printed with a dot at its start.
+        guard !word.isEmpty, word.count <= 40, word.split(separator: " ").count <= 4 else { return nil }
+        return word
+    }
 
     /// What an agent does in words, or the last thing it said, as whole sentences.
     public static func line(screen: String, state: AgentState) -> String? {

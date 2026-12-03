@@ -177,7 +177,7 @@ final class MovedRuntimeTests: XCTestCase {
         XCTAssertFalse(pool.location.isWatched)
         XCTAssertFalse(pool.host("w1:p1") === host, "terminals of the old one are gone")
         XCTAssertEqual(model.outbox, [])
-        XCTAssertEqual(model.draft, "for the old one\n\nand this")
+        XCTAssertEqual(model.draft, "for the old one\nand this")
         RunLoop.main.run(until: Date().addingTimeInterval(1))
         XCTAssertFalse((old.methods + new.methods).contains("agent.prompt"))
         pool.closeAll()

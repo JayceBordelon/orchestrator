@@ -93,6 +93,10 @@ public final class SessionStore: ObservableObject {
     @Published public private(set) var masterTranscript: URL?
     /// What the orchestrator asks on its own screen, while it asks.
     @Published public private(set) var masterQuestion: Question?
+    /// Claude Code's own word for what the orchestrator does now, as "Gestating…".
+    @Published public private(set) var masterActivity: String?
+    /// When the orchestrator turned to working, for the time its working line shows.
+    @Published public private(set) var masterWorkingSince: Date?
     private var screens: [String: String] = [:]
     private var screenRevisions: [String: UInt64] = [:]
     /// A state is told before the last of its output is on the screen, so a
@@ -279,11 +283,17 @@ public final class SessionStore: ObservableObject {
             // What happened before the app looked is history, not traffic.
             if hasHistory || seenUntil != nil, wasRead { onTraffic(entries.filter { $0.atMs > seenUntil ?? 0 }) }
             seenUntil = nil
-            hasHistory = true
+            // A published value tells every view to draw again, even set to what it was:
+            // only what changed is set, so a quiet second draws nothing.
+            if !hasHistory { hasHistory = true }
             wasRead = true
-            journal.append(contentsOf: entries)
-            if journal.count > 4000 { journal.removeFirst(journal.count - 4000) }
-        } else if journal.isEmpty {
+            if !entries.isEmpty {
+                var grown = journal
+                grown.append(contentsOf: entries)
+                if grown.count > 4000 { grown.removeFirst(grown.count - 4000) }
+                journal = grown
+            }
+        } else if journal.isEmpty, hasHistory {
             hasHistory = false
         }
         self.snapshot = snapshot
@@ -461,8 +471,9 @@ public final class SessionStore: ObservableObject {
         let resting = snapshot.agents.filter { $0.agentStatus != .working && $0.agentStatus != .blocked }
         let next = resting.isEmpty ? nil : resting[turn % resting.count].paneID
         let wanted = snapshot.agents.filter {
-            // The orchestrator's own screen only while it asks, for its question.
-            $0.paneID == snapshot.masterPane?.paneID ? $0.agentStatus == .blocked : ($0.agentStatus == .blocked || screenRevisions[$0.paneID] != $0.revision
+            // The orchestrator's own screen only while it asks, for its question, and
+            // while it works, for the word it turns.
+            $0.paneID == snapshot.masterPane?.paneID ? ($0.agentStatus == .blocked || $0.agentStatus == .working) : ($0.agentStatus == .blocked || screenRevisions[$0.paneID] != $0.revision
                     || $0.agentStatus == .working || $0.paneID == next || settling[$0.paneID]?.reads ?? 0 > 0)
         }
         let api = self.api
@@ -549,9 +560,14 @@ public final class SessionStore: ObservableObject {
         if master != snapshot.masterPane { master = snapshot.masterPane }
         let state = snapshot.agents.first { $0.paneID == snapshot.masterPane?.paneID }?
             .agentStatus ?? .unknown
-        if masterState != state { masterState = state }
+        if masterState != state {
+            masterWorkingSince = state == .working ? Date() : nil
+            masterState = state
+        }
         let asks = state == .blocked ? snapshot.masterPane.flatMap { screens[$0.paneID] }.flatMap(Question.detect) : nil
         if masterQuestion != asks { masterQuestion = asks }
+        let doing = state == .working ? snapshot.masterPane.flatMap { screens[$0.paneID] }.flatMap(Activity.live) : nil
+        if masterActivity != doing { masterActivity = doing }
         announce(snapshot)
     }
 
@@ -569,7 +585,7 @@ public final class SessionStore: ObservableObject {
 
     // MARK: Actions. Each one is a click or a key of the user.
 
-    public func dismissAnswerProblem() { answerProblem = nil }
+    public func dismissAnswerProblem() { if answerProblem != nil { answerProblem = nil } }
 
     @discardableResult
     public func perform(
@@ -636,9 +652,10 @@ public final class SessionStore: ObservableObject {
     public func show(
         phase: Phase, rows: [AgentRow], journal: [JournalEntry], master: PaneInfo?,
         masterState: AgentState, hasHistory: Bool = true, problem: String? = nil,
-        masterQuestion: Question? = nil, masterTranscript: URL? = nil
+        masterQuestion: Question? = nil, masterTranscript: URL? = nil, masterActivity: String? = nil
     ) {
         self.masterQuestion = masterQuestion
+        self.masterActivity = masterActivity
         self.masterTranscript = masterTranscript
         self.phase = phase
         self.rows = rows

@@ -14,7 +14,20 @@ enum Markdown {
         case rule
     }
 
+    /// Parsed once per text: a reply is drawn again on every change of the window,
+    /// and parsing it each time made scrolling and typing lag.
+    private final class Boxed<T>: NSObject { let value: T; init(_ value: T) { self.value = value } }
+    private nonisolated(unsafe) static let blockCache: NSCache<NSString, Boxed<[Block]>> = { let c = NSCache<NSString, Boxed<[Block]>>(); c.countLimit = 600; return c }()
+    private nonisolated(unsafe) static let inlineCache: NSCache<NSString, Boxed<AttributedString>> = { let c = NSCache<NSString, Boxed<AttributedString>>(); c.countLimit = 4000; return c }()
+
     static func blocks(_ text: String) -> [Block] {
+        if let kept = blockCache.object(forKey: text as NSString) { return kept.value }
+        let made = parse(text)
+        blockCache.setObject(Boxed(made), forKey: text as NSString)
+        return made
+    }
+
+    private static func parse(_ text: String) -> [Block] {
         var out: [Block] = []
         var paragraph: [String] = []
         var code: [String]?
@@ -90,6 +103,13 @@ enum Markdown {
 
     /// Bold, italics, code spans and links in a line.
     static func inline(_ text: String) -> AttributedString {
+        if let kept = inlineCache.object(forKey: text as NSString) { return kept.value }
+        let made = parseInline(text)
+        inlineCache.setObject(Boxed(made), forKey: text as NSString)
+        return made
+    }
+
+    private static func parseInline(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
         var found = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
         for run in found.runs where run.inlinePresentationIntent?.contains(.code) == true {
@@ -101,9 +121,11 @@ enum Markdown {
 }
 
 /// A reply of the orchestrator, as a page.
-struct MarkdownText: View {
+struct MarkdownText: View, Equatable {
     let text: String
     var color = Theme.text
+
+    static func == (a: MarkdownText, b: MarkdownText) -> Bool { a.text == b.text && a.color == b.color }
     @Environment(\.textScale) private var scale
 
     var body: some View {
