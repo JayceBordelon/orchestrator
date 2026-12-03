@@ -95,6 +95,7 @@ final class StageTrace {
         guard let bench, let bridge = bench.bridge else { return }
         dumps += 1
         let number = dumps
+        bench.catchUpAll()
         let open = bench.tabs.filter { $0.body == .text }.map(\.id)
         var texts: [String: Any] = [:]
         var left = open.count

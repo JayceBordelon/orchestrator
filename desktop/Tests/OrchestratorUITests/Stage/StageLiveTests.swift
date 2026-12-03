@@ -85,7 +85,7 @@ final class StageLiveTests: XCTestCase {
         try write(readme, "# checkout-web\n\nNow with tax.\n")
         story.wait(for: "both changes to be marked", seconds: 5) { rig.bench.unseen[types] == 1 && rig.bench.unseen[readme] == 1 }
         story.expect(rig.bench.active ?? "", cart, "the editor stays on cart.ts")
-        story.expect(text(rig, types), "export type Item = { name: string; price: number; qty: number; taxed: boolean };\n", "the open file that is not in front has the new text already")
+        story.expect(text(rig, types), "export type Item = { name: string; price: number; qty: number };\n", "the page is not given the change yet: nobody looks at that file, so its writes are not put in one by one")
         story.when("types.ts changes a second time")
         try write(types, "export type Item = { name: string; price: number; qty: number; taxed: boolean };\n// more\n")
         story.wait(for: "the second change to be counted", seconds: 5) { rig.bench.unseen[types] == 2 }
@@ -94,6 +94,7 @@ final class StageLiveTests: XCTestCase {
         story.when("he looks at types.ts")
         rig.bench.select(types, focus: false)
         story.expect(rig.bench.unseen[types], nil, "its mark is gone")
+        story.expect(text(rig, types), "export type Item = { name: string; price: number; qty: number; taxed: boolean };\n// more\n", "and the file comes to the front with its newest text, both changes in it")
         story.expect(rig.bench.unseen[readme], 1, "the mark of the file he has not looked at stays")
         rig.bench.open(readme, focus: false)
         story.expect(rig.bench.unseen[readme], nil, "until he opens it")

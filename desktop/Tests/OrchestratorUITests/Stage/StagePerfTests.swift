@@ -297,6 +297,7 @@ final class StagePerfTests: XCTestCase {
         // Everything written is given time to arrive, then the editor must have what the disk has.
         let end = Date().addingTimeInterval(1.5)
         while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        bench.catchUpAll()
         for target in targets {
             let disk = (try? String(contentsOfFile: target.path, encoding: .utf8)) ?? "<not readable>"
             let name = (target.path as NSString).lastPathComponent

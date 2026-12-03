@@ -193,6 +193,23 @@ final class Workbench: ObservableObject {
     private var treeRefresh: Task<Void, Never>?
     private var staleFolders: Set<String> = []
 
+    /// Files that are open and not in front whose newest text the page does not have
+    /// yet. A file nobody looks at is not given every write of an agent one by one: it
+    /// gets the newest text when it comes to the front.
+    private var behind: [String: String] = [:]
+
+    /// Gives the page the newest text of a file that is behind.
+    private func catchUp(_ path: String) {
+        guard let text = behind.removeValue(forKey: path), let bridge else { return }
+        bridge.tell(.replace(id: path, text: text)) { [weak self] reply in
+            if reply.reason == "dirty" { self?.hold(path, text, nil) }
+        }
+    }
+
+    /// Every file that is behind gets its newest text now, for what reads the page's
+    /// texts from outside.
+    func catchUpAll() { for path in Array(behind.keys) { catchUp(path) } }
+
     /// In a test run that asks for it: what the stage showed, written down.
     private var trace: StageTrace?
 
@@ -271,7 +288,10 @@ final class Workbench: ObservableObject {
         active = id
         look(id)
         if changed { tabsChanged() }
-        if tab.body == .text { bridge?.tell(.show(id: id, line: line, focus: focus)) }
+        if tab.body == .text {
+            catchUp(id)
+            bridge?.tell(.show(id: id, line: line, focus: focus))
+        }
     }
 
     func close(_ id: String) {
@@ -282,6 +302,7 @@ final class Workbench: ObservableObject {
         withAnimation(Stage.Motion.ease(Stage.Motion.quick, reduced: Self.reduced)) { _ = tabs.remove(at: at) }
         dirty.remove(id)
         conflicts[id] = nil
+        behind[id] = nil
         seenText[id] = nil
         if comparing == id { comparing = nil }
         watcher?.untrack(id)
@@ -387,6 +408,7 @@ final class Workbench: ObservableObject {
         switch effect {
         case let .apply(text, _):
             // What waited goes in now that his text is the saved one again.
+            behind[path] = nil
             bridge?.tell(.replace(id: path, text: text))
         case let .replaceEditor(text):
             bridge?.tell(.replace(id: path, text: text, force: true))
@@ -576,7 +598,17 @@ final class Workbench: ObservableObject {
             if state != conflicts[path] { conflicts[path] = state == FileConflict() ? nil : state }
             if effects.isEmpty { trace?.note("held", ["path": path, "agent": name ?? "", "sha": StageTrace.sha(new)]) }
             for effect in effects {
-                if case .apply = effect { put(path, new, diff, agent: name, follow: follows, heard: change.at) } else { run(effect, path) }
+                guard case .apply = effect else {
+                    run(effect, path)
+                    continue
+                }
+                if path == active {
+                    put(path, new, diff, agent: name, follow: follows, heard: change.at)
+                } else {
+                    // Not in front: it gets the newest text when it is shown.
+                    behind[path] = new
+                    Self.onScreen?(path, Date().timeIntervalSince(change.at))
+                }
             }
         }
         if unclaimed.count > 200 { unclaimed = unclaimed.filter { change.at.timeIntervalSince($0.value.at) < Attributor.window } }

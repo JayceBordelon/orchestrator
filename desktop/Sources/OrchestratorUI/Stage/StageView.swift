@@ -1,6 +1,7 @@
 import AppKit
 import OrchestratorCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// How far the conversation stands from the edges of what holds it. Narrower in the rail.
 private struct GutterKey: EnvironmentKey { static let defaultValue: CGFloat = 28 }
@@ -46,6 +47,7 @@ struct StageView: View {
                         TabBar(bench: bench)
                         Hairline()
                         ChoiceBar(bench: bench)
+                        NoticeBar(bench: bench)
                         EditorArea(bench: bench)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -186,6 +188,30 @@ struct ChoiceBar: View {
             .fixedSize()
             .help(hint)
             .accessibilityHint(hint)
+    }
+}
+
+/// Something the stage has to say about a file: it could not be saved, or it changed
+/// into something that can not be shown. It stays until he dismisses it.
+struct NoticeBar: View {
+    @ObservedObject var bench: Workbench
+    @Environment(\.textScale) private var scale
+
+    var body: some View {
+        if let words = bench.notice {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                SwiftUI.Text(words).font(Stage.label(scale)).foregroundStyle(Theme.color(.needsYou))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Dismiss") { bench.notice = nil }
+                    .buttonStyle(.plain).font(Stage.label(scale)).foregroundStyle(Theme.muted)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .overlay(alignment: .bottom) { Hairline() }
+            .probe("notice")
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(words)
+        }
     }
 }
 
@@ -429,8 +455,32 @@ struct FileTreeView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Stage.chrome)
+        // A folder dropped here opens as a project in a window of its own, a file opens in a tab.
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            var took = false
+            for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                took = true
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    DispatchQueue.main.async { MainActor.assumeIsolated { FileTreeView.dropped(url, on: bench) } }
+                }
+            }
+            return took
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Files of \(bench.project.name)")
+    }
+
+    /// What a dropped file or folder does. Said in words where a folder can not be opened.
+    static func dropped(_ url: URL, on bench: Workbench) {
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) else { return }
+        guard isFolder.boolValue else { return bench.open(url.path) }
+        if let windows = AppModel.windows {
+            if case let .refused(why) = windows.open(url.path) { bench.notice = why }
+        } else {
+            bench.notice = "This window can not open another folder."
+        }
     }
 
     private func word(_ text: String) -> some View {

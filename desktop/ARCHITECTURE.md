@@ -152,11 +152,31 @@ commands of the menu act on the window in front.
   `NotebookEdit`). `Attributor` joins a change on disk to the entry for the same file within
   two seconds. The entry often comes a moment after the change, so the flag with the
   agent's name comes then (`flag`). No entry means it changed on disk some other way.
-- His unsaved text is never written over. The page refuses a change to a file he has
-  typed in (`dirty`), and the change waits in `Workbench.incoming`.
+- Him editing. The page gives his text to be written on Command S and one second after
+  his last key (`save`), and `Workbench.write` writes it in place. Before it writes it
+  looks at the disk, so a write of an agent that the system has not told yet is not
+  written over.
+- He and an agent in one file. `FileConflict` (pure, a table of states with its test) is
+  the rule: text he has not saved is never written over, and what is on disk is never
+  written over by his text, unless he says so. A change to a file he has unsaved text
+  in waits (`Workbench.held`), and `ChoiceBar` over the editor lets him see both side by
+  side, take theirs (one step he can undo) or keep his. Nothing is saved by itself while
+  the bar is up. A file deleted under his text keeps the text. Command D shows what
+  changed since he last looked at the file (`seenText`: the text when he opened it, left
+  it, or last moved in it).
+- Command L puts the selected lines into the entry box as a chip (`FileReference`,
+  `path:first-last`), which goes with the message as files do. It sends nothing.
 - Following. The editor goes to where an agent writes (`Workbench.follow`). Anything he
   does in the editor himself pauses that, and Command Shift F or the eye goes on with it.
-  The page never scrolls to a line that is in view already.
+  The page never scrolls to a line that is in view already, and following stays with one
+  file for `Stage.Motion.stay`, so several agents that write at once do not make the
+  editor jump between their files (which also grew the page's memory without end).
+- What changes with every write (`StageMarks`: the counts of unseen changes, the file an
+  agent is in) is an object of its own, watched by the dots and the agents' rows and
+  published only when what is drawn changes. A write never draws the window again.
+- A file he never typed in keeps no undo history of what agents write (`applyEdits`), a
+  file he typed in keeps their changes as steps over his own. No language service runs
+  until there is a language server: each would hold every open file in a worker.
 - Performance, beyond the rules above. Monaco does what can wait in idle time, which
   WebKit does not have, so the page gives it a short slice after each frame in which he
   did nothing (`installIdle` in `editor.js`). Without that it takes 15 ms at a time.
@@ -211,8 +231,12 @@ and `EditorApplyTests` drive the real page headless through the bridge. `StageLi
 write real files and look at the real page. `StageMatrixTests` lays the stage out at every
 window size and reads it as VoiceOver does. `StagePerfTests` counts frames on the whole
 window while agents write files: out of sight it proves that nothing is lost, and in front
-on the display (`scripts/stage-perf-visible`, only while nobody is at the Mac and it is on
-the charger) every smoothness budget is hard.
+on the display (`scripts/stage-perf-visible`, only while nobody is at the Mac, the screen is
+unlocked and it is on the charger) every smoothness budget is hard. `StageGrowthTests`
+counts what the app and the page hold while agents write for ten minutes. `scripts/ide-e2e`
+runs real Claude Code agents in a runtime of its own and judges, from the trace the app
+writes in a test run (`StageTrace`), that every edit came to the editor with its agent's
+name, and that his unsaved text was never touched.
 
 A picture drawn by a test is no window. What only a window can show is in the script that
 `scripts/captures` runs when the person says so.
