@@ -127,7 +127,10 @@ final class Workbench: ObservableObject {
     /// How many changes each file got that he has not looked at.
     @Published private(set) var unseen: [String: Int] = [:]
     /// Where each agent wrote last: the file, the line, and when.
-    @Published private(set) var lastEdit: [String: Edit] = [:]
+    @Published private(set) var lastEdit: [String: Edit] = [:] {
+        // Said once per file an agent turns to, never per edit, so a run can be read from outside.
+        didSet { for (pane, edit) in lastEdit where oldValue[pane]?.path != edit.path { noteWriter(pane, edit) } }
+    }
     /// Where each open file stands between his text and what is on disk: a change that
     /// waits for him because he has unsaved text, or a file that is gone.
     @Published private(set) var conflicts: [String: FileConflict] = [:]

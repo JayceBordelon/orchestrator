@@ -94,6 +94,13 @@ extension Workbench {
         return out
     }
 
+    /// An agent turned to another file. The log says who writes where, and in whose
+    /// copy, so what the window knew can be told from outside it.
+    func noteWriter(_ pane: String, _ edit: Edit) {
+        let lane = lanes.place(of: edit.path).flatMap { $0.lanes.isEmpty ? nil : Self.label($0.lanes) + "'s copy" }
+        Log.shared.info("\(nameOf(pane) ?? pane) is writing in \(project.relative(edit.path))\(lane.map { " (\($0))" } ?? "")")
+    }
+
     /// The project's own path of the file in front, also while a lane's copy of it is
     /// shown, so the tree marks the row he is in.
     var frontInProject: String? { copies.first(where: \.isMine)?.id ?? active }
