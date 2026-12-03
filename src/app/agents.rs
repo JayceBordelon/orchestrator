@@ -21,6 +21,16 @@ fn valid_agent_name(name: &str) -> bool {
 
 impl App {
     pub(super) fn collect_agent_infos(&self) -> Vec<crate::api::schema::AgentInfo> {
+        self.collect_agent_infos_with(true)
+    }
+
+    /// States, names and progress without the working directories, for loops that
+    /// run every half second (see `pane_metadata_with`).
+    pub(super) fn collect_agent_infos_light(&self) -> Vec<crate::api::schema::AgentInfo> {
+        self.collect_agent_infos_with(false)
+    }
+
+    fn collect_agent_infos_with(&self, directories: bool) -> Vec<crate::api::schema::AgentInfo> {
         self.state
             .workspaces
             .iter()
@@ -30,7 +40,9 @@ impl App {
                     tab.layout
                         .pane_ids()
                         .into_iter()
-                        .filter_map(move |pane_id| self.agent_info(ws_idx, pane_id))
+                        .filter_map(move |pane_id| {
+                            self.agent_info_with(ws_idx, pane_id, directories)
+                        })
                 })
             })
             .collect()
@@ -373,13 +385,22 @@ impl App {
         ws_idx: usize,
         pane_id: crate::layout::PaneId,
     ) -> Option<crate::api::schema::AgentInfo> {
+        self.agent_info_with(ws_idx, pane_id, true)
+    }
+
+    fn agent_info_with(
+        &self,
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+        directories: bool,
+    ) -> Option<crate::api::schema::AgentInfo> {
         let ws = self.state.workspaces.get(ws_idx)?;
         let pane_state = ws.pane_state(pane_id)?;
         let terminal = self.state.terminals.get(&pane_state.attached_terminal_id)?;
         if !terminal.is_agent_terminal() {
             return None;
         }
-        let pane = self.pane_metadata(ws_idx, pane_id)?;
+        let pane = self.pane_metadata_with(ws_idx, pane_id, directories)?;
         Some(crate::api::schema::AgentInfo {
             terminal_id: pane.terminal_id,
             name: terminal.agent_name.clone(),
@@ -416,7 +437,7 @@ impl App {
         name: &str,
         except_terminal_id: &str,
     ) -> Vec<crate::api::schema::AgentInfo> {
-        self.collect_agent_infos()
+        self.collect_agent_infos_light()
             .into_iter()
             .filter(|agent| {
                 agent.name.as_deref() == Some(name) && agent.terminal_id != except_terminal_id

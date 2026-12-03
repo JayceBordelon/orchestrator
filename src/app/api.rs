@@ -75,6 +75,16 @@ impl App {
         let changed = self
             .state
             .apply_workspace_git_statuses(&self.terminal_runtimes, results);
+        // A checkout no workspace names any more is not kept: the map grew by one for
+        // every checkout ever used, and is cloned whole into each refresh.
+        let named: std::collections::HashSet<&std::path::Path> = self
+            .state
+            .workspaces
+            .iter()
+            .map(|ws| ws.cached_git_status_key.as_path())
+            .collect();
+        self.git_status_cache
+            .retain(|key, _| named.contains(key.as_path()));
         if changed {
             self.render_dirty.request_generic();
             self.render_notify.notify_one();

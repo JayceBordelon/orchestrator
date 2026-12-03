@@ -55,7 +55,15 @@ pub(super) struct ActiveAgentStatusChangedSubscription {
     last_sequence: u64,
     initial_event: Option<PaneAgentStatusChangedEvent>,
     request_prefix: String,
+    /// When the last snapshot was taken while no event came. Status and presentation
+    /// changes arrive as events; the snapshot only catches what they miss, so it is
+    /// taken at most every `SNAPSHOT_FLOOR`, not on every 100 ms tick of every pane.
+    last_snapshot_at: Option<std::time::Instant>,
 }
+
+/// The least time between two fallback snapshots of one agent-status subscription.
+/// Every tick took one before: about 10 `pane.get` a second per pane, idle or not.
+const SNAPSHOT_FLOOR: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub(super) struct ActiveScrollChangedSubscription {
     pane_id: String,
@@ -225,6 +233,7 @@ impl ActiveSubscription {
 
                 Ok(Self::AgentStatusChanged(Box::new(
                     ActiveAgentStatusChangedSubscription {
+                        last_snapshot_at: None,
                         pane_id: probe.pane_id,
                         status_filter: agent_status,
                         last_status: Some(last_status),
@@ -298,6 +307,8 @@ impl ActiveSubscription {
             }
             Self::AgentStatusChanged(subscription) => {
                 let events = subscription_events_after(event_hub, subscription.last_sequence)?;
+                // Something happened (a pane closed, say): the snapshot is taken at once.
+                let anything = !events.is_empty();
                 let mut matching = Vec::new();
                 for (sequence, event) in events {
                     subscription.last_sequence = sequence;
@@ -306,8 +317,10 @@ impl ActiveSubscription {
                     }
                 }
                 if matching.is_empty() {
-                    if let Some(event) =
-                        subscription.poll_snapshot(api_tx, event_hub).ok().flatten()
+                    if let Some(event) = subscription
+                        .poll_snapshot(api_tx, event_hub, anything)
+                        .ok()
+                        .flatten()
                     {
                         matching.push(serde_json::to_value(event).map_err(event_encoding_error)?);
                     }
@@ -408,14 +421,16 @@ impl ActiveAgentStatusChangedSubscription {
         api_tx: &ApiRequestSender,
         event_hub: &EventHub,
     ) -> Result<Option<SubscriptionEventEnvelope>, ErrorResponse> {
+        let mut anything = false;
         for (sequence, event) in event_hub.events_after(self.last_sequence) {
+            anything = true;
             self.last_sequence = sequence;
             if let Some(event) = self.event_from_history(event) {
                 return Ok(Some(event));
             }
         }
 
-        self.poll_snapshot(api_tx, event_hub)
+        self.poll_snapshot(api_tx, event_hub, anything)
     }
 
     fn event_from_history(
@@ -468,10 +483,13 @@ impl ActiveAgentStatusChangedSubscription {
         })
     }
 
+    /// `anything`: events came since the last poll, so the snapshot is taken now,
+    /// whatever the floor says. Only quiet ticks wait for `SNAPSHOT_FLOOR`.
     fn poll_snapshot(
         &mut self,
         api_tx: &ApiRequestSender,
         event_hub: &EventHub,
+        anything: bool,
     ) -> Result<Option<SubscriptionEventEnvelope>, ErrorResponse> {
         if event_hub.current_sequence() != self.last_sequence {
             return Ok(None);
@@ -482,6 +500,14 @@ impl ActiveAgentStatusChangedSubscription {
             }));
         }
 
+        if !anything
+            && self
+                .last_snapshot_at
+                .is_some_and(|at| at.elapsed() < SNAPSHOT_FLOOR)
+        {
+            return Ok(None);
+        }
+        self.last_snapshot_at = Some(std::time::Instant::now());
         let before_snapshot_sequence = self.last_sequence;
         let pane = pane_get(
             format!("{}:pane", self.request_prefix),
@@ -807,6 +833,7 @@ mod tests {
             let event_hub = EventHub::default();
             let mut subscription = ActiveSubscription::AgentStatusChanged(Box::new(
                 ActiveAgentStatusChangedSubscription {
+                    last_snapshot_at: None,
                     pane_id: "pane_1".into(),
                     status_filter: filtered.then_some(AgentStatus::Working),
                     last_status: Some(AgentStatus::Working),
@@ -897,6 +924,7 @@ mod tests {
     fn agent_status_subscription_replays_queued_metadata_set_and_expiry_events() {
         let event_hub = EventHub::default();
         let mut subscription = ActiveAgentStatusChangedSubscription {
+            last_snapshot_at: None,
             pane_id: "pane_1".into(),
             status_filter: None,
             last_status: Some(AgentStatus::Working),
@@ -934,6 +962,7 @@ mod tests {
     fn agent_status_subscription_prefers_setup_window_events_over_initial_snapshot() {
         let event_hub = EventHub::default();
         let mut subscription = ActiveAgentStatusChangedSubscription {
+            last_snapshot_at: None,
             pane_id: "pane_1".into(),
             status_filter: Some(AgentStatus::Working),
             last_status: Some(AgentStatus::Working),
@@ -979,6 +1008,7 @@ mod tests {
     fn agent_status_subscription_emits_setup_window_event_already_reflected_by_probe() {
         let event_hub = EventHub::default();
         let mut subscription = ActiveAgentStatusChangedSubscription {
+            last_snapshot_at: None,
             pane_id: "pane_1".into(),
             status_filter: Some(AgentStatus::Working),
             last_status: Some(AgentStatus::Working),

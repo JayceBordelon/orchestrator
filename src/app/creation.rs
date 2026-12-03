@@ -359,6 +359,19 @@ impl App {
         ws_idx: usize,
         pane_id: crate::layout::PaneId,
     ) -> Option<crate::api::schema::PaneInfo> {
+        self.pane_metadata_with(ws_idx, pane_id, true)
+    }
+
+    /// Without `directories` the two working directories are left out: each asks the
+    /// kernel about the pane's processes, and loops that only need states and names
+    /// ran them for every agent twice a second (AGENTS.md: no process inspection in
+    /// loops that scale with panes).
+    pub(super) fn pane_metadata_with(
+        &self,
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+        directories: bool,
+    ) -> Option<crate::api::schema::PaneInfo> {
         let ws = self.state.workspaces.get(ws_idx)?;
         let pane = ws.pane_state(pane_id)?;
         let terminal = self.state.terminals.get(&pane.attached_terminal_id)?;
@@ -375,12 +388,20 @@ impl App {
             workspace_id: self.public_workspace_id(ws_idx),
             tab_id: self.public_tab_id(ws_idx, tab_idx)?,
             focused,
-            cwd: ws.tabs[tab_idx]
-                .cwd_for_pane(pane_id, &self.state.terminals, &self.terminal_runtimes)
-                .map(|cwd| cwd.display().to_string()),
-            foreground_cwd: ws.tabs[tab_idx]
-                .foreground_cwd_for_pane(pane_id, &self.terminal_runtimes)
-                .map(|cwd| cwd.display().to_string()),
+            cwd: directories
+                .then(|| {
+                    ws.tabs[tab_idx]
+                        .cwd_for_pane(pane_id, &self.state.terminals, &self.terminal_runtimes)
+                        .map(|cwd| cwd.display().to_string())
+                })
+                .flatten(),
+            foreground_cwd: directories
+                .then(|| {
+                    ws.tabs[tab_idx]
+                        .foreground_cwd_for_pane(pane_id, &self.terminal_runtimes)
+                        .map(|cwd| cwd.display().to_string())
+                })
+                .flatten(),
             restore_error: terminal.restore_error.clone(),
             label: terminal.manual_label.clone(),
             agent: terminal.effective_agent_label().map(str::to_string),

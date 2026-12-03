@@ -1,3 +1,6 @@
+/// Pushed keyboard modes kept at most.
+const KITTY_STACK_MOST: usize = 16;
+
 /// Handoff-only record of the keyboard modes a pane's app requested, so an
 /// update handoff can replay the full Kitty keyboard stack into the new server.
 /// It is never consulted for live input: libghostty owns keyboard state and
@@ -111,6 +114,11 @@ impl KittyKeyboardTracker {
         match kind {
             b'>' => {
                 let flags = parse_kitty_keyboard_flags(rest);
+                // A program killed inside a long-lived shell leaves its pushes behind:
+                // the oldest go, so the stack (and its replay) stays small.
+                if self.stack.len() >= KITTY_STACK_MOST {
+                    self.stack.remove(0);
+                }
                 self.stack.push(self.flags);
                 self.flags = flags;
             }

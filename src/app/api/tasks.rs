@@ -67,7 +67,7 @@ impl App {
 
     fn live_agents(&self) -> Vec<Seen> {
         let master = self.master_public_pane();
-        self.collect_agent_infos()
+        self.collect_agent_infos_light()
             .into_iter()
             .filter(|info| Some(&info.pane_id) != master.as_ref())
             .map(|info| Seen {

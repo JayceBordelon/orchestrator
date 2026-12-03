@@ -101,7 +101,7 @@ impl App {
     /// Who works, and who waits for a job of its own.
     fn awake_holders(&self) -> Vec<String> {
         let now = now_ms();
-        self.collect_agent_infos()
+        self.collect_agent_infos_light()
             .into_iter()
             .filter_map(|info| {
                 let works = info.agent_status == AgentStatus::Working;
@@ -122,7 +122,7 @@ impl App {
         let now = now_ms();
         // The screens are read only after a sleep.
         let watched = self.after_sleep.reads_screens();
-        self.collect_agent_infos()
+        self.collect_agent_infos_light()
             .into_iter()
             .map(|info| {
                 let name = info.name.unwrap_or_else(|| info.pane_id.clone());

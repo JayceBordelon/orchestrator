@@ -1012,6 +1012,9 @@ impl HeadlessServer {
 
     fn remove_client(&mut self, client_id: u64) -> bool {
         self.disconnect_native_graphics(client_id);
+        // Every attach is a new client id, so what was noted of a gone one is never used.
+        self.answers_noted
+            .retain(|(client, _), _| *client != client_id);
         let disconnected_focus = self
             .clients
             .get(&client_id)
@@ -3372,7 +3375,12 @@ impl HeadlessServer {
             crate::layout::PaneId,
             crate::detect::AgentState,
             Option<String>,
-        )> = {
+        )> = if !api::request_changes_ui(&msg.request) {
+            // A request that changes nothing can not change an agent's state: it is not
+            // copied for every pane on every read (pane.get alone came 10 times a second
+            // per pane from the app's subscriptions).
+            Vec::new()
+        } else {
             let terminals = &self.app.state.terminals;
             self.app
                 .state
