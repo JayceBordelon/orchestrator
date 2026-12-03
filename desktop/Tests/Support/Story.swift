@@ -141,3 +141,14 @@ public enum Budgets {
         try? handle.close()
     }
 }
+
+extension Story {
+    /// Where two texts first differ, in words, for a failure that names the place.
+    public static func firstDifference(_ expected: String, _ actual: String) -> String {
+        let a = expected.components(separatedBy: "\n"), b = actual.components(separatedBy: "\n")
+        for index in 0..<min(a.count, b.count) where a[index] != b[index] {
+            return "line \(index + 1) differs: expected \(a[index].debugDescription), actual \(b[index].debugDescription) (\(a.count) and \(b.count) lines)"
+        }
+        return a.count == b.count ? "they are the same" : "expected \(a.count) lines, actual \(b.count) lines, the same up to the shorter one"
+    }
+}

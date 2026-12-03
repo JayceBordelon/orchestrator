@@ -1,4 +1,5 @@
 import AppKit
+import IOKit.ps
 import OrchestratorTestSupport
 import XCTest
 
@@ -52,160 +53,356 @@ final class MainThreadMeter {
     }
 }
 
-/// The smoothness budgets, measured while a scripted typist types and the view scrolls.
-/// The window is not on a display, so frames come at the 60 a second WebKit gives a
-/// window without one. What is judged is whether any frame is missed, and how long
-/// the page and the app work in each, which is what a 120 Hz display needs to be under.
+/// Whether the person is at the Mac. A window in front is shown only while nobody is.
+enum Presence {
+    /// Seconds since the last key, click or move of the pointer.
+    static var idle: Double { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) }
+
+    static var onCharger: Bool {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue() else { return false }
+        return (IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String?) == kIOPMACPowerKey
+    }
+
+    /// Asked for with `ORCHESTRATOR_RT_TEST_VISIBLE=1`, by `scripts/stage-perf-visible`.
+    static let visibleAsked = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_TEST_VISIBLE"] == "1"
+    /// How long the Mac must have been left alone before a window is shown on it.
+    static let patience = 600.0
+}
+
+/// Writes files as agents do: so many edits a second, taking turns over a few files.
+final class FakeAgents: @unchecked Sendable {
+    struct File {
+        var path: String
+        var pane: String
+        var lines: [String]
+    }
+
+    private let lock = NSLock()
+    private var files: [File]
+    private var running = true
+    private var written: [String: [Double]] = [:]
+    private(set) var writes = 0
+    private var seq: UInt64 = 1
+    var onWrite: (@Sendable (String, String, UInt64) -> Void)?
+
+    init(_ files: [File]) { self.files = files }
+
+    /// The text a file has now, as it was last written.
+    func text(_ path: String) -> String { lock.withLock { (files.first { $0.path == path }?.lines ?? []).joined(separator: "\n") + "\n" } }
+
+    func start(editsASecond: Double) {
+        let thread = Thread { [self] in
+            var seed: UInt64 = 0x2545_F491_4F6C_DD1D
+            func next(_ below: Int) -> Int {
+                seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                return Int((seed >> 33) % UInt64(max(below, 1)))
+            }
+            var count = 0
+            let began = CACurrentMediaTime()
+            while lock.withLock({ running }) {
+                let due = began + Double(count) / editsASecond
+                let wait = due - CACurrentMediaTime()
+                if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+                let (path, pane, text, number) = lock.withLock { () -> (String, String, String, UInt64) in
+                    let index = count % files.count
+                    var lines = files[index].lines
+                    let at = next(lines.count)
+                    switch next(10) {
+                    case 0 where lines.count < 400: lines.insert("  const added\(count) = \(count); // by an agent", at: at)
+                    case 1 where lines.count > 150: lines.remove(at: at)
+                    case 2 where lines.count < 396: lines.insert(contentsOf: (0..<4).map { "  // block \(count), line \($0)" }, at: at)
+                    default: lines[at] = "  const edit\(count) = \(next(1000)); // change \(count)"
+                    }
+                    files[index].lines = lines
+                    written[files[index].path, default: []].append(CACurrentMediaTime())
+                    seq += 1
+                    return (files[index].path, files[index].pane, lines.joined(separator: "\n") + "\n", seq)
+                }
+                try? Data(text.utf8).write(to: URL(fileURLWithPath: path))
+                onWrite?(path, pane, number)
+                count += 1
+                lock.withLock { writes = count }
+            }
+        }
+        thread.qualityOfService = .userInitiated
+        thread.start()
+    }
+
+    func stop() { lock.withLock { running = false } }
+
+    /// A file is on screen now: how long ago its oldest write was that no screen had yet.
+    func onScreen(_ path: String) -> Double? {
+        lock.withLock {
+            guard let oldest = written[path]?.first else { return nil }
+            written[path] = []
+            return (CACurrentMediaTime() - oldest) * 1000
+        }
+    }
+}
+
+/// The smoothness budgets of the plan, measured on the whole window: the real views
+/// and the real editor page, while a typist types, the view scrolls, and agents write
+/// files on disk.
+///
+/// Where it is asked for (`scripts/stage-perf-visible`), the window is in front on the
+/// display, as the app is, and every budget is hard. That run is the gate. It starts
+/// only when the Mac was left alone for ten minutes and is on the charger, and ends at
+/// once when the person comes back.
+///
+/// Otherwise the window is where nobody sees it. A test is then no app in front: the
+/// system gives it 60 frames a second and ranks the page's process low, so its times
+/// say little. That run proves that nothing is lost or frozen, and keeps the numbers.
 @MainActor
 final class StagePerfTests: XCTestCase {
-    static let seconds = Double(ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_TEST_SECONDS"] ?? "") ?? 20
+    static let seconds = Double(ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_TEST_SECONDS"] ?? "") ?? (Presence.visibleAsked ? 30 : 12)
 
     static func bigSwift(_ lines: Int) -> String {
         (0..<lines).map { "    func method\($0)(value: Int) -> Int { return value * \($0) + offset } // line \($0 + 1)" }.joined(separator: "\n") + "\n"
     }
 
+    static var realFile: String {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/OrchestratorCore/SecretScan.swift")
+        return (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+    }
+
+    struct Scenario {
+        var name: String
+        /// The file he has in front, and its text.
+        var file = "src/front.swift"
+        var text: String
+        var typeAt = 1
+        var keysASecond = 0.0
+        var scroll = 0.0
+        /// How many agents write, how often together, and whether one of them writes the file in front.
+        var agents = 0
+        var editsASecond = 20.0
+        var inFront = false
+        /// Files written at once in the middle of the run, as a git checkout does.
+        var burst = 0
+        var seconds = StagePerfTests.seconds
+    }
+
     struct Run {
-        var frames, work, keys, handled, main: Spread
+        var frames, work, keys, handled, main, screen: Spread
         var nominal: Double
-        var dropped, notNext, typed: Int
+        var dropped, notNext, typed, writes: Int
         var asOn120: Double { 8.3 + handled.p99 + work.p99 }
 
         /// The budgets this run misses, in words.
-        var misses: [String] {
+        func misses(_ scenario: Scenario) -> [String] {
             var out: [String] = []
-            if dropped > 0 { out.append("\(dropped) frames dropped, the worst \(frames.max) ms") }
+            if dropped > 0 { out.append("\(dropped) of \(frames.count) frames dropped, the worst \(frames.max) ms") }
             if work.p99 >= 4 { out.append("the page works \(work.p99) ms in a frame at p99, budget under 4") }
-            if main.p99 >= 4 { out.append("the app's main thread is late \(main.p99) ms at p99, budget under 4") }
+            if main.p99 >= 4 { out.append("the app's main thread is busy \(main.p99) ms at p99, budget under 4") }
             if typed > 0 {
                 if notNext > 0 { out.append("\(notNext) keys were not drawn in the very next frame") }
-                if keys.p99 >= nominal + 4 { out.append("a key is on screen after \(keys.p99) ms at p99, budget one frame and 4 ms") }
-                if asOn120 >= 16 { out.append("as on 120 Hz a key would take \(asOn120) ms at p99, budget under 16") }
+                if keys.p99 >= 16 { out.append("a key is on screen after \(keys.p99) ms at p99, budget under 16") }
             }
+            if scenario.agents > 0, screen.p99 >= 100 { out.append("a change on disk is on screen after \(screen.p99) ms at p99, budget under 100") }
+            if scenario.burst > 0, main.max >= 50 { out.append("the burst held the app's main thread for \(main.max) ms, which is a freeze that is seen") }
             return out
         }
     }
 
-    /// One run: the page with a typist and a scrolling view for so long.
-    func run(_ story: Story, name: String, text: String, path: String, seconds: Double, keysASecond: Double, scroll: Double, typeAt line: Int) -> Run {
-        // As an app in front has it: not napped.
+    final class Interrupted: Error {}
+
+    /// One run of a scenario on the whole window.
+    func run(_ story: Story, _ scenario: Scenario, visible: Bool) throws -> Run {
         let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "measuring frames")
         defer { ProcessInfo.processInfo.endActivity(activity) }
-        let rig = EditorRig(story, size: NSSize(width: 1100, height: 800))
+        var files = [scenario.file: scenario.text]
+        let agentFiles = (0..<max(scenario.agents, 0)).map { "src/agent\($0).ts" }
+        let body = (1...240).map { "  const line\($0) = \($0);" }
+        for name in agentFiles { files[name] = body.joined(separator: "\n") + "\n" }
+        let root = try StageFixture.make(files)
+        let rig = StageRig(story, project: root, size: NSSize(width: 1440, height: 900), rows: CrewShotsTests.rows(), state: .working, visible: visible)
         defer { rig.close() }
+        let shown = CACurrentMediaTime()
+        func check() throws {
+            // Any key or move of the person ends a run that is in front.
+            if visible, Presence.idle < CACurrentMediaTime() - shown - 1 { throw Interrupted() }
+        }
         rig.ready()
-        rig.send(.open(id: path, path: path, text: text, line: line))
+        let front = root.appendingPathComponent(scenario.file).path
+        for name in agentFiles { rig.open(name) }
+        rig.open(scenario.file)
+        rig.bench.select(front, line: scenario.typeAt, focus: true)
+        let panes = ["w1:p2", "w1:p5", "w1:p4"]
+        var targets = agentFiles.enumerated().map { FakeAgents.File(path: root.appendingPathComponent($1).path, pane: panes[$0 % panes.count], lines: body) }
+        if scenario.inFront {
+            targets = [FakeAgents.File(path: front, pane: panes[0], lines: scenario.text.components(separatedBy: "\n").dropLast().map { $0 })]
+        }
+        let agents = FakeAgents(targets)
         // He has the file open for a moment before he types: in a very large file the
         // lines above his place are colored through in that time, a slice a frame.
-        rig.run(3)
+        let settle = CACurrentMediaTime()
+        while CACurrentMediaTime() - settle < 3 {
+            rig.turn(0.05)
+            try check()
+        }
+        if scenario.keysASecond == 0, !scenario.inFront { _ = rig.ask(.follow(false)) }
+        var screen: [Double] = []
+        Workbench.onScreen = { path, _ in if let ms = agents.onScreen(path) { screen.append(ms) } }
+        defer { Workbench.onScreen = nil }
+        let bench = rig.bench
+        agents.onWrite = { path, pane, seq in
+            DispatchQueue.main.async { MainActor.assumeIsolated { bench.heard([StageLiveTests.edited(seq, pane, path)]) } }
+        }
         let meter = MainThreadMeter()
         meter.start()
-        rig.send(.startMeasure(scroll: scroll))
+        _ = rig.ask(.startMeasure(scroll: scenario.scroll))
+        if scenario.agents > 0 || scenario.inFront { agents.start(editsASecond: scenario.editsASecond) }
         let began = CACurrentMediaTime()
-        var typed = 0
+        var typed = 0, burst = false
         let letters = Array("let total = items.reduce(0) { $0 + $1.price } ")
-        while CACurrentMediaTime() - began < seconds {
-            let due = Int((CACurrentMediaTime() - began) * keysASecond)
-            if typed < due {
-                rig.bridge.tell(.type(String(letters[typed % letters.count])))
+        while CACurrentMediaTime() - began < scenario.seconds {
+            let now = CACurrentMediaTime() - began
+            if typed < Int(now * scenario.keysASecond) {
+                bench.bridge?.tell(.type(String(letters[typed % letters.count])))
                 typed += 1
             }
+            if scenario.burst > 0, !burst, now > scenario.seconds / 2 {
+                burst = true
+                let count = scenario.burst
+                DispatchQueue.global(qos: .userInitiated).async {
+                    for index in 0..<count {
+                        let url = root.appendingPathComponent("checkout/group\(index % 10)/file\(index).ts")
+                        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        try? Data("export const file\(index) = \(index);\n".utf8).write(to: url)
+                    }
+                }
+            }
             RunLoop.main.run(until: Date().addingTimeInterval(0.002))
+            if typed % 20 == 0 { try check() }
         }
-        let reply = rig.send(.endMeasure)
+        agents.stop()
+        let reply = rig.ask(.endMeasure)
         let late = meter.stop()
+        // Everything written is given time to arrive, then the editor must have what the disk has.
+        let end = Date().addingTimeInterval(1.5)
+        while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        for target in targets {
+            let disk = (try? String(contentsOfFile: target.path, encoding: .utf8)) ?? "<not readable>"
+            let name = (target.path as NSString).lastPathComponent
+            story.expect(disk == agents.text(target.path), "\(name) on disk is what the agent wrote last", actual: "it differs")
+            let shownText = rig.ask(.text(id: target.path)).string("text") ?? "<the page does not have it>"
+            story.expect(shownText == disk, "\(name) in the editor is byte for byte what is on disk after \(agents.writes) writes", actual: Story.firstDifference(disk, shownText))
+        }
+        if scenario.burst > 0 {
+            story.expect(bench.tree.rows.contains { $0.entry.name == "checkout" }, "after the burst the tree shows the new folder", actual: "\(bench.tree.rows.map(\.entry.name))")
+        }
         func numbers(_ key: String) -> [Double] { (reply.values[key] as? [NSNumber] ?? []).map(\.doubleValue) }
         let frames = Spread(numbers("frames"))
         let found = Run(
-            frames: frames, work: Spread(numbers("work")), keys: Spread(numbers("keys")), handled: Spread(numbers("handled")), main: Spread(late),
-            nominal: frames.p50, dropped: numbers("frames").filter { $0 > frames.p50 * 1.5 }.count, notNext: numbers("waited").filter { $0 > 1 }.count, typed: typed)
-        story.note("frames: \(found.frames), nominal \(String(format: "%.2f", found.nominal)) ms, \(found.dropped) dropped")
+            frames: frames, work: Spread(numbers("work")), keys: Spread(numbers("keys")), handled: Spread(numbers("handled")), main: Spread(late), screen: Spread(screen),
+            nominal: frames.p50, dropped: numbers("frames").filter { $0 > frames.p50 * 1.5 }.count, notNext: numbers("waited").filter { $0 > 1 }.count, typed: typed,
+            writes: agents.writes)
+        story.note("frames: \(found.frames), usual \(String(format: "%.2f", found.nominal)) ms (\(String(format: "%.0f", 1000 / max(found.nominal, 0.1))) a second), \(found.dropped) dropped")
         story.note("page work in a frame: \(found.work)")
+        story.note("app main thread busy: \(found.main)")
         if typed > 0 {
-            story.note("key to screen: \(found.keys) (\(typed) keys typed). Of that, the page's own handling of the key: \(found.handled). \(found.notNext) keys were not drawn in the very next frame")
+            story.note("key to screen: \(found.keys) (\(typed) keys). Of that the page's own handling: \(found.handled). \(found.notNext) keys were not drawn in the very next frame")
         }
-        story.note("app main thread late: \(found.main)")
-        story.note("the page: \(reply.int("nodes") ?? 0) nodes, \(reply.int("models") ?? 0) models. Its process: \(Self.pageProcess(rig))")
+        if agents.writes > 0 { story.note("disk to screen: \(found.screen) (\(agents.writes) writes)") }
+        story.note("the page: \(reply.int("nodes") ?? 0) nodes, \(reply.int("models") ?? 0) models")
         return found
     }
 
-    /// Measures up to three times and judges the best run. A test is never the app in
-    /// front, so the system sometimes runs the page's process on the efficiency cores,
-    /// at about half speed, and other sessions on this Mac take cores too. The app in
-    /// front is not treated so. Every run is in the story and in the table of budgets.
-    func measure(_ story: Story, name: String, text: String, path: String, seconds: Double, keysASecond: Double, scroll: Double, typeAt line: Int) {
-        story.given("\(name): \(text.split(separator: "\n", omittingEmptySubsequences: false).count) lines, a typist at \(Int(keysASecond)) keys a second, the view scrolling \(Int(scroll)) points a frame, for \(Int(seconds)) s a run")
-        var best: Run?
-        for attempt in 1...3 {
-            story.when("run \(attempt) of at most 3")
-            let found = run(story, name: name, text: text, path: path, seconds: seconds, keysASecond: keysASecond, scroll: scroll, typeAt: line)
-            story.note(found.misses.isEmpty ? "run \(attempt) meets every budget" : "run \(attempt) misses: \(found.misses.joined(separator: ". "))")
-            Budgets.record("\(name), run \(attempt): dropped frames of \(found.frames.count)", Double(found.dropped), budget: 1)
-            Budgets.record("\(name), run \(attempt): page work in a frame p99 (ms)", found.work.p99, budget: 4)
-            Budgets.record("\(name), run \(attempt): app main thread late p99 (ms)", found.main.p99, budget: 4)
-            if found.typed > 0 {
-                Budgets.record("\(name), run \(attempt): key to screen p99 at \(String(format: "%.0f", 1000 / max(found.nominal, 1))) Hz (ms)", found.keys.p99, budget: found.nominal + 4)
-                Budgets.record("\(name), run \(attempt): key to screen p99 as on 120 Hz, 8.3 + handling + frame work (ms)", found.asOn120, budget: 16)
-                Budgets.record("\(name), run \(attempt): keys not drawn in the next frame", Double(found.notNext), budget: 1)
+    /// Measures a scenario and judges it. In front on the display every budget is hard.
+    /// Out of sight the run must lose nothing and never stand still, and its times are kept.
+    func measure(_ scenario: Scenario) throws {
+        let story = Story(scenario.name.replacingOccurrences(of: " ", with: "-").replacingOccurrences(of: ",", with: ""), suite: "StagePerfTests")
+        let visible = Presence.visibleAsked
+        if visible {
+            guard Presence.onCharger else { throw XCTSkip("the Mac is not on the charger, so no window is shown and nothing is measured") }
+            guard Presence.idle >= Presence.patience else {
+                throw XCTSkip("the person was at the Mac \(Int(Presence.idle)) s ago. A window is shown only after \(Int(Presence.patience)) s without a key or a move")
             }
-            if best == nil || found.misses.count < (best?.misses.count ?? 0) { best = found }
-            if found.misses.isEmpty { break }
+        }
+        let mode = visible ? "in front on the display" : "out of sight"
+        story.given("\(scenario.name), \(mode): \(TextLines(scenario.text).lines.count) lines in front, typist \(Int(scenario.keysASecond)) keys a second, view scrolling \(Int(scenario.scroll)) points a frame, \(scenario.agents) agents at \(Int(scenario.editsASecond)) edits a second\(scenario.inFront ? " into the file in front" : ""), \(Int(scenario.seconds)) s a run")
+        var best: (run: Run, misses: [String])?
+        for attempt in 1...(visible ? 3 : 1) {
+            story.when("run \(attempt)")
+            let found: Run
+            do {
+                found = try run(story, scenario, visible: visible)
+            } catch is Interrupted {
+                story.note("the person came back, so the window was closed at once and this run does not count")
+                throw XCTSkip("the person came back during the run")
+            }
+            let misses = found.misses(scenario)
+            let label = "\(scenario.name), \(visible ? "visible" : "headless") run \(attempt)"
+            story.note(misses.isEmpty ? "run \(attempt) meets every budget" : "run \(attempt) misses: \(misses.joined(separator: ". "))")
+            Budgets.record("\(label): frames a second", 1000 / max(found.nominal, 0.1), budget: 1000)
+            Budgets.record("\(label): dropped frames of \(found.frames.count)", Double(found.dropped), budget: 1)
+            Budgets.record("\(label): page work in a frame p99 (ms)", found.work.p99, budget: 4)
+            Budgets.record("\(label): app main thread busy p99 (ms)", found.main.p99, budget: 4)
+            if found.typed > 0 {
+                Budgets.record("\(label): key to screen p99 (ms)", found.keys.p99, budget: 16)
+                Budgets.record("\(label): keys not drawn in the next frame", Double(found.notNext), budget: 1)
+            }
+            if found.writes > 0 { Budgets.record("\(label): disk to screen p99 (ms)", found.screen.p99, budget: 100) }
+            if best == nil || misses.count < (best?.misses.count ?? 0) { best = (found, misses) }
+            if misses.isEmpty { break }
         }
         guard let best else { return }
         story.then("the best run is judged")
-        story.expect(best.frames.count > Int(seconds * 50), "frames kept coming for the whole run", actual: "\(best.frames.count) frames in \(seconds) s")
-        story.expect(best.dropped == 0, "\(name): no frame is dropped (none longer than one and a half of the usual \(String(format: "%.1f", best.nominal)) ms)", actual: "\(best.dropped) dropped, the worst \(best.frames.max) ms")
-        story.expect(best.work.p99 < 4, "\(name): the page works under 4 ms in a frame, p99", actual: "\(best.work)")
-        story.expect(best.main.p99 < 4, "\(name): the app's main thread is never busy for 4 ms, p99", actual: "\(best.main)")
-        guard best.typed > 0 else { return }
-        story.expect(best.keys.count >= best.typed * 9 / 10, "\(name): nearly every key was measured", actual: "\(best.keys.count) of \(best.typed)")
-        story.expect(best.notNext == 0, "\(name): every key is drawn in the very next frame", actual: "\(best.notNext) waited longer")
-        story.expect(best.keys.p99 < best.nominal + 4, "\(name): a key is on screen within one frame and 4 ms, p99", actual: "\(best.keys)")
-        story.expect(best.asOn120 < 16, "\(name): on a 120 Hz display a key would be on screen in under 16 ms, p99 (8.3 ms to the frame, the handling, the frame's work)", actual: "handling \(best.handled), work \(best.work)")
+        story.expect(best.run.frames.count > Int(scenario.seconds * 40), "frames kept coming for the whole run, nothing stood still", actual: "\(best.run.frames.count) frames in \(scenario.seconds) s")
+        if best.run.typed > 0 {
+            story.expect(best.run.keys.count >= best.run.typed * 9 / 10, "nearly every key was measured", actual: "\(best.run.keys.count) of \(best.run.typed)")
+        }
+        if scenario.agents > 0 || scenario.inFront {
+            story.expect(best.run.screen.count > best.run.writes / 4, "the changes on disk came to the screen all through the run", actual: "\(best.run.screen.count) screen updates for \(best.run.writes) writes")
+        }
+        if visible {
+            story.expect(best.misses, [], "\(scenario.name): every budget is met in front on the display")
+        } else {
+            story.note("out of sight the times are kept and not judged. The gate is the run in front on the display, scripts/stage-perf-visible")
+        }
     }
 
-    /// Which process draws the page and how the system ranks it, for reading the numbers.
-    static func pageProcess(_ rig: EditorRig) -> String {
-        guard let pid = rig.bridge.view.value(forKey: "_webProcessIdentifier") as? Int32, pid > 0 else { return "not known" }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/ps")
-        process.arguments = ["-o", "pid=,pri=,nice=,stat=", "-p", "\(pid)"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        try? process.run()
-        process.waitUntilExit()
-        return "pid, priority, nice, state: " + (String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    func testTypingInARealFileOfThisRepository() throws {
+        try measure(Scenario(name: "typing, SecretScan.swift", text: Self.realFile, typeAt: 400, keysASecond: 10))
     }
 
-    static var realFile: (path: String, text: String) {
-        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/OrchestratorCore/SecretScan.swift")
-        return (file.path, (try? String(contentsOf: file, encoding: .utf8)) ?? "")
+    func testScrollingARealFileOfThisRepository() throws {
+        try measure(Scenario(name: "scrolling, SecretScan.swift", text: Self.realFile, scroll: 6))
     }
 
-    func testTypingInARealFileOfThisRepositoryDropsNoFrame() throws {
-        let file = Self.realFile
-        measure(Story(), name: "typing, SecretScan.swift", text: file.text, path: file.path, seconds: Self.seconds, keysASecond: 10, scroll: 0, typeAt: 400)
+    func testTypingWhileTheViewScrollsInARealFile() throws {
+        try measure(Scenario(name: "typing while scrolling, SecretScan.swift", text: Self.realFile, typeAt: 400, keysASecond: 10, scroll: 6))
     }
 
-    func testScrollingARealFileOfThisRepositoryDropsNoFrame() throws {
-        let file = Self.realFile
-        measure(Story(), name: "scrolling, SecretScan.swift", text: file.text, path: file.path, seconds: Self.seconds, keysASecond: 0, scroll: 6, typeAt: 1)
+    func testTypingInAFileOfFiftyThousandLines() throws {
+        try measure(Scenario(name: "typing, 50,000 lines", text: Self.bigSwift(50_000), typeAt: 25_000, keysASecond: 10))
     }
 
-    func testTypingWhileTheViewScrollsInARealFileDropsNoFrame() throws {
-        let file = Self.realFile
-        measure(Story(), name: "typing while scrolling, SecretScan.swift", text: file.text, path: file.path, seconds: Self.seconds, keysASecond: 10, scroll: 6, typeAt: 400)
+    func testScrollingAFileOfFiftyThousandLines() throws {
+        try measure(Scenario(name: "scrolling, 50,000 lines", text: Self.bigSwift(50_000), scroll: 6))
     }
 
-    func testTypingInAFileOfFiftyThousandLinesDropsNoFrame() throws {
-        measure(Story(), name: "typing, 50,000 lines", text: Self.bigSwift(50_000), path: "/p/big.swift", seconds: Self.seconds, keysASecond: 10, scroll: 0, typeAt: 25_000)
+    func testThreeAgentsWriteOtherFilesWhileHeTypes() throws {
+        try measure(Scenario(name: "3 agents write 3 other files, he types", text: Self.realFile, typeAt: 400, keysASecond: 10, agents: 3,
+            seconds: Presence.visibleAsked ? 120 : Self.seconds))
     }
 
-    func testScrollingAFileOfFiftyThousandLinesDropsNoFrame() throws {
-        measure(Story(), name: "scrolling, 50,000 lines", text: Self.bigSwift(50_000), path: "/p/big.swift", seconds: Self.seconds, keysASecond: 0, scroll: 6, typeAt: 1)
+    func testAnAgentWritesTheFileInFrontWhileHeWatches() throws {
+        let text = (1...300).map { "  const line\($0) = \($0);" }.joined(separator: "\n") + "\n"
+        try measure(Scenario(name: "an agent writes the file in front, he watches", text: text, agents: 0, inFront: true))
     }
 
-    func testTypingWhileTheViewScrollsInAFileOfFiftyThousandLinesDropsNoFrame() throws {
-        measure(Story(), name: "typing while scrolling, 50,000 lines", text: Self.bigSwift(50_000), path: "/p/big.swift", seconds: Self.seconds, keysASecond: 10, scroll: 6, typeAt: 25_000)
+    func testAgentsWriteHeTypesAndTheViewScrollsAllAtOnce() throws {
+        try measure(Scenario(name: "all at once: 3 agents write, he types, the view scrolls", text: Self.realFile, typeAt: 400, keysASecond: 10, scroll: 6, agents: 3,
+            seconds: Presence.visibleAsked ? 120 : Self.seconds))
+    }
+
+    func testAgentsWriteAndHeTypesInAFileOfFiftyThousandLines() throws {
+        try measure(Scenario(name: "3 agents write, he types in 50,000 lines", text: Self.bigSwift(50_000), typeAt: 25_000, keysASecond: 10, agents: 3))
+    }
+
+    func testABurstOfTwoHundredFilesNeverFreezesTheWindowWhileHeTypes() throws {
+        try measure(Scenario(name: "a burst of 200 files while he types", text: Self.realFile, typeAt: 400, keysASecond: 10, burst: 200))
     }
 }

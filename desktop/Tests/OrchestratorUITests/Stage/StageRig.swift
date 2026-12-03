@@ -66,7 +66,7 @@ final class StageRig {
     var bench: Workbench { model.workbench! }
 
     init(_ story: Story, project: URL, size: NSSize = NSSize(width: 1440, height: 900), dark: Bool = false, scale: CGFloat = 1, rows: [AgentRow] = [],
-         conversation: Conversation = Conversation(), state: AgentState = .idle, page: Bool = true) {
+         conversation: Conversation = Conversation(), state: AgentState = .idle, page: Bool = true, visible: Bool = false) {
         self.story = story
         Probes.on = true
         Probes.last = []
@@ -79,7 +79,7 @@ final class StageRig {
         store.show(phase: .live, rows: rows, journal: CrewShotsTests.journal, master: PictureTests.master, masterState: state)
         model.feed.show(conversation)
         let bridge = page ? EditorBridge() : nil
-        if let bridge {
+        if let bridge, !visible {
             let selector = Selector(("_setWindowOcclusionDetectionEnabled:"))
             if let method = class_getInstanceMethod(WKWebView.self, selector) {
                 typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
@@ -89,13 +89,26 @@ final class StageRig {
         model.openProject(project, bridge: bridge)
         view = NSHostingView(rootView: MainView(model: model, now: CrewShotsTests.now, scale: scale))
         view.frame = NSRect(origin: .zero, size: size)
-        window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -30_000, y: -30_000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        // In front on the display only for the runs that measure frames as they are seen,
+        // and only while nobody is at the Mac. Otherwise where nobody sees it.
+        var origin = NSPoint(x: -30_000, y: -30_000)
+        if visible, let screen = NSScreen.main {
+            origin = NSPoint(x: screen.visibleFrame.midX - size.width / 2, y: screen.visibleFrame.midY - size.height / 2)
+        }
+        window = NSWindow(contentRect: NSRect(origin: origin, size: size), styleMask: visible ? [.titled] : [.borderless], backing: .buffered, defer: false)
+        window.title = "TEST of Orchestrator. It closes by itself, and at once when you touch the Mac."
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         view.appearance = window.appearance
         window.contentView = view
         window.ignoresMouseEvents = true
-        if page { window.orderBack(nil) }
+        if visible {
+            NSApplication.shared.setActivationPolicy(.regular)
+            window.makeKeyAndOrderFront(nil)
+            NSApplication.shared.activate(ignoringOtherApps: true)
+        } else if page {
+            window.orderBack(nil)
+        }
         turn()
     }
 
