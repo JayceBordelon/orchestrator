@@ -118,7 +118,9 @@ final class Workbench: ObservableObject {
     let project: Project
     let tree: TreeModel
     /// Nil in pictures and layout tests, where no page is loaded.
-    let bridge: EditorBridge?
+    private(set) var bridge: EditorBridge?
+    /// Counts the pages the editor has had, so the view takes the new one when it is renewed.
+    @Published private(set) var pages = 1
 
     @Published private(set) var tabs: [StageTab] = []
     @Published private(set) var active: String?
@@ -221,6 +223,80 @@ final class Workbench: ObservableObject {
     /// Every file that is behind gets its newest text now, for what reads the page's
     /// texts from outside.
     func catchUpAll() { for path in Array(behind.keys) { catchUp(path) } }
+
+    // MARK: Renewing the page
+
+    /// Monaco's page keeps a little of every change it drew, for as long as the page
+    /// lives (measured: about 14 KB a change while agents write). So after many changes,
+    /// in a moment in which he has not touched the editor and has nothing unsaved, the
+    /// editor gets a new page: it is made out of sight, given the open files, and put in
+    /// the old one's place at once, where he is in the file. The app renews its own
+    /// lists the same way (`AgentList.renewAfter`).
+    private var drawn = 0
+    private var touched = Date()
+    private var renewing = false
+    private var nextPage: EditorBridge?
+    /// Makes the next page. Tests give one that WebKit takes as seen.
+    var makeBridge: () -> EditorBridge = { EditorBridge() }
+    private(set) var renewals = 0
+
+    private func renewWhenQuiet() {
+        guard !renewing, drawn >= Stage.renewAfter, dirty.isEmpty, conflicts.isEmpty, comparing == nil,
+            Date().timeIntervalSince(touched) >= Stage.renewRest, let old = bridge, old.isReady
+        else { return }
+        renewing = true
+        // Where he is in the file in front, so the new page shows the same lines.
+        old.tell(.state()) { [weak self] state in
+            guard let self else { return }
+            let line = state.int("firstLine"), top = state.double("scrollTop")
+            let next = self.makeBridge()
+            // Held here until it takes the old one's place, or is let go.
+            self.nextPage = next
+            next.scale = old.scale
+            next.onEvent = { [weak self, weak next] event in
+                guard let self, let next, case .ready = event else { return }
+                self.fill(next, line: line, top: top, hadKeys: state.bool("focused") ?? false)
+            }
+            if next.isReady { self.fill(next, line: line, top: top, hadKeys: state.bool("focused") ?? false) }
+        }
+    }
+
+    /// Gives a new page the open files, then puts it in the place of the old one.
+    private func fill(_ next: EditorBridge, line: Int?, top: Double?, hadKeys: Bool) {
+        guard renewing, bridge !== next else { return }
+        next.onEvent = { _ in }
+        let open = tabs.filter { $0.body == .text }.map(\.id)
+        var given: [String: String] = [:]
+        for path in open {
+            guard let text = watcher?.knownText(path) ?? pageText[path] else { continue }
+            given[path] = text
+            next.tell(.open(id: path, path: path, text: text, show: path == active, line: path == active ? line : nil))
+        }
+        // Scrolled to the very point where the old page stands.
+        if let top, active != nil { next.tell(.scroll(top: top)) }
+        // The answer to the last message says that all before it are in.
+        next.tell(.follow(follow != .off && !followPaused)) { [weak self] _ in
+            guard let self, self.renewing else { return }
+            self.renewing = false
+            self.nextPage = nil
+            // If he came back to it meanwhile, the old page stays.
+            guard self.dirty.isEmpty, self.conflicts.isEmpty, self.comparing == nil else { return }
+            next.onEvent = { [weak self] in self?.take($0) }
+            self.bridge = next
+            self.pageText = given
+            // What changed on disk while the page was made is given when its file is shown.
+            self.behind = [:]
+            for path in open {
+                if let known = self.watcher?.knownText(path), known != given[path] { self.behind[path] = (known, nil) }
+            }
+            self.drawn = 0
+            self.renewals += 1
+            self.pages += 1
+            if let active = self.active { self.catchUp(active) }
+            if hadKeys { DispatchQueue.main.async { self.focusEditor() } }
+            Log.shared.info("the editor's page was renewed after many changes, \(open.count) files given to the new one")
+        }
+    }
 
     /// In a test run that asks for it: what the stage showed, written down.
     private var trace: StageTrace?
@@ -384,6 +460,7 @@ final class Workbench: ObservableObject {
                 editor = .failed(text)
             }
         case let .dirty(id, isDirty):
+            touched = Date()
             if isDirty { dirty.insert(id) } else { dirty.remove(id) }
             send(id, isDirty ? .typed : .untyped)
         case let .key(key, reference):
@@ -391,10 +468,12 @@ final class Workbench: ObservableObject {
             if key == .escape { return endCompare() }
             onKey(key, reference)
         case .followPaused:
+            touched = Date()
             if follow != .off { followPaused = true }
         case let .save(id, text, version, why):
             save(id, text: text, version: version, byKey: why == "key")
         case let .cursor(id, _, _, _):
+            touched = Date()
             // He moved in the file himself: he has seen it as it is now.
             if id == active { saw(id) }
         case .log, .focus:
@@ -662,6 +741,8 @@ final class Workbench: ObservableObject {
         bridge.tell(command) { [weak self] reply in
             guard let self else { return }
             if reply.ok {
+                self.drawn += 1
+                self.renewWhenQuiet()
                 Self.onScreen?(path, Date().timeIntervalSince(heard))
                 self.trace?.note("applied", ["path": path, "agent": agent ?? "", "ms": Date().timeIntervalSince(heard) * 1000, "sha": StageTrace.sha(new), "line": diff.lastLine ?? 0])
                 return

@@ -172,4 +172,64 @@ final class StageLiveTests: XCTestCase {
         story.expect(rig.bench.held(path)?.agent ?? "", "desktop", "with the name of who wrote it")
         story.expect(try String(contentsOfFile: path, encoding: .utf8), theirs, "and the disk has what the agent wrote")
     }
+
+    func testAfterManyChangesTheEditorGetsANewPageWhereHeIsAndNeverUnderHisHands() throws {
+        let story = Story()
+        let long = (1...300).map { "export const value\($0) = \($0);" }
+        let (rig, root) = try rig(story, ["src/long.ts": long.joined(separator: "\n") + "\n"])
+        defer {
+            rig.close()
+            Stage.renewAfter = 2000
+            Stage.renewRest = 60
+        }
+        Stage.renewAfter = 25
+        Stage.renewRest = 0.4
+        let path = root.appendingPathComponent("src/long.ts").path, cart = root.appendingPathComponent("src/cart.ts").path
+        rig.open("src/cart.ts")
+        rig.open("src/long.ts")
+        rig.bench.toggleFollow()
+        _ = rig.ask(.show(id: path, line: 150))
+        rig.turn(0.6)
+        let before = rig.ask(.state())
+        let first = rig.bench.bridge
+        story.given("long.ts in front at line \(before.int("firstLine") ?? 0), cart.ts open behind it, and a page that is renewed after 25 changes once he has not touched it for 0.4 s (the app's own numbers are 2000 and 60 s)")
+        story.when("an agent changes long.ts 30 times")
+        var lines = long
+        for round in 0..<30 {
+            lines[200 + round % 20] = "export const value = \(round); // by an agent"
+            try write(path, lines.joined(separator: "\n") + "\n")
+            rig.turn(0.12)
+        }
+        story.wait(for: "the editor to have a new page", seconds: 15) { rig.bench.renewals == 1 }
+        rig.turn(0.8)
+        story.expect(rig.bench.bridge !== first, "the page is another one than before", actual: "it is the same page")
+        let after = rig.ask(.state())
+        story.expect(after.string("active") ?? "", path, "the same file is in front")
+        story.expect(after.string("text") ?? "", try String(contentsOfFile: path, encoding: .utf8), "with exactly the text that is on disk")
+        story.expect(after.int("firstLine") ?? -1, before.int("firstLine") ?? -2, "at the same first line, so he sees the same lines as before")
+        story.expect((after.values["open"] as? [String] ?? []).sorted(), [cart, path].sorted(), "and the other open file is in the new page too")
+        story.expect(rig.bench.bridge?.view.superview != nil, "the new page is in the window", actual: "it is not in any view")
+        story.expect(first?.view.superview == nil, "and the old one is out of it", actual: "the old page is still in the window")
+        story.when("an agent writes again")
+        lines[150] = "export const again = true; // after the renewal"
+        try write(path, lines.joined(separator: "\n") + "\n")
+        story.wait(for: "the change to be in the new page", seconds: 5) { (rig.ask(.state(id: path)).string("text") ?? "").contains("after the renewal") }
+        let washed = (rig.ask(.state(id: path)).values["decorations"] as? [[String: Any]] ?? []).filter { ($0["line"] as? String)?.contains("oc-wash") == true }
+        story.expect(washed.map { "\($0["from"] ?? 0)" }.contains("151"), "it lands live there, with its wash on line 151", actual: "\(washed)")
+        story.when("he types in the file (so he touched the editor a moment ago, and the rest it waits for is 30 s now) and the agents write another file 30 more times")
+        Stage.renewRest = 30
+        _ = rig.ask(.focus)
+        _ = rig.ask(.type("// mine "))
+        story.wait(for: "his typing to be known", seconds: 3) { rig.bench.dirty.contains(path) || rig.bench.conflicts[path]?.dirty == true }
+        rig.bench.select(cart, focus: false)
+        var cartText = try String(contentsOfFile: cart, encoding: .utf8)
+        for round in 0..<30 {
+            cartText += "// more \(round)\n"
+            try write(cart, cartText)
+            rig.turn(0.12)
+        }
+        rig.turn(1.5)
+        story.expect(rig.bench.renewals, 1, "the page is not renewed while he is at it: nothing happens under his hands")
+        story.expect(text(rig, path).contains("// mine "), "and his words are still there", actual: text(rig, path).prefix(80).description)
+    }
 }

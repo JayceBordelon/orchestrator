@@ -295,10 +295,14 @@ struct EditorHost: NSViewRepresentable {
     }
 
     func updateNSView(_ holder: NSView, context: Context) {
-        if bridge.view.superview !== holder {
-            holder.addSubview(bridge.view)
-            bridge.view.frame = holder.bounds
-        }
+        guard bridge.view.superview !== holder else { return }
+        // A renewed page takes the place of the old one at once, with nothing between.
+        let old = holder.subviews
+        bridge.view.frame = holder.bounds
+        bridge.view.autoresizingMask = [.width, .height]
+        bridge.view.alphaValue = 1
+        holder.addSubview(bridge.view)
+        for view in old { view.removeFromSuperview() }
     }
 }
 
