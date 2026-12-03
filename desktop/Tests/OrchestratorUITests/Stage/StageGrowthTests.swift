@@ -72,6 +72,11 @@ final class StageGrowthTests: XCTestCase {
         let seconds = Double(ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_TEST_SECONDS"] ?? "") ?? 90
         let step = seconds >= 300 ? 30.0 : 10.0
         let warm = seconds >= 300 ? 60.0 : 15.0
+        // The short run renews the page as the long one does, only sooner, so its rule on
+        // the page's memory judges the same thing in 90 s.
+        let (after, rest) = (Stage.renewAfter, Stage.renewRest)
+        if seconds < 300 { (Stage.renewAfter, Stage.renewRest) = (500, 5) }
+        defer { (Stage.renewAfter, Stage.renewRest) = (after, rest) }
         let body = (1...240).map { "  const line\($0) = \($0);" }
         let names = ["src/agent0.ts", "src/agent1.ts", "src/agent2.ts"]
         let root = try StageFixture.make(Dictionary(uniqueKeysWithValues: names.map { ($0, body.joined(separator: "\n") + "\n") }))
