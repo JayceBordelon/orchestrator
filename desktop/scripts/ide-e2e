@@ -11,7 +11,7 @@
 set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../.." && pwd)
-run=${1:-$HOME/.local/state/orchestrator-work/kept/ide/test-runs/$(date +%Y-%m-%d-%H%M)-e2e-real-agents}
+run=${1:-$HOME/.local/state/orchestrator-work/kept/ide/test-runs/$(date +%Y-%m-%d-%H%M%S)-e2e-real-agents}
 mkdir -p "$run/trace"
 log="$run/e2e.log"
 bin="$root/target/debug/orchestrator"
@@ -35,8 +35,9 @@ wait_for() { # wait_for <what> <seconds> <command...>
 finish() {
     [ "$desktop" -gt 1 ] && kill "$desktop" 2>/dev/null
     [ "$server" -gt 1 ] && { "$bin" server stop >/dev/null 2>&1; sleep 1; kill "$server" 2>/dev/null; }
-    say NOTE "left behind on purpose: $run (log, trace, dumps) and the scratch repository $repo. Its runtime folders $work are removed."
+    say NOTE "left behind on purpose: $run (log, trace, dumps). The scratch project and the runtime's folders are removed."
     [ -d "$work" ] && /bin/rm -r "${work:?}"
+    [ -d "$repo" ] && /bin/rm -r "${repo:?}"
 }
 trap finish EXIT
 
@@ -64,7 +65,7 @@ cat > "$work/hook.json" <<JSON
 {"hooks":{"PostToolUse":[{"matcher":"Edit|Write|MultiEdit|NotebookEdit","hooks":[{"type":"command","command":"sh '$root/src/integration/assets/claude/orchestrator-agent-state.sh' edited"}]}]}}
 JSON
 
-say GIVEN "a scratch repository of about 30 files"
+say GIVEN "a scratch project of 30 files"
 mkdir -p "$repo/src/api" "$repo/src/ui" "$repo/tests" "$repo/docs"
 cat > "$repo/src/cart.ts" <<'TS'
 import { Item } from "./types";
@@ -96,8 +97,10 @@ printf 'import { total } from "../src/cart";\n\ntest("total", () => expect(total
 for n in $(seq 1 12); do printf 'export const view%s = "view %s";\n' "$n" "$n" > "$repo/src/ui/view$n.ts"; done
 for n in $(seq 1 10); do printf '# Page %s\n\nText of page %s.\n' "$n" "$n" > "$repo/docs/page$n.md"; done
 printf '{\n  "name": "shop",\n  "version": "1.0.0"\n}\n' > "$repo/package.json"
-git -C "$repo" init -q && git -C "$repo" add -A && git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm "the shop as it starts"
-expect "the repository has its files" "30" "$(git -C "$repo" ls-files | wc -l | tr -d ' ')"
+# A plain folder inside this checkout, which Claude Code trusts already. A repository of
+# its own would be asked about ("is this a project you trust?"), and this run answers
+# no question of an agent.
+expect "the folder has its files" "30" "$(find "$repo" -type f | wc -l | tr -d ' ')"
 
 say GIVEN "a debug runtime of its own, and the app out of sight on it"
 ORCHESTRATOR_RT_TEST_PERSON=$$ "$bin" server > "$run/server.log" 2>&1 &
@@ -121,7 +124,8 @@ for workspace in snapshot["workspaces"]:
         panes = [p for p in snapshot["panes"] if p["workspace_id"] == workspace["workspace_id"]]
         print(workspace["workspace_id"], panes[0]["pane_id"] if panes else "")
 ' "$(basename "$repo")"; }
-wait_for "the runtime has the project's workspace and its orchestrator's pane" 30 sh -c "[ -n \"\$('$bin' api snapshot | grep -c project_root)\" ] && true" || exit 1
+has_project() { [ -n "$(project)" ]; }
+wait_for "the runtime has the project's workspace and its orchestrator's pane" 30 has_project || exit 1
 set -- $(project)
 workspace=${1:-} master=${2:-}
 say NOTE "project workspace ${workspace:-none}, its orchestrator's pane ${master:-none}"
@@ -131,17 +135,22 @@ say NOTE "project workspace ${workspace:-none}, its orchestrator's pane ${master
 tell() { printf '%s\n' "$@" > "$run/trace/do.tmp" && mv "$run/trace/do.tmp" "$run/trace/do"; sleep 1; }
 tell "open src/cart.ts" "open src/api/checkout.ts" "open README.md" "open src/format.ts" "open tests/cart.test.ts"
 
-agent() { # agent <name>: a real Claude Code session in the project's folder
-    local pane
-    pane=$("$bin" pane split "$master" --direction right --cwd "$repo" --no-focus | sed -n 's/.*"pane_id":"\([^"]*\)".*/\1/p')
-    "$bin" agent start "$1" --kind claude --pane "$pane" -- --dangerously-skip-permissions --model haiku --settings "$work/hook.json" >> "$run/agents.log" 2>&1
-    echo "$pane"
-}
 status() { "$bin" agent list 2>/dev/null | python3 -c '
 import json, sys
 for agent in json.load(sys.stdin)["result"]["agents"]:
     if agent.get("name") == sys.argv[1]: print(agent.get("agent_status", ""))
 ' "$1"; }
+agent() { # agent <name>: a real Claude Code session in the project's folder
+    local pane
+    pane=$("$bin" pane split "$master" --direction right --cwd "$repo" --no-focus | sed -n 's/.*"pane_id":"\([^"]*\)".*/\1/p')
+    # The shell of a new pane needs a moment before a program can be started in it.
+    for _ in 1 2 3 4 5 6 7 8; do
+        "$bin" agent start "$1" --kind claude --pane "$pane" -- --dangerously-skip-permissions --model haiku --settings "$work/hook.json" >> "$run/agents.log" 2>&1
+        [ -n "$(status "$1")" ] && break
+        sleep 1
+    done
+    echo "$pane"
+}
 settle() { # settle <name> <seconds>: waits until the agent is done, and ends the run if it asks something
     local end=$(( $(date +%s) + $2 )) state=""
     while [ "$(date +%s)" -lt "$end" ]; do
@@ -182,8 +191,7 @@ sleep 2
 tell "stop"
 tell "dump"
 wait_for "the editor's texts are written out again" 20 test -f "$run/trace/dump-2.json"
-"$bin" api orchestration.history > "$run/journal.json" 2>/dev/null || "$bin" api history > "$run/journal.json" 2>/dev/null
-git -C "$repo" status --short > "$run/git-status.txt"
+printf '{"id":"journal","method":"orchestration.history","params":{}}\n' | nc -U "$directory/orchestrator.sock" > "$run/journal.json" 2>/dev/null
 
 say THEN "what the trace, the dumps and the disk say"
 python3 "$here/ide-e2e-judge" "$run" "$repo" | tee -a "$log"

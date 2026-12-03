@@ -34,7 +34,8 @@ extension AppModel {
 
     /// Nil in a test run, which has no runtime of its own to open anything in.
     private var defaultProjectOpener: ProjectOpener? {
-        guard !TestRun.isOn else { return nil }
+        // A test run that traces the stage has a runtime of its own, and opens the project in it.
+        guard !TestRun.isOn || StageTrace.folder != nil else { return nil }
         return { [weak self] path in
             guard let self else { throw CancellationError() }
             return try await self.store.api.openProject(path)
