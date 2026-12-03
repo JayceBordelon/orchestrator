@@ -174,6 +174,20 @@ commands of the menu act on the window in front.
 - What changes with every write (`StageMarks`: the counts of unseen changes, the file an
   agent is in) is an object of its own, watched by the dots and the agents' rows and
   published only when what is drawn changes. A write never draws the window again.
+- A file that is open and not in front is not given every write: the app keeps what the
+  page holds of each open file (`pageText`) and the newest text of those that are behind,
+  and gives the change as hunks when the file is shown, which is also where following
+  takes it. So it lands before his eyes, with the wash on all he has not seen.
+- The page is renewed. Monaco's page keeps a little of every change it drew for as long as
+  it lives (measured in the page alone: about 14 KB a change, more when files change
+  places). After `Stage.renewAfter` changes, once he has not touched the editor for
+  `Stage.renewRest` seconds and has nothing unsaved, `Workbench` makes a new page out of
+  sight, gives it the open files, scrolls it to where the old one stands and puts it in
+  its place at once (`EditorHost` takes the new view). The app renews its own lists the
+  same way.
+- 120 frames a second. WebKit keeps a page near 60 frames a second also on a display that
+  shows 120. `EditorBridge.unlockFrames` switches that feature of WebKit off for the
+  editor's web view, where WebKit has the switch.
 - A file he never typed in keeps no undo history of what agents write (`applyEdits`), a
   file he typed in keeps their changes as steps over his own. No language service runs
   until there is a language server: each would hold every open file in a worker.
