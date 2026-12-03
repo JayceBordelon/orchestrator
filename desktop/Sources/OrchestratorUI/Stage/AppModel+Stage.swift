@@ -87,7 +87,10 @@ extension AppModel {
     func editorKey(_ key: EditorKey, _ reference: EditorReference?) {
         guard let workbench else { return }
         switch key {
-        case .reference: focusEntry()
+        case .reference:
+            // Lines he selected go with the message as a chip that names them.
+            if let reference { attach(FileReference.make(path: reference.id, from: reference.from, to: reference.to)) }
+            focusEntry()
         case .quickOpen: workbench.showQuickOpen()
         case .closeTab: workbench.closeActive()
         case .tree: workbench.treeShown.toggle()

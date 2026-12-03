@@ -561,7 +561,7 @@
       scrollTop: isActive ? editor.getScrollTop() : null,
       firstLine: visible.length ? visible[0].startLineNumber : null, lastLine: visible.length ? visible[visible.length - 1].endLineNumber : null,
       selection: selection ? [selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn] : null,
-      decorations: decorations, follow: follow.on, comparing: comparing,
+      decorations: decorations, follow: follow.on, comparing: comparing, original: comparing && compareModels ? compareModels.getValue() : null,
       flag: flag.id === file.id ? { line: flag.line, name: flag.name, shown: node.classList.contains('shown'), text: node.textContent } : null,
       focused: isActive ? editor.hasTextFocus() : false, open: Array.from(files.keys())
     };

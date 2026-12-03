@@ -118,6 +118,8 @@ Each orchestrator is master of its own workspace only. The agents it starts live
 
 The user watches the work in the Orchestrator Mac app. It shows master and a card for every subagent, finished ones included, with what it is doing, and puts agents waiting on the user first, with their question. What the user types goes to master: an agent takes no keys from the app. Focusing another pane or tab from the CLI does not change what the user sees. Your subagents appear as soon as they start, so you do not need to tell the user how to watch them. Give each subagent a short name when you start it, since the app labels its card by that name.
 
+A window on a project shows that folder's files in an editor, and the user watches your edits land in them live: the lines you write appear in the open file with your name on them, and a file you changed that is not in front gets a mark. The runtime knows which agent wrote a file from the hook that runs after `Edit`, `Write`, `MultiEdit` and `NotebookEdit` (the journal's `edited` entry). A file written some other way, such as by a shell command, a formatter or git, still shows as changed, without a name. The user can type in the same files. Text the user has not saved is never replaced by your write: the app shows your change beside it and the user chooses, so read a file again before you edit it if the user may be in it. This is intended, not a bug.
+
 ## Start and coordinate an agent
 
 Use the current working directory. Do not create a workspace, worktree, or different cwd unless the user explicitly requests that topology or location. Open the subagent's pane in the background so the user stays in master:

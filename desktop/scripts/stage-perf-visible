@@ -1,0 +1,47 @@
+#!/bin/bash
+# The smoothness budgets as they are seen: the stage in a window in front on the
+# display, measured by StagePerfTests. This run is the gate of a phase.
+#
+# It shows a window only while nobody is at the Mac: after ten minutes without a key
+# or a move of the pointer, and only on the charger. Any key or move ends the run at
+# once (the tests see it and close the window), and it waits for the next quiet time.
+# It touches no runtime: the tests have none.
+#   stage-perf-visible [--hours <most hours to wait, default 12>] [--filter <tests>]
+set -u
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+hours=12
+filter=StagePerfTests
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --hours) hours=$2; shift 2 ;;
+        --filter) filter=$2; shift 2 ;;
+        *) echo "unknown option: $1" >&2; exit 2 ;;
+    esac
+done
+commit=$(git -C "$here" rev-parse --short HEAD 2>/dev/null || echo unknown)
+idle() { ioreg -c IOHIDSystem | awk '/HIDIdleTime/ { print int($NF / 1000000000); exit }'; }
+charger() { pmset -g batt | grep -q "AC Power"; }
+end=$(( $(date +%s) + hours * 3600 ))
+try=0
+while [ "$(date +%s)" -lt "$end" ]; do
+    if [ "$(idle)" -ge 600 ] && charger; then
+        try=$((try + 1))
+        run="$HOME/.local/state/orchestrator-work/kept/ide/test-runs/visible-$(date +%Y-%m-%d-%H%M)-$commit"
+        echo "$(date +%H:%M) the Mac is left alone and on the charger, run $try into $run"
+        ORCHESTRATOR_RT_TEST_VISIBLE=1 "$here/ide-test" --run "$run" --measures --filter "$filter" > "$run.summary" 2>&1
+        status=$?
+        log=$(ls "$run"/output-*.log 2>/dev/null | tail -1)
+        skipped=$(grep -c "' skipped (" "$log" 2>/dev/null || echo 0)
+        passed=$(grep -c "' passed (" "$log" 2>/dev/null || echo 0)
+        failed=$(grep -c "' failed (" "$log" 2>/dev/null || echo 0)
+        echo "$(date +%H:%M) run $try: $passed passed, $failed failed, $skipped skipped (the person came back or the charger went)"
+        if [ "$skipped" = 0 ] && [ "$passed" != 0 -o "$failed" != 0 ]; then
+            echo "whole: $run"
+            [ -f "$run/budgets.tsv" ] && column -t -s "$(printf '\t')" "$run/budgets.tsv"
+            exit "$status"
+        fi
+    fi
+    sleep 30
+done
+echo "no quiet time on the charger came in $hours hours, nothing was measured in front" >&2
+exit 3

@@ -13,6 +13,8 @@ enum Thumbs {
 
     /// Never the whole picture in memory: ImageIO reads only what the size needs.
     static func image(_ path: String, side: CGFloat) -> NSImage? {
+        // Lines of a file (`path:3-9`) have the picture of their file.
+        let path = FileReference.parse(path)?.path ?? path
         guard !path.isEmpty else { return nil }
         let key = "\(path)#\(Int(side))" as NSString
         if let kept = cache.object(forKey: key) { return kept }

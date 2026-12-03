@@ -471,6 +471,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc func stopOrchestrator(_ sender: Any?) { model.stopOrchestrator() }
     @objc func toggleFiles(_ sender: Any?) { model.workbench?.treeShown.toggle() }
     @objc func toggleFollow(_ sender: Any?) { model.workbench?.toggleFollow() }
+    @objc func showChanges(_ sender: Any?) { model.workbench?.toggleCompare() }
+    @objc func takeTheirs(_ sender: Any?) { model.workbench?.takeTheirs() }
+    @objc func keepMine(_ sender: Any?) { model.workbench?.keepMine() }
     @objc func nextTab(_ sender: Any?) { model.workbench?.step(1) }
     @objc func previousTab(_ sender: Any?) { model.workbench?.step(-1) }
     @objc func saveFile(_ sender: Any?) { model.workbench?.bridge?.tell(.save(id: nil)) }
@@ -545,6 +548,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             item.title = bench == nil || bench?.follow == .off || bench?.followPaused == true ? "Follow the Agents" : "Stop Following the Agents"
             return bench != nil
         }()
+        case #selector(showChanges(_:)): {
+            let bench = model.workbench
+            item.title = bench?.comparing != nil ? "Hide Changes" : "Show Changes"
+            return bench?.activeTab?.body == .text
+        }()
+        case #selector(takeTheirs(_:)): model.workbench.flatMap { bench in bench.active.flatMap { bench.conflicts[$0]?.incoming } } != nil
+        case #selector(keepMine(_:)): model.workbench.flatMap { bench in bench.active.flatMap { bench.conflicts[$0]?.asks } } == true
         case #selector(closeProject(_:)), #selector(quickOpen(_:)): model.workbench != nil
         case #selector(saveFile(_:)): model.workbench?.active != nil
         case #selector(nextTab(_:)), #selector(previousTab(_:)): (model.workbench?.tabs.count ?? 0) > 1
@@ -676,6 +686,10 @@ enum MenuBuilder {
             item("Open File by Name", #selector(AppDelegate.quickOpen(_:)), "p"),
             .separator(),
             item("Save", #selector(AppDelegate.saveFile(_:)), "s"),
+            .separator(),
+            item("Show Changes", #selector(AppDelegate.showChanges(_:)), "d"),
+            item("Take Theirs", #selector(AppDelegate.takeTheirs(_:)), "t", [.command, .option]),
+            item("Keep Mine", #selector(AppDelegate.keepMine(_:)), "k", [.command, .option]),
             .separator(),
             item("Close", #selector(AppDelegate.closeTab(_:)), "w"),
             item("Close Project", #selector(AppDelegate.closeProject(_:)), "w", [.command, .shift]),

@@ -163,10 +163,10 @@ final class StageLiveTests: XCTestCase {
         let theirs = "export type Item = { name: string; price: number; qty: number; agent: true };\n"
         rig.model.workbench?.heard([Self.edited(1, "w1:p2", path)])
         try write(path, theirs)
-        story.wait(for: "the agent's change to be held back for him", seconds: 5) { rig.bench.incoming[path] != nil }
+        story.wait(for: "the agent's change to be held back for him", seconds: 5) { rig.bench.held(path) != nil }
         story.expect(text(rig, path), mine, "his text in the editor is untouched, to the byte")
-        story.expect(rig.bench.incoming[path]?.text ?? "", theirs, "the agent's text is kept beside it, whole")
-        story.expect(rig.bench.incoming[path]?.agent ?? "", "desktop", "with the name of who wrote it")
+        story.expect(rig.bench.held(path)?.text ?? "", theirs, "the agent's text is kept beside it, whole")
+        story.expect(rig.bench.held(path)?.agent ?? "", "desktop", "with the name of who wrote it")
         story.expect(try String(contentsOfFile: path, encoding: .utf8), theirs, "and the disk has what the agent wrote")
     }
 }

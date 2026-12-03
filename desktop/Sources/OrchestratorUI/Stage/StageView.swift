@@ -45,6 +45,7 @@ struct StageView: View {
                     VStack(spacing: 0) {
                         TabBar(bench: bench)
                         Hairline()
+                        ChoiceBar(bench: bench)
                         EditorArea(bench: bench)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -140,6 +141,52 @@ struct StageView: View {
     }
 
     @State private var last: CGFloat = 0
+}
+
+/// Over the editor while something waits for him in the file in front: an agent
+/// changed it while he has unsaved text in it, or it was deleted. Nothing is done to
+/// his text or to the disk until he chooses here.
+struct ChoiceBar: View {
+    @ObservedObject var bench: Workbench
+    @Environment(\.textScale) private var scale
+
+    var body: some View {
+        if let path = bench.active, let state = bench.conflicts[path], state.asks, let words = state.words(file: (path as NSString).lastPathComponent) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Circle().fill(Theme.color(.needsYou)).frame(width: Crew.dot, height: Crew.dot)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                    .accessibilityHidden(true)
+                SwiftUI.Text(words).font(Stage.label(scale)).foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if state.gone {
+                    button("Write it again", "Writes the text that is in the editor to the file again") { bench.keepMine(path) }
+                    button("Close it", "Closes the file. Its text in the editor goes with it") { bench.close(path) }
+                } else {
+                    button(state.comparing ? "Hide diff" : "Show diff", "Your text beside theirs") { bench.toggleCompare() }
+                    button("Take theirs", "The editor gets what is on disk. You can undo that") { bench.takeTheirs(path) }
+                    button("Keep mine", "Your text is written to disk over theirs") { bench.keepMine(path) }
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(Theme.color(.needsYou).opacity(bench.nudged == path ? 0.22 : 0.10))
+            .overlay(alignment: .bottom) { Hairline() }
+            .probe("choice")
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("A change waits for you. \(words)")
+        }
+    }
+
+    private func button(_ title: String, _ hint: String, _ action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.plain)
+            .font(Stage.label(scale, .medium)).foregroundStyle(Theme.text)
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: Stage.Radius.row, style: .continuous).fill(Theme.button))
+            .fixedSize()
+            .help(hint)
+            .accessibilityHint(hint)
+    }
 }
 
 /// The editor's place: Monaco where a file is shown, and a quiet word where none is.
