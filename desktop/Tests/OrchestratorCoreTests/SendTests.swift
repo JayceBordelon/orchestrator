@@ -30,9 +30,9 @@ final class SendTests: XCTestCase {
                 // Emergency only, while master is out, and checked to be
                 // working in a fresh snapshot.
                 "SessionStore.swift: await perform(\"Stop \\(row.name)\", \"pane.send_keys\", [\"pane_id\": row.id, \"keys\": [\"esc\"]])",
-                // The message the person sends. The server refuses while the
-                // orchestrator asks something.
-                "SessionStore.swift: _ = try await api.call(\"agent.prompt\", [\"target\": master.paneID, \"text\": text])",
+                // The message the person sends, with the files that go before it. The
+                // server refuses while the orchestrator asks something.
+                "SessionStore.swift: _ = try await api.call(\"agent.prompt\", params)",
                 // Escape and shift tab from the message bar, and nothing else. They are
                 // never kept for a connection that is away (review 15).
                 "TerminalHost.swift: stream?.input(Data(key.utf8), waits: false)",

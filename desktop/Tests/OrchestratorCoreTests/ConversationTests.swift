@@ -46,6 +46,32 @@ final class ConversationTests: XCTestCase {
         XCTAssertEqual(said.messages.first?.text, "hello\nwhy are you stuck")
     }
 
+    /// A picture sent with a message is shown as the picture, not as "[Image #1]", and
+    /// the program's own line that names its file gives the picture its file (Dec 3).
+    func testAPictureComesWithItsMessage() {
+        var said = Conversation()
+        said.take(line("user", [
+            ["type": "text", "text": "[Image #1] [Image #2] What is in these?"],
+            ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": "AA=="]],
+            ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": "AA=="]],
+        ], at: 0))
+        XCTAssertEqual(said.messages.first?.text, "What is in these?")
+        XCTAssertEqual(said.messages.first?.pictures, ["", ""])
+        said.take(line("user", [["type": "text", "text": "[Image: source: /tmp/pictures/one.png]"]], at: 1, extra: ["isMeta": true]))
+        said.take(line("user", [["type": "text", "text": "[Image: source: /tmp/pictures/two.png]"]], at: 2, extra: ["isMeta": true]))
+        // One more than there were pictures changes nothing.
+        said.take(line("user", [["type": "text", "text": "[Image: source: /tmp/pictures/three.png]"]], at: 3, extra: ["isMeta": true]))
+        XCTAssertEqual(said.messages.count, 1, "the program's lines are not messages")
+        XCTAssertEqual(said.messages.first?.pictures, ["/tmp/pictures/one.png", "/tmp/pictures/two.png"])
+        // A picture alone is a message too.
+        said.take(line("user", [["type": "text", "text": "[Image #3]"], ["type": "image", "source": [:]]], at: 4))
+        XCTAssertEqual(said.messages.last?.text, "")
+        XCTAssertEqual(said.messages.last?.pictures.count, 1)
+        // Other meta lines stay unseen and touch nothing.
+        said.take(line("user", "hi", at: 5, extra: ["isMeta": true]))
+        XCTAssertEqual(said.messages.count, 2)
+    }
+
     func testTheProgramsOwnLinesAreNeverShown() {
         var said = Conversation()
         said.take(line("user", "<command-name>/clear</command-name>"))

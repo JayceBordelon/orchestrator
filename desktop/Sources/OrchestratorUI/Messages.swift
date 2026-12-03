@@ -34,15 +34,27 @@ extension AppModel {
         field.put(text)
     }
 
-    /// A pasted picture becomes a file the message names.
+    /// A file or picture goes with the message as a chip, once.
+    public func attach(_ path: String) {
+        focusMessage()
+        guard !path.isEmpty, !attachments.contains(path) else { return }
+        attachments.append(path)
+    }
+
+    /// Takes a chip off the message. The file stays where it is.
+    public func detach(_ path: String) {
+        attachments.removeAll { $0 == path }
+        focusMessage()
+    }
+
+    /// A pasted picture becomes a file that goes with the message.
     func putPicture(_ png: Data) {
         guard !store.location.isWatched else {
             notice = "The app only watches this runtime, so the picture was not kept."
             return focusMessage()
         }
         do {
-            let path = try PictureStore(directory: store.location.directory).add(png: png)
-            putInMessage(TerminalHost.quoted(path) + " ")
+            attach(try PictureStore(directory: store.location.directory).add(png: png))
         } catch {
             notice = "The picture could not be kept, so it is not in your message."
             focusMessage()
@@ -56,8 +68,7 @@ extension AppModel {
             return focusMessage()
         }
         do {
-            let path = try PictureStore(directory: store.location.directory).add(copyOf: url)
-            putInMessage(TerminalHost.quoted(path) + " ")
+            attach(try PictureStore(directory: store.location.directory).add(copyOf: url))
         } catch {
             notice = "The file could not be kept, so it is not in your message."
             focusMessage()
@@ -70,12 +81,12 @@ extension AppModel {
         return !types.isDisjoint(with: [.fileURL, .URL, .png, .tiff]) || !types.isDisjoint(with: NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) })
     }
 
-    /// A drop on the message or anywhere on the conversation: files by their path,
+    /// A drop on the message or anywhere on the conversation: files as chips,
     /// pictures as a file, and files that are only promised (Photos, a screenshot's
     /// thumbnail, Mail) once they arrive.
     func takeDrop(_ board: NSPasteboard) -> Bool {
         if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
-            putInMessage(urls.map { TerminalHost.quoted($0.path) }.joined(separator: " ") + " ")
+            urls.forEach { attach($0.path) }
             return true
         }
         if let promises = board.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver], !promises.isEmpty {
@@ -99,10 +110,12 @@ extension AppModel {
         return put(from: board)
     }
 
-    /// Files, pictures and text from a pasteboard. False when there is none.
+    /// Files and pictures as chips, links as text. False when there is none.
     func put(from board: NSPasteboard) -> Bool {
         if let urls = board.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
-            putInMessage(urls.map { TerminalHost.quoted($0.isFileURL ? $0.path : $0.absoluteString) }.joined(separator: " ") + " ")
+            urls.filter(\.isFileURL).forEach { attach($0.path) }
+            let links = urls.filter { !$0.isFileURL }.map(\.absoluteString)
+            if !links.isEmpty { putInMessage(links.joined(separator: " ") + " ") }
             return true
         }
         guard board.string(forType: .string) == nil, let png = ScreenView.picture(on: board) else { return false }
@@ -117,8 +130,10 @@ extension AppModel {
     }
 
     public func sendMessage() {
-        let text = (messageText?.string ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        let typed = (messageText?.string ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = Outgoing(files: attachments, text: typed)
+        guard !message.isEmpty else { return }
+        let text = message.encoded
         store.dismissAnswerProblem()
         // A note about what was before is old once the person says something new.
         if notice != nil { notice = nil }
@@ -169,22 +184,26 @@ extension AppModel {
     private func clearMessage() {
         messageText?.put("", replacing: true)
         draft = ""
+        attachments = []
     }
 
     /// What was queued for another orchestrator is not sent to this one. It is
     /// back in the bar, for the person to send.
     func takeBackQueue(_ why: String) {
         guard !outbox.isEmpty else { return }
-        putBack(outbox.joined(separator: "\n"))
+        putBack(outbox)
         outbox = []
         saveMessagesNow()
         notice = "\(why), so what was queued is back here and was not sent."
     }
 
-    /// Before what was written meanwhile, which stays.
-    private func putBack(_ text: String) {
+    /// Before what was written meanwhile, which stays, and its files as chips again.
+    private func putBack(_ messages: [String]) {
+        let back = Outgoing.joined(messages)
+        for file in back.files where !attachments.contains(file) { attachments.append(file) }
+        let text = back.text
         let now = messageText?.string ?? draft
-        let both = now.isEmpty ? text : text + "\n\n" + now
+        let both = now.isEmpty ? text : text.isEmpty ? now : text + "\n\n" + now
         if let field = messageText { field.put(both, replacing: true) } else { draft = both }
     }
 
@@ -197,8 +216,9 @@ extension AppModel {
     /// Takes a queued message back to the bar.
     public func editQueued(_ index: Int) {
         guard outbox.indices.contains(index) else { return }
-        let text = outbox.remove(at: index)
-        putInMessage(text)
+        let message = Outgoing(outbox.remove(at: index))
+        message.files.forEach { attach($0) }
+        putInMessage(message.text)
     }
 
     func orchestratorChanged(to state: AgentState) {
@@ -221,7 +241,8 @@ extension AppModel {
         sending = text
         saveMessagesNow()
         Task {
-            let told = await store.tellOrchestrator(text)
+            let message = Outgoing(text)
+            let told = await store.tellOrchestrator(message.text, files: message.files)
             sending = nil
             switch told {
             case .sent:
@@ -233,12 +254,12 @@ extension AppModel {
                 if sent.count > 200 { sent.removeFirst() }
             case let .refused(why):
                 // It was not sent, so it waits where it waited.
-                if fromQueue { outbox.insert(text, at: 0) } else { putBack(text) }
+                if fromQueue { outbox.insert(text, at: 0) } else { putBack([text]) }
                 notice = why
             case .unknown:
                 // What waits behind it may build on it.
                 // Each queued message is a line of its own, not a paragraph (Dec 2).
-                putBack(([text] + outbox).joined(separator: "\n"))
+                putBack([text] + outbox)
                 outbox = []
                 notice = "It is not certain that this was sent. Look at the orchestrator before you send it again."
             }

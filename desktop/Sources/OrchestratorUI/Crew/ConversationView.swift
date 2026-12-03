@@ -20,11 +20,13 @@ struct ConversationView: View {
                         MessageView(message: message, from: reporter(message)).equatable().id(message.id)
                     }
                     // What you sent shows at once, as on claude.ai, until the transcript has it.
-                    ForEach(echoes, id: \.self) { text in
-                        YouPill(text: text)
+                    ForEach(echoes, id: \.self) { encoded in
+                        let message = Outgoing(encoded)
+                        YouPill(text: message.text, pictures: message.files)
                     }
-                    ForEach(Array(model.outbox.enumerated()), id: \.offset) { index, text in
-                        YouPill(text: text, queued: true, caption: index == model.outbox.count - 1 ? queueCaption : nil)
+                    ForEach(Array(model.outbox.enumerated()), id: \.offset) { index, encoded in
+                        let message = Outgoing(encoded)
+                        YouPill(text: message.text, pictures: message.files, queued: true, caption: index == model.outbox.count - 1 ? queueCaption : nil)
                             .contextMenu {
                                 Button("Edit") { model.editQueued(index) }
                                 Button("Remove") { model.removeQueued(index) }
@@ -88,7 +90,7 @@ struct ConversationView: View {
     /// Sent, or on its way, and not yet in the transcript.
     private var echoes: [String] {
         let said = Set(conversation.messages.suffix(30).compactMap { $0.kind == .you ? $0.text : nil })
-        return (model.echoes.map(\.text) + [model.sending].compactMap { $0 }).filter { !said.contains($0) }
+        return (model.echoes.map(\.text) + [model.sending].compactMap { $0 }).filter { !said.contains(Outgoing($0).text) }
     }
 
     /// When the last thing was said, where the work that follows began.
@@ -103,12 +105,12 @@ struct MessageView: View, Equatable {
     @State private var open = false
 
     static func == (a: MessageView, b: MessageView) -> Bool {
-        a.message.id == b.message.id && a.message.text == b.message.text && a.from == b.from
+        a.message.id == b.message.id && a.message.text == b.message.text && a.message.pictures == b.message.pictures && a.from == b.from
     }
 
     var body: some View {
         switch message.kind {
-        case .you: YouPill(text: message.text)
+        case .you: YouPill(text: message.text, pictures: message.pictures)
         case .reply: MarkdownText(text: message.text).equatable().frame(maxWidth: .infinity, alignment: .leading)
         case .reported:
             VStack(alignment: .leading, spacing: 6) {
@@ -130,6 +132,7 @@ struct MessageView: View, Equatable {
 /// What you said, a quiet pill on the right.
 struct YouPill: View {
     let text: String
+    var pictures: [String] = []
     var queued = false
     var caption: String?
     @Environment(\.textScale) private var scale
@@ -138,17 +141,20 @@ struct YouPill: View {
         HStack {
             Spacer(minLength: 80)
             VStack(alignment: .trailing, spacing: 4) {
-                SwiftUI.Text(text).font(Crew.body(scale)).foregroundStyle(Theme.text).lineSpacing(3 * scale)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(RoundedRectangle(cornerRadius: Crew.Radius.pill, style: .continuous).fill(Crew.pill))
-                    .opacity(queued ? 0.6 : 1)
+                if !pictures.isEmpty { PictureStrip(pictures: pictures).opacity(queued ? 0.6 : 1) }
+                if !text.isEmpty {
+                    SwiftUI.Text(text).font(Crew.body(scale)).foregroundStyle(Theme.text).lineSpacing(3 * scale)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .background(RoundedRectangle(cornerRadius: Crew.Radius.pill, style: .continuous).fill(Crew.pill))
+                        .opacity(queued ? 0.6 : 1)
+                }
                 if queued, let caption { SwiftUI.Text(caption).font(Crew.tiny(scale)).foregroundStyle(Theme.muted) }
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(queued ? "Queued: \(text)" : "You: \(text)")
+        .accessibilityLabel((queued ? "Queued: " : "You: ") + text + (pictures.isEmpty ? "" : pictures.count == 1 ? ", with 1 picture" : ", with \(pictures.count) pictures"))
     }
 }
 

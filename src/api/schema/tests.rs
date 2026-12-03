@@ -114,6 +114,7 @@ fn agent_start_and_prompt_requests_round_trip() {
         id: "prompt".into(),
         method: Method::AgentPrompt(AgentPromptParams {
             caller_pid: None,
+            attachments: Vec::new(),
             target: "reviewer".into(),
             text: "review this".into(),
             wait: None,
@@ -130,6 +131,7 @@ fn agent_start_and_prompt_requests_round_trip() {
         id: "prompt-and-wait".into(),
         method: Method::AgentPrompt(AgentPromptParams {
             caller_pid: None,
+            attachments: Vec::new(),
             target: "reviewer".into(),
             text: "review this".into(),
             wait: Some(AgentPromptWaitOptions {

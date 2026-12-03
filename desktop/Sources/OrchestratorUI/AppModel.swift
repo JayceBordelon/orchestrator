@@ -45,6 +45,8 @@ public final class AppModel: ObservableObject {
     weak var messageText: MessageText?
     /// What is being written. Kept on disk, so a crash loses nothing.
     var draft = "" { didSet { saveMessages(); draftChanged() } }
+    /// Files and pictures that go with the message, shown as chips in the entry box.
+    @Published public internal(set) var attachments: [String] = [] { didSet { saveMessages(); draftChanged() } }
     /// Written while the orchestrator worked, sent in order when it is done.
     @Published public internal(set) var outbox: [String] = [] { didSet { saveMessages() } }
     var messageFile: MessageFile
@@ -62,7 +64,7 @@ public final class AppModel: ObservableObject {
     func saveMessagesNow() {
         messageSave?.cancel()
         do {
-            try messageFile.save(.init(draft: draft, queue: outbox, sending: sending))
+            try messageFile.save(.init(draft: Outgoing(files: attachments, text: draft).encoded, queue: outbox, sending: sending))
             if notice == Self.notKept { notice = nil }
         } catch {
             Log.shared.error("the message could not be kept on disk: \(error)")
@@ -147,7 +149,7 @@ public final class AppModel: ObservableObject {
     var hasSheet: Bool { searching != nil || showsHistory || openRows.last != nil }
 
     func draftChanged() {
-        let can = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let can = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
         guard can != canSend else { return }
         canSend = can
         onSendChange()
@@ -166,7 +168,9 @@ public final class AppModel: ObservableObject {
         pool.configure = { [weak self] host in self?.configure(host) }
         // Nothing is sent by itself after a start. What waited is text again, for the
         // person to send to whoever is there now.
-        draft = kept.all
+        let back = Outgoing.joined(([kept.sending].compactMap { $0 } + kept.queue + [kept.draft]).filter { !$0.isEmpty })
+        draft = back.text
+        attachments = back.files
         draftChanged()
         if kept.sending != nil {
             notice = "It is not certain that the first of this was sent. Look at the orchestrator before you send it again."

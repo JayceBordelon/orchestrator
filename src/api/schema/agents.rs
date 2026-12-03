@@ -225,6 +225,11 @@ cli_params! {
         pub text: String => Field::new(String::new()).input(bindings::text_position("text", "TEXT", 1).verbatim()),
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub wait: Option<AgentPromptWaitOptions> => Field::new(None).input(bindings::wait_presence()),
+        /// Files pasted before the text, each as a paste of its own path, so an agent
+        /// that takes a pasted picture path (Claude Code) attaches the picture. The app
+        /// sends them, the command line has no flag for them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub attachments: Vec<String> => Field::new(Vec::<String>::new()),
         /// The process that asks, as the kernel names it. Never from the wire.
         #[serde(skip)]
         pub caller_pid: Option<crate::peer::Peer> => Field::new(None::<crate::peer::Peer>),

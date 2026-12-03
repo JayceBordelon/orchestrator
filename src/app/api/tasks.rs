@@ -357,6 +357,7 @@ impl App {
         }
         let params = AgentPromptParams {
             caller_pid: None,
+            attachments: Vec::new(),
             target: pane,
             text,
             wait: None,

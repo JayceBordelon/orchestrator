@@ -15,6 +15,13 @@ const NEED_AGAIN: Duration = Duration::from_secs(1);
 const NEED_LOOK_EVERY: Duration = Duration::from_secs(5);
 const AGENT_PROMPT_SUBMIT_DELAY: Duration = Duration::from_millis(300);
 
+/// A file the app hands with a prompt: an absolute path that exists, on one line.
+fn attachment_is_usable(path: &str) -> bool {
+    !path.chars().any(char::is_control)
+        && std::path::Path::new(path).is_absolute()
+        && std::path::Path::new(path).is_file()
+}
+
 // Codex's Windows input reader does not surface bracketed paste. It detects the prompt as a
 // "paste burst" and, while that burst is buffered, rewrites a following Enter into a newline
 // instead of submitting. The burst only flushes after an idle timeout, so any size-based delay is
@@ -151,11 +158,19 @@ impl App {
         id: String,
         params: &AgentPromptParams,
     ) -> Result<ValidatedAgentPrompt, String> {
-        if params.text.is_empty() {
+        // A picture alone is a message too.
+        if params.text.is_empty() && params.attachments.is_empty() {
             return Err(encode_error(
                 id,
                 "empty_agent_prompt",
                 "agent prompt must not be empty",
+            ));
+        }
+        if let Some(bad) = params.attachments.iter().find(|path| !attachment_is_usable(path)) {
+            return Err(encode_error(
+                id,
+                "invalid_attachment",
+                format!("attachment {bad:?} is not an absolute path to an existing file"),
             ));
         }
         let resolved = match self.resolve_agent_target(&params.target) {
@@ -250,8 +265,19 @@ impl App {
                 return Err(encode_error(id, "agent_prompt_failed", err.to_string()));
             }
         }
-        let (text, enter) =
+        let (mut text, enter) =
             crate::app::api_helpers::encode_api_submission_parts(runtime, &params.text);
+        if params.text.is_empty() {
+            text.clear();
+        }
+        // Each file is a paste of its own before the text: Claude Code attaches a
+        // picture only when a paste holds nothing but its path.
+        let text = params
+            .attachments
+            .iter()
+            .flat_map(|path| crate::app::api_helpers::encode_api_text(runtime, path))
+            .chain(text)
+            .collect::<Vec<u8>>();
         let completion = runtime
             .queue_user_input_submission(
                 Bytes::from(text),
@@ -566,6 +592,7 @@ impl App {
         }
         let mut params = AgentPromptParams {
             caller_pid: None,
+            attachments: Vec::new(),
             target: master,
             // The screen of the agent is read only for a master that takes it.
             text: need.clone(),
@@ -1024,6 +1051,126 @@ mod tests {
         );
     }
 
+    fn prompted_app() -> (App, String, tokio::sync::mpsc::Receiver<Bytes>) {
+        let mut app = app_with_agent();
+        let pane_id = app.state.workspaces[0].tabs[0].root_pane;
+        let terminal_id = app.state.workspaces[0].tabs[0].panes[&pane_id]
+            .attached_terminal_id
+            .clone();
+        let terminal = app.state.terminals.get_mut(&terminal_id).unwrap();
+        terminal.set_agent_name("reviewer".into());
+        terminal.set_detected_state(Some(Agent::Claude), AgentState::Idle);
+        let (runtime, rx) =
+            crate::terminal::TerminalRuntime::test_with_channel_and_scrollback_bytes(
+                80, 24, 0, b"", 2,
+            );
+        runtime.test_process_pty_bytes(b"\x1b[?2004h");
+        app.state.insert_test_runtime(pane_id, runtime);
+        let public_pane_id = app.public_pane_id(0, pane_id).unwrap();
+        (app, public_pane_id, rx)
+    }
+
+    #[tokio::test]
+    async fn agent_prompt_pastes_each_attachment_alone_before_the_text() {
+        let (mut app, target, mut rx) = prompted_app();
+        let folder = std::env::temp_dir().join(format!("orchestrator-attach-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let first = folder.join("one.png");
+        let second = folder.join("two.png");
+        std::fs::write(&first, b"png").unwrap();
+        std::fs::write(&second, b"png").unwrap();
+        let (first, second) = (first.display().to_string(), second.display().to_string());
+        let response = start_deferred_agent_prompt(
+            &mut app,
+            "req",
+            AgentPromptParams {
+                caller_pid: None,
+                attachments: vec![first.clone(), second.clone()],
+                target,
+                text: "What is in these?".into(),
+                wait: None,
+            },
+        )
+        .recv_timeout(Duration::from_secs(1))
+        .expect("agent prompt responds after submission");
+        assert!(serde_json::from_str::<SuccessResponse>(&response).is_ok(), "{response}");
+        let expected = format!(
+            "\x1b[200~{first}\x1b[201~\x1b[200~{second}\x1b[201~\x1b[200~What is in these?\x1b[201~"
+        );
+        assert_eq!(rx.try_recv().unwrap(), Bytes::from(expected));
+        assert_eq!(rx.try_recv().unwrap(), Bytes::from_static(b"\r"));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[tokio::test]
+    async fn agent_prompt_sends_a_picture_alone() {
+        let (mut app, target, mut rx) = prompted_app();
+        let folder = std::env::temp_dir().join(format!("orchestrator-alone-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let picture = folder.join("one.png");
+        std::fs::write(&picture, b"png").unwrap();
+        let picture = picture.display().to_string();
+        let response = start_deferred_agent_prompt(
+            &mut app,
+            "req",
+            AgentPromptParams {
+                caller_pid: None,
+                attachments: vec![picture.clone()],
+                target: target.clone(),
+                text: String::new(),
+                wait: None,
+            },
+        )
+        .recv_timeout(Duration::from_secs(1))
+        .expect("agent prompt responds after submission");
+        assert!(serde_json::from_str::<SuccessResponse>(&response).is_ok(), "{response}");
+        assert_eq!(rx.try_recv().unwrap(), Bytes::from(format!("\x1b[200~{picture}\x1b[201~")));
+        assert_eq!(rx.try_recv().unwrap(), Bytes::from_static(b"\r"));
+        std::fs::remove_dir_all(&folder).unwrap();
+        let empty = start_deferred_agent_prompt(
+            &mut app,
+            "req",
+            AgentPromptParams {
+                caller_pid: None,
+                attachments: Vec::new(),
+                target,
+                text: String::new(),
+                wait: None,
+            },
+        )
+        .recv_timeout(Duration::from_secs(1))
+        .expect("an empty prompt answers at once");
+        assert!(empty.contains("empty_agent_prompt"), "{empty}");
+    }
+
+    #[tokio::test]
+    async fn agent_prompt_refuses_an_attachment_that_is_not_a_file() {
+        let (mut app, target, mut rx) = prompted_app();
+        let folder = std::env::temp_dir();
+        for bad in [
+            "relative.png".to_string(),
+            folder.join("orchestrator-no-such-file.png").display().to_string(),
+            folder.display().to_string(),
+            "/etc/hosts\n/etc/hosts".to_string(),
+        ] {
+            let response = start_deferred_agent_prompt(
+                &mut app,
+                "req",
+                AgentPromptParams {
+                    caller_pid: None,
+                    attachments: vec![bad.clone()],
+                    target: target.clone(),
+                    text: "hello".into(),
+                    wait: None,
+                },
+            )
+            .recv_timeout(Duration::from_secs(1))
+            .expect("a refused prompt answers at once");
+            assert!(response.contains("invalid_attachment"), "{bad:?}: {response}");
+        }
+        assert!(rx.try_recv().is_err(), "nothing reaches the agent");
+    }
+
     #[tokio::test]
     async fn agent_prompt_sends_text_then_delays_enter() {
         let mut app = app_with_agent();
@@ -1048,6 +1195,7 @@ mod tests {
             "req",
             AgentPromptParams {
                 caller_pid: None,
+                attachments: Vec::new(),
                 target: public_pane_id,
                 text: "A != B".into(),
                 wait: None,
@@ -1078,6 +1226,7 @@ mod tests {
             "req-raw",
             AgentPromptParams {
                 caller_pid: None,
+                attachments: Vec::new(),
                 target: "reviewer".into(),
                 text: "A != B".into(),
                 wait: None,
@@ -1094,6 +1243,7 @@ mod tests {
             "req-label",
             AgentPromptParams {
                 caller_pid: None,
+                attachments: Vec::new(),
                 target: "opencode".into(),
                 text: "wrong target".into(),
                 wait: None,
@@ -1123,6 +1273,7 @@ mod tests {
             "req",
             AgentPromptParams {
                 caller_pid: None,
+                attachments: Vec::new(),
                 target: "reviewer".into(),
                 text: "hello".into(),
                 wait: None,
@@ -1158,6 +1309,7 @@ mod tests {
                 "req",
                 AgentPromptParams {
                     caller_pid: None,
+                    attachments: Vec::new(),
                     target: target.into(),
                     text: text.into(),
                     wait: None,
@@ -1262,6 +1414,7 @@ mod tests {
             "req",
             AgentPromptParams {
                 caller_pid: None,
+                attachments: Vec::new(),
                 target: "reviewer".into(),
                 text: "unrelated prompt".into(),
                 wait: None,
@@ -1303,6 +1456,7 @@ mod tests {
             "req",
             AgentPromptParams {
                 caller_pid: None,
+                attachments: Vec::new(),
                 target: "reviewer".into(),
                 text: "A != B".into(),
                 wait: None,
@@ -1385,6 +1539,7 @@ mod tests {
             "req-pending",
             AgentPromptParams {
                 caller_pid: None,
+                attachments: Vec::new(),
                 target: "reviewer".into(),
                 text: "A != B".into(),
                 wait: None,

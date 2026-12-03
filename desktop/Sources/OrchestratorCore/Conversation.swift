@@ -19,12 +19,16 @@ public struct Conversation: Equatable, Sendable {
         public var kind: Kind
         public var text: String
         public var date: Date?
+        /// The pictures that came with it, oldest first: each the file it was read
+        /// from, or empty while the program has not said which file.
+        public var pictures: [String]
 
-        public init(id: String, kind: Kind, text: String, date: Date? = nil) {
+        public init(id: String, kind: Kind, text: String, date: Date? = nil, pictures: [String] = []) {
             self.id = id
             self.kind = kind
             self.text = text
             self.date = date
+            self.pictures = pictures
         }
     }
 
@@ -99,11 +103,17 @@ public struct Conversation: Equatable, Sendable {
     /// Takes one line of the transcript. A line that is not understood is skipped.
     public mutating func take(_ line: [String: Any], senders: Senders = Senders()) {
         // The summary Claude Code writes when it compacts is its own, never the person's.
-        guard line["isSidechain"] as? Bool != true, line["isMeta"] as? Bool != true,
+        guard line["isSidechain"] as? Bool != true,
             line["isCompactSummary"] as? Bool != true, line["isVisibleInTranscriptOnly"] as? Bool != true,
             let type = line["type"] as? String, type == "user" || type == "assistant",
             let message = line["message"] as? [String: Any]
         else { return }
+        // The program's own lines are never shown. One of them says which file a
+        // picture of the last message came from.
+        if line["isMeta"] as? Bool == true {
+            if type == "user" { takePictureSources(message) }
+            return
+        }
         let id = line["uuid"] as? String ?? UUID().uuidString
         let date = (line["timestamp"] as? String).flatMap(Self.date)
         if type == "user" { takeUser(message, id: id, date: date, senders: senders) } else { takeAssistant(message, id: id, date: date) }
@@ -113,12 +123,14 @@ public struct Conversation: Equatable, Sendable {
     private mutating func takeUser(_ message: [String: Any], id: String, date: Date?, senders: Senders) {
         var text = ""
         var results = 0
+        var images = 0
         if let whole = message["content"] as? String {
             text = whole
         } else {
             for part in message["content"] as? [[String: Any]] ?? [] {
                 switch part["type"] as? String {
                 case "text": text += (text.isEmpty ? "" : "\n") + (part["text"] as? String ?? "")
+                case "image": images += 1
                 case "tool_result":
                     results += 1
                     if let answered = part["tool_use_id"] as? String, answered == asked?.id { asked = nil }
@@ -133,13 +145,26 @@ public struct Conversation: Equatable, Sendable {
                 work = now
             }
         }
-        let said = Self.spoken(text)
-        guard !said.isEmpty else { return }
+        let said = Self.withoutPictureMarks(Self.spoken(text))
+        guard !said.isEmpty || images > 0 else { return }
         let kind: Kind = senders.sender(of: text).map { .reported(from: $0) } ?? .you
-        messages.append(Message(id: id, kind: kind, text: said, date: date))
+        messages.append(Message(id: id, kind: kind, text: said, date: date, pictures: Array(repeating: "", count: images)))
         // What was said starts the next work.
         work = Work(began: date, last: date)
         asked = nil
+    }
+
+    /// "[Image: source: /path]", which fills in the first picture of the last message
+    /// that has no file yet.
+    private mutating func takePictureSources(_ message: [String: Any]) {
+        let parts = message["content"] as? [[String: Any]] ?? []
+        let text = (message["content"] as? String) ?? parts.compactMap { $0["text"] as? String }.joined(separator: "\n")
+        let sources = Self.pictureSources(text)
+        guard !sources.isEmpty, let last = messages.indices.last, messages[last].kind == .you else { return }
+        for source in sources {
+            guard let free = messages[last].pictures.firstIndex(of: "") else { break }
+            messages[last].pictures[free] = source
+        }
     }
 
     private mutating func takeAssistant(_ message: [String: Any], id: String, date: Date?) {
@@ -187,6 +212,20 @@ public struct Conversation: Equatable, Sendable {
             text = String(text[end.upperBound...])
         }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The files of "[Image: source: /path]" lines, when that is all the text holds.
+    static func pictureSources(_ text: String) -> [String] {
+        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let prefix = "[Image: source: "
+        guard !lines.isEmpty, lines.allSatisfy({ $0.hasPrefix(prefix) && $0.hasSuffix("]") }) else { return [] }
+        return lines.map { String($0.dropFirst(prefix.count).dropLast()) }
+    }
+
+    /// Without the "[Image #1]" that stands for a picture: the picture is shown itself.
+    static func withoutPictureMarks(_ text: String) -> String {
+        text.replacingOccurrences(of: #"\[Image #\d+\] ?"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// What the person pasted, without the marks the program puts around a paste. With

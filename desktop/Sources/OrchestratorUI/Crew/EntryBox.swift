@@ -2,7 +2,8 @@ import OrchestratorCore
 import SwiftUI
 
 /// The only input: docked under the conversation, as wide as its column. It grows
-/// to six lines. Return sends, Shift Return breaks the line, files can be dropped.
+/// to six lines. Return sends, Shift Return breaks the line. Dropped or pasted files
+/// and pictures sit above the text as chips and go with the message.
 struct EntryBox: View {
     @ObservedObject var model: AppModel
     @ObservedObject var store: SessionStore
@@ -40,10 +41,13 @@ struct EntryBox: View {
                 .padding(.horizontal, 6)
             }
             HStack(alignment: .bottom, spacing: 10) {
-                MessageField(model: model, height: $textHeight, scale: scale, placeholder: placeholder)
-                    .frame(height: fieldHeight)
-                    .padding(.vertical, alone ? 16 : 12)
-                    .padding(.leading, alone ? 20 : 16)
+                VStack(alignment: .leading, spacing: 8) {
+                    if !model.attachments.isEmpty { AttachmentChips(model: model) }
+                    MessageField(model: model, height: $textHeight, scale: scale, placeholder: placeholder)
+                        .frame(height: fieldHeight)
+                }
+                .padding(.vertical, alone ? 16 : 12)
+                .padding(.leading, alone ? 20 : 16)
                 Button { model.sendMessage() } label: {
                     Image(systemName: "arrow.up")
                         .font(Crew.font(14, scale, .bold))

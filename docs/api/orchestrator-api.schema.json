@@ -1282,6 +1282,13 @@
         },
         "AgentPromptParams": {
           "properties": {
+            "attachments": {
+              "description": "Files pasted before the text, each as a paste of its own path, so an agent\nthat takes a pasted picture path (Claude Code) attaches the picture. The app\nsends them, the command line has no flag for them.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "target": {
               "type": "string"
             },

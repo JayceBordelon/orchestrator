@@ -683,10 +683,14 @@ public final class SessionStore: ObservableObject {
 
     /// Says something to the orchestrator. The server refuses while it asks
     /// something itself, before anything is typed.
-    public func tellOrchestrator(_ text: String) async -> Told {
+    /// Files go before the text, each pasted alone, so a picture reaches Claude as a
+    /// picture and not as a path it would have to open.
+    public func tellOrchestrator(_ text: String, files: [String] = []) async -> Told {
         guard let master else { return .refused("The orchestrator is not there, so nothing was sent.") }
         do {
-            _ = try await api.call("agent.prompt", ["target": master.paneID, "text": text])
+            var params: [String: Any] = ["target": master.paneID, "text": text]
+            if !files.isEmpty { params["attachments"] = files }
+            _ = try await api.call("agent.prompt", params)
             await refresh()
             return .sent
         } catch let failure as ApiFailure {

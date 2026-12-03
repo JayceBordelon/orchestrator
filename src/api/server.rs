@@ -936,6 +936,7 @@ fn caller_timeout_dispatch_uses_timeout_error() {
             id: "prompt-timeout".into(),
             method: Method::AgentPrompt(crate::api::schema::AgentPromptParams {
                 caller_pid: None,
+                attachments: Vec::new(),
                 target: "reviewer".into(),
                 text: "review this".into(),
                 wait: None,

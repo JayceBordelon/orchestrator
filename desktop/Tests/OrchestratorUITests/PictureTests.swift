@@ -291,9 +291,9 @@ final class PictureTests: XCTestCase {
             String(decoding: data, as: UTF8.self), "\u{1b}[200~a[201~rm -rf /\n\u{1b}[201~")
     }
 
-    /// Files pasted or dropped become their quoted paths in the message, a link its
-    /// address, and nothing is sent by it.
-    func testPastedFilesAreTheirPaths() {
+    /// Files pasted or dropped become chips, a link its address in the text, and
+    /// nothing is sent by it.
+    func testPastedFilesAreChips() {
         let model = model()
         model.store.show(phase: .live, rows: [], journal: [], master: Self.master, masterState: .idle)
         let board = NSPasteboard(name: NSPasteboard.Name("paste-\(UUID().uuidString)"))
@@ -301,7 +301,9 @@ final class PictureTests: XCTestCase {
         board.clearContents()
         board.writeObjects([URL(fileURLWithPath: "/tmp/a report.pdf") as NSURL, URL(fileURLWithPath: "/tmp/it's.png") as NSURL, URL(string: "https://example.invalid/x")! as NSURL])
         XCTAssertTrue(model.put(from: board))
-        XCTAssertEqual(model.draft, "'/tmp/a report.pdf' '/tmp/it'\\''s.png' https://example.invalid/x ")
+        XCTAssertEqual(model.attachments, ["/tmp/a report.pdf", "/tmp/it's.png"])
+        XCTAssertEqual(model.draft, "https://example.invalid/x ")
+        XCTAssertTrue(model.canSend)
         XCTAssertTrue(model.outbox.isEmpty)
         XCTAssertTrue(model.sent.isEmpty)
     }

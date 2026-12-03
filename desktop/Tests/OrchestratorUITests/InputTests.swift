@@ -271,9 +271,9 @@ final class InputTests: XCTestCase {
         }
     }
 
-    /// A picture becomes a private file the message names, text stays text, and
-    /// nothing is sent by it.
-    func testAPastedPictureIsNamedInTheMessage() throws {
+    /// A picture becomes a private file that goes with the message as a chip, text
+    /// stays text, and nothing is sent by it.
+    func testAPastedPictureGoesWithTheMessage() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pictures-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = SessionStore(location: RuntimeLocation(directory: folder), launcher: ServerLauncher(binary: nil))
@@ -288,7 +288,9 @@ final class InputTests: XCTestCase {
         board.clearContents()
         board.setData(image.tiffRepresentation!, forType: .tiff)
         XCTAssertTrue(model.put(from: board))
-        let path = model.draft.trimmingCharacters(in: .whitespaces)
+        XCTAssertEqual(model.draft, "", "a picture is not text")
+        let path = try XCTUnwrap(model.attachments.first)
+        XCTAssertEqual(model.attachments.count, 1)
         XCTAssertTrue(path.hasPrefix(folder.path) && path.hasSuffix(".png"), path)
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int, 0o600)
         XCTAssertNotNil(NSImage(contentsOfFile: path))
@@ -300,7 +302,8 @@ final class InputTests: XCTestCase {
         board.writeObjects([URL(fileURLWithPath: "/tmp/a b/it's.txt") as NSURL])
         model.draft = ""
         XCTAssertTrue(model.put(from: board))
-        XCTAssertEqual(model.draft, "'/tmp/a b/it'\\''s.txt' ")
+        XCTAssertEqual(model.draft, "")
+        XCTAssertEqual(model.attachments, [path, "/tmp/a b/it's.txt"])
     }
 
     func testOldPicturesGoAndEmptyOrHugeOnesAreRefused() throws {
