@@ -32,11 +32,11 @@ extension AppModel {
         attachProject()
     }
 
-    /// Opens the window's folder in the runtime, or nil where that is not done.
+    /// Nil where the terminals are fixed pictures, as in unit tests: there is no
+    /// runtime to open anything in. A test run of the whole app has a runtime of its
+    /// own, and opens its folders in it like the app does.
     private var defaultProjectOpener: ProjectOpener? {
-        // Never where the terminals are fixed pictures, as in unit tests. A test run of
-        // the whole app opens its folders in its runtime only when it traces the stage.
-        guard pool.fixtures == nil, !TestRun.isOn || StageTrace.folder != nil else { return nil }
+        guard pool.fixtures == nil else { return nil }
         return { [weak self] path in
             guard let self else { throw CancellationError() }
             return try await self.store.api.openProject(path)

@@ -125,8 +125,12 @@ final class FakeAgents: @unchecked Sendable {
                     seq += 1
                     return (files[index].path, files[index].pane, lines.joined(separator: "\n") + "\n", seq)
                 }
-                try? Data(text.utf8).write(to: URL(fileURLWithPath: path))
-                onWrite?(path, pane, number)
+                // A thread of its own has no pool that is emptied by itself: without this each
+                // write would leave its temporaries behind and the test would grow, not the app.
+                autoreleasepool {
+                    try? Data(text.utf8).write(to: URL(fileURLWithPath: path))
+                    onWrite?(path, pane, number)
+                }
                 count += 1
                 lock.withLock { writes = count }
             }
@@ -270,7 +274,9 @@ final class StagePerfTests: XCTestCase {
         if scenario.agents > 0 || scenario.inFront { agents.start(editsASecond: scenario.editsASecond) }
         let began = CACurrentMediaTime()
         var typed = 0, burst = false
-        let letters = Array("let total = items.reduce(0) { $0 + $1.price } ")
+        // Lines as a person writes them, each ended with Return. One line that grows for
+        // minutes would make every key slower than the one before, which nobody types.
+        let letters = Array("let total = items.reduce(0) { $0 + $1.price }\n")
         while CACurrentMediaTime() - began < scenario.seconds {
             let now = CACurrentMediaTime() - began
             if typed < Int(now * scenario.keysASecond) {
