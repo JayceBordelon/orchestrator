@@ -1,0 +1,39 @@
+ ▐▛███▛█   Claude Code v2.1.329
+▝▜██████▀  Opus 5.5 with medium effort · Claude Ultra
+ ▝▝   ▝▝   ~/project
+
+
+❯ Say only the word ok.
+
+⏺ ok
+
+✻ Cooked for 1s · done 3:33 PM
+
+❯ /compact
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✢ Compacting conversation… (1s · ↓ 5 tokens)
+  ⎿  Tip: Run tasks in the cloud while you keep coding locally · clau.de/web
+                                                                                                   ◐ medium · /effort
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents

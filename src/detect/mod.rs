@@ -616,6 +616,31 @@ fn is_python_runtime(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// The real Claude Code screens, recorded Dec 2 in an empty folder: what waits for
+    /// the user is blocked, compaction works, the rest is idle, and every question an
+    /// agent asks gets the keys that answer it.
+    #[test]
+    fn the_real_claude_code_screens_are_read_and_answered() {
+        use super::AgentState::{Blocked, Idle, Working};
+        let screen = |name: &str| std::fs::read_to_string(format!("tests/fixtures/claude-screens/{name}.txt")).unwrap();
+        for (name, state) in [
+            ("folder-trust", Blocked), ("question-tool", Blocked), ("permission", Blocked), ("plan-approval", Blocked),
+            ("compacting", Working), ("plan-mode", Idle), ("compacted", Idle), ("unknown-command", Idle),
+            ("model-menu", Idle), ("resume-menu", Idle), ("config-menu", Idle),
+        ] {
+            assert_eq!(super::detect_agent(Some(super::Agent::Claude), &screen(name)).state, state, "{name}");
+        }
+        let keys = |name: &str, option: u8| crate::orchestration::answer_keys(&screen(name), option).unwrap();
+        assert_eq!(keys("folder-trust", 2), ["Down", "Enter"]);
+        assert_eq!(keys("onboarding-theme", 3), ["Down", "Down", "Enter"]);
+        assert_eq!(keys("question-tool", 2), ["2"]);
+        assert_eq!(keys("permission", 4), ["4"]);
+        assert_eq!(keys("plan-approval", 3), ["3"]);
+        // A prompt that was sent, in the input box or above, is no menu.
+        assert_eq!(keys("compacted", 2), ["2"]);
+        assert_eq!(keys("plan-mode", 2), ["2"]);
+    }
+
     use super::*;
 
     fn foreground_process(

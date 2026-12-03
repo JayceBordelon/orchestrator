@@ -42,7 +42,12 @@ pub(crate) fn answer_keys(screen: &str, option: u8) -> Result<Vec<String>, Strin
         let text = text.trim_start();
         text.starts_with("\u{276f} ") || text.starts_with("\u{203a} ")
     };
-    let Some(at) = lines.iter().rposition(|line| marked(line)) else {
+    // The input box is a marked row between two rules, and no menu.
+    let rule = |line: Option<&&str>| line.is_some_and(|line| line.trim_start().starts_with('\u{2500}'));
+    let Some(at) = (0..lines.len())
+        .rev()
+        .find(|&at| marked(lines[at]) && !(at > 0 && rule(lines.get(at - 1)) && rule(lines.get(at + 1))))
+    else {
         return Ok(vec![option.to_string()]);
     };
     let label = inner(lines[at]);
@@ -51,9 +56,10 @@ pub(crate) fn answer_keys(screen: &str, option: u8) -> Result<Vec<String>, Strin
         return Ok(vec![option.to_string()]);
     }
     // Its rows stand together, set in, between empty lines.
+    // What a tool printed under a prompt is set in too, and is no option.
     let is_row = |line: &str| {
         let text = inner(line);
-        !text.trim().is_empty() && text.starts_with(' ')
+        !text.trim().is_empty() && text.starts_with(' ') && !text.trim_start().starts_with('\u{23bf}')
     };
     let mut first = at;
     while first > 0 && is_row(lines[first - 1]) {
@@ -64,6 +70,10 @@ pub(crate) fn answer_keys(screen: &str, option: u8) -> Result<Vec<String>, Strin
         last += 1;
     }
     let count = last - first + 1;
+    // One row alone is a prompt that was sent, not a choice.
+    if count < 2 {
+        return Ok(vec![option.to_string()]);
+    }
     let now = at - first;
     let wanted = usize::from(option).saturating_sub(1);
     if option == 0 || wanted >= count {

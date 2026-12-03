@@ -1,0 +1,16 @@
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Trust folder
+
+│ The switch finished. After it, the desktop and breaker sessions restarted, and Claude Code asks each whether
+│ to trust the folder ~/project (your Orchestrator repo under its new name, formerly
+│ ~/old-project). Trust it for both?
+
+❯ 1. Yes, trust it (Recommended)
+     It's your own repo. Both sessions continue: breaker runs its cut-off window-size check, desktop wraps up.
+  2. No, close them
+     Both sessions exit. The app work is done and pushed anyway. breaker's size check stays unrun.
+  3. Type something.
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
