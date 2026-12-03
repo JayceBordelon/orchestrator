@@ -279,17 +279,55 @@ public final class ConversationTail: @unchecked Sendable {
         identity = now
         guard size > offset, let handle = try? FileHandle(forReadingFrom: url) else { return false }
         defer { try? handle.close() }
-        try? handle.seek(toOffset: offset)
         let before = conversation
+        if offset == 0, size > Self.firstWindow {
+            // A master's transcript only grows (178 MB was seen, 2.8 s to parse whole on
+            // each start). Only the last messages are kept, so only the end is read: a
+            // window that widens until it holds enough of them, or the whole file.
+            var window = Self.firstWindow
+            while true {
+                conversation = Conversation()
+                let from = size > window ? size - window : 0
+                readLines(handle, from: from, to: size, partialFirst: from > 0, senders: senders)
+                if from == 0 || conversation.messages.count >= Self.enough { break }
+                window *= 4
+            }
+            // The offset is where the last whole line ended, an unfinished one is read again.
+            return conversation != before
+        }
+        readLines(handle, from: offset, to: nil, partialFirst: false, senders: senders)
+        return conversation != before
+    }
+
+    /// The end of a large file that is read first.
+    static let firstWindow: UInt64 = 6 << 20
+    /// Messages that are enough to open with.
+    static let enough = 120
+
+    /// Reads whole lines from an offset. A first line that starts before it is skipped.
+    private func readLines(_ handle: FileHandle, from: UInt64, to end: UInt64?, partialFirst: Bool, senders: Conversation.Senders) {
+        try? handle.seek(toOffset: from)
+        offset = from
         // An unfinished line is read again from its start.
         pending = Data()
+        var skipping = partialFirst
         while true {
+            if let end, offset + UInt64(pending.count) >= end { break }
             let chunk = (try? handle.read(upToCount: 1 << 20)) ?? Data()
             guard !chunk.isEmpty else { break }
             pending.append(chunk)
+            if skipping {
+                guard let newline = pending.firstIndex(of: 10) else {
+                    offset += UInt64(pending.count)
+                    pending = Data()
+                    continue
+                }
+                offset += UInt64(pending.distance(from: pending.startIndex, to: newline) + 1)
+                pending = Data(pending[pending.index(after: newline)...])
+                skipping = false
+            }
             consume(senders)
         }
-        return conversation != before
     }
 
     private var pending = Data()

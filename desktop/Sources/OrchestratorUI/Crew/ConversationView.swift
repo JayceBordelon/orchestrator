@@ -211,10 +211,12 @@ struct Spinner: View {
     var size: CGFloat = 13
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.textScale) private var scale
+    /// Nobody sees the window: it turns no frame (it would be 8 a second per agent).
+    @Environment(\.isSeen) private var isSeen
 
     var body: some View {
         Group {
-            if still || TestRun.isOn {
+            if still || TestRun.isOn || !isSeen {
                 glyph(Self.shapes[4])
             } else {
                 TimelineView(.periodic(from: .now, by: 0.12)) { context in
