@@ -5,6 +5,10 @@ import OrchestratorCore
 struct AwakeChoice: Equatable {
     enum Change: Equatable {
         case mode(Awake.Mode), hours(Int), display(Bool), lid(Bool), lidOnBattery(Bool)
+        /// The one switch: on holds always, and with the lid closed while on the charger where
+        /// the build can, so the Mac can be shut and left (Jayce, Dec 3: plugged in only, on
+        /// battery a closed lid still sleeps). Off lets it all go.
+        case keepAlive(on: Bool, lid: Bool)
 
         func params(now: Date) -> [String: any Sendable] {
             switch self {
@@ -14,6 +18,10 @@ struct AwakeChoice: Equatable {
             case .display(let on): ["display": on]
             case .lid(let on): ["lid": on]
             case .lidOnBattery(let on): ["lid_on_battery": on]
+            case let .keepAlive(on, lid):
+                // The display may sleep: nobody looks at a closed Mac.
+                on ? (lid ? ["mode": "always", "display": false, "lid": true, "lid_on_battery": false] : ["mode": "always", "display": false])
+                    : ["mode": "off", "display": false] + (lid ? ["lid": false, "lid_on_battery": false] : [:])
             }
         }
     }
@@ -37,6 +45,19 @@ struct AwakeChoice: Equatable {
     }
 
     static let noLid = "This build can not hold a closed lid"
+
+    /// The one switch that is shown (Jayce, Dec 3: "a single Keep Alive toggle"). On is
+    /// anything but off, so a Mac held while agents work says on. Switched on it holds
+    /// always, switched off it lets the Mac sleep. The finer choices stay in the API.
+    static func keepAlive(_ awake: Awake) -> AwakeChoice {
+        let on = awake.mode != .off
+        return AwakeChoice(title: "Keep Alive", change: .keepAlive(on: !on, lid: awake.lidAvailable), isOn: on)
+    }
+
+    /// What must be said whatever is chosen: a closed lid that was not let go.
+    static func warning(_ awake: Awake) -> String? {
+        awake.lidNotReleased ? "Closed lid NOT released" : nil
+    }
 
     static func switches(_ awake: Awake) -> [AwakeChoice] {
         var all = [AwakeChoice(title: "Display too", change: .display(!awake.display), isOn: awake.display)]
@@ -163,4 +184,8 @@ struct AwakeChoice: Equatable {
         form.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm" : "d MMM, HH:mm"
         return form.string(from: date)
     }
+}
+
+private func + (a: [String: any Sendable], b: [String: any Sendable]) -> [String: any Sendable] {
+    a.merging(b) { _, new in new }
 }

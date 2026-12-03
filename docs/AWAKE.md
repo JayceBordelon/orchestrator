@@ -1,6 +1,13 @@
 # What keeps this Mac and the agents running
 
-## Decided by Jayce (2026-12-01), over anything below that differs
+## Decided by Jayce (2026-12-03), over anything below that differs
+- The closed lid is held, plugged in only. The release build (desktop/scripts/bundle) has the
+  feature lid-live. The app shows one switch, Keep Alive: on sets mode always, display off, lid
+  on and lid on battery off; off sets mode off and lets the lid go. On battery a closed lid
+  still sleeps the Mac. Asked for in words: "when on I should be able to walk away from my
+  laptop and have it closed and it still runs". The first live set is this build.
+
+## Decided by Jayce (2026-12-01)
 - The lid part is native, with a guard process, and its bit is always cleared at release.
 - The set call is made nowhere until Jayce's own lid session. The test call was asked for and not
   answered, so it stays forbidden. The code for it is built only with a cargo feature that is off.

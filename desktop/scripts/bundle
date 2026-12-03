@@ -26,7 +26,8 @@ commit=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
 
 if [ -z "$server" ]; then
     # A target directory of its own, so a debug runtime keeps its binary.
-    (cd "$root" && CARGO_TARGET_DIR="$root/target/desktop" cargo build --release --locked -j "$jobs")
+    # lid-live: the closed lid is held while on the charger (Jayce, Dec 3), docs/AWAKE.md.
+    (cd "$root" && CARGO_TARGET_DIR="$root/target/desktop" cargo build --release --locked --features lid-live -j "$jobs")
     server="$root/target/desktop/release/orchestrator"
 fi
 (cd "$root/desktop" && swift build -c release --disable-sandbox --product OrchestratorDesktop -j "$jobs")
