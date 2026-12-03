@@ -127,7 +127,10 @@ say GIVEN "a debug runtime of its own, and the debug app, hidden"
 "${clean[@]}" "ORCHESTRATOR_RT_TEST_PERSON=$$" "$bin" server > "$run/server-out.log" 2>&1 &
 server=$!
 wait_for "the runtime answers" 40 o api snapshot || exit 1
-"${clean[@]}" "ORCHESTRATOR_RT_DESKTOP_DIR=$directory" ORCHESTRATOR_RT_DESKTOP_QUIET=1 "ORCHESTRATOR_RT_UI_SHOTS=$run/shots" "$app" > "$run/app-out.log" 2>&1 &
+# The stage writes down what it applied, for whom and how fast, for a script outside it.
+trace="$run/trace-$(date +%H%M%S)"
+mkdir -p "$trace"
+"${clean[@]}" "ORCHESTRATOR_RT_DESKTOP_DIR=$directory" ORCHESTRATOR_RT_DESKTOP_QUIET=1 "ORCHESTRATOR_RT_STAGE_TRACE=$trace" "$app" > "$run/app-out.log" 2>&1 &
 appid=$!
 wait_for "the app made its socket" 60 test -S "$directory/orchestrator-app.sock" || exit 1
 applog="$directory/desktop-logs/desktop.log"
@@ -189,7 +192,7 @@ say WHEN "alpha's orchestrator is asked to change three files itself"
 o agent prompt "$master_a" "Edit exactly three files in this folder with your Edit tool and do nothing else, no questions, no other commands: in src/f01.ts change 'export const value01 = 01;' to 'export const value01 = 101;'. In src/f02.ts change 'export const value02 = 02;' to 'export const value02 = 102;'. In src/api/r1.ts change 'value01 + 1' to 'value01 + 11'. Then answer with the one word done." >/dev/null 2>>"$log"
 wait_for "the three files are changed on disk" 240 sh -c "grep -q 'value01 = 101' '$alpha/src/f01.ts' && grep -q 'value02 = 102' '$alpha/src/f02.ts' && grep -q 'value01 + 11' '$alpha/src/api/r1.ts'"
 wait_for "its turn ended" 120 idle "$master_a"
-edits=$(journal | sort)
+edits=$(journal | sort -u)
 expect "the journal: alpha's orchestrator edited exactly these three files" "$(printf '%s %s\n%s %s\n%s %s' "$master_a" "$alpha/src/api/r1.ts" "$master_a" "$alpha/src/f01.ts" "$master_a" "$alpha/src/f02.ts" | sort)" "$edits"
 # Following stays with a file for a moment, so of edits a second apart the editor
 # goes to the first. Each one is still known by its writer.
@@ -199,6 +202,34 @@ for file in src/f01.ts src/f02.ts src/api/r1.ts; do
 done
 expect "beta's files are untouched" "" "$(git -C "$beta" status --porcelain)"
 expect "beta's window heard of no writer" 0 "$(grep -c "$master_b is writing" "$applog")"
+
+applied() { # applied <path>: the stage's own lines that it put a change of this file into the editor
+    python3 - "$trace/trace.jsonl" "$1" <<'PY'
+import json, sys
+try: lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+except OSError: lines = []
+for line in lines:
+    try: entry = json.loads(line)
+    except ValueError: continue
+    if entry.get("kind") == "applied" and entry.get("path") == sys.argv[2]:
+        print(f"{(entry.get('agent') or 'nobody named yet').replace(' ', '-')} {entry.get('ms', 0):.0f}")
+PY
+}
+have_applied() { [ -n "$(applied "$1")" ]; }
+judge_applied() { # judge_applied <path> <what>
+    applied "$1" | while read -r who ms; do
+        say NOTE "the stage: a change of $2, by $who, was in the editor $ms ms after it was heard"
+    done
+    slow=$(applied "$1" | awk '$2 >= 100' | wc -l | tr -d ' ')
+    expect "every such change was in the editor within 100 ms of being heard" 0 "$slow"
+}
+opened=$(sed -En 's/.*INFO opened (src\/f01.ts|src\/f02.ts|src\/api\/r1.ts), [0-9]+ lines.*/\1/p' "$applog" | head -1)
+say WHEN "alpha's orchestrator writes once more into $opened, the file that is open in alpha's editor now"
+o agent prompt "$master_a" "With your Edit tool add the line '// seen live' as the very first line of $opened and do nothing else, no questions, no other commands. Then answer with the one word done." >/dev/null 2>>"$log"
+wait_for "the line is in the file on disk" 240 sh -c "head -1 '$alpha/$opened' | grep -q '// seen live'"
+wait_for "the stage says it put that change into the editor" 30 have_applied "$alpha/$opened"
+wait_for "its turn ended" 120 idle "$master_a"
+judge_applied "$alpha/$opened" "$opened"
 
 say WHEN "an agent named scout is started in alpha's workspace, in its own worktree, by a pane split beside alpha's orchestrator"
 first=$(o pane split "$master_a" --direction right --cwd "$lane" --no-focus | field result.pane.pane_id)
@@ -233,14 +264,22 @@ wait_for "scout's two files are written in its worktree" 240 sh -c "grep -q 'val
 wait_for "beta's README is changed" 240 grep -q 'Beta was here.' "$beta/README.md"
 wait_for "scout's turn ended" 120 idle "$pane"
 wait_for "beta's orchestrator's turn ended" 120 idle "$master_b"
-edits=$(journal | sort)
-expect "the journal: every edit with the pane that made it, six in all" "$(printf '%s\n' "$master_a $alpha/src/api/r1.ts" "$master_a $alpha/src/f01.ts" "$master_a $alpha/src/f02.ts" "$pane $lane/src/f03.ts" "$pane $lane/src/tax.ts" "$master_b $beta/README.md" | sort)" "$edits"
+edits=$(journal | sort -u)
+expect "the journal: every edit with the pane that made it, six files in all" "$(printf '%s\n' "$master_a $alpha/src/api/r1.ts" "$master_a $alpha/src/f01.ts" "$master_a $alpha/src/f02.ts" "$pane $lane/src/f03.ts" "$pane $lane/src/tax.ts" "$master_b $beta/README.md" | sort)" "$edits"
 expect "alpha's own src/f03.ts is untouched: scout wrote in its copy" "export const value03 = 03;" "$(head -1 "$alpha/src/f03.ts")"
 expect "alpha's own checkout has no src/tax.ts" false "$([ -e "$alpha/src/tax.ts" ] && echo true || echo false)"
 wait_for "alpha's window followed scout into its copy, to the first file it wrote there" 30 sh -c "grep -Eq 'opened $lane/src/(f03|tax).ts, [0-9]+ lines' '$applog'"
 for file in src/f03.ts src/tax.ts; do
     wait_for "the app's log says scout writes $file in scout's copy" 30 grep -q "scout is writing in $lane/$file (scout's copy)" "$applog"
 done
+laneopened=$(sed -En "s|.*INFO opened $lane/(src/f03.ts|src/tax.ts), [0-9]+ lines.*|\\1|p" "$applog" | head -1)
+say WHEN "scout writes once more into its copy of $laneopened, which is open in alpha's editor now"
+o agent prompt "$pane" "With your Edit tool add the line '// scout was here' as the very first line of $laneopened and do nothing else, no questions, no other commands. Then answer with the one word done." >/dev/null 2>>"$log"
+wait_for "the line is in scout's copy on disk" 240 sh -c "head -1 '$lane/$laneopened' | grep -q '// scout was here'"
+wait_for "the stage says it put scout's change into the editor" 30 have_applied "$lane/$laneopened"
+wait_for "scout's turn ended" 120 idle "$pane"
+judge_applied "$lane/$laneopened" "scout's copy of $laneopened"
+expect "alpha's own $laneopened has no such line: it went into scout's copy only" false "$(grep -q 'scout was here' "$alpha/$laneopened" 2>/dev/null && echo true || echo false)"
 wait_for "beta's window opened README.md as its orchestrator wrote it" 30 grep -q "opened README.md, " "$applog"
 wait_for "beta's window names its own orchestrator as the writer" 30 grep -q "$master_b is writing in README.md\$" "$applog"
 

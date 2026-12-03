@@ -28,7 +28,12 @@ extension Workbench {
         watcher?.also(lanes.roots)
         if laneBag.isEmpty {
             // Published values come before they are set, so each is used as given.
-            $unseen.sink { [weak self] unseen in self?.mark(unseen) }.store(in: &laneBag)
+            // What is drawn of the unseen changes says when they changed.
+            live.$shown.sink { [weak self] _ in
+                // The counts themselves are set before what is drawn of them.
+                guard let self else { return }
+                self.mark(self.unseen)
+            }.store(in: &laneBag)
             $active.combineLatest($tabs).sink { [weak self] active, tabs in self?.name(active: active, tabs: tabs) }.store(in: &laneBag)
         } else {
             mark(unseen)

@@ -7,7 +7,8 @@ enum Shell {
     /// Nil when it did not start or was not done in time. `isDone` ends the wait early,
     /// for a shell whose own children keep its output open.
     static func output(
-        _ path: String, _ arguments: [String], environment: [String: String], timeout: Double, isDone: (Data) -> Bool = { _ in false }
+        _ path: String, _ arguments: [String], environment: [String: String], timeout: Double, isDone: (Data) -> Bool = { _ in false },
+        directory: String? = nil
     ) -> Data? {
         var pipes: [Int32] = [0, 0]
         guard pipe(&pipes) == 0 else { return nil }
@@ -19,6 +20,8 @@ enum Shell {
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        // In a folder of its own where it is asked for, as a search that names files from there.
+        if let directory { posix_spawn_file_actions_addchdir_np(&actions, directory) }
         posix_spawn_file_actions_adddup2(&actions, writing, 1)
         posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
         var attributes: posix_spawnattr_t?

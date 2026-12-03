@@ -85,6 +85,32 @@ final class TreeModel: ObservableObject {
     }
 }
 
+/// The marks of what agents wrote: which files have changes he has not seen, and where
+/// each agent wrote last.
+@MainActor
+final class StageMarks: ObservableObject {
+    /// The counts as they are, which grow with every write.
+    fileprivate(set) var unseen: [String: Int] = [:] {
+        didSet {
+            let capped = unseen.mapValues { min($0, 100) }
+            if capped != shown { shown = capped }
+        }
+    }
+    /// The counts as they are drawn: up to 99, then "99+". A file an agent writes all
+    /// the time stops being drawn anew once its count shows that.
+    @Published private(set) var shown: [String: Int] = [:]
+    /// Published only when an agent is in another file than before: the line and the
+    /// time change with every write and nothing that is drawn shows them.
+    @Published fileprivate(set) var files: [String: String] = [:]
+    fileprivate(set) var lastEdit: [String: Workbench.Edit] = [:]
+
+    fileprivate func set(_ edits: [String: Workbench.Edit]) {
+        lastEdit = edits
+        let now = edits.mapValues(\.path)
+        if now != files { files = now }
+    }
+}
+
 /// What the stage of one project shows: its tree, its tabs and its editor. Nothing here
 /// is known to the server.
 @MainActor
@@ -92,7 +118,9 @@ final class Workbench: ObservableObject {
     let project: Project
     let tree: TreeModel
     /// Nil in pictures and layout tests, where no page is loaded.
-    let bridge: EditorBridge?
+    private(set) var bridge: EditorBridge?
+    /// Counts the pages the editor has had, so the view takes the new one when it is renewed.
+    @Published private(set) var pages = 1
 
     @Published private(set) var tabs: [StageTab] = []
     @Published private(set) var active: String?
@@ -124,12 +152,22 @@ final class Workbench: ObservableObject {
     @Published private(set) var follow: Follow = .any
     /// He scrolled or clicked in the editor, so it stays where he is until he says go on.
     @Published private(set) var followPaused = false
+    /// What changes with every write of an agent. It is an object of its own, watched
+    /// only by the dots and the agents' rows, so a write does not draw the window again.
+    let live = StageMarks()
     /// How many changes each file got that he has not looked at.
-    @Published private(set) var unseen: [String: Int] = [:]
+    private(set) var unseen: [String: Int] {
+        get { live.unseen }
+        set { if live.unseen != newValue { live.unseen = newValue } }
+    }
     /// Where each agent wrote last: the file, the line, and when.
-    @Published private(set) var lastEdit: [String: Edit] = [:] {
-        // Said once per file an agent turns to, never per edit, so a run can be read from outside.
-        didSet { for (pane, edit) in lastEdit where oldValue[pane]?.path != edit.path { noteWriter(pane, edit) } }
+    private(set) var lastEdit: [String: Edit] {
+        get { live.lastEdit }
+        set {
+            // Said once per file an agent turns to, never per edit, so a run can be read from outside.
+            for (pane, edit) in newValue where live.lastEdit[pane]?.path != edit.path { noteWriter(pane, edit) }
+            live.set(newValue)
+        }
     }
     /// Where each open file stands between his text and what is on disk: a change that
     /// waits for him because he has unsaved text, or a file that is gone.
@@ -160,6 +198,112 @@ final class Workbench: ObservableObject {
     private var unclaimed: [Int: Edit] = [:]
     private var treeRefresh: Task<Void, Never>?
     private var staleFolders: Set<String> = []
+
+    /// Files that are open and not in front whose newest text the page does not have
+    /// yet. A file nobody looks at is not given every write of an agent one by one: it
+    /// gets the newest text when it comes to the front.
+    private var behind: [String: (text: String, agent: String?)] = [:]
+    /// The text the page holds of each open file, as far as the app gave it. What a
+    /// file that is behind gets is the change from this to its newest text.
+    private var pageText: [String: String] = [:]
+
+    /// Gives the page what changed in a file that is behind, as hunks from what the page
+    /// holds, so that it comes to the front with the wash on everything he has not seen
+    /// and the lines typing in.
+    private func catchUp(_ path: String) {
+        guard let entry = behind.removeValue(forKey: path), let bridge else { return }
+        guard let held = pageText[path], held.utf8.count <= FileText.most else {
+            pageText[path] = entry.text
+            bridge.tell(.replace(id: path, text: entry.text)) { [weak self] reply in
+                if reply.reason == "dirty" { self?.hold(path, entry.text, entry.agent) }
+            }
+            return
+        }
+        let diff = LineDiff.edits(from: held, to: entry.text)
+        trace?.note("caught up", ["path": path, "agent": entry.agent ?? ""])
+        put(path, entry.text, diff, agent: entry.agent, follow: false, heard: Date())
+    }
+
+    /// Every file that is behind gets its newest text now, for what reads the page's
+    /// texts from outside.
+    func catchUpAll() { for path in Array(behind.keys) { catchUp(path) } }
+
+    // MARK: Renewing the page
+
+    /// Monaco's page keeps a little of every change it drew, for as long as the page
+    /// lives (measured: about 14 KB a change while agents write). So after many changes,
+    /// in a moment in which he has not touched the editor and has nothing unsaved, the
+    /// editor gets a new page: it is made out of sight, given the open files, and put in
+    /// the old one's place at once, where he is in the file. The app renews its own
+    /// lists the same way (`AgentList.renewAfter`).
+    private var drawn = 0
+    private var touched = Date()
+    private var renewing = false
+    private var nextPage: EditorBridge?
+    /// Makes the next page. Tests give one that WebKit takes as seen.
+    var makeBridge: () -> EditorBridge = { EditorBridge() }
+    private(set) var renewals = 0
+
+    private func renewWhenQuiet() {
+        guard !renewing, drawn >= Stage.renewAfter, dirty.isEmpty, conflicts.isEmpty, comparing == nil,
+            Date().timeIntervalSince(touched) >= Stage.renewRest, let old = bridge, old.isReady
+        else { return }
+        renewing = true
+        // Where he is in the file in front, so the new page shows the same lines.
+        old.tell(.state()) { [weak self] state in
+            guard let self else { return }
+            let line = state.int("firstLine"), top = state.double("scrollTop")
+            let next = self.makeBridge()
+            // Held here until it takes the old one's place, or is let go.
+            self.nextPage = next
+            next.scale = old.scale
+            next.onEvent = { [weak self, weak next] event in
+                guard let self, let next, case .ready = event else { return }
+                self.fill(next, line: line, top: top, hadKeys: state.bool("focused") ?? false)
+            }
+            if next.isReady { self.fill(next, line: line, top: top, hadKeys: state.bool("focused") ?? false) }
+        }
+    }
+
+    /// Gives a new page the open files, then puts it in the place of the old one.
+    private func fill(_ next: EditorBridge, line: Int?, top: Double?, hadKeys: Bool) {
+        guard renewing, bridge !== next else { return }
+        next.onEvent = { _ in }
+        let open = tabs.filter { $0.body == .text }.map(\.id)
+        var given: [String: String] = [:]
+        for path in open {
+            guard let text = watcher?.knownText(path) ?? pageText[path] else { continue }
+            given[path] = text
+            next.tell(.open(id: path, path: path, text: text, show: path == active, line: path == active ? line : nil))
+        }
+        // Scrolled to the very point where the old page stands.
+        if let top, active != nil { next.tell(.scroll(top: top)) }
+        // The answer to the last message says that all before it are in.
+        next.tell(.follow(follow != .off && !followPaused)) { [weak self] _ in
+            guard let self, self.renewing else { return }
+            self.renewing = false
+            self.nextPage = nil
+            // If he came back to it meanwhile, the old page stays.
+            guard self.dirty.isEmpty, self.conflicts.isEmpty, self.comparing == nil else { return }
+            next.onEvent = { [weak self] in self?.take($0) }
+            self.bridge = next
+            self.pageText = given
+            // What changed on disk while the page was made is given when its file is shown.
+            self.behind = [:]
+            for path in open {
+                if let known = self.watcher?.knownText(path), known != given[path] { self.behind[path] = (known, nil) }
+            }
+            self.drawn = 0
+            self.renewals += 1
+            self.pages += 1
+            if let active = self.active { self.catchUp(active) }
+            if hadKeys { DispatchQueue.main.async { self.focusEditor() } }
+            Log.shared.info("the editor's page was renewed after many changes, \(open.count) files given to the new one")
+        }
+    }
+
+    /// In a test run that asks for it: what the stage showed, written down.
+    private var trace: StageTrace?
 
     // MARK: Lanes. What they do is in Workbench+Lanes.swift.
 
@@ -200,6 +344,7 @@ final class Workbench: ObservableObject {
             return
         }
         bridge.onEvent = { [weak self] in self?.take($0) }
+        trace = StageTrace(self)
         if bridge.isReady { editor = .ready } else if let failure = bridge.failure { editor = .failed(failure) }
     }
 
@@ -235,6 +380,7 @@ final class Workbench: ObservableObject {
                 self.tabs[at].body = .text
                 self.watcher?.track(path, text: text)
                 self.seenText[path] = text
+                self.pageText[path] = text
                 let shows = self.active == path
                 self.bridge?.tell(.open(id: path, path: path, text: text, show: shows, line: line, focus: shows && focus)) { reply in
                     let ms = Int(Date().timeIntervalSince(began) * 1000)
@@ -251,7 +397,11 @@ final class Workbench: ObservableObject {
         active = id
         look(id)
         if changed { tabsChanged() }
-        if tab.body == .text { bridge?.tell(.show(id: id, line: line, focus: focus)) }
+        if tab.body == .text {
+            // Shown first, so what it missed comes in before his eyes.
+            bridge?.tell(.show(id: id, line: line, focus: focus))
+            catchUp(id)
+        }
     }
 
     func close(_ id: String) {
@@ -262,6 +412,8 @@ final class Workbench: ObservableObject {
         withAnimation(Stage.Motion.ease(Stage.Motion.quick, reduced: Self.reduced)) { _ = tabs.remove(at: at) }
         dirty.remove(id)
         conflicts[id] = nil
+        behind[id] = nil
+        pageText[id] = nil
         seenText[id] = nil
         if comparing == id { comparing = nil }
         watcher?.untrack(id)
@@ -312,6 +464,7 @@ final class Workbench: ObservableObject {
                 editor = .failed(text)
             }
         case let .dirty(id, isDirty):
+            touched = Date()
             if isDirty { dirty.insert(id) } else { dirty.remove(id) }
             send(id, isDirty ? .typed : .untyped)
         case let .key(key, reference):
@@ -319,10 +472,12 @@ final class Workbench: ObservableObject {
             if key == .escape { return endCompare() }
             onKey(key, reference)
         case .followPaused:
+            touched = Date()
             if follow != .off { followPaused = true }
         case let .save(id, text, version, why):
             save(id, text: text, version: version, byKey: why == "key")
         case let .cursor(id, _, _, _):
+            touched = Date()
             // He moved in the file himself: he has seen it as it is now.
             if id == active { saw(id) }
         case .log, .focus:
@@ -367,8 +522,11 @@ final class Workbench: ObservableObject {
         switch effect {
         case let .apply(text, _):
             // What waited goes in now that his text is the saved one again.
+            behind[path] = nil
+            pageText[path] = text
             bridge?.tell(.replace(id: path, text: text))
         case let .replaceEditor(text):
+            pageText[path] = text
             bridge?.tell(.replace(id: path, text: text, force: true))
             dirty.remove(path)
         case .write:
@@ -445,6 +603,7 @@ final class Workbench: ObservableObject {
             send(path, .saved)
             bridge?.tell(.saved(id: path, version: version))
             seenText[path] = text
+            pageText[path] = text
         } catch {
             if let known { watcher?.expect(path, text: known) }
             let words = "\((path as NSString).lastPathComponent) could not be saved: \(error.localizedDescription) Your text stays in the editor."
@@ -555,8 +714,20 @@ final class Workbench: ObservableObject {
             var state = conflicts[path] ?? FileConflict()
             let effects = state.take(.diskChanged(text: new, agent: name))
             if state != conflicts[path] { conflicts[path] = state == FileConflict() ? nil : state }
+            if effects.isEmpty { trace?.note("held", ["path": path, "agent": name ?? "", "sha": StageTrace.sha(new)]) }
             for effect in effects {
-                if case .apply = effect { put(path, new, diff, agent: name, follow: follows, heard: change.at) } else { run(effect, path) }
+                guard case .apply = effect else {
+                    run(effect, path)
+                    continue
+                }
+                if path == active {
+                    put(path, new, diff, agent: name, follow: follows, heard: change.at)
+                } else {
+                    // Not in front: it is marked now, and gets what changed when it is shown.
+                    behind[path] = (new, name)
+                    Self.onScreen?(path, Date().timeIntervalSince(change.at))
+                    trace?.note("marked", ["path": path, "agent": name ?? "", "ms": Date().timeIntervalSince(change.at) * 1000])
+                }
             }
         }
         if unclaimed.count > 200 { unclaimed = unclaimed.filter { change.at.timeIntervalSince($0.value.at) < Attributor.window } }
@@ -566,6 +737,7 @@ final class Workbench: ObservableObject {
     /// there the change waits for him.
     private func put(_ path: String, _ new: String, _ diff: LineDiff.Result, agent: String?, follow: Bool, heard: Date) {
         guard let bridge else { return }
+        pageText[path] = new
         let whole = diff.whole || diff.endsChanged
         let command: EditorCommand = whole
             ? .replace(id: path, text: new)
@@ -573,7 +745,10 @@ final class Workbench: ObservableObject {
         bridge.tell(command) { [weak self] reply in
             guard let self else { return }
             if reply.ok {
+                self.drawn += 1
+                self.renewWhenQuiet()
                 Self.onScreen?(path, Date().timeIntervalSince(heard))
+                self.trace?.note("applied", ["path": path, "agent": agent ?? "", "ms": Date().timeIntervalSince(heard) * 1000, "sha": StageTrace.sha(new), "line": diff.lastLine ?? 0])
                 return
             }
             switch reply.reason {
@@ -590,6 +765,7 @@ final class Workbench: ObservableObject {
 
     /// The page had his typing before the app knew of it, and refused the change. It waits.
     private func hold(_ path: String, _ text: String, _ agent: String?) {
+        trace?.note("held", ["path": path, "agent": agent ?? "", "sha": StageTrace.sha(text)])
         send(path, .typed)
         send(path, .diskChanged(text: text, agent: agent))
     }
@@ -600,6 +776,7 @@ final class Workbench: ObservableObject {
     /// An agent wrote this. The editor goes there where it follows that agent.
     private func wrote(_ pane: String, _ edit: Edit, isOpen: Bool) {
         lastEdit[pane] = edit
+        trace?.note("wrote", ["path": edit.path, "agent": nameOf(pane) ?? "an agent"])
         guard follows(pane), !isOpen, mayGo(to: edit.path, at: edit.at) else { return }
         open(edit.path, line: edit.line, focus: false)
     }
@@ -612,6 +789,7 @@ final class Workbench: ObservableObject {
             let isOpen = tabs.contains { $0.id == edit.path && $0.body == .text }
             let follows = follows(claim.pane) && (!isOpen || mayGo(to: edit.path, at: edit.at))
             if isOpen {
+                if behind[edit.path] != nil, behind[edit.path]?.agent == nil { behind[edit.path]?.agent = nameOf(claim.pane) ?? "an agent" }
                 if var state = conflicts[edit.path], state.incoming != nil {
                     state.named(nameOf(claim.pane) ?? "an agent")
                     conflicts[edit.path] = state
@@ -619,6 +797,7 @@ final class Workbench: ObservableObject {
                 lastEdit[claim.pane] = edit
                 if follows, active != edit.path { select(edit.path, focus: false) }
                 bridge?.tell(.flag(id: edit.path, line: edit.line, name: nameOf(claim.pane) ?? "an agent", follow: follows))
+                trace?.note("named", ["path": edit.path, "agent": nameOf(claim.pane) ?? "an agent", "line": edit.line])
             } else {
                 wrote(claim.pane, edit, isOpen: false)
             }
@@ -633,9 +812,51 @@ final class Workbench: ObservableObject {
         }
     }
 
+    // MARK: Find in files
+
+    @Published var searchShown = false
+    @Published private(set) var hits: [TextSearch.Hit] = []
+    /// Whether an answer to the newest query is still on its way.
+    @Published private(set) var searching = false
+    private var searchTask: Task<Void, Never>?
+
+    func showSearch() {
+        quickOpenShown = false
+        searchShown = true
+        refreshIndex()
+    }
+
+    /// Looks for a text in the project's files. Only the newest query's answer is taken.
+    func search(_ query: String) {
+        searchTask?.cancel()
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.count >= 2 else {
+            hits = []
+            searching = false
+            return
+        }
+        searching = true
+        let root = project.root.path, files = index
+        searchTask = Task { [weak self] in
+            // A moment after the last key, so each letter does not start a search.
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            let found = await Task.detached(priority: .userInitiated) { TextSearch.search(query, root: root, files: files) }.value
+            guard let self, !Task.isCancelled else { return }
+            self.hits = found
+            self.searching = false
+        }
+    }
+
+    func open(_ hit: TextSearch.Hit) {
+        searchShown = false
+        open(project.root.appendingPathComponent(hit.path).path, line: hit.line)
+    }
+
     // MARK: Quick open
 
     func showQuickOpen() {
+        searchShown = false
         quickOpenShown = true
         refreshIndex()
     }

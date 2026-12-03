@@ -104,6 +104,7 @@ final class EditorBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         let configuration = WKWebViewConfiguration()
         configuration.setURLSchemeHandler(server, forURLScheme: EditorFiles.scheme)
         configuration.suppressesIncrementalRendering = true
+        Self.unlockFrames(configuration.preferences)
         let ear = Ear()
         configuration.userContentController.add(ear, name: "orchestrator")
         view = EditorWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
@@ -119,6 +120,22 @@ final class EditorBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         view.setAccessibilityLabel("Editor")
         view.onLook = { [weak self] in self?.sendTheme() }
         load()
+    }
+
+    /// WebKit draws a page at about 60 frames a second also on a display that shows 120,
+    /// unless this feature of it is switched off. With it off the editor scrolls and
+    /// types at the display's own rate. Where WebKit does not have the switch, nothing
+    /// happens and the page stays at 60.
+    static func unlockFrames(_ preferences: WKPreferences) {
+        let list = NSSelectorFromString("_features"), set = NSSelectorFromString("_setEnabled:forFeature:")
+        guard let type = object_getClass(WKPreferences.self), class_getClassMethod(type, list) != nil,
+            let method = class_getInstanceMethod(WKPreferences.self, set),
+            let features = (WKPreferences.self as AnyObject).perform(list)?.takeUnretainedValue() as? [NSObject]
+        else { return }
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool, AnyObject) -> Void
+        for feature in features where (feature.value(forKey: "key") as? String) == "PreferPageRenderingUpdatesNear60FPSEnabled" {
+            unsafeBitCast(method_getImplementation(method), to: Setter.self)(preferences, set, false, feature)
+        }
     }
 
     func load() {

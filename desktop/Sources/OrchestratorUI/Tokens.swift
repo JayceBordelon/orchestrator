@@ -485,6 +485,10 @@ enum Stage {
     static let agentsShare: CGFloat = 0.38
     static let agentRow: CGFloat = 44
     static func least(_ scale: CGFloat) -> CGSize { CGSize(width: 640, height: Crew.least(scale).height) }
+    /// After so many changes of agents the editor's page is renewed, once he has not
+    /// touched it for `renewRest` seconds. Tests set it lower.
+    nonisolated(unsafe) static var renewAfter = 2000
+    nonisolated(unsafe) static var renewRest = 60.0
 
     /// One curve for everything that moves, and a short scale of durations in seconds.
     enum Motion {

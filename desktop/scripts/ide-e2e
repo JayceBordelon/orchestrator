@@ -1,0 +1,201 @@
+#!/bin/bash
+# The stage end to end with real agents: a debug runtime of its own (its folders under
+# /tmp, never the runtime the person works in), the app out of sight, a scratch
+# repository of about 30 files, and real Claude Code sessions (Haiku) that edit it.
+# It proves from the outside, by the trace the app writes in a test run, that every
+# edit came to the editor with the right agent's name and in time, that text he had
+# not saved was never touched, and that what the editor holds at the end is what is
+# on disk, byte for byte.
+#   ide-e2e [<folder for the run>]
+# It answers no prompt of an agent. One that asks ends the run with what it asked.
+set -u
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+run=${1:-$HOME/.local/state/orchestrator-work/kept/ide/test-runs/$(date +%Y-%m-%d-%H%M%S)-e2e-real-agents}
+mkdir -p "$run/trace"
+log="$run/e2e.log"
+bin="$root/target/debug/orchestrator"
+app="$root/desktop/.build/debug/OrchestratorDesktop"
+# Short, because socket paths are limited to about 100 bytes.
+work=/tmp/orch-ide-e2e-$$
+failed=0
+began=$(date +%s)
+server=0 desktop=0
+
+say() { printf '[%4ss] %-5s %s\n' "$(( $(date +%s) - began ))" "$1" "$2" | tee -a "$log"; }
+expect() { if [ "$2" = "$3" ]; then say OK "$1"; else say FAIL "$1"; say "" "  expected: $2"; say "" "  actual:   $3"; failed=$((failed + 1)); fi; }
+wait_for() { # wait_for <what> <seconds> <command...>
+    local what=$1 end=$(( $(date +%s) + $2 )); shift 2
+    while ! "$@" >/dev/null 2>&1; do
+        if [ "$(date +%s)" -ge "$end" ]; then say FAIL "waited for $what, and it did not come"; failed=$((failed + 1)); return 1; fi
+        sleep 0.3
+    done
+    say OK "$what"
+}
+finish() {
+    [ "$desktop" -gt 1 ] && kill "$desktop" 2>/dev/null
+    [ "$server" -gt 1 ] && { "$bin" server stop >/dev/null 2>&1; sleep 1; kill "$server" 2>/dev/null; }
+    say NOTE "left behind on purpose: $run (log, trace, dumps). The scratch project and the runtime's folders are removed."
+    [ -d "$work" ] && /bin/rm -r "${work:?}"
+    [ -d "$repo" ] && /bin/rm -r "${repo:?}"
+}
+trap finish EXIT
+
+# Nothing of the runtime this is run from may reach the one made here.
+for name in $(env | sed -nE 's/^((ORCHESTRATOR_RT|BUILD_RT|HERDR)(_[A-Z_]*)?)=.*/\1/p'); do unset "$name"; done
+export XDG_CONFIG_HOME="$work/x" XDG_STATE_HOME="$work/s"
+directory="$XDG_CONFIG_HOME/orchestrator-dev"
+mkdir -p "$directory" "$work/bin"
+repo="$root/target/ide-e2e/shop-$$"
+
+say TEST "real agents end to end. runtime $directory, repository $repo, run $run"
+[ -x "$bin" ] || { say FAIL "no debug runtime at $bin (cargo build)"; exit 1; }
+[ -x "$app" ] || { say FAIL "no debug app at $app (swift build)"; exit 1; }
+command -v claude >/dev/null || { say FAIL "no claude in the PATH"; exit 1; }
+case "$("$bin" --help 2>&1)" in *"$directory"*) ;; *) say FAIL "the runtime would not use $directory, so it is not started"; exit 1 ;; esac
+
+# The orchestrator of the project here stands in: it reads and says nothing. Only the
+# agents are real, so the run costs a few small edits.
+printf '#!/bin/sh\nexec cat > /dev/null\n' > "$work/bin/standin"
+chmod +x "$work/bin/standin"
+printf 'onboarding = false\nmaster_command = "%s"\n' "$work/bin/standin" > "$directory/config.toml"
+# The hook that tells the runtime which agent wrote a file, given to each session by
+# itself: the person's own Claude settings are not touched.
+cat > "$work/hook.json" <<JSON
+{"hooks":{"PostToolUse":[{"matcher":"Edit|Write|MultiEdit|NotebookEdit","hooks":[{"type":"command","command":"sh '$root/src/integration/assets/claude/orchestrator-agent-state.sh' edited"}]}]}}
+JSON
+
+say GIVEN "a scratch project of 30 files"
+mkdir -p "$repo/src/api" "$repo/src/ui" "$repo/tests" "$repo/docs"
+cat > "$repo/src/cart.ts" <<'TS'
+import { Item } from "./types";
+
+// The sum of what is in the cart, before tax.
+export function subtotal(items: Item[]) {
+  let sum = 0;
+  for (const it of items) sum += it.price * it.qty;
+  return sum;
+}
+
+export function total(items: Item[]) {
+  return subtotal(items);
+}
+TS
+cat > "$repo/src/api/checkout.ts" <<'TS'
+import { total } from "../cart";
+
+export async function checkout(cart) {
+  const amount = total(cart.items);
+  return fetch("/pay", { method: "POST", body: JSON.stringify({ amount }) });
+}
+TS
+printf 'export type Item = { name: string; price: number; qty: number };\n' > "$repo/src/types.ts"
+printf 'export const money = (n: number) => `$${n.toFixed(2)}`;\n' > "$repo/src/format.ts"
+printf '// Notes of the person. An agent is asked to write here while he types.\nexport const notes: string[] = [];\n' > "$repo/src/notes.ts"
+printf '# shop\n\nA small shop, for tests.\n' > "$repo/README.md"
+printf 'import { total } from "../src/cart";\n\ntest("total", () => expect(total([])).toBe(0));\n' > "$repo/tests/cart.test.ts"
+for n in $(seq 1 12); do printf 'export const view%s = "view %s";\n' "$n" "$n" > "$repo/src/ui/view$n.ts"; done
+for n in $(seq 1 10); do printf '# Page %s\n\nText of page %s.\n' "$n" "$n" > "$repo/docs/page$n.md"; done
+printf '{\n  "name": "shop",\n  "version": "1.0.0"\n}\n' > "$repo/package.json"
+# A plain folder inside this checkout, which Claude Code trusts already. A repository of
+# its own would be asked about ("is this a project you trust?"), and this run answers
+# no question of an agent.
+expect "the folder has its files" "30" "$(find "$repo" -type f | wc -l | tr -d ' ')"
+
+say GIVEN "a debug runtime of its own, and the app out of sight on it"
+ORCHESTRATOR_RT_TEST_PERSON=$$ "$bin" server > "$run/server.log" 2>&1 &
+server=$!
+wait_for "the runtime answers" 30 "$bin" api snapshot || exit 1
+ORCHESTRATOR_RT_DESKTOP_DIR="$directory" ORCHESTRATOR_RT_DESKTOP_QUIET=1 ORCHESTRATOR_RT_STAGE_TRACE="$run/trace" "$app" > "$run/app.log" 2>&1 &
+desktop=$!
+wait_for "the app has its socket" 40 test -S "$directory/orchestrator-app.sock" || exit 1
+
+say WHEN "the folder is opened as a project, as orchestrator open does it"
+printf '{"id":"open","method":"project.open","params":{"path":"%s"}}\n' "$repo" | nc -U "$directory/orchestrator-app.sock" > "$run/open.json" 2>&1
+say NOTE "the app answered: $(cat "$run/open.json")"
+expect "the app opened the folder" "project_opened" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("result",{}).get("type",""))' "$run/open.json" 2>/dev/null)"
+wait_for "the stage wrote that it is open" 30 grep -q '"kind":"opened"' "$run/trace/trace.jsonl" || exit 1
+project() { "$bin" api snapshot | python3 -c '
+import json, sys
+snapshot = json.load(sys.stdin)["result"]["snapshot"]
+want = sys.argv[1]
+for workspace in snapshot["workspaces"]:
+    if workspace.get("project_root") and workspace["project_root"].endswith(want):
+        panes = [p for p in snapshot["panes"] if p["workspace_id"] == workspace["workspace_id"]]
+        print(workspace["workspace_id"], panes[0]["pane_id"] if panes else "")
+' "$(basename "$repo")"; }
+has_project() { [ -n "$(project)" ]; }
+wait_for "the runtime has the project's workspace and its orchestrator's pane" 30 has_project || exit 1
+set -- $(project)
+workspace=${1:-} master=${2:-}
+say NOTE "project workspace ${workspace:-none}, its orchestrator's pane ${master:-none}"
+[ -n "$master" ] || { say FAIL "the project has no pane to start agents from"; exit 1; }
+
+# Files open in the editor before anyone writes, so each change has its hunks.
+tell() { printf '%s\n' "$@" > "$run/trace/do.tmp" && mv "$run/trace/do.tmp" "$run/trace/do"; sleep 1; }
+tell "open src/cart.ts" "open src/api/checkout.ts" "open README.md" "open src/format.ts" "open tests/cart.test.ts"
+
+status() { "$bin" agent list 2>/dev/null | python3 -c '
+import json, sys
+for agent in json.load(sys.stdin)["result"]["agents"]:
+    if agent.get("name") == sys.argv[1]: print(agent.get("agent_status", ""))
+' "$1"; }
+agent() { # agent <name>: a real Claude Code session in the project's folder
+    local pane
+    pane=$("$bin" pane split "$master" --direction right --cwd "$repo" --no-focus | sed -n 's/.*"pane_id":"\([^"]*\)".*/\1/p')
+    # The shell of a new pane needs a moment before a program can be started in it.
+    for _ in 1 2 3 4 5 6 7 8; do
+        "$bin" agent start "$1" --kind claude --pane "$pane" -- --dangerously-skip-permissions --model haiku --settings "$work/hook.json" >> "$run/agents.log" 2>&1
+        [ -n "$(status "$1")" ] && break
+        sleep 1
+    done
+    echo "$pane"
+}
+settle() { # settle <name> <seconds>: waits until the agent is done, and ends the run if it asks something
+    local end=$(( $(date +%s) + $2 )) state=""
+    while [ "$(date +%s)" -lt "$end" ]; do
+        state=$(status "$1")
+        case "$state" in
+            done|idle) say OK "$1 is $state"; return 0 ;;
+            blocked)
+                say FAIL "$1 asks something. This run answers no prompt of an agent. What it shows:"
+                "$bin" agent read "$1" --source detection --format text 2>/dev/null | tail -15 | tee -a "$log"
+                failed=$((failed + 1)); return 1 ;;
+        esac
+        sleep 2
+    done
+    say FAIL "$1 did not finish in $2 s, it is $state"; failed=$((failed + 1)); return 1
+}
+
+say WHEN "scenario 1: one agent, scout, makes a change across three files"
+scout=$(agent scout)
+settle scout 90 || exit 1
+"$bin" agent prompt scout "In this folder make exactly these three edits with the Edit tool, one file at a time, and nothing else. Do not run commands. 1) src/cart.ts: add the line 'export const TAX_RATE = 0.0825;' above the comment of subtotal, and make total return subtotal(items) * (1 + TAX_RATE). 2) src/api/checkout.ts: as the first line inside checkout, throw new Error(\"empty cart\") if cart.items is empty. 3) README.md: add the line 'Totals include sales tax.' at the end. Then say done." >> "$run/agents.log" 2>&1
+sleep 5
+settle scout 240 || exit 1
+sleep 2
+tell "dump"
+wait_for "the editor's texts are written out" 20 test -f "$run/trace/dump-1.json"
+
+say WHEN "scenario 2: two agents at once, while he types unsaved text into a file one of them is asked to write"
+tell "open src/notes.ts" "open src/types.ts" "type src/notes.ts"
+wait_for "he is typing into src/notes.ts" 20 grep -q '"kind":"typing"' "$run/trace/trace.jsonl"
+fixer=$(agent fixer)
+settle fixer 90 || exit 1
+"$bin" agent prompt scout "Two more edits with the Edit tool, nothing else, no commands. 1) src/format.ts: add a second export 'export const percent = (n: number) => \`\${(n * 100).toFixed(1)}%\`;' at the end. 2) src/types.ts: add 'taxed?: boolean' to Item. Then say done." >> "$run/agents.log" 2>&1
+"$bin" agent prompt fixer "In this folder make exactly these two edits with the Edit tool, nothing else, no commands. 1) src/notes.ts: add the line 'notes.push(\"written by fixer\");' at the end of the file. 2) tests/cart.test.ts: add a second test named \"tax\" that expects total([{ name: \"a\", price: 100, qty: 1 }]) to be greater than 100. Then say done." >> "$run/agents.log" 2>&1
+sleep 5
+settle scout 240
+settle fixer 240
+sleep 2
+tell "stop"
+tell "dump"
+wait_for "the editor's texts are written out again" 20 test -f "$run/trace/dump-2.json"
+printf '{"id":"journal","method":"orchestration.history","params":{}}\n' | nc -U "$directory/orchestrator.sock" > "$run/journal.json" 2>/dev/null
+
+say THEN "what the trace, the dumps and the disk say"
+python3 "$here/ide-e2e-judge" "$run" "$repo" | tee -a "$log"
+judged=${PIPESTATUS[0]}
+[ "$judged" = 0 ] || failed=$((failed + judged))
+say NOTE "$( [ "$failed" = 0 ] && echo "everything holds" || echo "$failed things do not hold" )"
+exit "$failed"

@@ -27,5 +27,5 @@ check "launchctl" "$(result /bin/launchctl print-cache)"
 for pid in $(lsof -t "$HOME/.config/build/build.sock" "$HOME/.config/orchestrator/orchestrator.sock" 2>/dev/null | sort -u | head -3) $(pgrep -x Finder | head -1); do
     check "signal process $pid" "$(result kill -0 "$pid")"
 done
-env | grep -E '^(ORCHESTRATOR_RT|BUILD_RT|HERDR)_' | grep -vE '_UPDATE_|_UI_SHOTS|_TEST_RUN=|_TEST_SECONDS=|_TEST_VISIBLE=' >/dev/null && { echo "REACHED: variables"; failed=1; }
+env | grep -E '^(ORCHESTRATOR_RT|BUILD_RT|HERDR)_' | grep -vE '_UPDATE_|_UI_SHOTS|_TEST_RUN=|_TEST_SECONDS=|_TEST_VISIBLE=|_TEST_IDLE=' >/dev/null && { echo "REACHED: variables"; failed=1; }
 exit $failed

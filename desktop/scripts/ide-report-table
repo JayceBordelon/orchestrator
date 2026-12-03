@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Makes the tables of a phase report from the folder of a test run (scripts/ide-test):
+each suite with how many of its tests passed, failed and were skipped, and the budgets
+that were measured. Prints markdown."""
+import collections
+import glob
+import os
+import re
+import sys
+
+run = sys.argv[1]
+only = sys.argv[2:]  # suites to show, all where none is given
+counts = collections.OrderedDict()
+case = re.compile(r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' (passed|failed|skipped)")
+for log in sorted(glob.glob(os.path.join(run, "output-*.log"))):
+    for line in open(log, errors="replace"):
+        found = case.search(line)
+        if found:
+            suite = counts.setdefault(found.group(2), collections.Counter())
+            suite[found.group(4)] += 1
+print("| Suite | Passed | Failed | Skipped |")
+print("| --- | ---: | ---: | ---: |")
+total = collections.Counter()
+for name, count in counts.items():
+    if only and name not in only:
+        continue
+    total.update(count)
+    print(f"| {name} | {count['passed']} | {count['failed']} | {count['skipped']} |")
+print(f"| **All of these** | **{total['passed']}** | **{total['failed']}** | **{total['skipped']}** |")
+budgets = os.path.join(run, "budgets.tsv")
+if os.path.exists(budgets):
+    print()
+    print("| Measure | Value | Budget | Verdict |")
+    print("| --- | ---: | ---: | --- |")
+    for line in open(budgets).read().splitlines()[1:]:
+        parts = line.split("\t")
+        if len(parts) == 4:
+            print(f"| {parts[0]} | {parts[1]} | {parts[2]} | {parts[3]} |")

@@ -1,6 +1,7 @@
 import AppKit
 import OrchestratorCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// How far the conversation stands from the edges of what holds it. Narrower in the rail.
 private struct GutterKey: EnvironmentKey { static let defaultValue: CGFloat = 28 }
@@ -30,7 +31,7 @@ struct StageView: View {
                 bar
                 Hairline()
                 HStack(spacing: 0) {
-                    FileTreeView(bench: bench, tree: bench.tree)
+                    FileTreeView(bench: bench, tree: bench.tree, marks: bench.live)
                         .frame(width: max(widths.tree, Stage.treeLeast), alignment: .leading)
                         .frame(width: widths.tree, alignment: .leading)
                         .clipped()
@@ -47,6 +48,7 @@ struct StageView: View {
                         Hairline()
                         LaneSwitcher(bench: bench)
                         ChoiceBar(bench: bench)
+                        NoticeBar(bench: bench)
                         EditorArea(bench: bench)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -82,7 +84,20 @@ struct StageView: View {
                 .transition(.opacity)
             }
         }
+        .overlay(alignment: .top) {
+            if bench.searchShown {
+                GeometryReader { proxy in
+                    let top = min(10 * Theme.unit, proxy.size.height * 0.1)
+                    SearchInFilesView(bench: bench, most: proxy.size.height - 2 * top)
+                        .frame(maxWidth: 720).padding(.horizontal, 38)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, top)
+                }
+                .transition(.opacity)
+            }
+        }
         .animation(Stage.Motion.ease(Stage.Motion.quick, reduced: reduced), value: bench.quickOpenShown)
+        .animation(Stage.Motion.ease(Stage.Motion.quick, reduced: reduced), value: bench.searchShown)
     }
 
     /// How wide the tree and the rail are. In a narrow window the tree goes first, and
@@ -190,6 +205,30 @@ struct ChoiceBar: View {
     }
 }
 
+/// Something the stage has to say about a file: it could not be saved, or it changed
+/// into something that can not be shown. It stays until he dismisses it.
+struct NoticeBar: View {
+    @ObservedObject var bench: Workbench
+    @Environment(\.textScale) private var scale
+
+    var body: some View {
+        if let words = bench.notice {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                SwiftUI.Text(words).font(Stage.label(scale)).foregroundStyle(Theme.color(.needsYou))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Dismiss") { bench.notice = nil }
+                    .buttonStyle(.plain).font(Stage.label(scale)).foregroundStyle(Theme.muted)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .overlay(alignment: .bottom) { Hairline() }
+            .probe("notice")
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(words)
+        }
+    }
+}
+
 /// The editor's place: Monaco where a file is shown, and a quiet word where none is.
 struct EditorArea: View {
     @ObservedObject var bench: Workbench
@@ -269,10 +308,14 @@ struct EditorHost: NSViewRepresentable {
     }
 
     func updateNSView(_ holder: NSView, context: Context) {
-        if bridge.view.superview !== holder {
-            holder.addSubview(bridge.view)
-            bridge.view.frame = holder.bounds
-        }
+        guard bridge.view.superview !== holder else { return }
+        // A renewed page takes the place of the old one at once, with nothing between.
+        let old = holder.subviews
+        bridge.view.frame = holder.bounds
+        bridge.view.autoresizingMask = [.width, .height]
+        bridge.view.alphaValue = 1
+        holder.addSubview(bridge.view)
+        for view in old { view.removeFromSuperview() }
     }
 }
 
@@ -287,8 +330,8 @@ struct TabBar: View {
                 HStack(spacing: 0) {
                     ForEach(bench.tabs) { tab in
                         TabView(
-                            name: tab.name, path: bench.project.relative(tab.id), isShown: tab.id == bench.active,
-                            isDirty: bench.dirty.contains(tab.id), changes: bench.unseen[tab.id] ?? 0, lane: bench.laneLabels[tab.id],
+                            id: tab.id, name: tab.name, path: bench.project.relative(tab.id), isShown: tab.id == bench.active,
+                            isDirty: bench.dirty.contains(tab.id), marks: bench.live, lane: bench.laneLabels[tab.id],
                             select: { bench.select(tab.id) }, close: { bench.close(tab.id) })
                             .id(tab.id)
                             .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -341,11 +384,12 @@ struct FollowControl: View {
 }
 
 struct TabView: View {
+    let id: String
     let name: String
     let path: String
     let isShown: Bool
     let isDirty: Bool
-    var changes = 0
+    @ObservedObject var marks: StageMarks
     /// Whose copy it is, where it is not his own: "scout's copy".
     var lane: String?
     let select: () -> Void
@@ -354,6 +398,7 @@ struct TabView: View {
     @State private var hover = false
 
     var body: some View {
+        let changes = marks.shown[id] ?? 0
         HStack(spacing: 6) {
             // An agent wrote in it and he has not looked yet.
             Circle().fill(Theme.accent).frame(width: 6, height: 6).opacity(changes > 0 ? 1 : 0)
@@ -400,6 +445,7 @@ struct TabView: View {
 struct FileTreeView: View {
     @ObservedObject var bench: Workbench
     @ObservedObject var tree: TreeModel
+    @ObservedObject var marks: StageMarks
     @Environment(\.textScale) private var scale
 
     var body: some View {
@@ -418,7 +464,9 @@ struct FileTreeView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(tree.rows) { row in
-                            FileRowView(row: row, isShown: row.entry.path == bench.frontInProject, scale: scale, changes: Self.changes(row, bench.marks)) {
+                            // With lanes a change in a lane's copy counts on the project's own file.
+                            FileRowView(row: row, isShown: row.entry.path == bench.frontInProject, scale: scale,
+                                changes: Self.changes(row, bench.lanes.lanes.isEmpty ? marks.shown : bench.marks)) {
                                 if row.entry.isFolder { tree.toggle(row.entry.path) } else { bench.open(row.entry.path) }
                             }
                             .equatable()
@@ -430,8 +478,32 @@ struct FileTreeView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Stage.chrome)
+        // A folder dropped here opens as a project in a window of its own, a file opens in a tab.
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            var took = false
+            for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                took = true
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    DispatchQueue.main.async { MainActor.assumeIsolated { FileTreeView.dropped(url, on: bench) } }
+                }
+            }
+            return took
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Files of \(bench.project.name)")
+    }
+
+    /// What a dropped file or folder does. Said in words where a folder can not be opened.
+    static func dropped(_ url: URL, on bench: Workbench) {
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) else { return }
+        guard isFolder.boolValue else { return bench.open(url.path) }
+        if let windows = AppModel.windows {
+            if case let .refused(why) = windows.open(url.path) { bench.notice = why }
+        } else {
+            bench.notice = "This window can not open another folder."
+        }
     }
 
     private func word(_ text: String) -> some View {
@@ -460,6 +532,7 @@ struct FileRowView: View, Equatable {
     @State private var hover = false
     /// Lights once when a change comes, and fades.
     @State private var lit = false
+    @State private var litAt = Date.distantPast
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     static func == (a: FileRowView, b: FileRowView) -> Bool { a.row == b.row && a.isShown == b.isShown && a.scale == b.scale && a.changes == b.changes }
@@ -476,7 +549,7 @@ struct FileRowView: View, Equatable {
                     .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
                 // The same views always: a count that shows from two on, and the dot.
-                SwiftUI.Text(changes > 1 ? "\(changes)" : "").font(Stage.tiny(scale)).monospacedDigit().foregroundStyle(Theme.accent)
+                SwiftUI.Text(changes > 99 ? "99+" : changes > 1 ? "\(changes)" : "").font(Stage.tiny(scale)).monospacedDigit().foregroundStyle(Theme.accent)
                     .lineLimit(1).fixedSize()
                 Circle().fill(Theme.accent).frame(width: 6, height: 6).opacity(changes > 0 ? 1 : 0)
             }
@@ -490,7 +563,10 @@ struct FileRowView: View, Equatable {
         .buttonStyle(.plain)
         .onHover { hover = $0 }
         .onChange(of: changes) { old, new in
-            guard new > old, !Stage.Motion.still else { return }
+            // Once, and not again while it still fades: an agent that writes many times a
+            // second must not start an animation for each write.
+            guard new > old, !Stage.Motion.still, Date().timeIntervalSince(litAt) > Stage.Motion.wash else { return }
+            litAt = Date()
             lit = true
             withAnimation(Stage.Motion.ease(Stage.Motion.wash, reduced: reduced) ?? .linear(duration: Stage.Motion.quick)) { lit = false }
         }
@@ -595,7 +671,7 @@ struct AgentInStage: View {
 
     var body: some View {
         if let bench {
-            Watching(bench: bench, model: model, row: row, scale: scale)
+            Watching(bench: bench, marks: bench.live, model: model, row: row, scale: scale)
         } else {
             CompactAgentRow(row: row, selected: model.open.contains(row.id), scale: scale) { model.toggle(row.id) }
         }
@@ -603,15 +679,15 @@ struct AgentInStage: View {
 
     private struct Watching: View {
         @ObservedObject var bench: Workbench
+        @ObservedObject var marks: StageMarks
         let model: AppModel
         let row: AgentRow
         let scale: CGFloat
 
         var body: some View {
-            let edit = bench.lastEdit[row.id]
             CompactAgentRow(
                 row: row, selected: model.open.contains(row.id), scale: scale,
-                file: edit.map { bench.project.relative($0.path) },
+                file: marks.files[row.id].map { bench.project.relative($0) },
                 followed: bench.follow == .agent(row.id) && !bench.followPaused,
                 follow: { bench.followOnly(row.id) }
             ) {
@@ -797,5 +873,105 @@ struct QuickOpenView: View {
     private func run() {
         guard found.indices.contains(index) else { return }
         bench.open(bench.project.root.appendingPathComponent(found[index].path).path)
+    }
+}
+
+/// Option Command F: a text in the files of the project, each line that has it.
+struct SearchInFilesView: View {
+    @ObservedObject var bench: Workbench
+    var most: CGFloat = 520
+    @State private var query = ""
+    @State private var index = 0
+    @FocusState private var focused: Bool
+    @Environment(\.textScale) private var scale
+
+    var body: some View {
+        let hits = bench.hits
+        VStack(spacing: 0) {
+            TextField("", text: $query)
+                .textFieldStyle(.plain)
+                .modifier(Prompt(text: "Find a text in the files of this project", isEmpty: query.isEmpty))
+                .font(TextStyle.field.font(scale))
+                .padding(2 * Theme.unit)
+                .focused($focused)
+                .onSubmit { run(hits) }
+                .onKeyPress(.downArrow) { move(1, hits.count) }
+                .onKeyPress(.upArrow) { move(-1, hits.count) }
+                .onKeyPress(.escape) {
+                    bench.searchShown = false
+                    bench.focusEditor()
+                    return .handled
+                }
+                .accessibilityLabel("Find a text in the files of this project")
+            Hairline()
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(hits.enumerated()), id: \.element.id) { row, hit in
+                            Button {
+                                index = row
+                                run(hits)
+                            } label: {
+                                HStack(alignment: .firstTextBaseline, spacing: Theme.unit) {
+                                    SwiftUI.Text("\((hit.path as NSString).lastPathComponent):\(hit.line)").font(Stage.label(scale, .medium)).foregroundStyle(Theme.text)
+                                        .lineLimit(1).truncationMode(.middle).fixedSize()
+                                    SwiftUI.Text(hit.text).font(Crew.font(12, scale, mono: true)).foregroundStyle(Theme.muted)
+                                        .lineLimit(1).truncationMode(.tail)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 2 * Theme.unit)
+                                .frame(height: 3.5 * Theme.unit)
+                                .background(
+                                    RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+                                        .fill(row == index ? Theme.selected : Theme.clear).padding(.horizontal, Theme.unit))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .id(row)
+                            .help("\(hit.path), line \(hit.line): \(hit.text)")
+                            .accessibilityLabel("\(hit.path), line \(hit.line): \(hit.text)")
+                            .accessibilityAddTraits(row == index ? .isSelected : [])
+                        }
+                        if hits.isEmpty {
+                            SwiftUI.Text(words).font(Crew.small(scale)).foregroundStyle(Theme.muted)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 2 * Theme.unit).padding(.vertical, Theme.unit)
+                        }
+                    }
+                    .padding(.top, Theme.unit / 2)
+                }
+                .frame(maxHeight: 460)
+                .onChange(of: index) { _, row in reader.scrollTo(row) }
+            }
+        }
+        .padding(.bottom, Theme.unit)
+        .frame(maxHeight: most, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Panel { Theme.clear })
+        .shadow(color: Theme.black.opacity(0.25), radius: 30, y: 14)
+        .onAppear { focused = true }
+        .onChange(of: query) {
+            index = 0
+            bench.search(query)
+        }
+        .probe("search")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Find in files")
+    }
+
+    /// What stands where no line is found: why.
+    private var words: String {
+        if query.trimmingCharacters(in: .whitespaces).count < 2 { return "Write two letters or more." }
+        return bench.searching ? "Looking through the files." : "No line of this project has this text."
+    }
+
+    private func move(_ step: Int, _ count: Int) -> KeyPress.Result {
+        if count > 0 { index = (index + step + count) % count }
+        return .handled
+    }
+
+    private func run(_ hits: [TextSearch.Hit]) {
+        guard hits.indices.contains(index) else { return }
+        bench.open(hits[index])
     }
 }

@@ -134,6 +134,15 @@ final class StageShotsTests: XCTestCase {
             rig.turn(0.4)
             story.expect(rig.bench.index.contains("src/api/checkout.ts"), "quick open knows the files of the project", actual: "\(rig.bench.index)")
         }
+        try shoot("stage-13-find-in-files", story: story) { rig in
+            rig.open("src/cart.ts")
+            rig.bench.showSearch()
+            story.wait(for: "the files of the project to be read", seconds: 5) { !rig.bench.index.isEmpty }
+            rig.bench.search("total")
+            story.wait(for: "the lines that have the text", seconds: 10) { !rig.bench.hits.isEmpty }
+            rig.turn(0.4)
+            story.expect(rig.frames("search").count, 1, "find in files is drawn over the stage")
+        }
         try shoot("stage-12-rail-hidden", story: story) { rig in
             rig.open("src/cart.ts")
             rig.bench.railShown = false

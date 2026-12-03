@@ -79,7 +79,9 @@ final class StageRig {
         store.show(phase: .live, rows: rows, journal: CrewShotsTests.journal, master: PictureTests.master, masterState: state)
         model.feed.show(conversation)
         let bridge = page ? EditorBridge() : nil
-        if let bridge, !visible {
+        // Also for the window in front: in a test process WebKit does not come to know
+        // that its window is seen, and would draw nothing.
+        if let bridge {
             let selector = Selector(("_setWindowOcclusionDetectionEnabled:"))
             if let method = class_getInstanceMethod(WKWebView.self, selector) {
                 typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
@@ -87,6 +89,16 @@ final class StageRig {
             }
         }
         model.openProject(project, bridge: bridge)
+        // A page made later, when the editor renews its own, is taken as seen too.
+        model.workbench?.makeBridge = {
+            let made = EditorBridge()
+            let selector = Selector(("_setWindowOcclusionDetectionEnabled:"))
+            if let method = class_getInstanceMethod(WKWebView.self, selector) {
+                typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+                unsafeBitCast(method_getImplementation(method), to: Setter.self)(made.view, selector, false)
+            }
+            return made
+        }
         view = NSHostingView(rootView: MainView(model: model, now: CrewShotsTests.now, scale: scale))
         view.frame = NSRect(origin: .zero, size: size)
         // In front on the display only for the runs that measure frames as they are seen,

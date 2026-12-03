@@ -212,4 +212,29 @@ final class WorkbenchTests: XCTestCase {
         writes("fixer", "README.md", at: Stage.Motion.stay + 0.1, seq: 4)
         story.expect(bench.active ?? "", path("README.md"), "now the editor goes on to that file")
     }
+
+    func testATextIsFoundInTheProjectsFilesAndItsLineOpens() throws {
+        let story = Story()
+        let root = try StageFixture.make()
+        let model = model()
+        model.openProject(root, bridge: nil)
+        let bench = try XCTUnwrap(model.workbench)
+        story.given("the project, and find in files shown")
+        bench.showSearch()
+        story.expect(bench.searchShown, true, "the search is shown")
+        story.wait(for: "the files of the project to be known", seconds: 10) { !bench.index.isEmpty }
+        story.when("subtotal is looked for")
+        bench.search("subtotal")
+        story.wait(for: "the lines that have it", seconds: 10) { !bench.hits.isEmpty && !bench.searching }
+        story.expect(bench.hits.map { "\($0.path):\($0.line)" }, ["src/cart.ts:4", "src/cart.ts:11"], "both lines of cart.ts that have it are found, with their numbers")
+        story.when("one letter is written")
+        bench.search("s")
+        story.expect(bench.hits.count, 0, "nothing is looked for under two letters")
+        story.when("the second line is opened")
+        bench.search("subtotal")
+        story.wait(for: "the lines again", seconds: 10) { bench.hits.count == 2 }
+        bench.open(bench.hits[1])
+        story.expect(bench.active ?? "", PathKey.canonical(root.appendingPathComponent("src/cart.ts").path), "cart.ts is in front")
+        story.expect(bench.searchShown, false, "and the search is gone")
+    }
 }
