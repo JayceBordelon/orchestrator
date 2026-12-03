@@ -52,6 +52,18 @@ message by their path. Promised files (Photos, a screenshot's thumbnail) are cop
 Claude Code's own turning word (`Activity.live`, as "Gestating…") with a turning glyph,
 and so does the card of each working agent (`AgentRow.live`).
 
+The orchestrator's reply shows as it is written. Its pane runs `orchestrator master`
+(`src/stream_master/`), which hosts Claude Code in print mode with stream-json and keeps
+every line of the stream in `master-live.jsonl` beside the runtime's socket. `LiveTail`
+follows that file with a file watch off the main thread and `LiveReply` builds each text
+block under the id the transcript reader gives the finished one ("message id, index").
+`LiveFeed` tells the view at most every 33 ms, and `LiveBlocksView` draws each block in a
+hosting view of its own (`LiveText`), so the AppKit records of a changing text go with it.
+When the transcript has the block, the finished reply takes its place with the same text,
+the same size and the same place, and a reply cut off by Escape goes with its turn. The
+transcript stays the record. The host's screen speaks Claude Code's shapes, so states,
+the turning word and question cards come from the terminal as before.
+
 It should feel as quick as a chat with one model, with its own look: what you send
 shows at once (`AppModel.echoes`, until the transcript has it), and nothing waits on a
 poll that an event can say sooner.
