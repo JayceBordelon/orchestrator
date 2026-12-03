@@ -6,8 +6,10 @@ mod awake;
 mod env;
 mod integrations;
 mod layouts;
+mod masters;
 mod panes;
 pub(crate) mod plugins;
+mod projects;
 pub(super) mod responses;
 mod session;
 mod tabs;
@@ -1114,6 +1116,7 @@ impl App {
             Method::AgentAnswer(params) => return self.handle_agent_answer(request.id, params),
             Method::AgentProgress(params) => return self.handle_agent_progress(request.id, params),
             Method::AgentRole(params) => return self.handle_agent_role(request.id, params),
+            Method::ProjectOpen(params) => return self.handle_project_open(request.id, params),
             Method::TaskList(_) => return self.handle_task_list(request.id),
             Method::TaskOpen(params) => return self.handle_task_open(request.id, params),
             Method::TaskUpdate(params) => return self.handle_task_update(request.id, params),
@@ -1482,6 +1485,18 @@ pub(super) mod test_support {
         {
             "/usr/bin/true"
         }
+    }
+
+    /// An app with nothing in it, for tests of what the API decides.
+    pub(crate) fn test_app() -> crate::app::App {
+        let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+        crate::app::App::new(
+            &crate::config::Config::default(),
+            crate::app::AppPolicy::TEST,
+            None,
+            api_rx,
+            crate::api::EventHub::default(),
+        )
     }
 
     pub(crate) fn shutdown_test_runtimes(app: &mut crate::app::App) {

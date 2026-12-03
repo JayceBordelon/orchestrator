@@ -509,6 +509,7 @@ fn handle_connection_with_stop(
                 Method::AgentRead(params) => params.caller_pid = peer.clone(),
                 Method::AgentProgress(params) => params.caller_pid = peer.clone(),
                 Method::AgentRole(params) => params.caller_pid = peer.clone(),
+                Method::ProjectOpen(params) => params.caller_pid = peer.clone(),
                 Method::PaneSplit(params) => params.sender = sender(&peer),
                 Method::PaneReportAgent(params) => params.sender = sender(&peer),
                 Method::PaneReportAgentSession(params) => params.sender = sender(&peer),

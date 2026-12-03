@@ -47,7 +47,8 @@ pub(super) fn command() -> Command {
         .subcommand(super::tasks::task_command())
         .subcommand(super::awake::command())
         .subcommand(super::tasks::rules_command())
-        .subcommand(super::ui::command());
+        .subcommand(super::ui::command())
+        .subcommand(super::open::command());
     configure_help(command, 0)
 }
 

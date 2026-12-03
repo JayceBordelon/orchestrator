@@ -118,7 +118,7 @@ impl App {
     }
 
     fn seen_by_after_sleep(&self) -> Vec<Seen> {
-        let master = self.master_public_pane();
+        let masters = self.master_public_panes();
         let now = now_ms();
         // The screens are read only after a sleep.
         let watched = self.after_sleep.reads_screens();
@@ -149,7 +149,7 @@ impl App {
                             .is_some_and(|progress| progress.done == progress.total)
                 });
                 Seen {
-                    master: Some(&info.pane_id) == master.as_ref(),
+                    master: masters.contains(&info.pane_id),
                     pane_id: info.pane_id,
                     name,
                     status: info.agent_status,

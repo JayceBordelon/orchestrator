@@ -151,6 +151,7 @@ impl App {
         &mut self,
         initial_cwd: PathBuf,
         argv: &[String],
+        focus: bool,
     ) -> std::io::Result<usize> {
         let (rows, cols) = self.state.new_pane_size(crate::ui::NewPanePlacement::Alone);
         let (ws, terminal, runtime) = Workspace::new_argv_command(
@@ -165,7 +166,7 @@ impl App {
             self.render_dirty.clone(),
             argv,
         )?;
-        Ok(self.install_workspace(ws, terminal, runtime, true))
+        Ok(self.install_workspace(ws, terminal, runtime, focus))
     }
 
     fn install_workspace(
@@ -462,6 +463,10 @@ impl App {
                     checkout_path: space.checkout_path.display().to_string(),
                     is_linked_worktree: space.is_linked_worktree,
                 }),
+            project_root: ws
+                .project_root
+                .as_ref()
+                .map(|root| root.display().to_string()),
         }
     }
 }

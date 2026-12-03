@@ -933,6 +933,8 @@ pub struct AppState {
     pub kitty_graphics_enabled: bool,
     /// Agents start without permission questions.
     pub bypass_permissions: bool,
+    /// What a master runs, from `master_command`. A project's master is started with it.
+    pub master_command: String,
     pub default_shell: String,
     pub shell_mode: crate::config::ShellModeConfig,
     pub new_terminal_cwd: NewTerminalCwdConfig,
@@ -1159,6 +1161,7 @@ impl AppState {
             cjk_ime_cursor_shape: 2, // steady_block
             kitty_graphics_enabled: false,
             bypass_permissions: false,
+            master_command: String::new(),
             default_shell: String::new(),
             shell_mode: crate::config::ShellModeConfig::Auto,
             new_terminal_cwd: NewTerminalCwdConfig::Follow,

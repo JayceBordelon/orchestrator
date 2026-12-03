@@ -308,17 +308,6 @@ impl App {
         self.submit_agent_prompt(validated, params).is_ok()
     }
 
-    /// Master is the pane in the first tab of the first workspace.
-    pub(super) fn master_pane(&self) -> Option<(usize, crate::layout::PaneId)> {
-        let tab = self.state.workspaces.first()?.tabs.first()?;
-        Some((0, *tab.layout.pane_ids().first()?))
-    }
-
-    pub(crate) fn master_public_pane(&self) -> Option<String> {
-        let (ws_idx, pane) = self.master_pane()?;
-        self.public_pane_id(ws_idx, pane)
-    }
-
     /// The screen is compared and the digit sent in one step of this thread,
     /// so no other request and no parsed output comes between them.
     pub(super) fn handle_agent_answer(
@@ -326,11 +315,9 @@ impl App {
         id: String,
         params: crate::api::schema::AgentAnswerParams,
     ) -> String {
-        let master = self
-            .master_pane()
-            .and_then(|(ws_idx, pane)| self.public_pane_id(ws_idx, pane));
         let caller = self.pane_of_process(&params.caller_pid);
-        if master.is_none() || caller != master {
+        let master = caller.clone().filter(|caller| self.is_master(caller));
+        if master.is_none() {
             return encode_error(id, "not_master", "only master passes an answer on");
         }
         let Some(option) = params
@@ -348,6 +335,14 @@ impl App {
         let pane = self.public_pane_id(resolved.ws_idx, resolved.pane_id);
         if pane == master {
             return encode_error(id, "not_an_agent", "master can not answer itself");
+        }
+        // A project's agents are answered by that project's master.
+        if pane.as_deref().and_then(|pane| self.master_of(pane)) != master {
+            return encode_error(
+                id,
+                "not_master",
+                "only the master of the agent's own project passes an answer on",
+            );
         }
         let blocked = self.asks(resolved.ws_idx, resolved.pane_id);
         let Some(runtime) = self.lookup_runtime_sender(resolved.ws_idx, resolved.pane_id) else {
@@ -429,7 +424,7 @@ impl App {
                     .all(|key| matches!(key.as_str(), "esc" | "escape"))
         });
         let source = match &from {
-            Some(from) if Some(from) == self.master_public_pane().as_ref() && *from != pane => {
+            Some(from) if *from != pane && self.master_of(&pane).as_ref() == Some(from) => {
                 AnswerSource::Orchestrator
             }
             None if escapes
@@ -531,10 +526,7 @@ impl App {
     /// Notes that an agent began or ceased to wait for the user.
     pub(super) fn note_need(&mut self, pane_id: &str, waits: bool) {
         self.orchestration.needs.retain(|need| need != pane_id);
-        let master = self
-            .master_pane()
-            .and_then(|(ws_idx, pane)| self.public_pane_id(ws_idx, pane));
-        if waits && master.as_deref() != Some(pane_id) {
+        if waits && !self.is_master(pane_id) {
             self.orchestration.needs.push(pane_id.to_owned());
         }
     }
@@ -555,27 +547,61 @@ impl App {
     /// asks something itself is no reason, its answer is an event.
     pub(crate) fn next_need_look(&self) -> Option<Instant> {
         let at = self.need_refused?;
-        let (ws_idx, pane) = self.master_pane()?;
-        (!self.orchestration.needs.is_empty() && !self.asks(ws_idx, pane))
+        self.orchestration
+            .needs
+            .iter()
+            .filter_map(|need| self.master_of_need(need))
+            .any(|(ws_idx, pane)| !self.asks(ws_idx, pane))
             .then(|| at + NEED_LOOK_EVERY)
     }
 
-    /// Tells master of one agent that waits. Not while master asks something
+    /// The master that is told of this need: the one of the agent's own project.
+    /// One whose pane is gone is the home master's to drop.
+    fn master_of_need(&self, need: &str) -> Option<(usize, crate::layout::PaneId)> {
+        match self.parse_pane_id(need) {
+            Some((ws_idx, _)) => self.master_of_workspace(ws_idx),
+            None => self.master_pane(),
+        }
+    }
+
+    /// Tells a master of one agent that waits. Not while that master asks something
     /// itself, because Enter would answer it, and not over a half typed
     /// message, because Enter would send it. What is not told stays noted.
     pub(crate) fn tell_master_of_needs(&mut self, now: Instant) {
         self.need_refused = None;
-        if !self.orchestration.needs.is_empty() && !self.told_master_of_a_need() {
+        if !self.orchestration.needs.is_empty() && !self.told_a_master_of_a_need() {
             self.need_refused = Some(now);
         }
     }
 
-    /// False when master can not be told now. Everything that costs is behind that.
-    fn told_master_of_a_need(&mut self) -> bool {
-        let Some(need) = self.orchestration.needs.first().cloned() else {
-            return true;
-        };
-        let Some((ws_idx, pane)) = self.master_pane() else {
+    /// The first need of each master in turn, until one master took its own. A
+    /// master that can not be told holds back only the needs of its own project.
+    fn told_a_master_of_a_need(&mut self) -> bool {
+        let mut tried = Vec::new();
+        for index in 0..self.orchestration.needs.len() {
+            let Some(need) = self.orchestration.needs.get(index).cloned() else {
+                break;
+            };
+            let master = self.master_of_need(&need);
+            if tried.contains(&master) {
+                continue;
+            }
+            tried.push(master);
+            if self.told_master_of_a_need(index, need, master) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// False when this master can not be told now. Everything that costs is behind that.
+    fn told_master_of_a_need(
+        &mut self,
+        index: usize,
+        need: String,
+        master: Option<(usize, crate::layout::PaneId)>,
+    ) -> bool {
+        let Some((ws_idx, pane)) = master else {
             return false;
         };
         if self.asks(ws_idx, pane) {
@@ -603,14 +629,14 @@ impl App {
             return false;
         };
         let Some((need_ws, need_pane)) = self.parse_pane_id(&need) else {
-            self.orchestration.needs.remove(0);
+            self.orchestration.needs.remove(index);
             return true;
         };
         let Some((screen, pid)) = self
             .lookup_runtime_sender(need_ws, need_pane)
             .map(|runtime| (runtime.detection_text(), runtime.child_pid()))
         else {
-            self.orchestration.needs.remove(0);
+            self.orchestration.needs.remove(index);
             return true;
         };
         let name = self
@@ -624,7 +650,7 @@ impl App {
         );
         let told = self.submit_agent_prompt(validated, &params).is_ok();
         if told {
-            self.orchestration.needs.remove(0);
+            self.orchestration.needs.remove(index);
         }
         told
     }
