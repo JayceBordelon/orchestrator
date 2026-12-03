@@ -16,7 +16,9 @@ import XCTest
 /// NSKeyValueDependency records, 20 MB of the app's footprint, 20 views, 30 MB of the
 /// page's footprint, 200 nodes of the page. The plan asks for 10 minutes, which is
 /// `ORCHESTRATOR_RT_TEST_SECONDS=600`. Without it the run is 90 s, which only proves
-/// that the counting works.
+/// that the counting works. The page that is measured is the one the editor has at
+/// that moment: it renews its page after many changes, which is how its memory is
+/// kept from growing.
 @MainActor
 final class StageGrowthTests: XCTestCase {
     struct Sample {
@@ -88,7 +90,8 @@ final class StageGrowthTests: XCTestCase {
         agents.start(editsASecond: 20)
         defer { agents.stop() }
         let pid = ProcessInfo.processInfo.processIdentifier
-        let pagePid = (bench.bridge?.view.value(forKey: "_webProcessIdentifier") as? Int32) ?? 0
+        // The page of the moment: the editor renews its page after many changes.
+        func pagePid() -> Int32 { (bench.bridge?.view.value(forKey: "_webProcessIdentifier") as? Int32) ?? 0 }
         func spin(_ length: Double) {
             let end = Date().addingTimeInterval(length)
             while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
@@ -106,11 +109,11 @@ final class StageGrowthTests: XCTestCase {
             }
             let sample = Sample(
                 at: Date().timeIntervalSince(began), dependencies: dependencies, footprint: footprint, views: Self.views(rig.view),
-                page: Self.footprint(pagePid) ?? 0, nodes: page.int("nodes") ?? 0, models: page.int("models") ?? 0)
+                page: Self.footprint(pagePid()) ?? 0, nodes: page.int("nodes") ?? 0, models: page.int("models") ?? 0)
             samples.append(sample)
             story.note(String(format: "at %4.0f s: %d dependency records, app %d MB, %d views, page %d MB, %d nodes, %d models, %d writes so far, %d decorations, %d over, %d typing",
                 sample.at, sample.dependencies, sample.footprint, sample.views, sample.page, sample.nodes, sample.models, agents.writes,
-                page.int("decorations") ?? -1, page.int("over") ?? -1, page.int("typing") ?? -1))
+                page.int("decorations") ?? -1, page.int("over") ?? -1, page.int("typing") ?? -1) + ", \(bench.renewals) renewals of the page")
         }
         agents.stop()
         story.expect(samples.count >= 3, "there are at least three samples to compare", actual: "\(samples.count)")

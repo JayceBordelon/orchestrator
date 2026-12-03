@@ -843,7 +843,9 @@
       editor.onDidFocusEditorText(function () { post('focus', { on: true }); });
       editor.onDidBlurEditorText(function () { post('focus', { on: false }); });
       editor.onDidChangeCursorSelection(function (event) {
-        if (!active || event.source === 'api' || event.source === 'modelChange') { return; }
+        // Only what he does himself with the keys or the pointer: a file that is shown, a
+        // view that is restored or a change of an agent moves the cursor too.
+        if (!active || (event.source !== 'keyboard' && event.source !== 'mouse')) { return; }
         var s = event.selection;
         post('cursor', { id: active.id, line: s.positionLineNumber, column: s.positionColumn, selected: !s.isEmpty() });
       });
