@@ -6,7 +6,11 @@ import OrchestratorCore
 /// the main thread, and only what was added since the last read.
 @MainActor
 public final class ConversationFeed: ObservableObject {
-    @Published public private(set) var conversation = Conversation()
+    @Published public private(set) var conversation = Conversation() {
+        didSet { live.said = Set(conversation.messages.suffix(60).map(\.id)) }
+    }
+    /// The reply while it is written. Its own object, so a token redraws only it.
+    public let live = LiveFeed()
     private var tail: ConversationTail?
     private let queue = DispatchQueue(label: "conversation", qos: .userInitiated)
     private var senders = Conversation.Senders()
@@ -21,6 +25,12 @@ public final class ConversationFeed: ObservableObject {
     /// orchestrator works at.
     func follow(_ store: SessionStore) {
         store.$masterTranscript.removeDuplicates().sink { [weak self] url in self?.open(url) }.store(in: &bag)
+        store.$location.map(\.directory).removeDuplicates().sink { [weak self] directory in
+            self?.live.follow(directory.appendingPathComponent(LiveFeed.file))
+        }.store(in: &bag)
+        // A turn that ended is in the transcript now: read it, so the finished reply
+        // takes the live one's place at once.
+        live.onTurnEnded = { [weak self] in self?.read() }
         store.$journal.sink { [weak self, weak store] journal in
             self?.senders = Conversation.Senders(journal: journal, master: store?.master?.paneID)
         }.store(in: &bag)
@@ -37,6 +47,7 @@ public final class ConversationFeed: ObservableObject {
     var isSeen = true {
         didSet {
             guard isSeen != oldValue else { return }
+            live.isSeen = isSeen
             repace()
             if isSeen { read() }
         }
@@ -93,6 +104,78 @@ public final class ConversationFeed: ObservableObject {
                 }
             }
         }
+    }
+}
+
+/// The orchestrator's reply while it is written, from its stream host. Tokens come
+/// many times a second, the view is told at most every 33 ms.
+@MainActor
+public final class LiveFeed: ObservableObject {
+    public static let file = "master-live.jsonl"
+    @Published public private(set) var blocks: [LiveReply.Block] = []
+    var onTurnEnded: (() -> Void)?
+    /// What the conversation has, by id: those are not live any more.
+    var said: Set<String> = [] {
+        didSet {
+            guard said != oldValue else { return }
+            tail?.drop(said)
+            publish()
+        }
+    }
+    var isSeen = true {
+        didSet { if isSeen && !oldValue { publish() } }
+    }
+    private var tail: LiveTail?
+    private var reply = LiveReply()
+    private var turnsEnded = 0
+    private var scheduled = false
+    private var lastPublish = Date.distantPast
+    static let interval: TimeInterval = 1.0 / 30
+
+    public init() {}
+
+    func follow(_ url: URL) {
+        guard tail?.url != url else { return }
+        tail?.stop()
+        reply = LiveReply()
+        let tail = LiveTail(url: url) { [weak self] reply in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.take(reply) } }
+        }
+        self.tail = tail
+        tail.start()
+        publish()
+    }
+
+    /// Fixed content, for tests and pictures.
+    public func show(_ blocks: [LiveReply.Block]) {
+        tail?.stop()
+        tail = nil
+        self.blocks = blocks
+    }
+
+    private func take(_ new: LiveReply) {
+        reply = new
+        if new.turnsEnded != turnsEnded {
+            turnsEnded = new.turnsEnded
+            onTurnEnded?()
+        }
+        guard !scheduled else { return }
+        let wait = Self.interval - Date().timeIntervalSince(lastPublish)
+        guard wait > 0 else { return publish() }
+        scheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.scheduled = false
+                self?.publish()
+            }
+        }
+    }
+
+    private func publish() {
+        guard isSeen, tail != nil else { return }
+        lastPublish = Date()
+        let now = reply.pending(besides: said)
+        if blocks != now { blocks = now }
     }
 }
 

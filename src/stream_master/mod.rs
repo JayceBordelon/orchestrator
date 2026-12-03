@@ -30,10 +30,14 @@ use turn::{Answered, Turn};
 /// The file the app reads the stream from, beside the runtime's socket.
 pub(crate) const LIVE_FILE: &str = "master-live.jsonl";
 const STDERR_FILE: &str = "master-stderr.log";
+/// What the host itself has to say: its start, its end, a report that failed.
+const LOG_FILE: &str = "master-host.log";
 /// Started anew when it grows past this, between turns.
 const LIVE_MOST_BYTES: u64 = 8 * 1024 * 1024;
 const TICK: Duration = Duration::from_millis(250);
 const SOURCE: &str = "orchestrator:claude";
+const REPORT_TRIES: usize = 30;
+const REPORT_AGAIN: Duration = Duration::from_secs(2);
 
 enum Event {
     Line(String),
@@ -53,6 +57,7 @@ pub(crate) fn run(args: &[String]) -> io::Result<i32> {
     let dir = crate::config::config_dir();
     std::fs::create_dir_all(&dir)?;
     let argv = claude_argv(args, crate::config::Config::load().config.agents.bypasses());
+    log(&format!("start: {}", argv.join(" ")));
     let mut child = spawn_claude(&argv, &dir)?;
     let Some(mut stdin) = child.stdin.take() else {
         return Err(io::Error::other("claude has no input"));
@@ -130,6 +135,7 @@ pub(crate) fn run(args: &[String]) -> io::Result<i32> {
         host.draw();
     }
     let status = child.wait()?;
+    log(&format!("claude ended: {status}"));
     drop(terminal);
     Ok(status.code().unwrap_or(1))
 }
@@ -199,6 +205,18 @@ fn send(stdin: &mut ChildStdin, value: &Value) -> bool {
         .write_all(line.as_bytes())
         .and_then(|()| stdin.flush())
         .is_ok()
+}
+
+/// One line in the host's log beside the runtime's.
+fn log(line: &str) {
+    let path = crate::config::config_dir().join(LOG_FILE);
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{} {line}", now_ms());
+    }
 }
 
 fn now_ms() -> u64 {
@@ -351,26 +369,36 @@ fn report_session(session: &str, resume: Vec<String>) {
         std::env::var("ORCHESTRATOR_RT_PANE_ID").ok(),
         std::env::var_os("ORCHESTRATOR_RT_SOCKET_PATH").map(PathBuf::from),
     ) else {
+        log("no pane to report the session to");
         return;
     };
     let session = session.to_string();
     let _ = crate::thread_spawn::spawn_named("orchestrator-master-report", move || {
-        let seq = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_nanos() as u64);
-        let params = json!({
-            "pane_id": pane,
-            "source": SOURCE,
-            "agent": "claude",
-            "seq": seq,
-            "agent_session_id": session,
-            "resume_argv": resume,
-        });
-        if let Err(err) =
-            crate::runtime_teardown::request(&socket, "pane.report_agent_session", params)
-        {
-            tracing::warn!(err = %err, "the master's session could not be reported");
+        // The runtime takes a resume command only once it found Claude in the pane,
+        // which can be a moment after the start. Each try is a newer report.
+        for _ in 0..REPORT_TRIES {
+            let seq = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_nanos() as u64);
+            let params = json!({
+                "pane_id": pane,
+                "source": SOURCE,
+                "agent": "claude",
+                "seq": seq,
+                "agent_session_id": session,
+                "resume_argv": resume,
+            });
+            match crate::runtime_teardown::request(&socket, "pane.report_agent_session", params) {
+                Ok(_) => return log(&format!("session {session} reported")),
+                Err(err) if err.to_string().starts_with("resume_not_accepted") => {
+                    std::thread::sleep(REPORT_AGAIN);
+                }
+                Err(err) => return log(&format!("session {session} could not be reported: {err}")),
+            }
         }
+        log(&format!(
+            "session {session} was not accepted, a restart brings Claude back without the host"
+        ));
     });
 }
 

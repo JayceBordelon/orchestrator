@@ -24,6 +24,8 @@ struct ConversationView: View {
                         let message = Outgoing(encoded)
                         YouPill(text: message.text, pictures: message.files)
                     }
+                    // The reply while it is written, token by token.
+                    LiveBlocksView(live: feed.live) { reader.scrollTo("end", anchor: .bottom) }
                     ForEach(Array(model.outbox.enumerated()), id: \.offset) { index, encoded in
                         let message = Outgoing(encoded)
                         YouPill(text: message.text, pictures: message.files, queued: true, caption: index == model.outbox.count - 1 ? queueCaption : nil)
@@ -95,6 +97,50 @@ struct ConversationView: View {
 
     /// When the last thing was said, where the work that follows began.
     private var lastSaid: Date? { conversation.messages.last?.date }
+}
+
+/// The reply of the orchestrator as it is written. It looks as the finished reply
+/// does and has its id, so the finished one takes its place and nothing moves.
+struct LiveBlocksView: View {
+    @ObservedObject var live: LiveFeed
+    var grew: () -> Void
+
+    var body: some View {
+        ForEach(live.blocks) { block in
+            LiveText(text: block.text).frame(maxWidth: .infinity, alignment: .leading).id(block.id)
+        }
+        .onChange(of: live.blocks.last?.text.count) { grew() }
+    }
+}
+
+/// A text that changes many times a second, drawn in a hosting view of its own.
+/// SwiftUI puts a new drawing view in for every change of a text and AppKit keeps a
+/// record of each in the parent until the parent goes (ARCHITECTURE.md). Here the
+/// parent is this block's own view, which goes when the finished reply comes.
+struct LiveText: NSViewControllerRepresentable {
+    let text: String
+    @Environment(\.textScale) private var scale
+    @Environment(\.colorScheme) private var scheme
+
+    private var content: AnyView {
+        AnyView(MarkdownText(text: text).environment(\.textScale, scale).environment(\.colorScheme, scheme))
+    }
+
+    func makeNSViewController(context: Context) -> NSHostingController<AnyView> {
+        let controller = NSHostingController(rootView: content)
+        controller.sizingOptions = []
+        return controller
+    }
+
+    func updateNSViewController(_ controller: NSHostingController<AnyView>, context: Context) {
+        controller.rootView = content
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsViewController controller: NSHostingController<AnyView>, context: Context) -> CGSize? {
+        let width = proposal.width ?? Crew.column
+        let size = controller.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: ceil(size.height))
+    }
 }
 
 struct MessageView: View, Equatable {

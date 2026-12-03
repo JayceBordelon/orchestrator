@@ -785,6 +785,7 @@ fn run() -> io::Result<()> {
                 "progress",
                 "task",
                 "rules",
+                "master",
                 "ui",
                 "session",
                 "integration",

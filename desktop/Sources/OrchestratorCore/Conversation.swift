@@ -145,10 +145,19 @@ public struct Conversation: Equatable, Sendable {
                 work = now
             }
         }
+        // The orchestrator's stream host names each picture's file in a line of the
+        // message itself, as "[Image: source: /path]".
+        var sources: [String] = []
+        if images > 0 {
+            let lines = text.components(separatedBy: "\n")
+            sources = lines.flatMap { Self.pictureSources($0) }
+            text = lines.filter { Self.pictureSources($0).isEmpty }.joined(separator: "\n")
+        }
         let said = Self.withoutPictureMarks(Self.spoken(text))
         guard !said.isEmpty || images > 0 else { return }
         let kind: Kind = senders.sender(of: text).map { .reported(from: $0) } ?? .you
-        messages.append(Message(id: id, kind: kind, text: said, date: date, pictures: Array(repeating: "", count: images)))
+        let pictures = (0..<images).map { $0 < sources.count ? sources[$0] : "" }
+        messages.append(Message(id: id, kind: kind, text: said, date: date, pictures: pictures))
         // What was said starts the next work.
         work = Work(began: date, last: date)
         asked = nil
