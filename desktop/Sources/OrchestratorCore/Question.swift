@@ -29,8 +29,16 @@ public struct Question: Equatable, Sendable {
         return Array(repeating: arrow, count: abs(step)) + ["\r"]
     }
 
-    /// Two reads with the same fingerprint show the same question.
-    public var fingerprint: String { (text + ["\u{0}"] + options).joined(separator: "\n") }
+    /// Two reads with the same fingerprint show the same question. A clock that counts
+    /// down in it ("will automatically block this request in 1:56") is no other question
+    /// each second, or a card would forget its answer and offer its buttons again.
+    public var fingerprint: String { (text.map(Self.withoutClock) + ["\u{0}"] + options).joined(separator: "\n") }
+
+    private nonisolated(unsafe) static let clock = try! NSRegularExpression(pattern: #"\b(in|after) (\d+:\d{2}\b|\d+ ?(s|sec|secs|seconds?)\b)"#, options: .caseInsensitive)
+
+    static func withoutClock(_ line: String) -> String {
+        clock.stringByReplacingMatches(in: line, range: NSRange(line.startIndex..., in: line), withTemplate: "$1 #")
+    }
 
 
     /// What is asked, without the name of the tool above it and without the

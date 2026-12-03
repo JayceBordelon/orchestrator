@@ -171,6 +171,8 @@ extension AppModel {
             notice = "The app only watches this runtime until it is switched. Nothing was sent."
             return
         }
+        // A second click on the same answer adds nothing.
+        guard sending != text, !outbox.contains(text) else { return }
         switch store.masterState {
         case .blocked, .working: outbox.append(text)
         case .idle, .done, .unknown:
@@ -212,13 +214,15 @@ extension AppModel {
     /// Takes a queued message out, unsent.
     public func removeQueued(_ index: Int) {
         guard outbox.indices.contains(index) else { return }
-        outbox.remove(at: index)
+        queuedAnswers[outbox.remove(at: index)] = nil
     }
 
     /// Takes a queued message back to the bar.
     public func editQueued(_ index: Int) {
         guard outbox.indices.contains(index) else { return }
-        let message = Outgoing(outbox.remove(at: index))
+        let taken = outbox.remove(at: index)
+        queuedAnswers[taken] = nil
+        let message = Outgoing(taken)
         message.files.forEach { attach($0) }
         putInMessage(message.text)
     }
@@ -233,7 +237,14 @@ extension AppModel {
     private func sendNext(asked: Bool = false) {
         let state = store.masterState
         guard !store.location.isWatched, !isSending, !outbox.isEmpty, state == .idle || state == .done || asked && state == .unknown else { return }
-        deliver(outbox.removeFirst(), fromQueue: true)
+        let text = outbox.removeFirst()
+        if let answer = queuedAnswers.removeValue(forKey: text),
+            store.rows.first(where: { $0.id == answer.pane })?.question?.fingerprint != answer.question
+        {
+            notice = "The question that answer was for has ended, so it was not sent."
+            return sendNext(asked: asked)
+        }
+        deliver(text, fromQueue: true)
     }
 
     /// Sends one message, once. It is on disk as on its way before it goes and gone

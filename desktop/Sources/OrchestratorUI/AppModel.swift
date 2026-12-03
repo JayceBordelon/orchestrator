@@ -50,6 +50,9 @@ public final class AppModel: ObservableObject {
     var lanesBag: Set<AnyCancellable> = []
     /// Other than git's own only in tests.
     var checkoutsOf: @Sendable (String) -> [Checkout] = { Worktrees.read($0) }
+    /// Card answers that wait in the queue, with the agent and the question they answer.
+    /// One whose question ended meanwhile is not sent.
+    var queuedAnswers: [String: (pane: String, question: String)] = [:]
     /// Whether the agents stand beside the conversation. Cmd 0.
     @Published public var sidebarShown = true
     /// The agent row under the pointer.

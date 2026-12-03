@@ -37,6 +37,9 @@ you cannot go on without an answer.
   <your-name>` when it ends. Needing an answer: `orchestrator task ask <your-name> "<exact
   question and choices>"`, then go on with whatever does not depend on it.
 - Write findings and state to a file as you go, so a restart loses nothing.
+- Never trigger Claude Code's own safety question: write every rm, mv or cp on a variable path
+  as `"${VAR:?}"/...` or a literal path, never `rm -rf` on a bare variable, and rewrite a
+  command that asks "Do you want to proceed?".
 
 ## Clean up your own
 
