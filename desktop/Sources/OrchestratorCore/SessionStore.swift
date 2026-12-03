@@ -71,6 +71,16 @@ public final class SessionStore: ObservableObject {
     }
 
     @Published public private(set) var location: RuntimeLocation
+    /// What of the runtime this store is about. A window on a project shows that
+    /// project's orchestrator and agents, and what is said goes to that orchestrator.
+    /// Everything read for another scope is dropped when it changes.
+    @Published public var scope: SessionScope = .home {
+        didSet { if scope != oldValue { rescope() } }
+    }
+    /// The workspaces that are projects now, for what the journal says of them.
+    private var projectWorkspaces: Set<String> = []
+    /// The last step of the journal that was read, of any scope.
+    private var readUntil: UInt64 = 0
     public private(set) var api: ApiClient
     private let resolve: (@Sendable () -> RuntimeLocation)?
     /// Another server answers where the last one did.
@@ -270,9 +280,9 @@ public final class SessionStore: ObservableObject {
 
     private func refreshOnce() async {
         lastRefresh = Date()
-        let snapshot: SessionSnapshot
+        let whole: SessionSnapshot
         do {
-            snapshot = try await api.snapshot()
+            whole = try await api.snapshot()
         } catch {
             if await moved() {
                 refreshAgain = true
@@ -288,6 +298,7 @@ public final class SessionStore: ObservableObject {
                 // What came after the last step it saw is still news.
                 seenUntil = journal.last?.atMs
                 journal = []
+                readUntil = 0
                 announced = [:]
                 onNewServer?()
             }
@@ -306,7 +317,18 @@ public final class SessionStore: ObservableObject {
             parentsAt = journal.last?.seq
             parentsRead = true
         }
-        if let entries = try? await api.history(after: journal.last?.seq ?? 0) {
+        // Before the journal is taken, so a step of another project is never shown here.
+        let asked = scope
+        projectWorkspaces = whole.projectWorkspaces
+        let snapshot = whole.scoped(to: asked)
+        if let all = try? await api.history(after: readUntil) {
+            // The scope was changed while this was asked: the next turn reads it anew.
+            guard scope == asked else {
+                refreshAgain = true
+                return
+            }
+            readUntil = all.last?.seq ?? readUntil
+            let entries = all.filter { asked.holds($0, projects: projectWorkspaces) }
             // What happened before the app looked is history, not traffic.
             if hasHistory || seenUntil != nil, wasRead { onTraffic(entries.filter { $0.atMs > seenUntil ?? 0 }) }
             seenUntil = nil
@@ -323,6 +345,10 @@ public final class SessionStore: ObservableObject {
         } else if journal.isEmpty, hasHistory {
             hasHistory = false
         }
+        guard scope == asked else {
+            refreshAgain = true
+            return
+        }
         self.snapshot = snapshot
         await readScreens(snapshot)
         await readPlaces(snapshot)
@@ -335,6 +361,26 @@ public final class SessionStore: ObservableObject {
             // For the measure of a cold open.
             Log.shared.info("live with \(rows.count) agents")
         }
+    }
+
+    /// Another scope: nothing of the one before is shown, and its journal is not news.
+    private func rescope() {
+        journal = []
+        readUntil = 0
+        wasRead = false
+        seenUntil = nil
+        parentsRead = false
+        announced = [:]
+        firstSeen = [:]
+        snapshot = nil
+        rows = []
+        master = nil
+        masterState = .unknown
+        masterTranscript = nil
+        masterQuestion = nil
+        masterActivity = nil
+        masterWorkingSince = nil
+        Task { await refresh() }
     }
 
     /// A runtime that was switched to another name answers in another place. Only
@@ -358,6 +404,7 @@ public final class SessionStore: ObservableObject {
         screenRevisions = [:]
         settling = [:]
         journal = []
+        readUntil = 0
         hasHistory = true
         wasRead = false
         firstSeen = [:]

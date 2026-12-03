@@ -1,0 +1,180 @@
+#!/bin/bash
+# Projects from the outside, on a debug runtime in a home of its own (never the
+# runtime the person works in): `orchestrator open` on two folders, a master per
+# project, agents scoped to their project, the role each one is told, and the live
+# file of a project's stream host. No model is used: the masters are stand ins.
+#   projects-e2e [<folder for the log>]
+# Every step says what it expects and what it found, and the whole is kept.
+set -u
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+export DEV_BINARY=${DEV_BINARY:-$root/target/debug/orchestrator}
+# Short, because socket paths are limited to about 100 bytes. Its own, so no
+# other dev runtime is touched.
+export DEV_HOME=/tmp/orch-ip-$$
+run=${1:-$HOME/.local/state/orchestrator-work/kept/ide/test-runs/$(date +%Y-%m-%d)-projects-e2e}
+mkdir -p "$run"
+log="$run/e2e-$(date +%H%M%S).log"
+dev="$here/dev-runtime"
+failed=0
+began=$(date +%s)
+
+say() { printf '[%4ss] %-5s %s\n' "$(( $(date +%s) - began ))" "$1" "$2" | tee -a "$log"; }
+expect() { # expect <what> <expected> <actual>
+    if [ "$2" = "$3" ]; then say OK "$1"; else
+        say FAIL "$1"; say "" "  expected: $2"; say "" "  actual:   $3"; failed=$((failed + 1))
+    fi
+}
+field() { python3 -c 'import json,sys
+value = json.load(sys.stdin)
+for key in sys.argv[1].split("."):
+    if isinstance(value, list): value = value[int(key)] if int(key) < len(value) else None
+    else: value = value.get(key)
+    if value is None: break
+print("" if value is None else value if isinstance(value, str) else json.dumps(value))' "$1"; }
+wait_for() { # wait_for <what> <seconds> <command...>
+    local what=$1 end=$(( $(date +%s) + $2 )); shift 2
+    while ! "$@" >/dev/null 2>&1; do
+        if [ "$(date +%s)" -ge "$end" ]; then say FAIL "waited for $what, and it did not come"; failed=$((failed + 1)); return 1; fi
+        sleep 0.2
+    done
+    say OK "$what"
+}
+
+say TEST "projects end to end, binary $DEV_BINARY, home $DEV_HOME"
+directory=$("$dev" dir) || { say FAIL "the dev runtime refused the binary"; exit 1; }
+real=$(cd "$DEV_HOME" && pwd -P)
+
+# The master of a project here: it notes who the runtime says it is, then stands in
+# for Claude Code. `rules` and `agent.role` are answered from the kernel's word for
+# the caller, so this proves the role of the pane and not of a parameter.
+cat > "$DEV_HOME/bin/rolecheck" <<'EOF'
+#!/bin/bash
+out="$HOME/roles/$ORCHESTRATOR_RT_WORKSPACE_ID"
+mkdir -p "$HOME/roles"
+orchestrator rules 2>&1 | head -1 > "$out.rules"
+printf '{"id":"role","method":"agent.role","params":{}}\n' | nc -U "$ORCHESTRATOR_RT_SOCKET_PATH" > "$out.role"
+exec -a claude perl "$HOME/bin/fake-claude"
+EOF
+chmod +x "$DEV_HOME/bin/rolecheck"
+# What the stream host starts as Claude: it reads and says nothing.
+printf '#!/bin/sh\nexec cat > /dev/null\n' > "$DEV_HOME/bin/claude"
+chmod +x "$DEV_HOME/bin/claude"
+printf 'onboarding = false\nmaster_command = "rolecheck"\n' > "$directory/config.toml"
+
+say GIVEN "two folders, alpha and beta, and a file in alpha"
+mkdir -p "$DEV_HOME/work/alpha/src" "$DEV_HOME/work/beta" "$DEV_HOME/work/gamma"
+echo "x" > "$DEV_HOME/work/alpha/notes.txt"
+
+say GIVEN "a debug runtime of its own"
+DEV_PERSON=$$ "$dev" serve > "$run/server-$$.log" 2>&1 &
+server=$!
+wait_for "the runtime answers" 30 "$dev" api snapshot || { kill "$server" 2>/dev/null; exit 1; }
+# This runtime is started without a master command, so it has no home workspace
+# and the first project is its first workspace. One with a home is told too.
+home_ws=$("$dev" api snapshot | field result.snapshot.workspaces.0.workspace_id)
+say NOTE "home workspace: ${home_ws:-none, the projects are the only workspaces}"
+home_line=${home_ws:+$home_ws -
+}
+home_dash=${home_ws:+-
+}
+before=$("$dev" api snapshot | field result.snapshot.workspaces | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')
+
+say WHEN "orchestrator open is run on alpha"
+a=$("$dev" open "$DEV_HOME/work/alpha" --no-app --json 2>>"$log")
+expect "alpha: the project was started now" true "$(echo "$a" | field created)"
+expect "alpha: its root is the folder, canonical" "$real/work/alpha" "$(echo "$a" | field project.root)"
+ws_a=$(echo "$a" | field project.workspace_id)
+master_a=$(echo "$a" | field project.master_pane_id)
+say NOTE "alpha is workspace $ws_a, its master is $master_a"
+
+say WHEN "it is run on alpha again, written another way"
+again=$("$dev" open "$DEV_HOME/work/alpha/src/.." --no-app --json 2>>"$log")
+expect "alpha again: nothing was started" false "$(echo "$again" | field created)"
+expect "alpha again: the same workspace" "$ws_a" "$(echo "$again" | field project.workspace_id)"
+expect "alpha again: the same master" "$master_a" "$(echo "$again" | field project.master_pane_id)"
+expect "alpha again: what is printed without --json" "already open: $real/work/alpha" "$("$dev" open "$DEV_HOME/work/alpha" --no-app 2>>"$log")"
+
+say WHEN "it is run on beta, without a path, from inside beta"
+b=$(cd "$DEV_HOME/work/beta" && "$dev" open --no-app --json 2>>"$log")
+expect "beta: the project was started now" true "$(echo "$b" | field created)"
+expect "beta: the current folder was opened" "$real/work/beta" "$(echo "$b" | field project.root)"
+ws_b=$(echo "$b" | field project.workspace_id)
+master_b=$(echo "$b" | field project.master_pane_id)
+expect "beta: a workspace of its own" true "$([ -n "$ws_b" ] && [ "$ws_b" != "$ws_a" ] && echo true || echo false)"
+
+say WHEN "it is run on a file and on a folder that is not there"
+out=$("$dev" open "$DEV_HOME/work/alpha/notes.txt" --no-app 2>&1); code=$?
+expect "a file: exit code" 2 "$code"
+expect "a file: what is said" "Orchestrator: $DEV_HOME/work/alpha/notes.txt is a file. Open the folder it is in: orchestrator open $real/work/alpha" "$out"
+out=$("$dev" open "$DEV_HOME/work/missing" --no-app 2>&1); code=$?
+expect "a missing folder: exit code" 2 "$code"
+expect "a missing folder: what is said" "Orchestrator: $DEV_HOME/work/missing is not there" "$out"
+
+say THEN "the snapshot shows both projects with their folders, and home without one"
+snapshot=$("$dev" api snapshot)
+roots=$(echo "$snapshot" | python3 -c 'import json,sys
+for w in json.load(sys.stdin)["result"]["snapshot"]["workspaces"]: print(w["workspace_id"], w.get("project_root", "-"))')
+expect "workspaces and their project folders" "$(printf '%s%s %s\n%s %s' "$home_line" "$ws_a" "$real/work/alpha" "$ws_b" "$real/work/beta")" "$roots"
+
+say THEN "each project's first pane is told it is the orchestrator of its own project"
+for pair in "alpha:$ws_a" "beta:$ws_b"; do
+    name=${pair%%:*}; ws=${pair##*:}
+    wait_for "$name: its master asked the runtime who it is" 30 test -s "$DEV_HOME/roles/$ws.role"
+    expect "$name: the rules it is given" "# You are the orchestrator of this runtime" "$(cat "$DEV_HOME/roles/$ws.rules" 2>/dev/null)"
+    expect "$name: its role" orchestrator "$(field result.role < "$DEV_HOME/roles/$ws.role")"
+    expect "$name: the project it is told" "$ws" "$(field result.project < "$DEV_HOME/roles/$ws.role")"
+done
+
+say WHEN "a pane is opened beside each master, as a master does for an agent"
+pane_a=$("$dev" pane split "$master_a" --direction right --cwd "$DEV_HOME/work/alpha" --no-focus | field result.pane.pane_id)
+pane_b=$("$dev" pane split "$master_b" --direction right --cwd "$DEV_HOME/work/beta" --no-focus | field result.pane.pane_id)
+expect "alpha's new pane is in alpha's workspace" "$ws_a" "${pane_a%%:*}"
+expect "beta's new pane is in beta's workspace" "$ws_b" "${pane_b%%:*}"
+for pair in "alpha:$pane_a" "beta:$pane_b"; do
+    name=${pair%%:*}; pane=${pair#*:}
+    "$dev" pane run "$pane" "orchestrator rules | head -1 > \$HOME/roles/agent-$name.rules; printf '{\"id\":\"role\",\"method\":\"agent.role\",\"params\":{}}\\n' | nc -U \$ORCHESTRATOR_RT_SOCKET_PATH > \$HOME/roles/agent-$name.role" >/dev/null 2>>"$log"
+    wait_for "$name's agent pane asked the runtime who it is" 30 test -s "$DEV_HOME/roles/agent-$name.role"
+    expect "$name's agent pane: the rules it is given" "# You are an agent session inside the orchestrator's runtime" "$(cat "$DEV_HOME/roles/agent-$name.rules" 2>/dev/null)"
+    expect "$name's agent pane: its role" agent "$(field result.role < "$DEV_HOME/roles/agent-$name.role")"
+    expect "$name's agent pane: it is told no project" "" "$(field result.project < "$DEV_HOME/roles/agent-$name.role")"
+done
+
+say WHEN "an agent's pane tries to open a project itself"
+"$dev" pane run "$pane_a" "orchestrator open \$HOME/work/gamma --no-app > \$HOME/roles/agent-open.out 2>&1; echo \$? > \$HOME/roles/agent-open.code" >/dev/null 2>>"$log"
+wait_for "the agent's open ended" 30 test -s "$DEV_HOME/roles/agent-open.code"
+expect "an agent's open: exit code" 1 "$(cat "$DEV_HOME/roles/agent-open.code")"
+expect "an agent's open: what is said" "Orchestrator: the runtime did not open $real/work/gamma: not_allowed: a project is opened by the person or by an orchestrator, not by an agent" "$(cat "$DEV_HOME/roles/agent-open.out")"
+count=$("$dev" api snapshot | field result.snapshot.workspaces | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')
+expect "no workspace was made for it: as many as before plus alpha and beta" "$((before + 2))" "$count"
+
+say WHEN "the master command is the stream host, and gamma is opened"
+printf 'onboarding = false\nmaster_command = "orchestrator master"\n' > "$directory/config.toml"
+"$dev" server reload-config >/dev/null 2>>"$log"
+c=$("$dev" open "$DEV_HOME/work/gamma" --no-app --json 2>>"$log")
+ws_c=$(echo "$c" | field project.workspace_id)
+expect "gamma: the project was started now" true "$(echo "$c" | field created)"
+wait_for "gamma: its stream host wrote a live file of its own, master-live-$ws_c.jsonl" 30 test -e "$directory/master-live-$ws_c.jsonl"
+expect "gamma: the home master's live file was not made by it" false "$([ -e "$directory/master-live.jsonl" ] && echo true || echo false)"
+expect "gamma: the host's own note of its project" "project: Some(\"$ws_c\")" "$(grep -o 'project: .*' "$directory/master-host.log" | tail -1)"
+
+say THEN "the session is saved with the projects, so a restart keeps them"
+wait_for "the session file names alpha's folder" 30 grep -q "$real/work/alpha" "$directory/session.json"
+kept=$(python3 -c 'import json,sys
+for w in json.load(open(sys.argv[1]))["workspaces"]: print(w.get("project_root", "-"))' "$directory/session.json" 2>>"$log")
+expect "the saved workspaces and their project folders" "$(printf -- '%s%s\n%s\n%s' "$home_dash" "$real/work/alpha" "$real/work/beta" "$real/work/gamma")" "$kept"
+
+say NOTE "ending the runtime that this script started (pid $server)"
+"$dev" server stop >/dev/null 2>&1
+for _ in $(seq 1 50); do kill -0 "$server" 2>/dev/null || break; sleep 0.2; done
+kill "$server" 2>/dev/null
+cp "$directory/orchestrator-server.log" "$run/runtime-$$.log" 2>/dev/null
+if [ "$failed" = 0 ]; then
+    say PASS "every check held"
+    mv "$DEV_HOME" "$DEV_HOME.done" 2>/dev/null
+    /bin/rm -r "$DEV_HOME.done"
+else
+    say FAIL "$failed checks failed. The home is kept for a look: $DEV_HOME"
+fi
+echo "the whole story: $log"
+exit "$((failed > 0))"

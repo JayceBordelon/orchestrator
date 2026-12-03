@@ -34,6 +34,22 @@ public final class AppModel: ObservableObject {
     /// The project the window is on, with its files and its editor. Nil is the plain
     /// conversation, as before there were projects.
     @Published var workbench: Workbench?
+    /// The window's project as the runtime has it: its workspace and its own
+    /// orchestrator. Nil while the window is on the home orchestrator.
+    @Published var runtimeProject: OpenProject?
+    var projectAttach: Task<Void, Never>?
+    /// Other than the runtime's own only in tests.
+    var projectOpener: ProjectOpener?
+    /// Brings the window forward for a folder that was asked for from outside.
+    var onOpenFromOutside: ((URL) -> Void)?
+    /// The agents of this project that work in a worktree of their own, and the way
+    /// between their files and the project's. Read when who works where changes.
+    @Published var lanes: LaneSet = .none
+    var lanesKey: [String] = []
+    var lanesRead: Task<Void, Never>?
+    var lanesBag: Set<AnyCancellable> = []
+    /// Other than git's own only in tests.
+    var checkoutsOf: @Sendable (String) -> [Checkout] = { Worktrees.read($0) }
     /// Whether the agents stand beside the conversation. Cmd 0.
     @Published public var sidebarShown = true
     /// The agent row under the pointer.
@@ -143,6 +159,7 @@ public final class AppModel: ObservableObject {
         let made = AppSocket(
             path: path, judge: { api.isOrchestrator($0) },
             show: { [weak self] ask in await self?.show(ask) ?? .refused(code: "busy", message: "The app is closing.") },
+            open: { [weak self] path in await self?.openFromOutside(path) ?? .refused(code: "busy", message: "The app is closing.") },
             refused: { Log.shared.info("a page was asked for by a process that is not the orchestrator's") })
         guard made.start() else { return Log.shared.error("no socket of its own at \(path)") }
         socket = (location, made)
@@ -180,12 +197,17 @@ public final class AppModel: ObservableObject {
         } else if !kept.queue.isEmpty {
             notice = "What was queued is back here and was not sent."
         }
-        store.onNewServer = { [weak self] in self?.takeBackQueue("The runtime was started anew") }
+        store.onNewServer = { [weak self] in
+            self?.takeBackQueue("The runtime was started anew")
+            // Its workspaces are other ones, so the project is opened in it again.
+            self?.reattachProject()
+        }
         store.onMoved = { [weak self] place in
             guard let self else { return }
             self.pool.move(to: place)
             self.open = []
             self.takeBackQueue("The runtime was switched")
+            self.reattachProject()
         }
         store.onSizes = { [weak pool] in pool?.sizes = $0 }
         store.$master.sink { [weak pool] in pool?.masterID = $0?.paneID }.store(in: &bag)
@@ -196,6 +218,7 @@ public final class AppModel: ObservableObject {
             DispatchQueue.main.async { _ = pool.host(id) }
         }.store(in: &bag)
         feed.follow(store)
+        followLanes()
         store.$rows.sink { [weak self] rows in
             self?.prune(rows)
         }.store(in: &bag)
