@@ -188,7 +188,16 @@ is in `OrchestratorCore/Projects` and `Stage/AppModel+Projects.swift`.
   repository. `LaneSet` maps a lane's file to the project's path and back, over `PathKey`
   (one name for a file through links, `..` and case). `AppModel.lanes` is read again only
   when who works where changes: git is never started on a timer.
-- `KeptProjects` is the list of open and recent folders for windows that are plural.
+- Lanes in the stage (`Stage/Workbench+Lanes.swift`): the workbench watches each lane's
+  folder beside the project's (`ProjectWatcher.also`), and a lane's file is a tab by its
+  own path. So follow mode, hunks, the conflict bar and saving work on a lane's copy with
+  no rule of their own, and nothing is copied between checkouts. `laneLabels` names such a
+  tab ("scout's copy"), `copies` is the line under the tabs ("Your checkout / scout /
+  fixer", an absent copy faint), and `marks` counts a change in a lane on the project's own
+  row of the tree. All three are kept values that change with the tabs, the lanes or a
+  change on disk, never computed while drawing, because `PathKey` asks the kernel.
+- `KeptProjects` is the list of open and recent folders, and `ProjectWindows` the windows:
+  one `ProjectSite` (store, terminals, model, window) per folder.
 
 ## Settings
 

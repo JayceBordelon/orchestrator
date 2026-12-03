@@ -158,6 +158,22 @@ final class Workbench: ObservableObject {
     private var treeRefresh: Task<Void, Never>?
     private var staleFolders: Set<String> = []
 
+    // MARK: Lanes. What they do is in Workbench+Lanes.swift.
+
+    /// The agents that write in a checkout of their own. Their folders are watched
+    /// too, and a file of theirs opens as a tab like any other, by its own path.
+    @Published var lanes: LaneSet = .none {
+        didSet { if lanes != oldValue { lanesChanged() } }
+    }
+    /// Changes he has not seen, by the project's own path: in his files and in every
+    /// lane's copy of them. Only kept while there are lanes, see `marks`.
+    @Published var laneMarks: [String: Int] = [:]
+    /// The file in front in every checkout that has it: his own and each lane's.
+    @Published var copies: [FileCopy] = []
+    /// Whose copy each open file is, where it is a lane's: "scout's copy".
+    @Published var laneLabels: [String: String] = [:]
+    var laneBag: Set<AnyCancellable> = []
+
     /// Keys of the page that are the window's to act on.
     var onKey: (EditorKey, EditorReference?) -> Void = { _, _ in }
     /// The files that were open, so they open again.
@@ -490,6 +506,7 @@ final class Workbench: ObservableObject {
             }
         }
         for change in batch.changes { take(change) }
+        lanesHeard(batch)
     }
 
     private func take(_ change: DiskChange) {
