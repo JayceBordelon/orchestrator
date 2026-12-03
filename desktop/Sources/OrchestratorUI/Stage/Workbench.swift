@@ -164,10 +164,9 @@ final class Workbench: ObservableObject {
     private(set) var lastEdit: [String: Edit] {
         get { live.lastEdit }
         set {
-            let old = live.lastEdit
-            live.set(newValue)
             // Said once per file an agent turns to, never per edit, so a run can be read from outside.
-            for (pane, edit) in newValue where old[pane]?.path != edit.path { noteWriter(pane, edit) }
+            for (pane, edit) in newValue where live.lastEdit[pane]?.path != edit.path { noteWriter(pane, edit) }
+            live.set(newValue)
         }
     }
     /// Where each open file stands between his text and what is on disk: a change that
