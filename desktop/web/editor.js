@@ -631,6 +631,8 @@
   // Keys typed by a test, as the keyboard would send them.
   function typeText(m) {
     if (measure) { measure.key = performance.now(); }
+    // As a real key does: what he types himself stops the editor from following an agent.
+    pause('key');
     editor.trigger('keyboard', 'type', { text: m.text });
     return { ok: true };
   }

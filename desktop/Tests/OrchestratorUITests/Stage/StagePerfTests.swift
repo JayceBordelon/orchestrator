@@ -157,7 +157,8 @@ final class StagePerfTests: XCTestCase {
     static let seconds = Double(ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_TEST_SECONDS"] ?? "") ?? (Presence.visibleAsked ? 30 : 12)
 
     static func bigSwift(_ lines: Int) -> String {
-        (0..<lines).map { "    func method\($0)(value: Int) -> Int { return value * \($0) + offset } // line \($0 + 1)" }.joined(separator: "\n") + "\n"
+        // Short lines, so that 50,000 of them stay under the 2 MB the editor opens.
+        (0..<lines).map { "  let v\($0) = \($0) * k // \($0 + 1)" }.joined(separator: "\n") + "\n"
     }
 
     static var realFile: String {
@@ -227,6 +228,7 @@ final class StagePerfTests: XCTestCase {
         let front = root.appendingPathComponent(scenario.file).path
         for name in agentFiles { rig.open(name) }
         rig.open(scenario.file)
+        story.expect(rig.bench.tabs.first { $0.id == front }?.body, .text, "the file in front is open as text (\(scenario.text.utf8.count / 1024) KB)")
         rig.bench.select(front, line: scenario.typeAt, focus: true)
         let panes = ["w1:p2", "w1:p5", "w1:p4"]
         var targets = agentFiles.enumerated().map { FakeAgents.File(path: root.appendingPathComponent($1).path, pane: panes[$0 % panes.count], lines: body) }
@@ -242,6 +244,12 @@ final class StagePerfTests: XCTestCase {
             try check()
         }
         if scenario.keysASecond == 0, !scenario.inFront { _ = rig.ask(.follow(false)) }
+        if scenario.keysASecond > 0 {
+            // He clicked into his file before he types, as a person does. That pauses following,
+            // so the editor stays with him while agents write elsewhere.
+            rig.script("document.querySelector('#stage .view-lines').dispatchEvent(new MouseEvent('mousedown', {bubbles: true, clientX: 300, clientY: 200})); 0")
+            story.wait(for: "following to pause because he clicked into his file", seconds: 3) { rig.bench.followPaused }
+        }
         var screen: [Double] = []
         Workbench.onScreen = { path, _ in if let ms = agents.onScreen(path) { screen.append(ms) } }
         defer { Workbench.onScreen = nil }
