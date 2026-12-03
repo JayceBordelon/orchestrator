@@ -108,6 +108,8 @@ Both installations must support machine API forwarding, and the remote server mu
 
 Orchestrator never tiles. The user talks to one master pane, the pane in the first tab of the first workspace. Every other pane lives alone in its own tab. `pane split` therefore opens the new pane as a new background tab in the caller's workspace. It still requires `--direction` for compatibility, but the value is ignored. This is intended, not a bug: do not report it as one, do not inspect the caller's layout, and do not pick a split direction.
 
+Master may run as `orchestrator master`, which hosts Claude Code in print mode with stream-json in its pane, so the app can show each reply as it is written. Its pane shows Claude Code's working line, prompt box and question menu as usual, and the runtime reads them as usual, but Claude Code's own interactive menus (`/model`, `/config`, `/resume`, plan mode) are not there. Commands such as `/compact` and skills such as `/teardown` work. This is intended, not a bug. Subagents stay interactive Claude Code.
+
 ### Projects
 
 `orchestrator open [<dir>]` opens a folder as a project: a workspace of its own whose first pane is that project's orchestrator, started in the folder. The app shows one window per project, and that window's entry box talks to that project's orchestrator. The first workspace stays the home orchestrator, with no folder.

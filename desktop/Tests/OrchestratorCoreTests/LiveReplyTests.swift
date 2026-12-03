@@ -24,14 +24,15 @@ final class LiveReplyTests: XCTestCase {
             "event": ["type": "content_block_delta", "index": 0, "delta": ["type": "thinking_delta", "thinking": "hm"]]]))
         XCTAssertEqual(live.pending(besides: []), [LiveReply.Block(id: "msg_1 1", text: "Hello **you**")])
 
-        // The transcript reader names the finished block the same way.
+        // Claude Code writes the thinking and the text as lines of their own, so the
+        // reader counts the text as part 0 of its line, the stream as block 1.
         var said = Conversation()
-        said.take(["type": "assistant", "uuid": "u1", "message": ["id": "msg_1", "content": [
-            ["type": "thinking", "thinking": ""], ["type": "text", "text": "Hello **you**"]]]])
-        let ids = Set(said.messages.map(\.id))
-        XCTAssertEqual(ids, ["msg_1 1"])
-        XCTAssertTrue(live.pending(besides: ids).isEmpty, "the finished reply takes its place")
-        live.drop(ids)
+        said.take(["type": "assistant", "uuid": "u0", "message": ["id": "msg_1", "content": [["type": "thinking", "thinking": ""]]]])
+        XCTAssertFalse(live.pending(besides: LiveReply.said(said.messages)).isEmpty, "not in the transcript yet")
+        said.take(["type": "assistant", "uuid": "u1", "message": ["id": "msg_1", "content": [["type": "text", "text": "Hello **you**"]]]])
+        let known = LiveReply.said(said.messages)
+        XCTAssertTrue(live.pending(besides: known).isEmpty, "the finished reply takes its place")
+        live.drop(known)
         XCTAssertTrue(live.blocks.isEmpty)
     }
 

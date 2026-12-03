@@ -158,4 +158,23 @@ final class CrewShotsTests: XCTestCase {
             return model
         }
     }
+
+    /// The reply while it is written: the live block under what was said, with the
+    /// working line below it.
+    func testLiveReply() throws {
+        try shoot("5-live", size: NSSize(width: 1440, height: 900)) {
+            let model = model(rows: Self.rows(), conversation: Self.conversation())
+            model.feed.live.show([LiveReply.Block(id: "msg_live 1", text: Self.liveText)])
+            return model
+        }
+    }
+
+    static let liveText = """
+        I passed the trust prompt to **desktop**. While it works on that:
+
+        - the core suite is green, 412 of 412
+        - breaker's matrix is clean at every size
+
+        I will tell you when the UI suite
+        """
 }

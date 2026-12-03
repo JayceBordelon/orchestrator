@@ -124,7 +124,7 @@ struct LiveText: NSViewControllerRepresentable {
     @Environment(\.colorScheme) private var scheme
 
     private var content: AnyView {
-        AnyView(MarkdownText(text: text).environment(\.textScale, scale).environment(\.colorScheme, scheme))
+        AnyView(MarkdownText(text: text).frame(maxWidth: .infinity, alignment: .leading).environment(\.textScale, scale).environment(\.colorScheme, scheme))
     }
 
     func makeNSViewController(context: Context) -> NSHostingController<AnyView> {
