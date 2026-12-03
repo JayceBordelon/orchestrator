@@ -15,7 +15,7 @@ public struct Question: Equatable, Sendable {
     /// What is asked, without the name of the tool above it and without the
     /// question every one of them ends with.
     public var matter: [String] {
-        var blocks = text.split(whereSeparator: { $0.trimmingCharacters(in: .whitespaces).isEmpty }).map(Array.init)
+        var blocks = Self.blocks(text)
         if blocks.count > 1, let first = blocks.first, first.count == 1, first[0].split(separator: " ").count <= 3,
             !first[0].hasSuffix("?")
         {
@@ -24,8 +24,30 @@ public struct Question: Equatable, Sendable {
         if blocks.count > 1, let last = blocks.last, last.count == 1, last[0].hasPrefix("Do you want to proceed") {
             blocks.removeLast()
         }
+        // A title of a few words over what is asked ('Bash command') says less than it.
+        if var first = blocks.first, first.count > 1, Self.isTitle(first[0]) {
+            first.removeFirst()
+            blocks[0] = first
+        }
         let lines = blocks.flatMap { $0 }.map { $0.trimmingCharacters(in: .whitespaces) }
         return lines.isEmpty ? text.filter { !$0.isEmpty } : lines
+    }
+
+    /// Paragraphs, which empty lines and rules part. A tip of the program is none of them.
+    static func blocks(_ lines: [String]) -> [[String]] {
+        lines.split(whereSeparator: { isSeparator($0) }).map(Array.init)
+            .map { $0.filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("Tip:") } }
+            .filter { !$0.isEmpty }
+    }
+
+    static func isSeparator(_ line: String) -> Bool {
+        let text = line.trimmingCharacters(in: .whitespaces)
+        return text.isEmpty || text.count >= 3 && text.allSatisfy { "\u{2500}\u{2501}\u{2550}\u{254c}\u{2504}-".contains($0) }
+    }
+
+    private static func isTitle(_ line: String) -> Bool {
+        let text = line.trimmingCharacters(in: .whitespaces)
+        return text.split(separator: " ").count <= 3 && !text.contains(where: { ".?!:,".contains($0) })
     }
 
     /// The one line that says most: the sentence that asks, or else what it is
@@ -39,8 +61,7 @@ public struct Question: Equatable, Sendable {
     /// The last sentence that ends as a question, over as many rows as it takes.
     private var asking: String? {
         let usual = "Do you want to proceed?"
-        let blocks = text.split(whereSeparator: { $0.trimmingCharacters(in: .whitespaces).isEmpty })
-        for block in blocks.reversed() {
+        for block in Self.blocks(text).reversed() {
             let whole = block.map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
             guard let end = whole.lastIndex(of: "?"), whole != usual else { continue }
             // It ends a sentence, and is not in the middle of an address.
@@ -71,6 +92,11 @@ public struct Question: Equatable, Sendable {
             if number == 1 { break }
         }
         run.reverse()
+        // A menu without numbers, as Claude Code's folder trust question: the marked row
+        // and the rows set in beside it.
+        if !(run.count >= 2 && run[0].number == 1), let rows = marked(lines, last: last) {
+            run = rows.enumerated().map { (row: $0.element, number: $0.offset + 1, text: unmarked(lines[$0.element])) }
+        }
         let isMenu = run.count >= 2 && run[0].number == 1
         let first = isMenu ? run[0].row : last
         let end = isMenu ? run[run.count - 1].row : last
@@ -88,6 +114,30 @@ public struct Question: Equatable, Sendable {
         while text.last?.isEmpty == true { text.removeLast() }
         if text.isEmpty && !isMenu { return nil }
         return Question(text: text, options: isMenu ? run.map(\.text) : [])
+    }
+
+    /// The rows of the menu whose row is marked, from the bottom: not the input box, a
+    /// marked row between two rules, and not one row alone.
+    static func marked(_ lines: [String], last: Int) -> [Int]? {
+        func isMarked(_ line: String) -> Bool {
+            let text = unframed(line)
+            return text.hasPrefix("\u{276f} ") || text.hasPrefix("\u{203a} ")
+        }
+        func isRule(_ row: Int) -> Bool { lines.indices.contains(row) && isSeparator(lines[row]) && !lines[row].trimmingCharacters(in: .whitespaces).isEmpty }
+        guard let at = stride(from: last, through: 0, by: -1).first(where: { isMarked(lines[$0]) && !(isRule($0 - 1) && isRule($0 + 1)) }) else { return nil }
+        func isRow(_ row: Int) -> Bool {
+            let line = lines[row]
+            return !line.trimmingCharacters(in: .whitespaces).isEmpty && line.hasPrefix(" ") && !isSeparator(line)
+                && !line.trimmingCharacters(in: .whitespaces).hasPrefix("\u{23bf}")
+        }
+        var first = at, end = at
+        while first > 0, isRow(first - 1) { first -= 1 }
+        while end < last, isRow(end + 1) { end += 1 }
+        return end > first ? Array(first...end) : nil
+    }
+
+    private static func unmarked(_ line: String) -> String {
+        unframed(line).drop { " \u{276f}\u{203a}".contains($0) }.trimmingCharacters(in: .whitespaces)
     }
 
     static func option(_ line: String) -> (Int, String)? {

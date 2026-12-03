@@ -465,3 +465,29 @@ final class HomeTests: XCTestCase {
         XCTAssertFalse(MessageFile.directory(testRun: nil).path.hasPrefix(library), MessageFile.directory(testRun: nil).path)
     }
 }
+
+/// The real Claude Code screens of Dec 2, from tests/fixtures/claude-screens.
+final class RealScreenTests: XCTestCase {
+    static func screen(_ name: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appendingPathComponent("tests/fixtures/claude-screens/\(name).txt"), encoding: .utf8)
+    }
+
+    /// What Claude Code asks is read with its options, numbered or not, and its gist
+    /// says what is asked, not the title or the tip above it.
+    func testTheRealQuestionsAreReadWithTheirOptions() throws {
+        let trust = try XCTUnwrap(Question.detect(screen: try Self.screen("folder-trust")))
+        XCTAssertEqual(trust.options, ["No, exit", "Yes, I trust this folder"])
+        XCTAssertTrue(trust.gist.contains("trust"), trust.gist)
+        let permission = try XCTUnwrap(Question.detect(screen: try Self.screen("permission")))
+        XCTAssertEqual(permission.options.count, 4)
+        XCTAssertEqual(permission.options.last, "No")
+        XCTAssertEqual(permission.gist, "Create empty file made-by-a-test.txt?")
+        let plan = try XCTUnwrap(Question.detect(screen: try Self.screen("plan-approval")))
+        XCTAssertEqual(plan.options, ["Yes, and use auto mode", "Yes, manually approve edits", "Tell Claude what to change"])
+        XCTAssertEqual(plan.gist, "Would you like to proceed?")
+        let asked = try XCTUnwrap(Question.detect(screen: try Self.screen("question-tool")))
+        XCTAssertEqual(asked.options, ["Yes, trust it (Recommended)", "No, close them", "Type something.", "Chat about this"])
+        XCTAssertEqual(asked.gist, "Trust it for both?")
+    }
+}
