@@ -246,7 +246,9 @@ extension AppModel {
     /// on with the runtime's answer API. The agent itself takes no keys.
     public func answerAgent(_ row: AgentRow, option: Int) {
         guard let question = row.question, question.options.indices.contains(option - 1) else { return }
-        send("Answer \(row.name) with \(option) (\(question.options[option - 1])).")
+        let text = "Answer \(row.name) with \(option) (\(question.options[option - 1]))."
+        queuedAnswers[text] = (row.id, question.fingerprint)
+        send(text)
         answered[row.id] = question.fingerprint
     }
 

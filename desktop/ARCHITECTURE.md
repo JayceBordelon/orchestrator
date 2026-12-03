@@ -39,7 +39,9 @@ what the person said, the master's replies, what agents reported (by the journal
 pane) and one folded step of work. Tools, thinking and the program's own lines are never a
 message. `ConversationView` draws it in a column of at most 720 points, with question cards
 and the entry box under it, the only input. An agent's card answer goes to the master as a
-message, which passes it on with the runtime's answer API. The orchestrator's own question takes
+message, which passes it on with the runtime's answer API. It is queued once, and not sent
+when its question ended while it waited. A clock in a question ("in 1:56") does not make it
+another question, so the card keeps its answer while the clock counts down. The orchestrator's own question takes
 keys on its hidden terminal: a digit for a numbered menu, the arrows and Return for one
 without numbers (`Question.numbered`, `Question.keys(for:)`), since Claude Code ignores a
 digit there. "Answer sent" is checked 4 seconds later and the card comes back if the same
@@ -61,7 +63,9 @@ and text as lines of their own, so an index within the message is no key).
 `LiveFeed` tells the view at most every 33 ms, and `LiveBlocksView` draws each block in a
 hosting view of its own (`LiveText`), so the AppKit records of a changing text go with it.
 When the transcript has the block, the finished reply takes its place with the same text,
-the same size and the same place, and a reply cut off by Escape goes with its turn. The
+the same size and the same place, and a reply cut off by Escape goes with its turn. A live
+block's view id is never the finished reply's: text after a tool result is block 0 in both,
+and two views with one id in a lazy stack keep an old drawing (`LiveSwapTests`). The
 transcript stays the record. The host's screen speaks Claude Code's shapes, so states,
 the turning word and question cards come from the terminal as before.
 
