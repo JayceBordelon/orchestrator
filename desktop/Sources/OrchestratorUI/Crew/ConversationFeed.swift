@@ -98,6 +98,14 @@ public final class ConversationFeed: ObservableObject {
 
 /// Answers the person gives on a question card.
 extension AppModel {
+    /// The id of the orchestrator's question as its card shows it. The card reads the
+    /// transcript first and the screen after, so this must too: the two sources name the
+    /// same question with different ids, and comparing across them refuses every answer.
+    var shownMasterQuestion: String? {
+        if let asked = feed.conversation.asked, !asked.options.isEmpty { return asked.id }
+        return store.masterQuestion?.fingerprint
+    }
+
     /// The orchestrator's own question takes the keys of its menu on its own terminal,
     /// as a person at it would press them: a digit where the menu is numbered, the
     /// arrows and Return where it is not. Only while the question is still the one shown.
@@ -106,7 +114,7 @@ extension AppModel {
             notice = "The orchestrator does not ask any more, so nothing was sent."
             return
         }
-        if let now = store.masterQuestion?.fingerprint ?? feed.conversation.asked?.id, now != shown {
+        if let now = shownMasterQuestion, now != shown {
             notice = "The question changed, so nothing was sent. Look at it again."
             return
         }
@@ -121,7 +129,7 @@ extension AppModel {
     /// and what waits in the queue can go.
     public func dismissMasterQuestion() {
         guard store.masterState == .blocked, let id = store.master?.paneID else { return }
-        let shown = store.masterQuestion?.fingerprint ?? feed.conversation.asked?.id ?? ""
+        let shown = shownMasterQuestion ?? ""
         pool.host(id).send(key: "\u{1b}")
         answered[id] = shown
         checkTaken(pane: id, shown: shown)
@@ -133,7 +141,7 @@ extension AppModel {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(4))
             guard let self, self.answered[pane] == shown, self.store.masterState == .blocked,
-                (self.store.masterQuestion?.fingerprint ?? self.feed.conversation.asked?.id) == shown
+                self.shownMasterQuestion == shown
             else { return }
             self.answered[pane] = nil
             self.notice = "The orchestrator did not take that answer. Pick again, or dismiss the question."
