@@ -9,7 +9,7 @@ use crate::api::schema::{
     PaneListParams, PaneMoveDestination, PaneMoveParams, PaneMoveReason, PaneMoveResult,
     PaneNeighborParams, PaneNeighborResult, PaneProcessInfo, PaneProcessInfoParams,
     PaneProcessInfoProcess, PaneReadParams, PaneReadResult, PaneReleaseAgentParams,
-    PaneRenameParams, PaneReportAgentParams, PaneReportAgentSessionParams,
+    PaneRenameParams, PaneReportAgentParams, PaneReportAgentSessionParams, PaneReportEditParams,
     PaneReportMetadataParams, PaneResizeParams, PaneResizeReason, PaneResizeResult,
     PaneScrollParams, PaneSelectionReadParams, PaneSendInputParams, PaneSendKeysParams,
     PaneSendTextParams, PaneSplitParams, PaneSwapParams, PaneSwapReason, PaneSwapResult,
@@ -1859,6 +1859,27 @@ impl App {
             self.emit_pane_updated(ws_idx, pane_id);
         }
 
+        encode_success(id, ResponseResult::Ok {})
+    }
+
+    /// A file was edited by the agent in this pane. The journal keeps it in memory,
+    /// and a pane update tells the clients to ask the journal again.
+    pub(super) fn handle_pane_report_edit(
+        &mut self,
+        id: String,
+        params: PaneReportEditParams,
+    ) -> String {
+        let Some((ws_idx, pane_id)) = self.parse_pane_id(&params.pane_id) else {
+            return pane_not_found(id, &params.pane_id);
+        };
+        if !std::path::Path::new(&params.path).is_absolute() {
+            return encode_error(id, "invalid_path", "the path of an edit must be absolute");
+        }
+        let Some(public) = self.public_pane_id(ws_idx, pane_id) else {
+            return pane_not_found(id, &params.pane_id);
+        };
+        self.orchestration.record_edit(&public, &params.path);
+        self.emit_pane_updated(ws_idx, pane_id);
         encode_success(id, ResponseResult::Ok {})
     }
 

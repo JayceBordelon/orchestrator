@@ -166,6 +166,75 @@ fn claude_hook_reports_session_id_from_stdin() {
 }
 
 #[test]
+fn claude_hook_reports_an_edit_of_an_absolute_file_path_to_the_journal() {
+    let request = run_claude_hook(
+        "edited",
+        r#"{"hook_event_name":"PostToolUse","tool_name":"Edit","cwd":"/work/repo","tool_input":{"file_path":"/work/repo/src/main.rs","old_string":"a","new_string":"b"}}"#,
+    )
+    .expect("an Edit should be reported");
+
+    assert_eq!(request["method"], "pane.report_edit");
+    assert_eq!(
+        request["params"],
+        serde_json::json!({
+            "pane_id": "p_test",
+            "source": "orchestrator:claude",
+            "path": "/work/repo/src/main.rs",
+        }),
+        "an Edit with an absolute path is sent as it is, with the pane and the source"
+    );
+}
+
+#[test]
+fn claude_hook_makes_a_relative_edit_path_absolute_against_the_hook_cwd() {
+    let request = run_claude_hook(
+        "edited",
+        r#"{"hook_event_name":"PostToolUse","tool_name":"Write","cwd":"/work/repo","tool_input":{"file_path":"docs/../notes/a.md","content":"x"}}"#,
+    )
+    .expect("a Write with a relative path should be reported");
+
+    assert_eq!(
+        request["params"]["path"], "/work/repo/notes/a.md",
+        "a relative path is joined to the cwd and normalized"
+    );
+}
+
+#[test]
+fn claude_hook_reports_a_notebook_edit_by_its_notebook_path() {
+    let request = run_claude_hook(
+        "edited",
+        r#"{"hook_event_name":"PostToolUse","tool_name":"NotebookEdit","cwd":"/work","tool_input":{"notebook_path":"/work/a.ipynb","new_source":"x"}}"#,
+    )
+    .expect("a NotebookEdit should be reported");
+
+    assert_eq!(request["params"]["path"], "/work/a.ipynb");
+}
+
+#[test]
+fn claude_hook_sends_nothing_for_an_edit_it_cannot_make_absolute_or_that_is_not_a_tool_use() {
+    for (name, input) in [
+        (
+            "relative path without a cwd",
+            r#"{"hook_event_name":"PostToolUse","tool_input":{"file_path":"a.rs"}}"#,
+        ),
+        (
+            "no path in the tool input",
+            r#"{"hook_event_name":"PostToolUse","cwd":"/w","tool_input":{"command":"ls"}}"#,
+        ),
+        (
+            "another hook event",
+            r#"{"hook_event_name":"PreToolUse","cwd":"/w","tool_input":{"file_path":"/w/a.rs"}}"#,
+        ),
+        ("not JSON", "garbage"),
+    ] {
+        assert!(
+            run_claude_hook("edited", input).is_none(),
+            "{name}: expected no request, and the hook to exit 0"
+        );
+    }
+}
+
+#[test]
 fn claude_hook_ignores_cursor_compatibility_payloads() {
     assert!(run_claude_hook(
         "session",

@@ -513,6 +513,7 @@ fn handle_connection_with_stop(
                 Method::PaneSplit(params) => params.sender = sender(&peer),
                 Method::PaneReportAgent(params) => params.sender = sender(&peer),
                 Method::PaneReportAgentSession(params) => params.sender = sender(&peer),
+                Method::PaneReportEdit(params) => params.sender = sender(&peer),
                 Method::PaneReportMetadata(params) => params.sender = sender(&peer),
                 Method::PaneClearAgentAuthority(params) => params.sender = sender(&peer),
                 Method::PaneReleaseAgent(params) => params.sender = sender(&peer),

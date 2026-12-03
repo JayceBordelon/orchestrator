@@ -622,15 +622,31 @@ mod tests {
     #[test]
     fn the_real_claude_code_screens_are_read_and_answered() {
         use super::AgentState::{Blocked, Idle, Working};
-        let screen = |name: &str| std::fs::read_to_string(format!("tests/fixtures/claude-screens/{name}.txt")).unwrap();
+        let screen = |name: &str| {
+            std::fs::read_to_string(format!("tests/fixtures/claude-screens/{name}.txt")).unwrap()
+        };
         for (name, state) in [
-            ("folder-trust", Blocked), ("question-tool", Blocked), ("permission", Blocked), ("plan-approval", Blocked),
-            ("compacting", Working), ("plan-mode", Idle), ("compacted", Idle), ("unknown-command", Idle),
-            ("model-menu", Idle), ("resume-menu", Idle), ("config-menu", Idle),
+            ("folder-trust", Blocked),
+            ("question-tool", Blocked),
+            ("permission", Blocked),
+            ("plan-approval", Blocked),
+            ("compacting", Working),
+            ("plan-mode", Idle),
+            ("compacted", Idle),
+            ("unknown-command", Idle),
+            ("model-menu", Idle),
+            ("resume-menu", Idle),
+            ("config-menu", Idle),
         ] {
-            assert_eq!(super::detect_agent(Some(super::Agent::Claude), &screen(name)).state, state, "{name}");
+            assert_eq!(
+                super::detect_agent(Some(super::Agent::Claude), &screen(name)).state,
+                state,
+                "{name}"
+            );
         }
-        let keys = |name: &str, option: u8| crate::orchestration::answer_keys(&screen(name), option).unwrap();
+        let keys = |name: &str, option: u8| {
+            crate::orchestration::answer_keys(&screen(name), option).unwrap()
+        };
         assert_eq!(keys("folder-trust", 2), ["Down", "Enter"]);
         assert_eq!(keys("onboarding-theme", 3), ["Down", "Down", "Enter"]);
         assert_eq!(keys("question-tool", 2), ["2"]);
