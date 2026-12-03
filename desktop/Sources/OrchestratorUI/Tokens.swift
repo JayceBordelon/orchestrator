@@ -497,8 +497,13 @@ enum Stage {
         /// He stopped typing for this long, so his text is written.
         static let autosave = 1.0
 
-        static func ease(_ seconds: Double, reduced: Bool = false) -> Animation {
-            reduced ? .linear(duration: seconds == quick ? quick : 0) : .timingCurve(curve[0], curve[1], curve[2], curve[3], duration: seconds)
+        /// Layout tests judge where things are at once, so nothing may be on its way.
+        nonisolated(unsafe) static var still = false
+
+        /// With motion reduced a fade stays a fade and everything else is at once.
+        static func ease(_ seconds: Double, reduced: Bool = false) -> Animation? {
+            if still || (reduced && seconds != quick) { return nil }
+            return .timingCurve(curve[0], curve[1], curve[2], curve[3], duration: seconds)
         }
     }
 

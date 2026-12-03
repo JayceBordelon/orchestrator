@@ -69,6 +69,7 @@ final class StageRig {
         self.story = story
         Probes.on = true
         Probes.last = []
+        Stage.Motion.still = !page
         let location = RuntimeLocation(directory: URL(fileURLWithPath: "/nonexistent"))
         let store = SessionStore(location: location, launcher: ServerLauncher(binary: nil))
         let pool = TerminalPool(location: location, metal: false)
@@ -101,6 +102,13 @@ final class StageRig {
         window.orderOut(nil)
         window.contentView = nil
         model.pool.closeAll()
+    }
+
+    func resize(_ size: CGSize) {
+        window.setContentSize(size)
+        view.frame = NSRect(origin: .zero, size: size)
+        turn(0.004)
+        turn(0.004)
     }
 
     func turn(_ seconds: Double = 0.05) {

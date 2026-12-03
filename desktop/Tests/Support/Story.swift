@@ -122,3 +122,22 @@ public final class Story: @unchecked Sendable {
         }
     }
 }
+
+/// The numbers a run measured against their budgets, kept as one table in the folder
+/// of the run (`budgets.tsv`), for the report of the phase.
+public enum Budgets {
+    private static let lock = NSLock()
+
+    public static func record(_ name: String, _ value: Double, budget: Double, unit: String = "") {
+        let line = "\(name)\t\(String(format: "%.2f", value))\t\(String(format: "%.2f", budget))\t\(value < budget ? "pass" : "FAIL")\n"
+        print("BUDGET \(line)", terminator: "")
+        guard let file = Story.runFolder?.appendingPathComponent("budgets.tsv") else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        if !FileManager.default.fileExists(atPath: file.path) { try? Data("measure\tvalue\tbudget\tverdict\n".utf8).write(to: file) }
+        guard let handle = try? FileHandle(forWritingTo: file) else { return }
+        handle.seekToEndOfFile()
+        handle.write(Data(line.utf8))
+        try? handle.close()
+    }
+}

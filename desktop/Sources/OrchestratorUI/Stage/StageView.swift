@@ -36,8 +36,12 @@ struct StageView: View {
                         .clipped()
                         .probe("tree")
                         .accessibilityHidden(widths.tree == 0)
-                    Hairline(vertical: true).opacity(widths.tree > 0 ? 1 : 0)
-                        .overlay(handle { treeWidth = min(max(treeWidth + $0, Stage.treeLeast), Stage.treeMost) })
+                        // The edge takes no room of its own, and can be dragged.
+                        .overlay(alignment: .trailing) {
+                            Hairline(vertical: true).opacity(widths.tree > 0 ? 1 : 0)
+                                .overlay(handle { treeWidth = min(max(treeWidth + $0, Stage.treeLeast), Stage.treeMost) })
+                                .allowsHitTesting(widths.tree > 0)
+                        }
                     VStack(spacing: 0) {
                         TabBar(bench: bench)
                         Hairline()
@@ -46,14 +50,17 @@ struct StageView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Stage.ground)
                     .probe("editor")
-                    Hairline(vertical: true).opacity(widths.rail > 0 ? 1 : 0)
-                        .overlay(handle { railWidth = min(max(railWidth - $0, Stage.railLeast), Stage.railMost) })
                     Rail(model: model, now: now)
                         .frame(width: max(widths.rail, Stage.railLeast), alignment: .leading)
                         .frame(width: widths.rail, alignment: .leading)
                         .clipped()
                         .probe("rail")
                         .accessibilityHidden(widths.rail == 0)
+                        .overlay(alignment: .leading) {
+                            Hairline(vertical: true).opacity(widths.rail > 0 ? 1 : 0)
+                                .overlay(handle { railWidth = min(max(railWidth - $0, Stage.railLeast), Stage.railMost) })
+                                .allowsHitTesting(widths.rail > 0)
+                        }
                 }
             }
             .animation(Stage.Motion.ease(Stage.Motion.panel, reduced: reduced), value: bench.treeShown)
@@ -95,8 +102,10 @@ struct StageView: View {
             MarkView(height: 18)
             SwiftUI.Text(bench.project.name).font(Crew.font(13, scale, .semibold)).foregroundStyle(Theme.text)
                 .lineLimit(1).truncationMode(.middle).layoutPriority(1)
+                .help(bench.project.name)
             SwiftUI.Text(bench.project.shownPath).font(Crew.font(12, scale)).foregroundStyle(Theme.muted)
                 .lineLimit(1).truncationMode(.head)
+                .help(bench.project.root.path)
             if TestRun.isOn { SwiftUI.Text("TEST, not the app").font(Crew.tiny(scale)).foregroundStyle(Theme.color(.needsYou)) }
             Spacer(minLength: 0)
             barButton("magnifyingglass", "Open a file by its name") { bench.showQuickOpen() }
@@ -105,7 +114,6 @@ struct StageView: View {
         }
         .padding(.trailing, 12)
         .frame(height: Crew.bar)
-        .help(bench.project.root.path)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Project \(bench.project.name)")
     }
@@ -373,11 +381,12 @@ struct FileRowView: View, Equatable {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .help(row.entry.name)
         .probe("file")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.entry.isFolder ? "Folder \(row.entry.name), \(row.isOpen ? "open" : "closed")" : row.entry.name)
         .accessibilityAddTraits(isShown ? [.isSelected, .isButton] : .isButton)
+        // A name that is cut in its row is whole where the pointer rests.
+        .help(row.entry.name)
     }
 }
 
@@ -496,11 +505,11 @@ struct CompactAgentRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .help("\(row.shownName). \(sentence)")
         .probe("agent")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(row.shownName), \(row.model.map { "\($0), " } ?? "")\(row.word). \(sentence)")
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
+        .help("\(row.shownName). \(sentence)")
     }
 }
 

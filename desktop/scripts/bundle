@@ -43,6 +43,12 @@ cp "$server" "$app/Contents/Helpers/orchestrator"
 cp -R "$products/SwiftTerm_SwiftTerm.bundle" "$app/Contents/Resources/"
 cp "$root/desktop/vendor/SwiftTerm/LICENSE" "$app/Contents/Resources/SwiftTerm-LICENSE.txt"
 cp "$root/LICENSE" "$app/Contents/Resources/LICENSE.txt"
+# The editor page and Monaco, served by the app itself. Nothing of it comes from a network.
+mkdir -p "$app/Contents/Resources/editor"
+cp "$root/desktop/web/editor.html" "$root/desktop/web/editor.css" "$root/desktop/web/editor.js" "$app/Contents/Resources/editor/"
+cp -R "$root/desktop/vendor/monaco-editor/min/vs" "$app/Contents/Resources/editor/vs"
+cp "$root/desktop/vendor/monaco-editor/LICENSE" "$app/Contents/Resources/monaco-editor-LICENSE.txt"
+cp "$root/desktop/vendor/monaco-editor/ThirdPartyNotices.txt" "$app/Contents/Resources/monaco-editor-ThirdPartyNotices.txt"
 swiftc -O "$root/desktop/Sources/OrchestratorUI/Mark.swift" "$root/desktop/scripts/icons/main.swift" -o "$work/icons"
 "$work/icons" "$work"
 iconutil -c icns "$work/icon.iconset" -o "$app/Contents/Resources/icon.icns"
@@ -62,6 +68,15 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>Folder</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key><array><string>public.folder</string></array>
+        </dict>
+    </array>
     <key>NSSupportsAutomaticTermination</key><false/>
     <key>NSSupportsSuddenTermination</key><false/>
 </dict>
