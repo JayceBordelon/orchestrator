@@ -139,6 +139,7 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         "task" => tasks::run_task_command(&args[2..])?,
         "awake" => awake::run_command(&args[2..])?,
         "rules" => tasks::run_rules_command(&args[2..])?,
+        "master" => crate::stream_master::run(&args[2..])?,
         "ui" => ui::run_ui_command(&args[2..])?,
         "session" => run_session_command(&args[2..])?,
         _ => return Ok(CommandOutcome::NotCli),

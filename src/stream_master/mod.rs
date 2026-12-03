@@ -1,0 +1,463 @@
+//! `orchestrator master`: the orchestrator's Claude Code in stream mode, hosted in
+//! its pane.
+//!
+//! Claude runs as `claude -p` with stream-json in and out, as a child of this
+//! host in the pane's process group, so the runtime still finds Claude in the
+//! pane and every command of the master still comes from the master's pane. The
+//! terminal is the input (the runtime's pastes and Enter become one message,
+//! Escape stops a turn, digits and arrows answer a question), and the screen
+//! speaks Claude Code's shapes, so detection, questions and the turning word
+//! work as before. Every line of the stream goes to `master-live.jsonl`, which
+//! the app reads to show the reply as it is written.
+
+mod keys;
+mod message;
+mod screen;
+mod turn;
+
+use std::io::{self, BufRead, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use keys::{Input, Keys};
+use message::Draft;
+use turn::{Answered, Turn};
+
+/// The file the app reads the stream from, beside the runtime's socket.
+pub(crate) const LIVE_FILE: &str = "master-live.jsonl";
+const STDERR_FILE: &str = "master-stderr.log";
+/// Started anew when it grows past this, between turns.
+const LIVE_MOST_BYTES: u64 = 8 * 1024 * 1024;
+const TICK: Duration = Duration::from_millis(250);
+const SOURCE: &str = "orchestrator:claude";
+
+enum Event {
+    Line(String),
+    Keys(Vec<u8>),
+    ClaudeGone,
+    Tick,
+}
+
+pub(crate) fn run(args: &[String]) -> io::Result<i32> {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!(
+            "Usage: {} master [claude options]\n\nRuns the orchestrator's Claude Code in stream mode in this pane.",
+            crate::fork_identity::COMMAND_NAME
+        );
+        return Ok(0);
+    }
+    let dir = crate::config::config_dir();
+    std::fs::create_dir_all(&dir)?;
+    let argv = claude_argv(args, crate::config::Config::load().config.agents.bypasses());
+    let mut child = spawn_claude(&argv, &dir)?;
+    let Some(mut stdin) = child.stdin.take() else {
+        return Err(io::Error::other("claude has no input"));
+    };
+    let Some(stdout) = child.stdout.take() else {
+        return Err(io::Error::other("claude has no output"));
+    };
+    let (tx, rx) = mpsc::channel();
+    {
+        let tx = tx.clone();
+        crate::thread_spawn::spawn_named("orchestrator-master-out", move || {
+            for line in io::BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if tx.send(Event::Line(line)).is_err() {
+                    return;
+                }
+            }
+            let _ = tx.send(Event::ClaudeGone);
+        })?;
+    }
+    {
+        let tx = tx.clone();
+        crate::thread_spawn::spawn_named("orchestrator-master-keys", move || {
+            let mut input = io::stdin();
+            let mut buf = [0u8; 8192];
+            loop {
+                match input.read(&mut buf) {
+                    Ok(0) | Err(_) => return,
+                    Ok(read) => {
+                        if tx.send(Event::Keys(buf[..read].to_vec())).is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        })?;
+    }
+    crate::thread_spawn::spawn_named("orchestrator-master-tick", move || loop {
+        std::thread::sleep(TICK);
+        if tx.send(Event::Tick).is_err() {
+            return;
+        }
+    })?;
+
+    let terminal = Terminal::open();
+    let mut host = Host {
+        live: Live::open(&dir.join(LIVE_FILE)),
+        turn: Turn::default(),
+        draft: Draft::default(),
+        keys: Keys::default(),
+        frame: Vec::new(),
+        title: String::new(),
+        next_request: 0,
+        reported: None,
+        args: args.to_vec(),
+        stdin_open: true,
+    };
+    send(
+        &mut stdin,
+        &json!({"type": "control_request", "request_id": "host-init",
+        "request": {"subtype": "initialize", "hooks": null}}),
+    );
+    host.draw();
+    for event in rx {
+        match event {
+            Event::Line(line) => host.line(&line, &mut stdin),
+            Event::Keys(bytes) => host.typed(&bytes, &mut stdin),
+            Event::ClaudeGone => break,
+            Event::Tick => {}
+        }
+        if !host.stdin_open {
+            drop(stdin);
+            break;
+        }
+        host.draw();
+    }
+    let status = child.wait()?;
+    drop(terminal);
+    Ok(status.code().unwrap_or(1))
+}
+
+/// Claude's command: print mode with stream-json, the person's options after.
+fn claude_argv(args: &[String], bypass: bool) -> Vec<String> {
+    let mut argv: Vec<String> = [
+        "claude",
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--include-partial-messages",
+        "--verbose",
+        "--permission-prompt-tool",
+        "stdio",
+    ]
+    .iter()
+    .map(|word| word.to_string())
+    .collect();
+    argv.extend(args.iter().cloned());
+    crate::agent_bypass::argv(argv, bypass)
+}
+
+fn spawn_claude(argv: &[String], dir: &Path) -> io::Result<Child> {
+    let stderr = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(STDERR_FILE))?;
+    Command::new(&argv[0])
+        .args(&argv[1..])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(stderr)
+        .spawn()
+}
+
+/// The options to start this session again: the same, resuming it.
+fn resume_argv(args: &[String], session: &str) -> Vec<String> {
+    let mut out = vec![
+        crate::fork_identity::COMMAND_NAME.to_string(),
+        "master".to_string(),
+    ];
+    let mut skip = false;
+    for arg in args {
+        if skip {
+            skip = false;
+            continue;
+        }
+        match arg.as_str() {
+            "--resume" | "-r" | "--session-id" => skip = true,
+            "--continue" | "-c" => {}
+            _ if arg.starts_with("--resume=") || arg.starts_with("--session-id=") => {}
+            _ => out.push(arg.clone()),
+        }
+    }
+    out.push("--resume".to_string());
+    out.push(session.to_string());
+    out
+}
+
+fn send(stdin: &mut ChildStdin, value: &Value) -> bool {
+    let mut line = value.to_string();
+    line.push('\n');
+    stdin
+        .write_all(line.as_bytes())
+        .and_then(|()| stdin.flush())
+        .is_ok()
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
+struct Host {
+    live: Option<Live>,
+    turn: Turn,
+    draft: Draft,
+    keys: Keys,
+    frame: Vec<String>,
+    title: String,
+    next_request: u64,
+    reported: Option<String>,
+    args: Vec<String>,
+    stdin_open: bool,
+}
+
+impl Host {
+    fn line(&mut self, line: &str, stdin: &mut ChildStdin) {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
+        if let Some(live) = self.live.as_mut() {
+            live.write(line, value["type"] == "result");
+        }
+        if let Some(response) = self.turn.take(&value, now_ms()) {
+            send(stdin, &response);
+        }
+        if let Some(session) = self.turn.session_id.clone() {
+            if self.reported.as_deref() != Some(session.as_str()) {
+                self.reported = Some(session.clone());
+                report_session(&session, resume_argv(&self.args, &session));
+            }
+        }
+    }
+
+    fn interrupt(&mut self, stdin: &mut ChildStdin) {
+        self.next_request += 1;
+        send(
+            stdin,
+            &json!({"type": "control_request",
+            "request_id": format!("host-{}", self.next_request),
+            "request": {"subtype": "interrupt"}}),
+        );
+    }
+
+    fn typed(&mut self, bytes: &[u8], stdin: &mut ChildStdin) {
+        for input in self.keys.feed(bytes) {
+            if self.turn.asking.is_some() {
+                let answered = match input {
+                    Input::Text(text) | Input::Paste(text) => self.turn.question_text(&text),
+                    Input::Enter => self.turn.question_enter(),
+                    Input::Up => {
+                        self.turn.question_move(false);
+                        Answered::Nothing
+                    }
+                    Input::Down => {
+                        self.turn.question_move(true);
+                        Answered::Nothing
+                    }
+                    Input::Backspace => {
+                        self.turn.question_backspace();
+                        Answered::Nothing
+                    }
+                    Input::Escape | Input::CtrlC | Input::CtrlD => {
+                        if let Some(response) = self.turn.dismiss() {
+                            send(stdin, &response);
+                        }
+                        if input == Input::CtrlC {
+                            self.interrupt(stdin);
+                        }
+                        Answered::Nothing
+                    }
+                };
+                if let Answered::Done(response) = answered {
+                    send(stdin, &response);
+                }
+                continue;
+            }
+            match input {
+                Input::Text(text) => self.draft.type_text(&text),
+                Input::Paste(text) => self.draft.paste(&text),
+                Input::Backspace => self.draft.backspace(),
+                Input::Enter => {
+                    let draft = std::mem::take(&mut self.draft);
+                    if let Some(content) = message::content(&draft) {
+                        if send(stdin, &message::user_line(content)) {
+                            self.turn.person_said(draft.shown(), now_ms());
+                        }
+                    }
+                }
+                Input::Escape if self.turn.working => self.interrupt(stdin),
+                Input::Escape => {}
+                Input::CtrlC if self.turn.working => self.interrupt(stdin),
+                Input::CtrlC => self.draft = Draft::default(),
+                Input::CtrlD if self.draft.is_empty() && !self.turn.working => {
+                    self.stdin_open = false;
+                }
+                Input::CtrlD | Input::Up | Input::Down => {}
+            }
+        }
+    }
+
+    fn draw(&mut self) {
+        let (width, height) = crossterm::terminal::size().unwrap_or((100, 30));
+        let frame = screen::lines(
+            &self.turn,
+            &self.draft.shown(),
+            usize::from(width),
+            usize::from(height),
+            now_ms(),
+        );
+        let working = self.turn.working && self.turn.asking.is_none();
+        let title = format!(
+            "{} {}",
+            if working { "◐" } else { "✳" },
+            crate::fork_identity::PRODUCT_NAME
+        );
+        if frame == self.frame && title == self.title {
+            return;
+        }
+        let mut out = String::from("\x1b[?2026h");
+        if title != self.title {
+            out.push_str(&format!("\x1b]0;{title}\x07"));
+        }
+        out.push_str("\x1b[H");
+        for (at, line) in frame.iter().enumerate() {
+            out.push_str(line);
+            out.push_str("\x1b[K");
+            if at + 1 < frame.len() {
+                out.push_str("\r\n");
+            }
+        }
+        out.push_str("\x1b[J\x1b[?2026l");
+        let mut stdout = io::stdout();
+        let _ = stdout.write_all(out.as_bytes());
+        let _ = stdout.flush();
+        self.frame = frame;
+        self.title = title;
+    }
+}
+
+/// Tells the runtime this pane holds the session, and how to start it again.
+fn report_session(session: &str, resume: Vec<String>) {
+    let (Some(pane), Some(socket)) = (
+        std::env::var("ORCHESTRATOR_RT_PANE_ID").ok(),
+        std::env::var_os("ORCHESTRATOR_RT_SOCKET_PATH").map(PathBuf::from),
+    ) else {
+        return;
+    };
+    let session = session.to_string();
+    let _ = crate::thread_spawn::spawn_named("orchestrator-master-report", move || {
+        let seq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos() as u64);
+        let params = json!({
+            "pane_id": pane,
+            "source": SOURCE,
+            "agent": "claude",
+            "seq": seq,
+            "agent_session_id": session,
+            "resume_argv": resume,
+        });
+        if let Err(err) =
+            crate::runtime_teardown::request(&socket, "pane.report_agent_session", params)
+        {
+            tracing::warn!(err = %err, "the master's session could not be reported");
+        }
+    });
+}
+
+/// The stream as the app reads it. Only the person can read it.
+struct Live {
+    file: std::fs::File,
+    written: u64,
+}
+
+impl Live {
+    fn open(path: &Path) -> Option<Self> {
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).write(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(path).ok()?;
+        Some(Self { file, written: 0 })
+    }
+
+    fn write(&mut self, line: &str, turn_ended: bool) {
+        let _ = self.file.write_all(line.as_bytes());
+        let _ = self.file.write_all(b"\n");
+        self.written += line.len() as u64 + 1;
+        if turn_ended && self.written > LIVE_MOST_BYTES {
+            use std::io::Seek;
+            if self.file.set_len(0).is_ok() && self.file.seek(io::SeekFrom::Start(0)).is_ok() {
+                self.written = 0;
+            }
+        }
+    }
+}
+
+/// Raw keys and bracketed paste while the host runs, the terminal as it was after.
+struct Terminal {
+    raw: bool,
+}
+
+impl Terminal {
+    fn open() -> Self {
+        let raw = crossterm::terminal::enable_raw_mode().is_ok();
+        let mut stdout = io::stdout();
+        let _ = stdout.write_all(b"\x1b[?2004h\x1b[?25l\x1b[2J\x1b[H");
+        let _ = stdout.flush();
+        Self { raw }
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        let mut stdout = io::stdout();
+        let _ = stdout.write_all(b"\x1b[?2004l\x1b[?25h\r\n");
+        let _ = stdout.flush();
+        if self.raw {
+            let _ = crossterm::terminal::disable_raw_mode();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(line: &str) -> Vec<String> {
+        line.split(' ').map(str::to_string).collect()
+    }
+
+    #[test]
+    fn claude_runs_in_stream_mode_with_the_setting() {
+        let argv = claude_argv(&words("--model opus"), true);
+        assert_eq!(
+            argv[..2],
+            words("claude --dangerously-skip-permissions")[..]
+        );
+        assert!(argv.join(" ").contains("-p --input-format stream-json --output-format stream-json --include-partial-messages --verbose --permission-prompt-tool stdio --model opus"));
+        assert!(!claude_argv(&[], false).contains(&"--dangerously-skip-permissions".to_string()));
+    }
+
+    #[test]
+    fn a_restart_resumes_the_same_session_with_the_same_options() {
+        let argv = resume_argv(
+            &words("--model m --resume old --append-system-prompt-file /a.md -c"),
+            "new",
+        );
+        assert_eq!(
+            argv,
+            words("orchestrator master --model m --append-system-prompt-file /a.md --resume new")
+        );
+        crate::agent_resume::validate_resume_argv(&argv).unwrap();
+    }
+}

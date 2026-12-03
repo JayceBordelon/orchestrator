@@ -62,6 +62,7 @@ mod selection;
 mod server;
 mod session;
 mod sound;
+mod stream_master;
 mod tasks;
 mod terminal;
 mod terminal_notify;
