@@ -518,7 +518,8 @@ enum CaptureSession {
     /// window of its own where none may be, or uses the person's clipboard. macOS adds
     /// Dictation, Emoji and more to the Edit menu, which are never sent.
     static func mayBeSent(_ item: NSMenuItem, hidden: Bool = TestRun.isHidden) -> Bool {
-        let away: Set<String> = ["q", "h", "c", "v", "m", "w"]
+        // Open Folder shows a panel of the system, which is a window of its own.
+        let away: Set<String> = ["q", "h", "c", "v", "m", "w", "o"]
         return (item.target is AppDelegate || item.action == #selector(NSText.selectAll(_:)))
             && !item.keyEquivalent.isEmpty && !away.contains(item.keyEquivalent.lowercased())
             && item.action != #selector(NSWindow.toggleFullScreen(_:))

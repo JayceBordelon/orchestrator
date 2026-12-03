@@ -16,7 +16,7 @@ final class EditorMessageTests: XCTestCase {
         .show(id: "/p/a.ts", line: 7, focus: false), .close(id: "/p/a.ts"),
         .apply(id: "/p/a.ts", edits: [LineEdit(start: 1, remove: 2, lines: ["x", "y"])], base: 9, agent: "scout", follow: true, animate: true, force: false),
         .replace(id: "/p/a.ts", text: "new", force: true), .saved(id: "/p/a.ts", version: 4), .seen(id: "/p/a.ts"), .follow(true),
-        .reveal(id: "/p/a.ts", line: 12, select: true), .compare(id: "/p/a.ts", original: "old"), .endCompare, .clearFlag, .focus, .blur,
+        .reveal(id: "/p/a.ts", line: 12, select: true), .compare(id: "/p/a.ts", original: "old"), .endCompare, .clearFlag, .flag(id: "/p/a.ts", line: 3, name: "scout", follow: true), .focus, .blur,
         .find, .save(id: nil), .undo, .redo, .state(id: "/p/a.ts"), .text(id: "/p/a.ts"), .colors, .startMeasure(scroll: 4), .endMeasure, .type("k"),
         .select(startLine: 1, startColumn: 2, endLine: 3, endColumn: 4), .scroll(top: 120),
     ]

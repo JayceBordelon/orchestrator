@@ -459,6 +459,20 @@
     node.classList.add('shown');
   }
 
+  // Who wrote is known a moment after the change: the flag comes then.
+  function setFlag(m) {
+    var file = files.get(m.id);
+    if (!file) { return { ok: false, reason: 'closed' }; }
+    flag.id = file.id;
+    flag.line = clampLine(file, m.line);
+    flag.name = String(m.name);
+    if (active === file && !comparing) {
+      placeFlag(false);
+      if (m.follow && follow.on) { editor.revealLineInCenterIfOutsideViewport(flag.line, config.reduced ? 1 : 0); }
+    }
+    return { ok: true };
+  }
+
   function clearFlag() {
     flag.id = null;
     placeFlag(true);
@@ -623,7 +637,7 @@
 
   var handlers = {
     theme: setTheme, open: open, show: show, close: close, apply: apply, replace: replace, saved: saved, seen: seen,
-    follow: setFollow, reveal: reveal, compare: showCompare, endCompare: endCompare, clearFlag: clearFlag,
+    follow: setFollow, reveal: reveal, compare: showCompare, endCompare: endCompare, clearFlag: clearFlag, flag: setFlag,
     state: state, text: text, colors: colors, startMeasure: startMeasure, endMeasure: endMeasure, type: typeText,
     focus: function () { if (comparing) { compare.getModifiedEditor().focus(); } else { editor.focus(); } return { ok: true }; },
     blur: function () { if (document.activeElement) { document.activeElement.blur(); } return { ok: true }; },

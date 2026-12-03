@@ -69,6 +69,8 @@ public enum EditorCommand: Equatable, Sendable {
     case compare(id: String, original: String)
     case endCompare
     case clearFlag
+    /// Who wrote last, at the line it wrote, where that is known after the change.
+    case flag(id: String, line: Int, name: String, follow: Bool = false)
     case focus
     case blur
     case find
@@ -100,6 +102,7 @@ public enum EditorCommand: Equatable, Sendable {
         case .compare: "compare"
         case .endCompare: "endCompare"
         case .clearFlag: "clearFlag"
+        case .flag: "flag"
         case .focus: "focus"
         case .blur: "blur"
         case .find: "find"
@@ -120,7 +123,7 @@ public enum EditorCommand: Equatable, Sendable {
     /// Every name the page knows, for the test that both ends know the same.
     public static let names = [
         "theme", "open", "show", "close", "apply", "replace", "saved", "seen", "follow", "reveal", "compare", "endCompare",
-        "clearFlag", "focus", "blur", "find", "save", "undo", "redo", "state", "text", "colors", "startMeasure", "endMeasure",
+        "clearFlag", "flag", "focus", "blur", "find", "save", "undo", "redo", "state", "text", "colors", "startMeasure", "endMeasure",
         "type", "select", "scroll",
     ]
 
@@ -182,6 +185,11 @@ public enum EditorCommand: Equatable, Sendable {
             out["range"] = [startLine, startColumn, endLine, endColumn]
         case let .scroll(top):
             out["top"] = top
+        case let .flag(id, line, name, follow):
+            out["id"] = id
+            out["line"] = line
+            out["name"] = name
+            out["follow"] = follow
         case let .startMeasure(scroll):
             out["scroll"] = scroll
         case .endCompare, .clearFlag, .focus, .blur, .find, .undo, .redo, .colors, .endMeasure:

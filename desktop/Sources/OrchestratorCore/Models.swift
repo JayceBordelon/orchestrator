@@ -177,6 +177,8 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
 public struct JournalEntry: Codable, Equatable, Sendable, Identifiable {
     public enum Kind: String, Codable, Sendable, CaseIterable {
         case spawned, started, prompted, asked, answered, working, finished, closed, read, progress, attached, stands, awake, server
+        /// An agent wrote a file. Its text is the file's path.
+        case edited
         /// Of a newer runtime, see `kindName`.
         case other
 

@@ -602,7 +602,7 @@ enum MenuBuilder {
             item("Smaller Text", #selector(AppDelegate.smaller(_:)), "-"),
             item("Actual Size", #selector(AppDelegate.actualSize(_:))),
             item("Show Agents", #selector(AppDelegate.toggleAgents(_:)), "0"),
-            item("Hide Files", #selector(AppDelegate.toggleFiles(_:)), "b"),
+            item("Show Files", #selector(AppDelegate.toggleFiles(_:)), "b"),
             .separator(),
             item("Next File", #selector(AppDelegate.nextTab(_:)), "]", [.command, .shift]),
             item("Previous File", #selector(AppDelegate.previousTab(_:)), "[", [.command, .shift]),
