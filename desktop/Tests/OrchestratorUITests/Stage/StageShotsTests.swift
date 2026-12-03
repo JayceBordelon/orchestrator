@@ -53,4 +53,91 @@ final class StageShotsTests: XCTestCase {
             story.expect(rig.frames("editor-word").count, 1, "the editor shows one word where no file is open")
         }
     }
+
+    func testTwoAgentsWritingAtOnceWithTheirMarksAndTheOneInFrontFlagged() throws {
+        let story = Story()
+        try shoot("stage-3-two-agents-writing", story: story) { rig in
+            let root = rig.bench.project.root
+            let cart = root.appendingPathComponent("src/cart.ts").path, checkout = root.appendingPathComponent("src/api/checkout.ts").path
+            rig.turn(0.6)
+            rig.open("src/api/checkout.ts")
+            rig.open("src/cart.ts")
+            _ = rig.ask(.follow(false))
+            rig.bench.toggleFollow()
+            story.when("desktop writes cart.ts, which is in front, and docs writes checkout.ts and README.md")
+            rig.model.workbench?.heard([StageLiveTests.edited(1, "w1:p2", cart), StageLiveTests.edited(2, "w1:p5", checkout)])
+            let before = try String(contentsOfFile: cart, encoding: .utf8)
+            try Data(before.replacingOccurrences(of: "  return subtotal(items);\n", with: "  const sub = subtotal(items);\n  return sub + tax(sub);\n").utf8).write(to: URL(fileURLWithPath: cart))
+            try Data((try String(contentsOfFile: checkout, encoding: .utf8) + "// guarded\n").utf8).write(to: URL(fileURLWithPath: checkout))
+            try Data("# checkout-web\n\nNow with tax.\n".utf8).write(to: root.appendingPathComponent("README.md"))
+            story.wait(for: "all three changes to be seen", seconds: 5) { rig.bench.unseen.count == 2 && rig.bench.lastEdit.count == 2 }
+            rig.turn(0.4)
+            story.expect(rig.bench.lastEdit.keys.sorted(), ["w1:p2", "w1:p5"], "both agents have a file they are in")
+        }
+    }
+
+    func testAChangeThatWaitsForHimShowsItsBar() throws {
+        let story = Story()
+        try shoot("stage-4-change-waits", story: story) { rig in
+            let path = rig.bench.project.root.appendingPathComponent("src/types.ts").path
+            rig.turn(0.6)
+            rig.open("src/types.ts")
+            _ = rig.ask(.focus)
+            _ = rig.ask(.type("// mine "))
+            story.wait(for: "his typing to be known", seconds: 3) { rig.bench.conflicts[path]?.dirty == true }
+            rig.model.workbench?.heard([StageLiveTests.edited(1, "w1:p2", path)])
+            try Data("export type Item = { name: string };\n".utf8).write(to: URL(fileURLWithPath: path))
+            story.wait(for: "the bar", seconds: 5) { rig.bench.conflicts[path]?.asks == true }
+            story.expect(rig.frames("choice").count <= 1, "there is one bar at most", actual: "\(rig.frames("choice").count)")
+        }
+    }
+
+    func testEveryStateThatIsNoFileIsSaidInWordsAndNeverABlankArea() throws {
+        let story = Story()
+        let root = try StageFixture.make(["logo.png": "\u{0}\u{1}binary", "huge.txt": String(repeating: "x", count: FileText.most + 10)])
+        try shoot("stage-5-file-that-is-no-text", story: story, page: false, project: root) { rig in
+            rig.bench.open(root.appendingPathComponent("logo.png").path, focus: false)
+            story.wait(for: "the file to be looked at", seconds: 5) { rig.bench.activeTab?.body != .loading }
+            rig.turn(0.2)
+            story.expect(rig.frames("editor-word").count, 1, "the editor says in words why the file is not shown")
+        }
+        try shoot("stage-6-file-too-large", story: story, page: false, project: root) { rig in
+            rig.bench.open(root.appendingPathComponent("huge.txt").path, focus: false)
+            story.wait(for: "the file to be looked at", seconds: 5) { rig.bench.activeTab?.body != .loading }
+            rig.turn(0.2)
+            story.expect(rig.bench.activeTab?.body, .refused("This file has 2.1 MB, more than the editor opens."), "the tab says that the file is too large, with its size")
+        }
+        try shoot("stage-7-editor-could-not-load", story: story, page: false, project: root) { rig in
+            rig.bench.show(tabs: [StageTab(id: root.appendingPathComponent("README.md").path, name: "README.md", body: .text)], active: root.appendingPathComponent("README.md").path, editor: .failed("The editor could not be loaded."))
+            rig.turn(0.2)
+            story.expect(rig.frames("editor-word").count, 1, "the editor says that it could not be loaded, with a way to try again")
+        }
+        try shoot("stage-8-no-agents-yet", story: story, rows: [], conversation: Conversation(), state: .idle, page: false, project: root) { rig in
+            rig.turn(0.2)
+            story.expect(rig.frames("agents-word").count, 1, "the rail says that there are no agents yet")
+        }
+    }
+
+    func testANarrowWindowTheQuickOpenAndTheRailHidden() throws {
+        let story = Story()
+        try shoot("stage-9-narrow", story: story, size: NSSize(width: 820, height: 700)) { rig in
+            rig.open("src/cart.ts")
+            story.expect(rig.frames("tree").first?.width ?? -1, 0, "under 900 points the tree gives its room to the editor")
+        }
+        try shoot("stage-10-smallest", story: story, size: NSSize(width: 640, height: 400)) { rig in
+            rig.open("src/cart.ts")
+        }
+        try shoot("stage-11-quick-open", story: story) { rig in
+            rig.open("src/cart.ts")
+            rig.bench.showQuickOpen()
+            story.wait(for: "the files of the project to be read", seconds: 5) { !rig.bench.index.isEmpty }
+            rig.turn(0.4)
+            story.expect(rig.bench.index.contains("src/api/checkout.ts"), "quick open knows the files of the project", actual: "\(rig.bench.index)")
+        }
+        try shoot("stage-12-rail-hidden", story: story) { rig in
+            rig.open("src/cart.ts")
+            rig.bench.railShown = false
+            rig.turn(0.5)
+        }
+    }
 }
