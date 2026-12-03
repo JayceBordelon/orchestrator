@@ -1,0 +1,717 @@
+// The editor page: Monaco, driven only through messages. `EditorBridge` in the app is
+// the other end and nothing else crosses. Every message is JSON with a version field.
+// File contents are text and are never put into the page as HTML.
+(function () {
+  'use strict';
+
+  var VERSION = 1;
+  var STEPS = 16;
+
+  var monaco = null, editor = null, compare = null;
+  var files = new Map();
+  var active = null;
+  var ready = false;
+  var config = { autosave: 1000, hold: 5600, wash: 2400, hunk: 400, panel: 220, quick: 120, reduced: false, ease: [0.2, 0.7, 0.2, 1] };
+  var follow = { on: true };
+  var flag = { id: null, line: 0, name: '' };
+  var typing = [];
+  var washTimer = null;
+  var measure = null;
+  var registry = null;
+
+  function post(type, body) {
+    var message = { v: VERSION, type: type };
+    if (body) { for (var key in body) { message[key] = body[key]; } }
+    try { window.webkit.messageHandlers.orchestrator.postMessage(JSON.stringify(message)); } catch (error) { /* no app behind the page */ }
+  }
+
+  function log(text) { post('log', { text: String(text) }); }
+
+  window.addEventListener('error', function (event) { log('error: ' + event.message + ' at ' + event.filename + ':' + event.lineno); });
+  window.addEventListener('unhandledrejection', function (event) { log('rejection: ' + (event.reason && event.reason.message || event.reason)); });
+
+  // MARK: The curve, the same one as the app's
+
+  function ease(t) {
+    // cubic-bezier(x1, y1, x2, y2), solved for x by bisection.
+    var x1 = config.ease[0], y1 = config.ease[1], x2 = config.ease[2], y2 = config.ease[3];
+    function at(a, b, s) { var u = 1 - s; return 3 * u * u * s * a + 3 * u * s * s * b + s * s * s; }
+    var low = 0, high = 1, s = t;
+    for (var i = 0; i < 20; i++) {
+      s = (low + high) / 2;
+      if (at(x1, x2, s) < t) { low = s; } else { high = s; }
+    }
+    return at(y1, y2, s);
+  }
+
+  // MARK: Theme
+
+  var styleSheet = null;
+
+  function setTheme(m) {
+    monaco.editor.defineTheme('orchestrator', { base: m.dark ? 'vs-dark' : 'vs', inherit: false, rules: m.rules || [], colors: m.colors || {} });
+    monaco.editor.setTheme('orchestrator');
+    var root = document.documentElement.style;
+    var marks = m.marks || {};
+    for (var name in marks) { root.setProperty('--oc-' + name, marks[name]); }
+    if (m.motion) {
+      ['autosave', 'hold', 'wash', 'hunk', 'panel', 'quick'].forEach(function (key) { if (typeof m.motion[key] === 'number') { config[key] = m.motion[key]; } });
+      if (Array.isArray(m.motion.ease) && m.motion.ease.length === 4) { config.ease = m.motion.ease; }
+      config.reduced = !!m.motion.reduced;
+      root.setProperty('--oc-quick', config.quick + 'ms');
+      root.setProperty('--oc-panel', config.panel + 'ms');
+      root.setProperty('--oc-ease', 'cubic-bezier(' + config.ease.join(',') + ')');
+      document.body.classList.toggle('reduced', config.reduced);
+    }
+    if (!styleSheet) {
+      styleSheet = document.createElement('style');
+      document.head.appendChild(styleSheet);
+    }
+    var rules = '';
+    for (var step = 0; step < STEPS; step++) {
+      rules += '.oc-s' + step + ' { --oc-step: ' + (1 - ease(step / STEPS)).toFixed(3) + '; }\n';
+    }
+    styleSheet.textContent = rules;
+    if (m.font && editor) {
+      var options = { fontFamily: m.font.family, fontSize: m.font.size, lineHeight: m.font.line };
+      editor.updateOptions(options);
+      if (compare) { compare.updateOptions(options); }
+      fontOptions = options;
+    }
+    if (editor) { editor.updateOptions({ smoothScrolling: !config.reduced, cursorSmoothCaretAnimation: config.reduced ? 'off' : 'on' }); }
+    return { ok: true };
+  }
+
+  var fontOptions = {};
+
+  // MARK: Files
+
+  function isDirty(file) { return file.model.getAlternativeVersionId() !== file.saved; }
+
+  function open(m) {
+    var file = files.get(m.id);
+    var started = performance.now();
+    if (!file) {
+      var model = monaco.editor.createModel(m.text, undefined, monaco.Uri.file(m.path));
+      file = {
+        id: m.id, model: model, view: null, saved: model.getAlternativeVersionId(), dirty: false,
+        washes: [], marks: [], seen: [], ours: false, timer: null
+      };
+      model.onDidChangeContent(function () { contentChanged(file); });
+      files.set(m.id, file);
+    }
+    if (m.show !== false) { show({ id: m.id, line: m.line, focus: m.focus }); }
+    return { ok: true, lines: file.model.getLineCount(), language: file.model.getLanguageId(), ms: performance.now() - started };
+  }
+
+  function show(m) {
+    var file = files.get(m.id);
+    if (!file) { return { ok: false, reason: 'closed' }; }
+    endCompare();
+    if (active !== file) {
+      if (active) { active.view = editor.saveViewState(); }
+      finishTyping();
+      active = file;
+      editor.setModel(file.model);
+      if (file.view) { editor.restoreViewState(file.view); }
+      placeFlag(true);
+    }
+    if (typeof m.line === 'number') {
+      var line = clampLine(file, m.line);
+      editor.setPosition({ lineNumber: line, column: 1 });
+      editor.revealLineInCenterIfOutsideViewport(line, config.reduced ? 1 : 0);
+    }
+    if (m.focus) { editor.focus(); }
+    return { ok: true };
+  }
+
+  function close(m) {
+    var file = files.get(m.id);
+    if (!file) { return { ok: true }; }
+    if (file.timer) { clearTimeout(file.timer); }
+    if (active === file) {
+      finishTyping();
+      endCompare();
+      active = null;
+      editor.setModel(null);
+    }
+    if (flag.id === file.id) { flag.id = null; placeFlag(true); }
+    file.model.dispose();
+    files.delete(m.id);
+    return { ok: true };
+  }
+
+  function clampLine(file, line) { return Math.min(Math.max(1, line), file.model.getLineCount()); }
+
+  function contentChanged(file) {
+    if (file.ours) { return; }
+    var dirty = isDirty(file);
+    if (dirty !== file.dirty) {
+      file.dirty = dirty;
+      post('dirty', { id: file.id, dirty: dirty });
+    }
+    if (measure && measure.key !== null) {
+      var pressed = measure.key;
+      measure.key = null;
+      requestAnimationFrame(function (now) { if (measure) { measure.keys.push(now - pressed); } });
+    }
+    if (file.timer) { clearTimeout(file.timer); }
+    if (dirty && config.autosave > 0) {
+      file.timer = setTimeout(function () { file.timer = null; save(file, 'idle'); }, config.autosave);
+    }
+  }
+
+  // His text goes to the app, which writes it. It is clean again when the app says so.
+  function save(file, why) {
+    if (!isDirty(file) && why === 'idle') { return; }
+    post('save', { id: file.id, text: file.model.getValue(), version: file.model.getAlternativeVersionId(), why: why });
+  }
+
+  function saved(m) {
+    var file = files.get(m.id);
+    if (!file) { return { ok: false, reason: 'closed' }; }
+    file.saved = m.version;
+    var dirty = isDirty(file);
+    if (dirty !== file.dirty) {
+      file.dirty = dirty;
+      post('dirty', { id: file.id, dirty: dirty });
+    }
+    return { ok: true, dirty: dirty };
+  }
+
+  // MARK: An agent's change
+
+  // Hunks are in lines of the text before the change, in order, never overlapping:
+  // { start, remove, lines }. A model's lines are the text split at its line ends.
+  function apply(m) {
+    var file = files.get(m.id);
+    if (!file) { return { ok: false, reason: 'closed' }; }
+    if (isDirty(file) && !m.force) { return { ok: false, reason: 'dirty' }; }
+    var model = file.model;
+    if (typeof m.base === 'number' && m.base !== model.getLineCount()) { return { ok: false, reason: 'stale' }; }
+    var began = performance.now();
+    var edits = m.edits || [];
+    var count = model.getLineCount();
+    var eol = model.getEOL();
+    var operations = [];
+    for (var i = 0; i < edits.length; i++) {
+      var edit = edits[i], start = edit.start, remove = edit.remove, lines = edit.lines || [];
+      if (start < 0 || remove < 0 || start + remove > count) { return { ok: false, reason: 'stale' }; }
+      var range, text;
+      if (remove > 0 && lines.length > 0) {
+        range = new monaco.Range(start + 1, 1, start + remove, model.getLineMaxColumn(start + remove));
+        text = lines.join(eol);
+      } else if (remove === 0) {
+        if (lines.length === 0) { continue; }
+        if (start < count) {
+          range = new monaco.Range(start + 1, 1, start + 1, 1);
+          text = lines.join(eol) + eol;
+        } else {
+          range = new monaco.Range(count, model.getLineMaxColumn(count), count, model.getLineMaxColumn(count));
+          text = eol + lines.join(eol);
+        }
+      } else if (start + remove < count) {
+        range = new monaco.Range(start + 1, 1, start + remove + 1, 1);
+        text = '';
+      } else if (start > 0) {
+        range = new monaco.Range(start, model.getLineMaxColumn(start), count, model.getLineMaxColumn(count));
+        text = '';
+      } else {
+        range = new monaco.Range(1, 1, count, model.getLineMaxColumn(count));
+        text = '';
+      }
+      operations.push({ range: range, text: text, forceMoveMarkers: false });
+    }
+    var isActive = active === file && !comparing;
+    var top = 0, first = 1, removedText = [];
+    if (isActive) {
+      finishTyping();
+      top = editor.getScrollTop();
+      var visible = editor.getVisibleRanges();
+      first = visible.length ? visible[0].startLineNumber : 1;
+      if (m.animate && !config.reduced) {
+        for (var k = 0; k < edits.length; k++) {
+          if (edits[k].remove > 0) { removedText.push(model.getValueInRange(new monaco.Range(edits[k].start + 1, 1, edits[k].start + Math.min(edits[k].remove, 40), model.getLineMaxColumn(edits[k].start + Math.min(edits[k].remove, 40))))); } else { removedText.push(null); }
+        }
+      }
+    }
+    // The lines that come and go above what he sees move his view by as much.
+    var above = 0;
+    for (var j = 0; j < edits.length; j++) {
+      if (edits[j].start + edits[j].remove < first) { above += (edits[j].lines || []).length - edits[j].remove; }
+    }
+    var clean = !isDirty(file);
+    file.ours = true;
+    model.pushStackElement();
+    model.pushEditOperations(null, operations, function () { return null; });
+    model.pushStackElement();
+    file.ours = false;
+    if (clean) { file.saved = model.getAlternativeVersionId(); }
+    if (isActive && above !== 0) {
+      editor.setScrollTop(Math.max(0, top + above * editor.getOption(monaco.editor.EditorOption.lineHeight)), 1);
+    }
+    // Where the new lines are now.
+    var delta = 0, washed = [], hunks = [], last = 1;
+    for (var h = 0; h < edits.length; h++) {
+      var added = (edits[h].lines || []).length, from = edits[h].start + delta + 1;
+      if (added > 0) {
+        washed.push({ from: from, to: from + added - 1 });
+        last = from + added - 1;
+      } else {
+        last = clampLine(file, from);
+      }
+      hunks.push({ from: from, added: added, removed: removedText[h] || null });
+      delta += added - edits[h].remove;
+    }
+    wash(file, washed, hunks);
+    if (m.agent) {
+      flag.id = file.id;
+      flag.line = last;
+      flag.name = String(m.agent);
+      if (isActive) { placeFlag(false); }
+    }
+    if (isActive) {
+      if (m.follow && follow.on) {
+        editor.revealLineInCenterIfOutsideViewport(last, config.reduced ? 1 : 0);
+      }
+      if (m.animate && !config.reduced) { animate(file, hunks); }
+    }
+    var took = performance.now() - began;
+    if (measure) { measure.applies.push(took); }
+    return { ok: true, ms: took, last: last, lines: model.getLineCount() };
+  }
+
+  // The whole text at once, where hunks do not fit what is here.
+  function replace(m) {
+    var file = files.get(m.id);
+    if (!file) { return { ok: false, reason: 'closed' }; }
+    if (isDirty(file) && !m.force) { return { ok: false, reason: 'dirty' }; }
+    var model = file.model;
+    file.ours = true;
+    model.pushStackElement();
+    model.pushEditOperations(null, [{ range: model.getFullModelRange(), text: m.text }], function () { return null; });
+    model.pushStackElement();
+    file.ours = false;
+    file.saved = model.getAlternativeVersionId();
+    if (file.dirty) {
+      file.dirty = false;
+      post('dirty', { id: file.id, dirty: false });
+    }
+    if (file.timer) { clearTimeout(file.timer); file.timer = null; }
+    return { ok: true, lines: model.getLineCount() };
+  }
+
+  // MARK: The wash on what changed, and the marks beside it
+
+  function washOptions(step) {
+    return { isWholeLine: true, className: 'oc-wash oc-s' + step, linesDecorationsClassName: 'oc-changed oc-s' + step };
+  }
+
+  function wash(file, ranges, hunks) {
+    var model = file.model;
+    var fresh = ranges.map(function (range) {
+      return { range: new monaco.Range(range.from, 1, range.to, 1), options: washOptions(0) };
+    });
+    if (fresh.length) {
+      file.washes.push({ ids: model.deltaDecorations([], fresh), born: performance.now(), step: 0 });
+    }
+    // What changed since he looked stays marked beside the line, quietly.
+    var marks = hunks.map(function (hunk) {
+      var to = hunk.added > 0 ? hunk.from + hunk.added - 1 : clampLine(file, hunk.from);
+      return { range: new monaco.Range(clampLine(file, hunk.from), 1, to, 1), options: { isWholeLine: true, linesDecorationsClassName: 'oc-seen', zIndex: -1 } };
+    });
+    file.marks = file.marks.concat(model.deltaDecorations([], marks));
+    if (!washTimer && file.washes.length) { washTimer = setTimeout(tick, config.wash / STEPS); }
+  }
+
+  function tick() {
+    washTimer = null;
+    var now = performance.now(), left = 0;
+    files.forEach(function (file) {
+      file.washes = file.washes.filter(function (batch) {
+        var age = now - batch.born - config.hold;
+        var step = age <= 0 ? 0 : Math.floor(age / (config.wash / STEPS));
+        if (step >= STEPS) {
+          file.model.deltaDecorations(batch.ids, []);
+          return false;
+        }
+        if (step !== batch.step) {
+          batch.step = step;
+          var next = [];
+          batch.ids.forEach(function (id) {
+            var range = file.model.getDecorationRange(id);
+            if (range) { next.push({ range: range, options: washOptions(step) }); }
+          });
+          batch.ids = file.model.deltaDecorations(batch.ids, next);
+        }
+        return true;
+      });
+      left += file.washes.length;
+    });
+    if (left > 0) { washTimer = setTimeout(tick, config.wash / STEPS); }
+  }
+
+  function seen(m) {
+    var file = files.get(m.id);
+    if (!file) { return { ok: false, reason: 'closed' }; }
+    file.marks = file.model.deltaDecorations(file.marks, []);
+    return { ok: true };
+  }
+
+  // MARK: Lines that type in, and lines that fade out
+
+  function animate(file, hunks) {
+    var visible = editor.getVisibleRanges();
+    if (!visible.length) { return; }
+    var top = visible[0].startLineNumber, bottom = visible[visible.length - 1].endLineNumber;
+    var model = file.model;
+    hunks.forEach(function (hunk) {
+      var to = hunk.from + Math.max(hunk.added, 1) - 1;
+      if (to < top || hunk.from > bottom) { return; }
+      if (hunk.removed !== null) { ghost(hunk.from, hunk.removed); }
+      if (hunk.added === 0) { return; }
+      var end = Math.min(to, bottom);
+      var begin = model.getOffsetAt({ lineNumber: hunk.from, column: 1 });
+      var finish = model.getOffsetAt({ lineNumber: end, column: model.getLineMaxColumn(end) });
+      if (finish <= begin) { return; }
+      typing.push({
+        file: file, begin: begin, finish: finish, born: performance.now(),
+        length: Math.min(config.hunk, Math.max(config.quick, (finish - begin) * 4)), ids: [], version: model.getVersionId()
+      });
+    });
+    if (typing.length) { requestAnimationFrame(type); }
+  }
+
+  function type(now) {
+    typing = typing.filter(function (run) {
+      var model = run.file.model;
+      var t = (now - run.born) / run.length;
+      if (t >= 1 || run.file !== active || model.isDisposed() || model.getVersionId() !== run.version) {
+        if (!model.isDisposed()) { model.deltaDecorations(run.ids, []); }
+        return false;
+      }
+      var at = run.begin + Math.floor((run.finish - run.begin) * ease(Math.max(t, 0)));
+      var from = model.getPositionAt(at), to = model.getPositionAt(run.finish);
+      run.ids = model.deltaDecorations(run.ids, [{
+        range: new monaco.Range(from.lineNumber, from.column, to.lineNumber, to.column), options: { inlineClassName: 'oc-untyped' }
+      }]);
+      return true;
+    });
+    if (typing.length) { requestAnimationFrame(type); }
+  }
+
+  function finishTyping() {
+    typing.forEach(function (run) { if (!run.file.model.isDisposed()) { run.file.model.deltaDecorations(run.ids, []); } });
+    typing = [];
+    var ghosts = document.querySelectorAll('.oc-gone');
+    for (var i = 0; i < ghosts.length; i++) { ghosts[i].remove(); }
+  }
+
+  // What went stands over its place for a moment and fades. Nothing is laid out anew.
+  function ghost(line, text) {
+    var place = editor.getScrolledVisiblePosition({ lineNumber: clampLine(active, line), column: 1 });
+    if (!place) { return; }
+    var layout = editor.getLayoutInfo();
+    var node = document.createElement('div');
+    node.className = 'oc-gone';
+    node.textContent = text;
+    node.style.position = 'absolute';
+    node.style.top = place.top + 'px';
+    node.style.left = layout.contentLeft + 'px';
+    node.style.width = layout.contentWidth + 'px';
+    node.style.font = fontOptions.size ? fontOptions.size + 'px/' + fontOptions.line + 'px ' + fontOptions.family : '';
+    document.getElementById('over').appendChild(node);
+    node.addEventListener('animationend', function () { node.remove(); });
+    setTimeout(function () { node.remove(); }, config.panel + 100);
+  }
+
+  // MARK: The flag of who wrote last
+
+  function placeFlag(still) {
+    var node = document.getElementById('flag');
+    if (!editor || !active || comparing || flag.id !== active.id) {
+      node.classList.remove('shown');
+      return;
+    }
+    var line = clampLine(active, flag.line);
+    var visible = editor.getVisibleRanges();
+    var inside = visible.some(function (range) { return line >= range.startLineNumber && line <= range.endLineNumber; });
+    var place = inside ? editor.getScrolledVisiblePosition({ lineNumber: line, column: active.model.getLineMaxColumn(line) }) : null;
+    if (!place) {
+      node.classList.remove('shown');
+      return;
+    }
+    if (node.textContent !== flag.name) { node.textContent = flag.name; }
+    var layout = editor.getLayoutInfo();
+    var most = layout.width - layout.verticalScrollbarWidth - node.offsetWidth - 16;
+    var x = Math.max(layout.contentLeft, Math.min(place.left + 16, most));
+    node.classList.toggle('still', !!still || config.reduced || !node.classList.contains('shown'));
+    node.style.transform = 'translate(' + Math.round(x) + 'px,' + Math.round(place.top) + 'px)';
+    node.classList.add('shown');
+  }
+
+  function clearFlag() {
+    flag.id = null;
+    placeFlag(true);
+    return { ok: true };
+  }
+
+  // MARK: Following
+
+  function setFollow(m) {
+    follow.on = !!m.on;
+    return { ok: true };
+  }
+
+  function pause(why) {
+    if (!follow.on) { return; }
+    follow.on = false;
+    post('followPaused', { why: why });
+  }
+
+  function reveal(m) {
+    var file = files.get(m.id);
+    if (!file || file !== active) { return { ok: false, reason: 'closed' }; }
+    var line = clampLine(file, m.line);
+    editor.revealLineInCenterIfOutsideViewport(line, config.reduced ? 1 : 0);
+    if (m.select) { editor.setPosition({ lineNumber: line, column: 1 }); }
+    return { ok: true };
+  }
+
+  // MARK: What changed since he looked
+
+  var comparing = false, compareModels = null;
+
+  function showCompare(m) {
+    var file = files.get(m.id);
+    if (!file) { return { ok: false, reason: 'closed' }; }
+    if (!compare) {
+      compare = monaco.editor.createDiffEditor(document.getElementById('compare'), Object.assign({
+        automaticLayout: true, readOnly: false, originalEditable: false, renderSideBySide: true, minimap: { enabled: false },
+        scrollBeyondLastLine: false, renderOverviewRuler: false, contextmenu: false
+      }, fontOptions));
+    }
+    endCompare();
+    var original = monaco.editor.createModel(m.original, file.model.getLanguageId());
+    compareModels = original;
+    compare.setModel({ original: original, modified: file.model });
+    comparing = true;
+    document.body.classList.add('comparing');
+    placeFlag(true);
+    compare.getModifiedEditor().focus();
+    return { ok: true };
+  }
+
+  function endCompare() {
+    if (!comparing) { return { ok: true }; }
+    comparing = false;
+    document.body.classList.remove('comparing');
+    compare.setModel(null);
+    if (compareModels) { compareModels.dispose(); compareModels = null; }
+    if (active) { editor.focus(); }
+    return { ok: true };
+  }
+
+  // MARK: What the app can ask
+
+  function state(m) {
+    var file = m && m.id ? files.get(m.id) : active;
+    if (!file) { return { ok: true, active: null, ready: ready }; }
+    var model = file.model;
+    var decorations = model.getAllDecorations().filter(function (d) {
+      var o = d.options;
+      return /oc-/.test((o.className || '') + (o.linesDecorationsClassName || '') + (o.inlineClassName || ''));
+    }).map(function (d) {
+      return {
+        from: d.range.startLineNumber, to: d.range.endLineNumber,
+        line: d.options.className || null, margin: d.options.linesDecorationsClassName || null, inline: d.options.inlineClassName || null
+      };
+    });
+    var isActive = file === active;
+    var selection = isActive ? editor.getSelection() : null;
+    var visible = isActive ? editor.getVisibleRanges() : [];
+    var node = document.getElementById('flag');
+    return {
+      ok: true, ready: ready, active: active ? active.id : null, id: file.id, text: model.getValue(), lines: model.getLineCount(),
+      language: model.getLanguageId(), dirty: isDirty(file), version: model.getAlternativeVersionId(), eol: model.getEOL(),
+      canUndo: model.canUndo(), canRedo: model.canRedo(),
+      scrollTop: isActive ? editor.getScrollTop() : null,
+      firstLine: visible.length ? visible[0].startLineNumber : null, lastLine: visible.length ? visible[visible.length - 1].endLineNumber : null,
+      selection: selection ? [selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn] : null,
+      decorations: decorations, follow: follow.on, comparing: comparing,
+      flag: flag.id === file.id ? { line: flag.line, name: flag.name, shown: node.classList.contains('shown'), text: node.textContent } : null,
+      focused: isActive ? editor.hasTextFocus() : false, open: Array.from(files.keys())
+    };
+  }
+
+  function text(m) {
+    var file = files.get(m.id);
+    if (!file) { return { ok: false, reason: 'closed' }; }
+    return { ok: true, text: file.model.getValue(), version: file.model.getAlternativeVersionId(), dirty: isDirty(file) };
+  }
+
+  // Every color Monaco knows, what it draws with now, and which of them the theme
+  // of the app did not name (those would be Monaco's own defaults).
+  function colors() {
+    var theme = editor._themeService.getColorTheme();
+    var ids = registry ? registry.getColors().map(function (color) { return color.id; }) : [];
+    var drawn = {}, missing = [];
+    ids.forEach(function (id) {
+      var color = theme.getColor(id);
+      if (color) { drawn[id] = String(color); }
+      if (!theme.defines(id)) { missing.push(id); }
+    });
+    return { ok: true, ids: ids, drawn: drawn, missing: missing, given: Object.keys(theme.themeData.colors || {}).length };
+  }
+
+  function startMeasure() {
+    measure = { frames: [], keys: [], applies: [], key: null, last: null, on: true };
+    function frame(now) {
+      if (!measure || !measure.on) { return; }
+      if (measure.last !== null) { measure.frames.push(now - measure.last); }
+      measure.last = now;
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+    return { ok: true };
+  }
+
+  function endMeasure() {
+    var found = measure || { frames: [], keys: [], applies: [] };
+    if (measure) { measure.on = false; }
+    measure = null;
+    var heap = window.performance && performance.memory ? performance.memory.usedJSHeapSize : null;
+    return { ok: true, frames: found.frames, keys: found.keys, applies: found.applies, heap: heap, models: monaco.editor.getModels().length, nodes: document.getElementsByTagName('*').length };
+  }
+
+  // Keys typed by a test, as the keyboard would send them.
+  function typeText(m) {
+    if (measure) { measure.key = performance.now(); }
+    editor.trigger('keyboard', 'type', { text: m.text });
+    return { ok: true };
+  }
+
+  var handlers = {
+    theme: setTheme, open: open, show: show, close: close, apply: apply, replace: replace, saved: saved, seen: seen,
+    follow: setFollow, reveal: reveal, compare: showCompare, endCompare: endCompare, clearFlag: clearFlag,
+    state: state, text: text, colors: colors, startMeasure: startMeasure, endMeasure: endMeasure, type: typeText,
+    focus: function () { if (comparing) { compare.getModifiedEditor().focus(); } else { editor.focus(); } return { ok: true }; },
+    blur: function () { if (document.activeElement) { document.activeElement.blur(); } return { ok: true }; },
+    undo: function () { editor.trigger('app', 'undo', null); return { ok: true }; },
+    redo: function () { editor.trigger('app', 'redo', null); return { ok: true }; },
+    select: function (m) { editor.setSelection(new monaco.Range(m.range[0], m.range[1], m.range[2], m.range[3])); return { ok: true }; },
+    scroll: function (m) { editor.setScrollTop(m.top, 1); return { ok: true }; },
+    find: function () { editor.getAction('actions.find').run(); return { ok: true }; },
+    save: function (m) { var file = m.id ? files.get(m.id) : active; if (file) { save(file, 'key'); } return { ok: !!file }; }
+  };
+
+  function receive(raw) {
+    var message;
+    try { message = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (error) { log('a message that is no JSON was refused'); return { ok: false, reason: 'json' }; }
+    if (!message || message.v !== VERSION) {
+      log('a message of version ' + (message && message.v) + ' was refused, this page speaks ' + VERSION);
+      return { ok: false, reason: 'version' };
+    }
+    var handler = handlers[message.type];
+    if (!handler) { return { ok: false, reason: 'unknown' }; }
+    if (!ready) { return { ok: false, reason: 'loading' }; }
+    try {
+      return handler(message);
+    } catch (error) {
+      log(message.type + ' failed: ' + (error && error.stack || error));
+      return { ok: false, reason: 'failed', error: String(error) };
+    }
+  }
+
+  window.orchestratorEditor = { receive: receive, version: VERSION };
+
+  // MARK: Keys that are the app's
+
+  function keys(event) {
+    if (event.key === 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      if (comparing) { event.preventDefault(); event.stopPropagation(); post('key', { key: 'escape' }); }
+      return;
+    }
+    if (!event.metaKey || event.ctrlKey || event.altKey) { return; }
+    var key = event.key.toLowerCase();
+    var name = null;
+    if (!event.shiftKey) {
+      name = { l: 'reference', p: 'quickOpen', s: 'save', w: 'closeTab', d: 'compare', o: 'openFolder', k: 'palette', b: 'tree' }[key] || null;
+    } else {
+      name = { f: 'follow', '[': 'previousTab', ']': 'nextTab', '{': 'previousTab', '}': 'nextTab' }[key] || null;
+    }
+    if (!name) { return; }
+    event.preventDefault();
+    event.stopPropagation();
+    if (name === 'save') {
+      if (active) { save(active, 'key'); }
+      return;
+    }
+    if (name === 'reference') {
+      var body = { key: name };
+      var source = comparing ? compare.getModifiedEditor() : editor;
+      var selection = source.getSelection();
+      if (active && selection && !selection.isEmpty()) {
+        var end = selection.endColumn === 1 && selection.endLineNumber > selection.startLineNumber ? selection.endLineNumber - 1 : selection.endLineNumber;
+        body.id = active.id;
+        body.from = selection.startLineNumber;
+        body.to = end;
+        body.text = active.model.getValueInRange(selection).slice(0, 20000);
+      }
+      post('key', body);
+      return;
+    }
+    post('key', { key: name });
+  }
+
+  // MARK: Start
+
+  function start() {
+    require.config({ paths: { vs: 'vs' } });
+    window.MonacoEnvironment = {
+      getWorkerUrl: function () { return new URL('vs/base/worker/workerMain.js', document.baseURI).href; }
+    };
+    require(['vs/editor/editor.main', 'vs/platform/theme/common/colorUtils', 'vs/platform/registry/common/platform'], function (main, utils, platform) {
+      monaco = window.monaco;
+      try { registry = platform.Registry.as(utils.Extensions.ColorContribution); } catch (error) { log('the color registry was not found: ' + error); }
+      // What a file means across the project is the language server's to say, later.
+      var quiet = { noSemanticValidation: true, noSyntaxValidation: true, noSuggestionDiagnostics: true };
+      monaco.languages.typescript.typescriptDefaults.setDiagnosticsOptions(quiet);
+      monaco.languages.typescript.javascriptDefaults.setDiagnosticsOptions(quiet);
+      editor = monaco.editor.create(document.getElementById('stage'), {
+        model: null, automaticLayout: true, minimap: { enabled: false }, smoothScrolling: true, scrollBeyondLastLine: false,
+        renderLineHighlight: 'line', renderLineHighlightOnlyWhenFocus: true, cursorSmoothCaretAnimation: 'on', cursorBlinking: 'solid',
+        contextmenu: false, links: false, padding: { top: 8, bottom: 8 }, lineNumbersMinChars: 4, lineDecorationsWidth: 12,
+        glyphMargin: false, folding: true, showFoldingControls: 'mouseover', overviewRulerBorder: false, hideCursorInOverviewRuler: true,
+        guides: { indentation: true }, stickyScroll: { enabled: false }, occurrencesHighlight: 'off', unicodeHighlight: { ambiguousCharacters: false },
+        scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10, useShadows: false }, wordWrap: 'off', tabSize: 4,
+        fixedOverflowWidgets: true, accessibilitySupport: 'auto', ariaLabel: 'Editor'
+      });
+      var node = document.getElementById('stage');
+      // Only what he does himself stops the editor from following an agent.
+      node.addEventListener('wheel', function () { pause('scroll'); }, { passive: true, capture: true });
+      node.addEventListener('mousedown', function () { pause('click'); }, { capture: true });
+      node.addEventListener('keydown', function (event) {
+        if (measure) { measure.key = performance.now(); }
+        if (!event.metaKey && event.key.length === 1 || /^(Arrow|Page|Home|End|Backspace|Delete|Enter)/.test(event.key)) { pause('key'); }
+      }, { capture: true });
+      window.addEventListener('keydown', keys, { capture: true });
+      editor.onDidScrollChange(function () { placeFlag(true); });
+      editor.onDidLayoutChange(function () { placeFlag(true); });
+      editor.onDidFocusEditorText(function () { post('focus', { on: true }); });
+      editor.onDidBlurEditorText(function () { post('focus', { on: false }); });
+      editor.onDidChangeCursorSelection(function (event) {
+        if (!active || event.source === 'api' || event.source === 'modelChange') { return; }
+        var s = event.selection;
+        post('cursor', { id: active.id, line: s.positionLineNumber, column: s.positionColumn, selected: !s.isEmpty() });
+      });
+      ready = true;
+      post('ready', { monaco: '0.52.2' });
+    }, function (error) {
+      log('Monaco did not load: ' + (error && error.message || error));
+      post('failed', { text: 'The editor could not be loaded.' });
+    });
+  }
+
+  start();
+})();

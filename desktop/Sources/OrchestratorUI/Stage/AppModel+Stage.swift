@@ -1,0 +1,90 @@
+import AppKit
+import OrchestratorCore
+
+/// The window on a project. One at a time for now: the app's window shows the plain
+/// conversation, or a project with it in the rail.
+extension AppModel {
+    static let projectKey = "stageProject"
+    static let tabsKey = "stageTabs"
+
+    /// Whether he is typing in the editor now, so nothing takes the keys from it.
+    var editorHasKeys: Bool {
+        guard let view = workbench?.bridge?.view, let responder = view.window?.firstResponder as? NSView else { return false }
+        return responder === view || responder.isDescendant(of: view)
+    }
+
+    /// Opens a folder as the project of the window. Says why where it can not.
+    @discardableResult
+    public func openProject(_ url: URL) -> Bool { openProject(url, bridge: EditorBridge()) }
+
+    /// With no bridge no page is loaded, for pictures and layout tests.
+    @discardableResult
+    func openProject(_ url: URL, bridge: EditorBridge?) -> Bool {
+        let url = url.standardizedFileURL
+        if let why = Project.refusal(url.path) {
+            notice = why
+            return false
+        }
+        if workbench?.project.root == url { return true }
+        let bench = Workbench(project: Project(root: url), bridge: bridge)
+        bench.onKey = { [weak self] key, reference in self?.editorKey(key, reference) }
+        let key = Self.tabsKey + ":" + url.path
+        bench.onTabs = { [weak self] tabs, active in
+            self?.defaults.set(["tabs": tabs, "active": active ?? ""], forKey: key)
+        }
+        let kept = defaults.dictionary(forKey: key)
+        workbench = bench
+        defaults.set(url.path, forKey: Self.projectKey)
+        // What was open the last time opens again, where it is still there.
+        let tabs = (kept?["tabs"] as? [String] ?? []).filter { FileManager.default.fileExists(atPath: $0) }
+        let active = kept?["active"] as? String
+        for path in tabs.prefix(20) { bench.open(path, focus: false) }
+        if let active, tabs.contains(active) { bench.select(active, focus: false) }
+        Log.shared.info("opened the project \(url.path)")
+        return true
+    }
+
+    public func closeProject() {
+        guard workbench != nil else { return }
+        workbench = nil
+        defaults.removeObject(forKey: Self.projectKey)
+        focusMessage()
+    }
+
+    /// The project of the last time, where its folder is still there.
+    public func restoreProject() {
+        guard workbench == nil, let path = defaults.string(forKey: Self.projectKey), Project.refusal(path) == nil else { return }
+        openProject(URL(fileURLWithPath: path))
+    }
+
+    /// Command L: the keys go to the entry box in the rail.
+    public func focusEntry() {
+        if let workbench {
+            workbench.railShown = true
+            workbench.quickOpenShown = false
+            workbench.bridge?.view.window?.makeFirstResponder(nil)
+        }
+        focusMessage()
+    }
+
+    /// Command Period: the orchestrator's turn is stopped, as Escape does without a project.
+    public func stopOrchestrator() {
+        if store.masterState == .working { keyToOrchestrator("\u{1b}") }
+    }
+
+    /// A key the editor page gave back.
+    func editorKey(_ key: EditorKey, _ reference: EditorReference?) {
+        guard let workbench else { return }
+        switch key {
+        case .reference: focusEntry()
+        case .quickOpen: workbench.showQuickOpen()
+        case .closeTab: workbench.closeActive()
+        case .tree: workbench.treeShown.toggle()
+        case .previousTab: workbench.step(-1)
+        case .nextTab: workbench.step(1)
+        case .palette: paletteShown.toggle()
+        case .openFolder: NSApp.sendAction(#selector(AppDelegate.openFolder(_:)), to: nil, from: nil)
+        case .compare, .follow, .escape: break
+        }
+    }
+}

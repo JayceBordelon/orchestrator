@@ -59,8 +59,11 @@ extension TestRun {
 /// sees it. A test run can not bring it anywhere else.
 class MainWindow: NSWindow {
     /// Larger text needs a larger window, so it grows where it is too small.
+    /// The least it can be, which is more on a project.
+    var least: (CGFloat) -> CGSize = Crew.least
+
     func fitText(_ scale: CGFloat) {
-        minSize = Crew.least(scale)
+        minSize = least(scale)
         let wide = max(frame.width, minSize.width), tall = max(frame.height, minSize.height)
         guard wide > frame.width || tall > frame.height, !styleMask.contains(.fullScreen) else { return }
         // Its top stays where it is.

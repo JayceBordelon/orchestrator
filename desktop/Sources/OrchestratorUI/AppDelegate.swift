@@ -76,6 +76,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             environment: ProcessInfo.processInfo.environment, isTest: TestRun.isOn,
             home: FileManager.default.homeDirectoryForCurrentUser)
         store.start()
+        model.$workbench.map { $0?.project }.removeDuplicates()
+            .sink { [weak self] project in self?.fitProject(project) }
+            .store(in: &bag)
+        if !TestRun.isOn { model.restoreProject() }
         if bundledTestDirectory != nil {
             // A test window closes by itself.
             DispatchQueue.main.asyncAfter(deadline: .now() + 55) { NSApp.terminate(nil) }
@@ -135,6 +139,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         model.listen(to: nil)
         Log.shared.info("quit")
         Log.shared.flush()
+    }
+
+    /// A folder dropped on the Dock icon, or given by `open`, is opened as the project.
+    public func application(_ application: NSApplication, open urls: [URL]) {
+        guard let folder = urls.first(where: { Project.refusal($0.path) == nil }) ?? urls.first else { return }
+        openWindow()
+        model.openProject(folder)
+    }
+
+    /// The window is named after its project, and has room for the editor and the rail.
+    private func fitProject(_ project: Project?) {
+        guard let window = window as? MainWindow else { return }
+        window.title = TestRun.isOn ? "TEST, not the app" : project?.name ?? Identity.productName
+        window.representedURL = project?.root
+        window.least = project == nil ? Crew.least : Stage.least
+        window.fitText(Preferences.textScale)
     }
 
     @objc private func didWake() {
@@ -328,6 +348,48 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     // MARK: Commands
 
     @objc func showMain(_ sender: Any?) { openWindow() }
+
+    // MARK: The project
+
+    @objc func openFolder(_ sender: Any?) {
+        openWindow()
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Open"
+        panel.message = "Choose the folder to work in."
+        guard let window else { return }
+        panel.beginSheetModal(for: window) { [weak self] answer in
+            guard answer == .OK, let url = panel.url else { return }
+            self?.model.openProject(url)
+            NSDocumentController.shared.noteNewRecentDocumentURL(url)
+        }
+    }
+
+    @objc func openRecent(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        openWindow()
+        model.openProject(url)
+    }
+
+    @objc func clearRecent(_ sender: Any?) { NSDocumentController.shared.clearRecentDocuments(nil) }
+    @objc func closeProject(_ sender: Any?) { model.closeProject() }
+    @objc func quickOpen(_ sender: Any?) { model.workbench?.showQuickOpen() }
+    @objc func focusEntry(_ sender: Any?) {
+        openWindow()
+        model.focusEntry()
+    }
+    @objc func stopOrchestrator(_ sender: Any?) { model.stopOrchestrator() }
+    @objc func toggleFiles(_ sender: Any?) { model.workbench?.treeShown.toggle() }
+    @objc func nextTab(_ sender: Any?) { model.workbench?.step(1) }
+    @objc func previousTab(_ sender: Any?) { model.workbench?.step(-1) }
+    @objc func saveFile(_ sender: Any?) { model.workbench?.bridge?.tell(.save(id: nil)) }
+    /// Command W closes the file that is shown, and the window where none is.
+    @objc func closeTab(_ sender: Any?) {
+        if let bench = model.workbench, bench.active != nil, window?.isKeyWindow == true { return bench.closeActive() }
+        NSApp.keyWindow?.performClose(sender)
+    }
     @objc func showPalette(_ sender: Any?) {
         openWindow()
         model.paletteShown.toggle()
@@ -355,7 +417,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc func larger(_ sender: Any?) { model.changeFont(by: 1) }
     @objc func smaller(_ sender: Any?) { model.changeFont(by: -1) }
     @objc func actualSize(_ sender: Any?) { model.changeFont(by: 0) }
-    @objc func toggleAgents(_ sender: Any?) { withAnimation(.easeOut(duration: Crew.Motion.panel)) { model.sidebarShown.toggle() } }
+    @objc func toggleAgents(_ sender: Any?) {
+        if let bench = model.workbench { return bench.railShown.toggle() }
+        withAnimation(.easeOut(duration: Crew.Motion.panel)) { model.sidebarShown.toggle() }
+    }
     @objc func showSettings(_ sender: Any?) { SettingsWindow.show(model) }
     @objc func showLogs(_ sender: Any?) { NSWorkspace.shared.open(Log.shared.directory) }
     @objc func openAgent(_ sender: NSMenuItem) {
@@ -365,6 +430,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     /// Cmd F searches the scrollback of the terminal that has the focus.
     @objc func find(_ sender: Any?) {
+        // In the editor it is the editor's own find.
+        if model.editorHasKeys, let bridge = model.workbench?.bridge { return bridge.tell(.find) }
         let host = (window?.firstResponder as? NSView)?.superview as? TerminalHost
         let pane = host?.paneID ?? store.master?.paneID
         guard let pane else { return }
@@ -376,7 +443,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         switch item.action {
         case #selector(nextWaiting(_:)): !store.waiting.isEmpty
         case #selector(keysToTerminal(_:)): { item.state = model.wantsTerminal ? .on : .off; return true }()
-        case #selector(toggleAgents(_:)): { item.title = model.sidebarShown ? "Hide Agents" : "Show Agents"; return true }()
+        case #selector(toggleAgents(_:)): {
+            item.title = (model.workbench?.railShown ?? model.sidebarShown) ? "Hide Agents" : "Show Agents"
+            return true
+        }()
+        case #selector(toggleFiles(_:)): {
+            item.title = model.workbench?.treeShown == false ? "Show Files" : "Hide Files"
+            return model.workbench != nil
+        }()
+        case #selector(closeProject(_:)), #selector(quickOpen(_:)): model.workbench != nil
+        case #selector(saveFile(_:)): model.workbench?.active != nil
+        case #selector(nextTab(_:)), #selector(previousTab(_:)): (model.workbench?.tabs.count ?? 0) > 1
+        case #selector(stopOrchestrator(_:)): store.masterState == .working
+        case #selector(clearRecent(_:)): !NSDocumentController.shared.recentDocumentURLs.isEmpty
         // Only while master can not be talked to.
         case #selector(emergencyMenu(_:)): { item.isHidden = !model.masterIsOut; return model.masterIsOut }()
         case #selector(emergencyStop(_:)): model.masterIsOut && model.openRows.last?.state == .working
@@ -491,9 +570,21 @@ enum MenuBuilder {
             .separator(),
             item("Quit \(Identity.productName)", #selector(NSApplication.terminate(_:)), "q", own: false),
         ])
+        let recent = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
+        let recentMenu = NSMenu(title: "Open Recent")
+        recentMenu.delegate = RecentMenu.shared
+        RecentMenu.shared.target = target
+        recent.submenu = recentMenu
         menu("File", [
             item("Open Window", #selector(AppDelegate.showMain(_:)), "n"),
-            item("Close Window", #selector(NSWindow.performClose(_:)), "w", own: false),
+            item("Open Folder…", #selector(AppDelegate.openFolder(_:)), "o"),
+            recent,
+            item("Open File by Name", #selector(AppDelegate.quickOpen(_:)), "p"),
+            .separator(),
+            item("Save", #selector(AppDelegate.saveFile(_:)), "s"),
+            .separator(),
+            item("Close", #selector(AppDelegate.closeTab(_:)), "w"),
+            item("Close Project", #selector(AppDelegate.closeProject(_:)), "w", [.command, .shift]),
         ])
         menu("Edit", [
             item("Copy", #selector(NSText.copy(_:)), "c", own: false),
@@ -510,10 +601,16 @@ enum MenuBuilder {
             item("Smaller Text", #selector(AppDelegate.smaller(_:)), "-"),
             item("Actual Size", #selector(AppDelegate.actualSize(_:))),
             item("Show Agents", #selector(AppDelegate.toggleAgents(_:)), "0"),
+            item("Hide Files", #selector(AppDelegate.toggleFiles(_:)), "b"),
+            .separator(),
+            item("Next File", #selector(AppDelegate.nextTab(_:)), "]", [.command, .shift]),
+            item("Previous File", #selector(AppDelegate.previousTab(_:)), "[", [.command, .shift]),
             .separator(),
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control], own: false),
         ])
         var agents = [
+            item("Write to the Orchestrator", #selector(AppDelegate.focusEntry(_:)), "l"),
+            item("Stop the Orchestrator", #selector(AppDelegate.stopOrchestrator(_:)), "."),
             item("Next That Needs You", #selector(AppDelegate.nextWaiting(_:)), "j"),
             .separator(),
             item("Orchestrator", #selector(AppDelegate.selectNumber(_:)), "1", tag: 1),
@@ -535,6 +632,33 @@ enum MenuBuilder {
         ])
         menu("Help", [item("Show Logs", #selector(AppDelegate.showLogs(_:)))])
         return main
+    }
+}
+
+/// The folders that were opened, newest first, under File.
+@MainActor
+final class RecentMenu: NSObject, NSMenuDelegate {
+    static let shared = RecentMenu()
+    weak var target: AppDelegate?
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        for url in NSDocumentController.shared.recentDocumentURLs.prefix(12) {
+            let item = NSMenuItem(title: Project.shown(url.path), action: #selector(AppDelegate.openRecent(_:)), keyEquivalent: "")
+            item.target = target
+            item.representedObject = url
+            menu.addItem(item)
+        }
+        if menu.items.isEmpty {
+            let none = NSMenuItem(title: "No Recent Folders", action: nil, keyEquivalent: "")
+            none.isEnabled = false
+            menu.addItem(none)
+        } else {
+            menu.addItem(.separator())
+            let clear = NSMenuItem(title: "Clear Menu", action: #selector(AppDelegate.clearRecent(_:)), keyEquivalent: "")
+            clear.target = target
+            menu.addItem(clear)
+        }
     }
 }
 

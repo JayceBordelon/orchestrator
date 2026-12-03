@@ -9,6 +9,7 @@ struct ConversationView: View {
     @ObservedObject var feed: ConversationFeed
     var now: Date?
     @Environment(\.textScale) private var scale
+    @Environment(\.crewGutter) private var gutter
 
     private var conversation: Conversation { feed.conversation }
 
@@ -44,7 +45,7 @@ struct ConversationView: View {
                 .padding(.bottom, 12)
                 .frame(maxWidth: Crew.column)
                 .probe("column")
-                .padding(.horizontal, 28)
+                .padding(.horizontal, gutter)
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.automatic)

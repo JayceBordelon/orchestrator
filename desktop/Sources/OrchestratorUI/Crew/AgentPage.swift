@@ -4,6 +4,7 @@ import SwiftUI
 /// One agent in place of the conversation: what it does, how far it is, what it
 /// reported, and its terminal only behind a disclosure. Esc goes back.
 struct AgentPage: View {
+    @Environment(\.crewGutter) private var gutter
     @ObservedObject var model: AppModel
     @ObservedObject var store: SessionStore
     let row: AgentRow
@@ -107,7 +108,7 @@ struct AgentPage: View {
             .padding(.top, 20 * scale).padding(.bottom, 28)
             .frame(maxWidth: Crew.column, alignment: .leading)
             .probe("page")
-            .padding(.horizontal, 28)
+            .padding(.horizontal, gutter)
             .frame(maxWidth: .infinity)
         }
         .accessibilityElement(children: .contain)
