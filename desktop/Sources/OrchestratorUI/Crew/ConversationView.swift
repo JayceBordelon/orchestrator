@@ -327,10 +327,10 @@ struct QuestionCards: View {
 
     var body: some View {
         if store.masterState == .blocked {
-            if let asked = feed.conversation.asked, !asked.options.isEmpty {
-                QuestionCard(who: "The orchestrator", model: nil, gist: asked.question, options: asked.options,
-                    sent: model.answered[store.master?.paneID ?? ""] == asked.id,
-                    answer: { model.answerMaster($0, shown: asked.id) }, other: { model.answerInWords(nil) },
+            if let ask = model.shownMasterAsk {
+                QuestionCard(who: "The orchestrator", model: nil, gist: ask.part.question, options: ask.part.options,
+                    sent: model.answered[store.master?.paneID ?? ""] == ask.id,
+                    answer: { model.answerMaster($0, shown: ask.id) }, other: { model.answerInWords(nil) },
                     dismiss: { model.dismissMasterQuestion() })
             } else if let question = store.masterQuestion {
                 QuestionCard(who: "The orchestrator", model: nil, gist: question.gist, options: question.options,

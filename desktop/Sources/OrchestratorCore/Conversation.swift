@@ -50,15 +50,46 @@ public struct Conversation: Equatable, Sendable {
     }
 
     /// A question the orchestrator asks with its own tool, and its options.
+    /// One ask can hold several questions, which Claude Code shows one after another.
+    /// `question` and `options` are the first, `parts` holds them all.
     public struct Asked: Equatable, Sendable {
+        public struct Part: Equatable, Sendable {
+            public var question: String
+            public var options: [String]
+            public init(question: String, options: [String]) {
+                self.question = question
+                self.options = options
+            }
+        }
+
         public var id: String
         public var question: String
         public var options: [String]
+        public var parts: [Part]
 
-        public init(id: String, question: String, options: [String]) {
+        public init(id: String, question: String, options: [String], parts: [Part]? = nil) {
             self.id = id
             self.question = question
             self.options = options
+            self.parts = parts ?? [Part(question: question, options: options)]
+        }
+
+        /// The part that stands on the screen now, by its question's words, with an id of its
+        /// own. Nil when several parts exist and none is on the screen (the review at the end).
+        public func current(screen: [String]?) -> (id: String, part: Part)? {
+            guard parts.count > 1 else { return (id, parts[0]) }
+            guard let screen else { return ("\(id)#0", parts[0]) }
+            let seen = Self.squeeze(screen.joined(separator: " "))
+            for (index, part) in parts.enumerated() {
+                let words = Self.squeeze(part.question)
+                if !words.isEmpty, seen.contains(words) { return ("\(id)#\(index)", part) }
+            }
+            return nil
+        }
+
+        /// Letters and digits only, so wrapping and the dialog's spacing do not matter.
+        static func squeeze(_ text: String) -> String {
+            String(text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(Character.init))
         }
     }
 
@@ -267,11 +298,13 @@ public struct Conversation: Equatable, Sendable {
     }
 
     static func asked(_ input: [String: Any], id: String) -> Asked? {
-        guard let first = (input["questions"] as? [[String: Any]])?.first,
-            let question = first["question"] as? String
-        else { return nil }
-        let options = (first["options"] as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }.map(Text.clean)
-        return Asked(id: id, question: Text.clean(question), options: options)
+        let parts: [Asked.Part] = (input["questions"] as? [[String: Any]] ?? []).compactMap { one in
+            guard let question = one["question"] as? String else { return nil }
+            let options = (one["options"] as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }.map(Text.clean)
+            return Asked.Part(question: Text.clean(question), options: options)
+        }
+        guard let first = parts.first else { return nil }
+        return Asked(id: id, question: first.question, options: first.options, parts: parts)
     }
 
     /// A tool run in words. A command line or a whole path is never shown.
