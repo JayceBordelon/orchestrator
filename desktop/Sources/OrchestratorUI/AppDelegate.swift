@@ -280,8 +280,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             Task { await model.readAwake() }
         }
         NSApp.dockTile.badgeLabel = Preferences.badge && waiting > 0 ? "\(waiting)" : nil
-        let counts = waiting > 0 ? " \(waiting)" : working > 0 ? " \(working)" : ""
-        statusItem?.button?.title = (TestRun.isOn ? " TEST" : "") + counts
+        // Only the logo stands in the menu bar, no number beside it (Jayce, Dec 3). Who
+        // works and who needs you is in its menu, its label and the light of the logo.
+        statusItem?.button?.title = TestRun.isOn ? " TEST" : ""
         statusItem?.button?.setAccessibilityLabel(
             "\(Identity.productName), \(waiting) need you, \(working) working")
     }
@@ -393,12 +394,25 @@ extension AppDelegate: NSMenuDelegate {
             Task { await model.readAwake() }
             return
         }
-        let item = AwakeChoice.menuItem(awake, target: self, action: #selector(setAwake(_:)))
+        // One switch, Keep Alive, with a check while it is on.
+        let item = NSMenuItem(title: "Keep Alive", action: #selector(setAwake(_:)), keyEquivalent: "")
+        item.target = self
+        func show(_ awake: Awake) {
+            let choice = AwakeChoice.keepAlive(awake)
+            item.representedObject = choice.change
+            item.state = choice.isOn ? .on : .off
+        }
+        show(awake)
         menu.addItem(item)
+        if let warning = AwakeChoice.warning(awake) {
+            let line = NSMenuItem(title: warning, action: nil, keyEquivalent: "")
+            line.view = AwakeChoice.label(warning)
+            menu.addItem(line)
+        }
         Task {
             await model.readAwake()
             guard let awake = model.awake else { return }
-            AwakeChoice.fill(item, awake, target: self, action: #selector(setAwake(_:)))
+            show(awake)
         }
     }
 

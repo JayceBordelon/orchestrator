@@ -243,4 +243,25 @@ private final class MenuDrawing: NSView {
             y += row
         }
     }
+
+    /// One switch (Dec 3): on is anything but off, on holds always and the closed lid on
+    /// the charger only, off lets everything go. A build without the lid never asks for it.
+    func testKeepAliveIsOneSwitch() {
+        func sent(_ awake: Awake) -> [String: String] {
+            AwakeChoice.keepAlive(awake).change.params(now: Date()).mapValues { "\($0)" }
+        }
+        var off = Awake(mode: .off)
+        off.lidAvailable = true
+        XCTAssertFalse(AwakeChoice.keepAlive(off).isOn)
+        XCTAssertEqual(sent(off), ["mode": "always", "display": "false", "lid": "true", "lid_on_battery": "false"])
+        var on = Awake(mode: .always)
+        on.lidAvailable = true
+        XCTAssertTrue(AwakeChoice.keepAlive(on).isOn)
+        XCTAssertEqual(sent(on), ["mode": "off", "display": "false", "lid": "false", "lid_on_battery": "false"])
+        XCTAssertTrue(AwakeChoice.keepAlive(Awake(mode: .whileWorking)).isOn, "held while agents work says on")
+        var cannot = Awake(mode: .off)
+        cannot.lidAvailable = false
+        XCTAssertEqual(sent(cannot), ["mode": "always", "display": "false"])
+        XCTAssertEqual(AwakeChoice.keepAlive(off).title, "Keep Alive")
+    }
 }
