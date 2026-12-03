@@ -195,6 +195,7 @@
   function apply(m) {
     var file = files.get(m.id);
     if (!file) { return { ok: false, reason: 'closed' }; }
+    if (window.__ocOff && window.__ocOff.apply) { return { ok: true, ms: 0, last: 1, lines: file.model.getLineCount() }; }
     if (isDirty(file) && !m.force) { return { ok: false, reason: 'dirty' }; }
     var model = file.model;
     if (typeof m.base === 'number' && m.base !== model.getLineCount()) { return { ok: false, reason: 'stale' }; }
@@ -280,7 +281,10 @@
       hunks.push({ from: from, added: added, removed: removedText[h] || null });
       delta += added - edits[h].remove;
     }
-    wash(file, washed, hunks);
+    var off = window.__ocOff || {};
+    if (!off.wash) { wash(file, washed, hunks); }
+    if (off.flag) { m.agent = null; }
+    if (off.animate) { m.animate = false; }
     if (m.agent) {
       flag.id = file.id;
       flag.line = last;

@@ -456,6 +456,7 @@ struct FileRowView: View, Equatable {
     @State private var hover = false
     /// Lights once when a change comes, and fades.
     @State private var lit = false
+    @State private var litAt = Date.distantPast
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     static func == (a: FileRowView, b: FileRowView) -> Bool { a.row == b.row && a.isShown == b.isShown && a.scale == b.scale && a.changes == b.changes }
@@ -472,7 +473,7 @@ struct FileRowView: View, Equatable {
                     .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
                 // The same views always: a count that shows from two on, and the dot.
-                SwiftUI.Text(changes > 1 ? "\(changes)" : "").font(Stage.tiny(scale)).monospacedDigit().foregroundStyle(Theme.accent)
+                SwiftUI.Text(changes > 99 ? "99+" : changes > 1 ? "\(changes)" : "").font(Stage.tiny(scale)).monospacedDigit().foregroundStyle(Theme.accent)
                     .lineLimit(1).fixedSize()
                 Circle().fill(Theme.accent).frame(width: 6, height: 6).opacity(changes > 0 ? 1 : 0)
             }
@@ -486,7 +487,10 @@ struct FileRowView: View, Equatable {
         .buttonStyle(.plain)
         .onHover { hover = $0 }
         .onChange(of: changes) { old, new in
-            guard new > old, !Stage.Motion.still else { return }
+            // Once, and not again while it still fades: an agent that writes many times a
+            // second must not start an animation for each write.
+            guard new > old, !Stage.Motion.still, Date().timeIntervalSince(litAt) > Stage.Motion.wash else { return }
+            litAt = Date()
             lit = true
             withAnimation(Stage.Motion.ease(Stage.Motion.wash, reduced: reduced) ?? .linear(duration: Stage.Motion.quick)) { lit = false }
         }

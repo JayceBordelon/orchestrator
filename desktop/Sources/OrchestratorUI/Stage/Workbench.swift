@@ -158,6 +158,9 @@ final class Workbench: ObservableObject {
     private var treeRefresh: Task<Void, Never>?
     private var staleFolders: Set<String> = []
 
+    /// In a test run that asks for it: what the stage showed, written down.
+    private var trace: StageTrace?
+
     /// Keys of the page that are the window's to act on.
     var onKey: (EditorKey, EditorReference?) -> Void = { _, _ in }
     /// The files that were open, so they open again.
@@ -181,6 +184,7 @@ final class Workbench: ObservableObject {
             return
         }
         bridge.onEvent = { [weak self] in self?.take($0) }
+        trace = StageTrace(self)
         if bridge.isReady { editor = .ready } else if let failure = bridge.failure { editor = .failed(failure) }
     }
 
@@ -535,6 +539,7 @@ final class Workbench: ObservableObject {
             var state = conflicts[path] ?? FileConflict()
             let effects = state.take(.diskChanged(text: new, agent: name))
             if state != conflicts[path] { conflicts[path] = state == FileConflict() ? nil : state }
+            if effects.isEmpty { trace?.note("held", ["path": path, "agent": name ?? "", "sha": StageTrace.sha(new)]) }
             for effect in effects {
                 if case .apply = effect { put(path, new, diff, agent: name, follow: follows, heard: change.at) } else { run(effect, path) }
             }
@@ -554,6 +559,7 @@ final class Workbench: ObservableObject {
             guard let self else { return }
             if reply.ok {
                 Self.onScreen?(path, Date().timeIntervalSince(heard))
+                self.trace?.note("applied", ["path": path, "agent": agent ?? "", "ms": Date().timeIntervalSince(heard) * 1000, "sha": StageTrace.sha(new), "line": diff.lastLine ?? 0])
                 return
             }
             switch reply.reason {
@@ -570,6 +576,7 @@ final class Workbench: ObservableObject {
 
     /// The page had his typing before the app knew of it, and refused the change. It waits.
     private func hold(_ path: String, _ text: String, _ agent: String?) {
+        trace?.note("held", ["path": path, "agent": agent ?? "", "sha": StageTrace.sha(text)])
         send(path, .typed)
         send(path, .diskChanged(text: text, agent: agent))
     }
@@ -580,6 +587,7 @@ final class Workbench: ObservableObject {
     /// An agent wrote this. The editor goes there where it follows that agent.
     private func wrote(_ pane: String, _ edit: Edit, isOpen: Bool) {
         lastEdit[pane] = edit
+        trace?.note("wrote", ["path": edit.path, "agent": nameOf(pane) ?? "an agent"])
         guard follows(pane), !isOpen, mayGo(to: edit.path, at: edit.at) else { return }
         open(edit.path, line: edit.line, focus: false)
     }
@@ -599,6 +607,7 @@ final class Workbench: ObservableObject {
                 lastEdit[claim.pane] = edit
                 if follows, active != edit.path { select(edit.path, focus: false) }
                 bridge?.tell(.flag(id: edit.path, line: edit.line, name: nameOf(claim.pane) ?? "an agent", follow: follows))
+                trace?.note("named", ["path": edit.path, "agent": nameOf(claim.pane) ?? "an agent", "line": edit.line])
             } else {
                 wrote(claim.pane, edit, isOpen: false)
             }

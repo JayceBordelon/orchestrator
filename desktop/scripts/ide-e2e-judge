@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Judges a run of ide-e2e from what it left: the trace the app wrote, the dumps of the
+editor's texts, the runtime's journal and the files on disk. Each line says what was
+expected and what was found. Its exit code is the number of things that do not hold."""
+import json
+import os
+import sys
+
+run, repo = sys.argv[1], os.path.realpath(sys.argv[2])
+failed = 0
+
+
+def expect(what, expected, actual):
+    global failed
+    if expected == actual:
+        print(f"         OK    {what}")
+    else:
+        failed += 1
+        print(f"         FAIL  {what}\n           expected: {expected!r}\n           actual:   {actual!r}")
+
+
+def holds(what, condition, actual=""):
+    global failed
+    if condition:
+        print(f"         OK    {what}")
+    else:
+        failed += 1
+        print(f"         FAIL  {what}\n           actual:   {actual}")
+
+
+trace = [json.loads(line) for line in open(os.path.join(run, "trace", "trace.jsonl")) if line.strip()]
+name = lambda path: os.path.relpath(os.path.realpath(path), repo)
+by_file = {}
+for event in trace:
+    if "path" in event:
+        by_file.setdefault(name(event["path"]), []).append(event)
+
+# Who wrote each file, as the editor showed it: the agent of an applied change, or the
+# name that came a moment after it.
+def writers(file):
+    return sorted({e["agent"] for e in by_file.get(file, []) if e["kind"] in ("applied", "named", "wrote", "held") and e.get("agent")})
+
+
+print("         scenario 1: scout changed three files")
+for file in ("src/cart.ts", "src/api/checkout.ts", "README.md"):
+    events = by_file.get(file, [])
+    holds(f"{file}: its change came to the editor", any(e["kind"] == "applied" for e in events), [e["kind"] for e in events])
+    expect(f"{file}: the editor showed it as scout's", ["scout"], writers(file))
+
+print("         scenario 2: scout and fixer at once")
+for file, who in (("src/format.ts", "scout"), ("src/types.ts", "scout"), ("tests/cart.test.ts", "fixer")):
+    events = by_file.get(file, [])
+    holds(f"{file}: its change came to the editor", any(e["kind"] == "applied" for e in events), [e["kind"] for e in events])
+    expect(f"{file}: the editor showed it as {who}'s", [who], writers(file))
+
+times = [e["ms"] for e in trace if e["kind"] == "applied"]
+holds(f"every change was in the editor within 100 ms of being heard from the disk ({len(times)} changes, the slowest {max(times) if times else 0:.0f} ms)",
+      bool(times) and max(times) < 100, times)
+
+# The runtime's word for each write, and when the editor had it.
+journal = []
+try:
+    data = json.load(open(os.path.join(run, "journal.json")))
+    journal = [e for e in data.get("result", {}).get("entries", []) if e.get("kind") == "edited"]
+except Exception as error:  # noqa: BLE001
+    print(f"         NOTE  the journal could not be read: {error}")
+holds(f"the runtime's journal has an edited entry for each write of an agent ({len(journal)} entries)", len(journal) >= 7, len(journal))
+late = []
+for entry in journal:
+    file = name(entry.get("text", ""))
+    shown = [e["at"] * 1000 for e in by_file.get(file, []) if e["kind"] in ("applied", "held", "wrote")]
+    if not shown:
+        late.append((file, "never shown"))
+        continue
+    nearest = min(shown, key=lambda at: abs(at - entry["at_ms"]))
+    if nearest - entry["at_ms"] > 100:
+        late.append((file, round(nearest - entry["at_ms"])))
+holds("each of them was on screen at most 100 ms after the agent's tool reported the write (mostly before the report)", not late, late)
+
+print("         his unsaved text")
+dump = json.load(open(os.path.join(run, "trace", "dump-2.json")))
+files = {name(path): entry for path, entry in dump["files"].items()}
+notes = files.get("src/notes.ts", {})
+disk = open(os.path.join(repo, "src/notes.ts")).read()
+holds("src/notes.ts on disk has what fixer wrote", "written by fixer" in disk, disk)
+holds("src/notes.ts in the editor still has his unsaved words, untouched", "// his unsaved words:" in notes.get("text", "") and "written by fixer" not in notes.get("text", ""), notes.get("text", ""))
+expect("src/notes.ts is still marked as not saved", True, notes.get("dirty"))
+expect("fixer's text waits beside his, whole", disk, notes.get("heldText"))
+expect("and is known to be fixer's", "fixer", notes.get("heldBy"))
+holds("the trace says that the change was held back and never applied over his text",
+      any(e["kind"] == "held" for e in by_file.get("src/notes.ts", [])) and not any(e["kind"] == "applied" and e["at"] > next((t["at"] for t in trace if t["kind"] == "typing"), 0) for e in by_file.get("src/notes.ts", [])),
+      [e["kind"] for e in by_file.get("src/notes.ts", [])])
+
+print("         the editor against the disk, byte for byte")
+for number in (1, 2):
+    dump = json.load(open(os.path.join(run, "trace", f"dump-{number}.json")))
+    for path, entry in sorted(dump["files"].items()):
+        file = name(path)
+        if entry.get("dirty"):
+            continue
+        if number == 1 or file != "src/notes.ts":
+            current = open(path).read()
+            # The first dump is compared with the disk only for files nobody wrote after it.
+            if number == 1 and file in ("src/format.ts", "src/types.ts", "tests/cart.test.ts", "src/notes.ts"):
+                continue
+            expect(f"dump {number}, {file}: the editor's text is the file's", current, entry["text"])
+sys.exit(failed)
