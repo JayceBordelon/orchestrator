@@ -13,6 +13,8 @@ enum Thumbs {
 
     /// Never the whole picture in memory: ImageIO reads only what the size needs.
     static func image(_ path: String, side: CGFloat) -> NSImage? {
+        // Lines of a file (`path:3-9`) have the picture of their file.
+        let path = FileReference.parse(path)?.path ?? path
         guard !path.isEmpty else { return nil }
         let key = "\(path)#\(Int(side))" as NSString
         if let kept = cache.object(forKey: key) { return kept }
@@ -43,7 +45,7 @@ struct Thumb: View {
             if let image = Thumbs.image(path, side: side) {
                 Image(nsImage: image).resizable().aspectRatio(contentMode: Thumbs.isPicture(path) ? .fill : .fit)
             } else {
-                Image(systemName: "photo").font(.system(size: side * 0.4)).foregroundStyle(Theme.muted)
+                Image(systemName: "photo").font(Crew.font(side * 0.4, 1)).foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.text.opacity(0.06))
             }
         }
@@ -73,8 +75,8 @@ struct AttachmentChips: View {
                         .accessibilityLabel("Remove \(Self.name(path))")
                     }
                     .padding(.leading, 4).padding(.trailing, 6).padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.text.opacity(0.05)))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line, lineWidth: Crew.hair))
+                    .background(RoundedRectangle(cornerRadius: Crew.Radius.row, style: .continuous).fill(Theme.text.opacity(0.05)))
+                    .overlay(RoundedRectangle(cornerRadius: Crew.Radius.row, style: .continuous).strokeBorder(Theme.line, lineWidth: Crew.hair))
                     .help(path)
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("Attached: \(Self.name(path))")
@@ -106,7 +108,7 @@ struct PictureStrip: View {
                     let fit = min(240 * scale / image.size.width, 140 * scale / image.size.height)
                     Image(nsImage: image).resizable()
                         .frame(width: image.size.width * fit, height: image.size.height * fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Crew.Radius.row, style: .continuous))
                         .help(path)
                 } else {
                     Thumb(path: path, side: 96 * scale).help(path)

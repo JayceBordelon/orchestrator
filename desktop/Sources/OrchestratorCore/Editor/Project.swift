@@ -8,8 +8,10 @@ public struct Project: Equatable, Sendable {
     /// The folder as it is written, with `~` for home.
     public var shownPath: String { Project.shown(root.path) }
 
+    /// By the folder's one canonical name: through links, and as the system itself
+    /// names it when it says that something in it changed.
     public init(root: URL) {
-        self.root = root.standardizedFileURL
+        self.root = URL(fileURLWithPath: PathKey.canonical(root.standardizedFileURL.path))
     }
 
     public static func shown(_ path: String) -> String {

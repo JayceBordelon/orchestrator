@@ -1277,6 +1277,14 @@ impl App {
                 }
                 return self.handle_pane_report_agent_session(request.id, params);
             }
+            Method::PaneReportEdit(params) => {
+                if let Some(refused) =
+                    self.refuse_report(&request.id, &params.pane_id, params.sender.clone(), false)
+                {
+                    return refused;
+                }
+                return self.handle_pane_report_edit(request.id, params);
+            }
             Method::PaneReportMetadata(params) => {
                 if let Some(refused) =
                     self.refuse_report(&request.id, &params.pane_id, params.sender.clone(), true)

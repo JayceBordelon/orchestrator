@@ -136,6 +136,11 @@ impl Turn {
                 }
                 match line["subtype"].as_str() {
                     Some("status") if line["status"] == "requesting" => self.start(now_ms),
+                    // As Claude Code says it.
+                    Some("status") if line["status"] == "compacting" => {
+                        self.start(now_ms);
+                        self.word = "Compacting conversation";
+                    }
                     Some("compact_boundary") => {
                         self.push(Said::Note("Conversation compacted".into()))
                     }
@@ -425,6 +430,15 @@ mod tests {
             turn.said,
             vec![Said::Person("hi".into()), Said::Reply("Hello".into())]
         );
+    }
+
+    #[test]
+    fn compaction_has_its_own_words() {
+        let mut turn = Turn::default();
+        turn.take(&json!({"type": "system", "subtype": "status", "status": "compacting", "session_id": "s"}), 0);
+        assert!(turn.working);
+        assert_eq!(turn.word, "Compacting conversation");
+        assert_eq!(turn.session_id.as_deref(), Some("s"));
     }
 
     #[test]

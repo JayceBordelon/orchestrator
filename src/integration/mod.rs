@@ -24,7 +24,7 @@ pub(crate) use types::{IntegrationRecommendation, IntegrationStatus, Integration
 
 const CLAUDE_HOOK_INSTALL_NAME: &str = "orchestrator-agent-state.sh";
 const CLAUDE_HOOK_ASSET: &str = include_str!("assets/claude/orchestrator-agent-state.sh");
-const CLAUDE_INTEGRATION_VERSION: u32 = 13;
+const CLAUDE_INTEGRATION_VERSION: u32 = 14;
 
 #[cfg(test)]
 mod rename_tests;

@@ -24,6 +24,10 @@ pub enum OrchestrationKind {
     Awake,
     /// Something of the server itself that the person should know. Since 0.9.6.
     Server,
+    /// An agent edited a file with Edit, Write, MultiEdit or NotebookEdit. `text` is the
+    /// absolute path and `at_ms` the time the server took the report. Kept in memory
+    /// only. Since 0.9.6.
+    Edited,
     /// A kind from a newer version.
     #[serde(other)]
     Other,

@@ -2,7 +2,7 @@
 
 A Swift package with three parts. `OrchestratorCore` knows the runtime and no view.
 `OrchestratorUI` is everything that is seen. `OrchestratorDesktop` is `main.swift`.
-It has no dependency on the network. SwiftTerm is under `vendor/`.
+It has no dependency on the network. SwiftTerm and Monaco are under `vendor/`.
 
 ## What holds everywhere
 
@@ -51,6 +51,19 @@ message by their path. Promised files (Photos, a screenshot's thumbnail) are cop
 `pictures/` beside the runtime first. While the orchestrator works, the working line shows
 Claude Code's own turning word (`Activity.live`, as "Gestating…") with a turning glyph,
 and so does the card of each working agent (`AgentRow.live`).
+
+The orchestrator's reply shows as it is written. Its pane runs `orchestrator master`
+(`src/stream_master/`), which hosts Claude Code in print mode with stream-json and keeps
+every line of the stream in `master-live.jsonl` beside the runtime's socket. `LiveTail`
+follows that file with a file watch off the main thread and `LiveReply` builds each text
+block of the reply, known by its message id and its text (the transcript writes thinking
+and text as lines of their own, so an index within the message is no key).
+`LiveFeed` tells the view at most every 33 ms, and `LiveBlocksView` draws each block in a
+hosting view of its own (`LiveText`), so the AppKit records of a changing text go with it.
+When the transcript has the block, the finished reply takes its place with the same text,
+the same size and the same place, and a reply cut off by Escape goes with its turn. The
+transcript stays the record. The host's screen speaks Claude Code's shapes, so states,
+the turning word and question cards come from the terminal as before.
 
 It should feel as quick as a chat with one model, with its own look: what you send
 shows at once (`AppModel.echoes`, until the transcript has it), and nothing waits on a
@@ -101,6 +114,59 @@ nothing. `AppSocket` takes two requests. `ui.show` shows a page, and only for an
 orchestrator's own pane as the kernel names the caller. `project.open` opens a folder, for
 any process of the same user (`getpeereid`), because `orchestrator open` is run by the person.
 
+## The stage: a window on a folder
+
+A window on a project (`StageView`) is the folder's files in an editor, with a file tree
+on one side and a rail on the other that holds the agents, small, and the conversation with
+its entry box. A window on no project is the plain conversation (`CrewView`), as before.
+`ProjectWindows` gives each folder a window, a store and a model of its own, and the
+commands of the menu act on the window in front.
+
+- The editor is Monaco in one `WKWebView` (`EditorBridge`). The page is
+  `desktop/web/editor.html`, `editor.css` and `editor.js`, and Monaco's `min/vs` from
+  `vendor/monaco-editor`. The app serves both to the page itself over its own scheme
+  (`EditorFiles`), so nothing is loaded from a network and the page has an origin for its
+  workers. `scripts/bundle` copies them into the app's Resources.
+- `EditorBridge` and `editor.js` are the only crossing. The app sends `EditorCommand`s and
+  the page sends `EditorEvent`s (`OrchestratorCore/Editor/EditorMessage.swift`), each one
+  JSON object with a version. A message of another version or of a kind that is not on the
+  list does nothing and is logged. A file's text is text: it is never put into the page as
+  HTML, and the page's policy allows no script but its own.
+- The page's look is made from the tokens (`EditorLook`): a color for every name Monaco
+  knows, so none of its defaults is left, and the same motion scale and curve as the app
+  (`Stage.Motion`). The web view is clear and stays hidden until Monaco says it is ready,
+  then fades in, so no white or black is seen.
+- `Workbench` is what one stage shows: the tree (`TreeModel`, folders read off the main
+  thread when they are opened), the tabs, quick open (`FileIndex`, `Fuzzy`), and what
+  changed on disk. A project is known by its folder's one canonical name (`PathKey`), which
+  is the name the system uses when it says that a file changed.
+- Live edits. `ProjectWatcher` hears the system file by file (`FolderWatcher`, FSEvents,
+  about 50 ms), leaves out what is ignored (`IgnoreRules`: tool folders by name, and
+  `.gitignore` asked of git in batches), takes each file once, and for a file whose text is
+  known says the change in hunks of lines (`LineDiff`). `Workbench.take` gives the hunks to
+  the page (`apply`), which puts them into the model with `pushEditOperations`, keeps his
+  cursor, selection and view where they are, and lays a wash on the new lines that fades.
+  The tree is read again once, a moment after a burst.
+- Who wrote. The runtime's journal has an `edited` entry for every file an agent's tool
+  wrote (`pane.report_edit`, sent by the Claude hook after `Edit`, `Write`, `MultiEdit` and
+  `NotebookEdit`). `Attributor` joins a change on disk to the entry for the same file within
+  two seconds. The entry often comes a moment after the change, so the flag with the
+  agent's name comes then (`flag`). No entry means it changed on disk some other way.
+- His unsaved text is never written over. The page refuses a change to a file he has
+  typed in (`dirty`), and the change waits in `Workbench.incoming`.
+- Following. The editor goes to where an agent writes (`Workbench.follow`). Anything he
+  does in the editor himself pauses that, and Command Shift F or the eye goes on with it.
+  The page never scrolls to a line that is in view already.
+- Performance, beyond the rules above. Monaco does what can wait in idle time, which
+  WebKit does not have, so the page gives it a short slice after each frame in which he
+  did nothing (`installIdle` in `editor.js`). Without that it takes 15 ms at a time.
+  Folding is off over 5,000 lines, and nothing works on every key without a language
+  server behind it. What changes often in the rail (`CompactAgents`) lives in a scroll
+  view that is renewed, as the crew's list is.
+
+Escape in the entry box goes back to the editor in a project's window. Stopping the
+orchestrator's turn is Command Period there.
+
 ## Projects and lanes
 
 A folder that is open is a project of the runtime: a workspace with `project_root` and an
@@ -137,6 +203,16 @@ takes the runtime of the person out of reach and proves that before it runs anyt
 out at every size of `BreakerMatrix`, every count of agents, text size and shape of text, and
 judges where its parts are. `ConversationTests` holds the transcript reader, the sentences and
 the model names.
+
+The stage's tests are under `Tests/*/Stage`. Each tells what it does as a story (given,
+when, then, with times, `Story` in `Tests/Support`), and `scripts/ide-test` keeps the
+stories, the pictures and a table of budgets in the folder of the run. `EditorPageTests`
+and `EditorApplyTests` drive the real page headless through the bridge. `StageLiveTests`
+write real files and look at the real page. `StageMatrixTests` lays the stage out at every
+window size and reads it as VoiceOver does. `StagePerfTests` counts frames on the whole
+window while agents write files: out of sight it proves that nothing is lost, and in front
+on the display (`scripts/stage-perf-visible`, only while nobody is at the Mac and it is on
+the charger) every smoothness budget is hard.
 
 A picture drawn by a test is no window. What only a window can show is in the script that
 `scripts/captures` runs when the person says so.

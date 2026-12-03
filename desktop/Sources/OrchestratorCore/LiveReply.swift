@@ -1,9 +1,8 @@
 import Foundation
 
 /// The orchestrator's reply while it is written, from the stream its host keeps in
-/// `master-live.jsonl`. Each text block has the id the transcript reader gives the
-/// finished one ("message id, index"), so the finished reply takes the place of the
-/// live one with the same text and nothing moves.
+/// `master-live.jsonl`. A block is known by its message id and its text, so the finished
+/// reply from the transcript takes the place of the live one and nothing moves.
 public struct LiveReply: Equatable, Sendable {
     public struct Block: Equatable, Sendable, Identifiable {
         public let id: String
@@ -88,10 +87,26 @@ public struct LiveReply: Equatable, Sendable {
         Conversation.cleanLines(text).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// What the conversation has, as message id and text. The index of a block is no key:
+    /// the transcript writes thinking and text as lines of their own, and the reader
+    /// counts within a line, the stream within the message.
+    public static func said(_ messages: [Conversation.Message]) -> Set<String> {
+        Set(messages.compactMap { message in
+            guard message.kind == .reply else { return nil }
+            return key(String(message.id.split(separator: " ").first ?? ""), message.text)
+        })
+    }
+
+    static func key(_ message: String, _ shownText: String) -> String { message + "\n" + shownText }
+
+    private func isSaid(_ block: Block, in said: Set<String>) -> Bool {
+        said.contains(Self.key(String(block.id.split(separator: " ").first ?? ""), Self.shown(block.text)))
+    }
+
     /// The blocks the conversation does not have yet, as they are shown.
     public func pending(besides said: Set<String>) -> [Block] {
         blocks.compactMap { block in
-            guard !said.contains(block.id) else { return nil }
+            guard !isSaid(block, in: said) else { return nil }
             let text = Self.shown(block.text)
             guard !text.isEmpty, !Conversation.isNoise(text) else { return nil }
             return Block(id: block.id, text: text)
@@ -100,7 +115,8 @@ public struct LiveReply: Equatable, Sendable {
 
     /// Forgets what the conversation has.
     public mutating func drop(_ said: Set<String>) {
-        blocks.removeAll { said.contains($0.id) }
+        let gone = Set(blocks.filter { isSaid($0, in: said) }.map(\.id))
+        blocks.removeAll { gone.contains($0.id) }
     }
 
     /// The file was started anew.

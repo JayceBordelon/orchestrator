@@ -45,6 +45,7 @@ struct StageView: View {
                     VStack(spacing: 0) {
                         TabBar(bench: bench)
                         Hairline()
+                        ChoiceBar(bench: bench)
                         EditorArea(bench: bench)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -140,6 +141,52 @@ struct StageView: View {
     }
 
     @State private var last: CGFloat = 0
+}
+
+/// Over the editor while something waits for him in the file in front: an agent
+/// changed it while he has unsaved text in it, or it was deleted. Nothing is done to
+/// his text or to the disk until he chooses here.
+struct ChoiceBar: View {
+    @ObservedObject var bench: Workbench
+    @Environment(\.textScale) private var scale
+
+    var body: some View {
+        if let path = bench.active, let state = bench.conflicts[path], state.asks, let words = state.words(file: (path as NSString).lastPathComponent) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Circle().fill(Theme.color(.needsYou)).frame(width: Crew.dot, height: Crew.dot)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                    .accessibilityHidden(true)
+                SwiftUI.Text(words).font(Stage.label(scale)).foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if state.gone {
+                    button("Write it again", "Writes the text that is in the editor to the file again") { bench.keepMine(path) }
+                    button("Close it", "Closes the file. Its text in the editor goes with it") { bench.close(path) }
+                } else {
+                    button(state.comparing ? "Hide diff" : "Show diff", "Your text beside theirs") { bench.toggleCompare() }
+                    button("Take theirs", "The editor gets what is on disk. You can undo that") { bench.takeTheirs(path) }
+                    button("Keep mine", "Your text is written to disk over theirs") { bench.keepMine(path) }
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(Theme.color(.needsYou).opacity(bench.nudged == path ? 0.22 : 0.10))
+            .overlay(alignment: .bottom) { Hairline() }
+            .probe("choice")
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("A change waits for you. \(words)")
+        }
+    }
+
+    private func button(_ title: String, _ hint: String, _ action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.plain)
+            .font(Stage.label(scale, .medium)).foregroundStyle(Theme.text)
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: Stage.Radius.row, style: .continuous).fill(Theme.button))
+            .fixedSize()
+            .help(hint)
+            .accessibilityHint(hint)
+    }
 }
 
 /// The editor's place: Monaco where a file is shown, and a quiet word where none is.
@@ -240,7 +287,8 @@ struct TabBar: View {
                     ForEach(bench.tabs) { tab in
                         TabView(
                             name: tab.name, path: bench.project.relative(tab.id), isShown: tab.id == bench.active,
-                            isDirty: bench.dirty.contains(tab.id), select: { bench.select(tab.id) }, close: { bench.close(tab.id) })
+                            isDirty: bench.dirty.contains(tab.id), changes: bench.unseen[tab.id] ?? 0,
+                            select: { bench.select(tab.id) }, close: { bench.close(tab.id) })
                             .id(tab.id)
                             .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
@@ -252,9 +300,42 @@ struct TabBar: View {
         }
         .frame(height: Stage.tabs)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Stage.chrome)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Open files")
+        .overlay(alignment: .trailing) { FollowControl(bench: bench).padding(.trailing, 6) }
+        .background(Stage.chrome)
+    }
+}
+
+/// Whether the editor goes to where agents write. Its eye is open while it does.
+struct FollowControl: View {
+    @ObservedObject var bench: Workbench
+    @Environment(\.textScale) private var scale
+
+    var words: String {
+        if bench.follow == .off { return "Not following" }
+        if bench.followPaused { return "Following paused" }
+        if case let .agent(pane) = bench.follow { return "Following \(bench.nameOf(pane) ?? "one agent")" }
+        return "Following"
+    }
+
+    var body: some View {
+        let on = bench.follow != .off && !bench.followPaused
+        Button { bench.toggleFollow() } label: {
+            HStack(spacing: 5) {
+                Image(systemName: on ? "eye" : "eye.slash").font(Stage.icon(scale))
+                SwiftUI.Text(words).font(Stage.tiny(scale)).lineLimit(1).fixedSize()
+            }
+            .foregroundStyle(on ? Theme.accent : Theme.muted)
+            .padding(.horizontal, 8).frame(height: Stage.row)
+            .background(Capsule().fill(Stage.chrome))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .probe("follow")
+        .accessibilityLabel(words)
+        .accessibilityHint(on ? "The editor goes to where agents write. Press to stop that." : "Press and the editor goes to where agents write.")
+        .help(on ? "The editor goes to where agents write. Scrolling or clicking in it pauses that." : bench.followPaused ? "Paused because you moved in the editor. Press to go on following." : "Press and the editor goes to where agents write.")
     }
 }
 
@@ -263,6 +344,7 @@ struct TabView: View {
     let path: String
     let isShown: Bool
     let isDirty: Bool
+    var changes = 0
     let select: () -> Void
     let close: () -> Void
     @Environment(\.textScale) private var scale
@@ -270,6 +352,10 @@ struct TabView: View {
 
     var body: some View {
         HStack(spacing: 6) {
+            // An agent wrote in it and he has not looked yet.
+            Circle().fill(Theme.accent).frame(width: 6, height: 6).opacity(changes > 0 ? 1 : 0)
+                .frame(width: changes > 0 ? 6 : 0)
+                .accessibilityHidden(true)
             SwiftUI.Text(name).font(Stage.label(scale, isShown ? .medium : .regular))
                 .foregroundStyle(isShown ? Theme.text : Theme.muted)
                 .lineLimit(1).truncationMode(.middle)
@@ -299,7 +385,7 @@ struct TabView: View {
         .help(path)
         .probe("tab")
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(name)\(isDirty ? ", not saved" : "")")
+        .accessibilityLabel("\(name)\(isDirty ? ", not saved" : "")\(changes > 0 ? ", \(changes) change\(changes == 1 ? "" : "s") you have not seen" : "")")
         .accessibilityHint(path)
         .accessibilityAddTraits(isShown ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction { select() }
@@ -328,7 +414,7 @@ struct FileTreeView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(tree.rows) { row in
-                            FileRowView(row: row, isShown: row.entry.path == bench.active, scale: scale) {
+                            FileRowView(row: row, isShown: row.entry.path == bench.active, scale: scale, changes: Self.changes(row, bench.unseen)) {
                                 if row.entry.isFolder { tree.toggle(row.entry.path) } else { bench.open(row.entry.path) }
                             }
                             .equatable()
@@ -350,16 +436,29 @@ struct FileTreeView: View {
             .padding(.horizontal, 16).padding(.top, 6)
             .probe("tree-word")
     }
+
+    /// The changes he has not seen in a file, or in everything under a closed folder.
+    static func changes(_ row: FileRow, _ unseen: [String: Int]) -> Int {
+        guard !unseen.isEmpty else { return 0 }
+        if !row.entry.isFolder { return unseen[row.entry.path] ?? 0 }
+        guard !row.isOpen else { return 0 }
+        let under = row.entry.path + "/"
+        return unseen.reduce(0) { $0 + ($1.key.hasPrefix(under) ? $1.value : 0) }
+    }
 }
 
 struct FileRowView: View, Equatable {
     let row: FileRow
     let isShown: Bool
     let scale: CGFloat
+    var changes = 0
     let action: () -> Void
     @State private var hover = false
+    /// Lights once when a change comes, and fades.
+    @State private var lit = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
-    static func == (a: FileRowView, b: FileRowView) -> Bool { a.row == b.row && a.isShown == b.isShown && a.scale == b.scale }
+    static func == (a: FileRowView, b: FileRowView) -> Bool { a.row == b.row && a.isShown == b.isShown && a.scale == b.scale && a.changes == b.changes }
 
     var body: some View {
         Button(action: action) {
@@ -372,18 +471,29 @@ struct FileRowView: View, Equatable {
                     .foregroundStyle(row.entry.isFolder || isShown ? Theme.text : Theme.text.opacity(0.82))
                     .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
+                // The same views always: a count that shows from two on, and the dot.
+                SwiftUI.Text(changes > 1 ? "\(changes)" : "").font(Stage.tiny(scale)).monospacedDigit().foregroundStyle(Theme.accent)
+                    .lineLimit(1).fixedSize()
+                Circle().fill(Theme.accent).frame(width: 6, height: 6).opacity(changes > 0 ? 1 : 0)
             }
-            .padding(.leading, 6 + CGFloat(row.depth) * Stage.indent).padding(.trailing, 6)
+            .padding(.leading, 6 + CGFloat(row.depth) * Stage.indent).padding(.trailing, 8)
             .frame(height: Stage.row * max(scale, 1))
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: Stage.Radius.row, style: .continuous).fill(isShown ? Theme.selected : (hover ? Theme.hover : Theme.clear)))
+            .background(RoundedRectangle(cornerRadius: Stage.Radius.row, style: .continuous).fill(Theme.accent.opacity(lit ? 0.18 : 0)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
+        .onChange(of: changes) { old, new in
+            guard new > old, !Stage.Motion.still else { return }
+            lit = true
+            withAnimation(Stage.Motion.ease(Stage.Motion.wash, reduced: reduced) ?? .linear(duration: Stage.Motion.quick)) { lit = false }
+        }
         .probe("file")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(row.entry.isFolder ? "Folder \(row.entry.name), \(row.isOpen ? "open" : "closed")" : row.entry.name)
+        .accessibilityLabel((row.entry.isFolder ? "Folder \(row.entry.name), \(row.isOpen ? "open" : "closed")" : row.entry.name)
+            + (changes > 0 ? ", \(changes) change\(changes == 1 ? "" : "s") you have not seen" : ""))
         .accessibilityAddTraits(isShown ? [.isSelected, .isButton] : .isButton)
         // A name that is cut in its row is whole where the pointer rests.
         .help(row.entry.name)
@@ -399,7 +509,7 @@ struct Rail: View {
     var body: some View {
         GeometryReader { proxy in
             VStack(spacing: 0) {
-                CompactAgents(model: model, store: model.store, most: (proxy.size.height * Stage.agentsShare).rounded())
+                CompactAgents(model: model, store: model.store, bench: model.workbench, most: (proxy.size.height * Stage.agentsShare).rounded())
                 Hairline()
                 CrewView(model: model, now: now, embedded: true)
                     .environment(\.crewGutter, 14)
@@ -413,6 +523,8 @@ struct Rail: View {
 struct CompactAgents: View {
     @ObservedObject var model: AppModel
     @ObservedObject var store: SessionStore
+    /// Nil only for a moment while a project closes.
+    var bench: Workbench?
     /// The height it may take before it scrolls.
     let most: CGFloat
     @Environment(\.textScale) private var scale
@@ -445,7 +557,7 @@ struct CompactAgents: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(rows) { row in
-                            CompactAgentRow(row: row, selected: model.open.contains(row.id), scale: scale) { model.toggle(row.id) }
+                            AgentInStage(model: model, bench: bench, row: row, scale: scale)
                                 .onHover { model.hovered = $0 ? row.id : (model.hovered == row.id ? nil : model.hovered) }
                         }
                     }
@@ -469,15 +581,67 @@ struct CompactAgents: View {
     }
 }
 
+/// One agent's row with what the stage knows of it: the file it writes, and whether
+/// the editor follows it. A click goes to where it wrote last.
+struct AgentInStage: View {
+    @ObservedObject var model: AppModel
+    var bench: Workbench?
+    let row: AgentRow
+    let scale: CGFloat
+
+    var body: some View {
+        if let bench {
+            Watching(bench: bench, model: model, row: row, scale: scale)
+        } else {
+            CompactAgentRow(row: row, selected: model.open.contains(row.id), scale: scale) { model.toggle(row.id) }
+        }
+    }
+
+    private struct Watching: View {
+        @ObservedObject var bench: Workbench
+        let model: AppModel
+        let row: AgentRow
+        let scale: CGFloat
+
+        var body: some View {
+            let edit = bench.lastEdit[row.id]
+            CompactAgentRow(
+                row: row, selected: model.open.contains(row.id), scale: scale,
+                file: edit.map { bench.project.relative($0.path) },
+                followed: bench.follow == .agent(row.id) && !bench.followPaused,
+                follow: { bench.followOnly(row.id) }
+            ) {
+                // To where it wrote last. Its page where it has written nothing here.
+                if !bench.jump(to: row.id) { model.toggle(row.id) }
+            }
+            .contextMenu {
+                Button("Show What It Says") { model.select(row.id) }
+                Button(bench.follow == .agent(row.id) ? "Follow Everyone" : "Follow Only \(row.shownName)") { bench.followOnly(row.id) }
+            }
+        }
+    }
+}
+
 struct CompactAgentRow: View {
     let row: AgentRow
     let selected: Bool
     let scale: CGFloat
+    /// The file it wrote last, from the project's root.
+    var file: String?
+    var followed = false
+    var follow: (() -> Void)?
     let action: () -> Void
     @State private var hover = false
 
-    var body: some View {
+    /// What it is at: the file it writes while it works, else its own sentence.
+    private var line: String {
+        if let file, row.state == .working { return "Writing \((file as NSString).lastPathComponent)" }
         let sentence = Gist.of(row)
+        return sentence.isEmpty ? row.state.word : sentence
+    }
+
+    var body: some View {
+        let sentence = line
         Button(action: action) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -489,7 +653,7 @@ struct CompactAgentRow: View {
                     SwiftUI.Text(row.progress.flatMap { $0.total > 0 ? "\($0.done)/\($0.total)" : nil } ?? "")
                         .font(Stage.tiny(scale)).monospacedDigit().foregroundStyle(Theme.muted).lineLimit(1).fixedSize()
                 }
-                SwiftUI.Text(sentence.isEmpty ? row.state.word : sentence).font(Stage.tiny(scale))
+                SwiftUI.Text(sentence).font(Stage.tiny(scale))
                     .foregroundStyle(row.state == .needsYou ? Theme.color(.needsYou) : Theme.muted)
                     .lineLimit(1).truncationMode(.tail)
                     .padding(.leading, 14)
@@ -504,12 +668,29 @@ struct CompactAgentRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // A name or a sentence that is cut in its row is whole where the pointer rests.
+        .help("\(row.shownName). \(sentence)\(file.map { ". \($0)" } ?? "")")
+        .overlay(alignment: .topTrailing) {
+            // The eye: the editor follows only this agent. It shows under the pointer, and stays while it is on.
+            if let follow {
+                Button(action: follow) {
+                    Image(systemName: "eye").font(Stage.icon(scale)).foregroundStyle(followed ? Theme.accent : Theme.muted)
+                        .frame(width: 22, height: 20).background(RoundedRectangle(cornerRadius: Stage.Radius.tag, style: .continuous).fill(Stage.chrome))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .opacity(hover || followed ? 1 : 0)
+                .padding(.trailing, 4).padding(.top, 2)
+                .accessibilityLabel(followed ? "Follow everyone" : "Follow only \(row.shownName)")
+                .help(followed ? "The editor follows only \(row.shownName). Press to follow everyone." : "Follow only \(row.shownName)")
+            }
+        }
         .onHover { hover = $0 }
         .probe("agent")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(row.shownName), \(row.model.map { "\($0), " } ?? "")\(row.word). \(sentence)")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(row.shownName), \(row.model.map { "\($0), " } ?? "")\(row.word). \(sentence)\(file.map { ". In \($0)" } ?? "")")
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
-        .help("\(row.shownName). \(sentence)")
+        .help("\(row.shownName). \(sentence)\(file.map { ". \($0)" } ?? "")")
     }
 }
 

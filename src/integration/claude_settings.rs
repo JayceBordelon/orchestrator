@@ -18,6 +18,33 @@ use super::config_edit::{
 // `new`/`load`; filter before it starts an unnecessary hook process.
 const SESSION_START_MATCHER: &str = "^(startup|resume|clear|compact|fork)$";
 
+/// The tools whose edits the journal records, so the app can say which agent wrote.
+const EDIT_TOOLS_MATCHER: &str = "Edit|Write|MultiEdit|NotebookEdit";
+
+/// A hook that Orchestrator owns: the one entry it keeps in the settings.
+struct OwnedHook {
+    event: &'static str,
+    matcher: &'static str,
+    action: &'static str,
+}
+
+const OWNED_HOOKS: &[OwnedHook] = &[
+    OwnedHook {
+        event: "SessionStart",
+        matcher: SESSION_START_MATCHER,
+        action: "session",
+    },
+    OwnedHook {
+        event: "PostToolUse",
+        matcher: EDIT_TOOLS_MATCHER,
+        action: "edited",
+    },
+];
+
+fn owned_for(event: &str) -> Option<&'static OwnedHook> {
+    OWNED_HOOKS.iter().find(|owned| owned.event == event)
+}
+
 struct HookRemoval {
     event: &'static str,
     actions: &'static [&'static str],
@@ -26,7 +53,7 @@ struct HookRemoval {
 const HOOK_REMOVALS: &[HookRemoval] = &[
     HookRemoval {
         event: "PostToolUse",
-        actions: &["working"],
+        actions: &["working", "edited"],
     },
     HookRemoval {
         event: "PostToolUseFailure",
@@ -71,15 +98,16 @@ pub(crate) fn install(content: &str, settings_path: &Path, hook_path: &Path) -> 
         "claude settings",
         "claude settings hooks",
     )?;
-    let canonical = canonical_hook_value(hook_path);
-    apply_value_removals(hooks, hook_path, Some(&canonical))?;
-    ensure_command_hook(
-        hooks,
-        "SessionStart",
-        hook_command(hook_path, Some("session")),
-        10,
-        Some(SESSION_START_MATCHER),
-    )?;
+    apply_value_removals(hooks, hook_path, true)?;
+    for owned in OWNED_HOOKS {
+        ensure_command_hook(
+            hooks,
+            owned.event,
+            hook_command(hook_path, Some(owned.action)),
+            10,
+            Some(owned.matcher),
+        )?;
+    }
 
     if desired == original {
         return Ok(content.to_string());
@@ -109,7 +137,7 @@ pub(crate) fn uninstall(
         "claude settings",
         "claude settings hooks",
     )? {
-        removed = apply_value_removals(hooks, hook_path, None)?;
+        removed = apply_value_removals(hooks, hook_path, false)?;
     }
 
     if !removed {
@@ -128,19 +156,16 @@ pub(crate) fn uninstall(
 fn apply_value_removals(
     hooks: &mut Map<String, Value>,
     hook_path: &Path,
-    canonical: Option<&Value>,
+    installing: bool,
 ) -> io::Result<bool> {
     let mut removed = false;
     for policy in HOOK_REMOVALS {
         let commands = removal_commands(policy, hook_path);
-        removed |= remove_value_event_commands(
-            hooks,
-            policy.event,
-            &commands,
-            (policy.event == "SessionStart")
-                .then_some(canonical)
-                .flatten(),
-        )?;
+        let canonical = installing
+            .then(|| owned_for(policy.event))
+            .flatten()
+            .map(|owned| canonical_hook_value(hook_path, owned));
+        removed |= remove_value_event_commands(hooks, policy.event, &commands, canonical.as_ref())?;
     }
     Ok(removed)
 }
@@ -224,69 +249,116 @@ fn rewrite(
                 settings_path.display()
             ))
         })?,
-        None if kind == EditKind::Install
-            && direct_children_are_compact(&root_object.children()) =>
-        {
-            let updated = append_hooks_property_compact(content, hook_path, settings_path)?;
+        None if kind == EditKind::Install => {
+            let mut updated = content.to_string();
+            for owned in OWNED_HOOKS {
+                updated = add_owned_hook(&updated, hook_path, settings_path, owned)?;
+            }
             return verify_updated(updated, settings_path, desired);
         }
-        None if kind == EditKind::Install => root_object
-            .append("hooks", CstInputValue::Object(Vec::new()))
-            .object_value()
-            .ok_or_else(|| io::Error::other("failed to create claude settings hooks object"))?,
         None => return Ok(content.to_string()),
     };
 
-    let canonical = canonical_hook_value(hook_path);
-    let mut canonical_preserved = false;
+    let mut preserved: Vec<&'static str> = Vec::new();
     for policy in HOOK_REMOVALS {
         let commands = removal_commands(policy, hook_path);
-        canonical_preserved |= remove_event_commands(
-            &hooks,
-            policy.event,
-            &commands,
-            kind == EditKind::Install,
-            &canonical,
-        )?;
+        let canonical = (kind == EditKind::Install)
+            .then(|| owned_for(policy.event))
+            .flatten()
+            .map(|owned| canonical_hook_value(hook_path, owned));
+        if remove_event_commands(&hooks, policy.event, &commands, canonical.as_ref())? {
+            preserved.push(policy.event);
+        }
     }
 
-    if kind == EditKind::Install && !canonical_preserved {
-        match hooks.get("SessionStart") {
-            Some(property) => {
-                let session_start = property.array_value().ok_or_else(|| {
-                    io::Error::other("hook entries for SessionStart must be an array")
-                })?;
-                if direct_children_are_compact(&session_start.children()) {
-                    let updated =
-                        append_session_entry_compact(&root.to_string(), hook_path, settings_path)?;
-                    return verify_updated(updated, settings_path, desired);
-                }
-                session_start.append(canonical_hook_input(hook_path));
-            }
-            None if direct_children_are_compact(&hooks.children()) => {
-                let updated =
-                    append_session_property_compact(&root.to_string(), hook_path, settings_path)?;
-                return verify_updated(updated, settings_path, desired);
-            }
-            None => {
-                let session_start = hooks
-                    .append("SessionStart", CstInputValue::Array(Vec::new()))
-                    .array_value()
-                    .ok_or_else(|| io::Error::other("failed to create SessionStart hook array"))?;
-                session_start.append(canonical_hook_input(hook_path));
+    let mut updated = root.to_string();
+    if kind == EditKind::Install {
+        for owned in OWNED_HOOKS {
+            if !preserved.contains(&owned.event) {
+                updated = add_owned_hook(&updated, hook_path, settings_path, owned)?;
             }
         }
     }
 
-    verify_updated(root.to_string(), settings_path, desired)
+    verify_updated(updated, settings_path, desired)
+}
+
+/// Adds the owned hook to the text, in the style of the containers it goes into.
+fn add_owned_hook(
+    content: &str,
+    hook_path: &Path,
+    settings_path: &Path,
+    owned: &OwnedHook,
+) -> io::Result<String> {
+    let root = CstRootNode::parse(content, &strict_parse_options()).map_err(|err| {
+        io::Error::other(format!(
+            "failed to parse {}: {err}",
+            settings_path.display()
+        ))
+    })?;
+    let root_value = root.value().ok_or_else(|| {
+        io::Error::other(format!(
+            "claude settings at {} must be a JSON object",
+            settings_path.display()
+        ))
+    })?;
+    let root_object = root_value.as_object().ok_or_else(|| {
+        io::Error::other(format!(
+            "claude settings at {} must be a JSON object",
+            settings_path.display()
+        ))
+    })?;
+    let hooks = match root_object.get("hooks") {
+        Some(property) => property.object_value().ok_or_else(|| {
+            io::Error::other(format!(
+                "claude settings hooks at {} must be a JSON object",
+                settings_path.display()
+            ))
+        })?,
+        None if direct_children_are_compact(&root_object.children()) => {
+            return append_hooks_property_compact(content, hook_path, settings_path, owned);
+        }
+        None => root_object
+            .append("hooks", CstInputValue::Object(Vec::new()))
+            .object_value()
+            .ok_or_else(|| io::Error::other("failed to create claude settings hooks object"))?,
+    };
+    match hooks.get(owned.event) {
+        Some(property) => {
+            let entries = property.array_value().ok_or_else(|| {
+                io::Error::other(format!("hook entries for {} must be an array", owned.event))
+            })?;
+            if direct_children_are_compact(&entries.children()) {
+                return append_entry_compact(&root.to_string(), hook_path, settings_path, owned);
+            }
+            entries.append(canonical_hook_input(hook_path, owned));
+        }
+        None if direct_children_are_compact(&hooks.children()) => {
+            return append_event_property_compact(
+                &root.to_string(),
+                hook_path,
+                settings_path,
+                owned,
+            );
+        }
+        None => {
+            let entries = hooks
+                .append(owned.event, CstInputValue::Array(Vec::new()))
+                .array_value()
+                .ok_or_else(|| {
+                    io::Error::other(format!("failed to create {} hook array", owned.event))
+                })?;
+            entries.append(canonical_hook_input(hook_path, owned));
+        }
+    }
+    Ok(root.to_string())
 }
 
 fn remove_event_commands(
     hooks: &CstObject,
     event: &str,
     commands: &[String],
-    installing: bool,
-    canonical: &Value,
+    canonical: Option<&Value>,
 ) -> io::Result<bool> {
     let Some(event_property) = hooks.get(event) else {
         return Ok(false);
@@ -297,10 +369,8 @@ fn remove_event_commands(
     let mut canonical_preserved = false;
 
     for entry in entries.elements() {
-        if installing
-            && event == "SessionStart"
-            && !canonical_preserved
-            && entry.to_serde_value().as_ref() == Some(canonical)
+        if !canonical_preserved
+            && canonical.is_some_and(|canonical| entry.to_serde_value().as_ref() == Some(canonical))
         {
             canonical_preserved = true;
             continue;
@@ -332,7 +402,7 @@ fn remove_event_commands(
         }
     }
 
-    if entries.elements().is_empty() && !(installing && event == "SessionStart") {
+    if entries.elements().is_empty() && canonical.is_none() {
         event_property.remove();
     }
 
@@ -347,21 +417,22 @@ fn removal_commands(policy: &HookRemoval, hook_path: &Path) -> Vec<String> {
         .collect()
 }
 
-fn canonical_hook_value(hook_path: &Path) -> Value {
+fn canonical_hook_value(hook_path: &Path, owned: &OwnedHook) -> Value {
     serde_json_value!({
-        "matcher": SESSION_START_MATCHER,
+        "matcher": owned.matcher,
         "hooks": [{
             "type": "command",
-            "command": hook_command(hook_path, Some("session")),
+            "command": hook_command(hook_path, Some(owned.action)),
             "timeout": 10,
         }],
     })
 }
 
-fn canonical_hook_input(hook_path: &Path) -> CstInputValue {
-    let command = hook_command(hook_path, Some("session"));
+fn canonical_hook_input(hook_path: &Path, owned: &OwnedHook) -> CstInputValue {
+    let command = hook_command(hook_path, Some(owned.action));
+    let matcher = owned.matcher;
     json!({
-        matcher: SESSION_START_MATCHER,
+        matcher: matcher,
         hooks: [{
             "type": "command",
             command: command,
@@ -374,16 +445,22 @@ fn append_hooks_property_compact(
     content: &str,
     hook_path: &Path,
     settings_path: &Path,
+    owned: &OwnedHook,
 ) -> io::Result<String> {
     let root = parse_ast_root_object(content, settings_path)?;
-    let value = format!("{{\"SessionStart\":[{}]}}", canonical_hook_json(hook_path)?);
+    let value = format!(
+        "{{\"{}\":[{}]}}",
+        owned.event,
+        canonical_hook_json(hook_path, owned)?
+    );
     Ok(append_object_property(content, &root, "hooks", &value))
 }
 
-fn append_session_property_compact(
+fn append_event_property_compact(
     content: &str,
     hook_path: &Path,
     settings_path: &Path,
+    owned: &OwnedHook,
 ) -> io::Result<String> {
     let root = parse_ast_root_object(content, settings_path)?;
     let hooks = root.get_object("hooks").ok_or_else(|| {
@@ -392,29 +469,27 @@ fn append_session_property_compact(
             settings_path.display()
         ))
     })?;
-    let value = format!("[{}]", canonical_hook_json(hook_path)?);
-    Ok(append_object_property(
-        content,
-        hooks,
-        "SessionStart",
-        &value,
-    ))
+    let value = format!("[{}]", canonical_hook_json(hook_path, owned)?);
+    Ok(append_object_property(content, hooks, owned.event, &value))
 }
 
-fn append_session_entry_compact(
+fn append_entry_compact(
     content: &str,
     hook_path: &Path,
     settings_path: &Path,
+    owned: &OwnedHook,
 ) -> io::Result<String> {
     let root = parse_ast_root_object(content, settings_path)?;
-    let session_start = root
+    let entries = root
         .get_object("hooks")
-        .and_then(|hooks| hooks.get_array("SessionStart"))
-        .ok_or_else(|| io::Error::other("hook entries for SessionStart must be an array"))?;
+        .and_then(|hooks| hooks.get_array(owned.event))
+        .ok_or_else(|| {
+            io::Error::other(format!("hook entries for {} must be an array", owned.event))
+        })?;
     Ok(append_array_element(
         content,
-        session_start,
-        &canonical_hook_json(hook_path)?,
+        entries,
+        &canonical_hook_json(hook_path, owned)?,
     ))
 }
 
@@ -516,10 +591,11 @@ fn append_to_container(
     updated
 }
 
-fn canonical_hook_json(hook_path: &Path) -> io::Result<String> {
-    let command = serde_json::to_string(&hook_command(hook_path, Some("session")))?;
+fn canonical_hook_json(hook_path: &Path, owned: &OwnedHook) -> io::Result<String> {
+    let command = serde_json::to_string(&hook_command(hook_path, Some(owned.action)))?;
+    let matcher = serde_json::to_string(owned.matcher)?;
     Ok(format!(
-        "{{\"matcher\":\"{SESSION_START_MATCHER}\",\"hooks\":[{{\"type\":\"command\",\"command\":{command},\"timeout\":10}}]}}"
+        "{{\"matcher\":{matcher},\"hooks\":[{{\"type\":\"command\",\"command\":{command},\"timeout\":10}}]}}"
     ))
 }
 
@@ -634,42 +710,43 @@ mod tests {
     #[test]
     fn install_keeps_compact_containers_compact() {
         let (settings_path, hook_path) = paths();
-        let canonical = canonical_hook_json(hook_path).unwrap();
+        let canonical = canonical_hook_json(hook_path, &OWNED_HOOKS[0]).unwrap();
+        let edited = canonical_hook_json(hook_path, &OWNED_HOOKS[1]).unwrap();
         let cases = [
             (
                 "{\"zeta\":{\"escaped\":\"\\u0061\",\"n\":1e+02},\"alpha\":1}\r\n",
                 format!(
-                    "{{\"zeta\":{{\"escaped\":\"\\u0061\",\"n\":1e+02}},\"alpha\":1,\"hooks\":{{\"SessionStart\":[{canonical}]}}}}\r\n"
+                    "{{\"zeta\":{{\"escaped\":\"\\u0061\",\"n\":1e+02}},\"alpha\":1,\"hooks\":{{\"SessionStart\":[{canonical}],\"PostToolUse\":[{edited}]}}}}\r\n"
                 ),
             ),
             (
                 "{\"hooks\":{\"Notification\":[{\"matcher\":\"keep\",\"hooks\":[]}]}, \"alpha\":1}",
                 format!(
-                    "{{\"hooks\":{{\"Notification\":[{{\"matcher\":\"keep\",\"hooks\":[]}}],\"SessionStart\":[{canonical}]}}, \"alpha\":1}}"
+                    "{{\"hooks\":{{\"Notification\":[{{\"matcher\":\"keep\",\"hooks\":[]}}],\"SessionStart\":[{canonical}],\"PostToolUse\":[{edited}]}}, \"alpha\":1}}"
                 ),
             ),
             (
                 "{\"hooks\":{\"SessionStart\":[{\"matcher\":\"keep\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo keep\"}]}]}}",
                 format!(
-                    "{{\"hooks\":{{\"SessionStart\":[{{\"matcher\":\"keep\",\"hooks\":[{{\"type\":\"command\",\"command\":\"echo keep\"}}]}},{canonical}]}}}}"
+                    "{{\"hooks\":{{\"SessionStart\":[{{\"matcher\":\"keep\",\"hooks\":[{{\"type\":\"command\",\"command\":\"echo keep\"}}]}},{canonical}],\"PostToolUse\":[{edited}]}}}}"
                 ),
             ),
             (
                 "{\"zeta\":{\n  \"x\":1\n},\"alpha\":1}",
                 format!(
-                    "{{\"zeta\":{{\n  \"x\":1\n}},\"alpha\":1,\"hooks\":{{\"SessionStart\":[{canonical}]}}}}"
+                    "{{\"zeta\":{{\n  \"x\":1\n}},\"alpha\":1,\"hooks\":{{\"SessionStart\":[{canonical}],\"PostToolUse\":[{edited}]}}}}"
                 ),
             ),
             (
                 "{\"hooks\":{\"Notification\":[\n  {\"matcher\":\"keep\",\"hooks\":[]}\n]},\"alpha\":1}",
                 format!(
-                    "{{\"hooks\":{{\"Notification\":[\n  {{\"matcher\":\"keep\",\"hooks\":[]}}\n],\"SessionStart\":[{canonical}]}},\"alpha\":1}}"
+                    "{{\"hooks\":{{\"Notification\":[\n  {{\"matcher\":\"keep\",\"hooks\":[]}}\n],\"SessionStart\":[{canonical}],\"PostToolUse\":[{edited}]}},\"alpha\":1}}"
                 ),
             ),
             (
                 "{\"hooks\":{\"SessionStart\":[{\n  \"matcher\":\"keep\",\n  \"hooks\":[{\"type\":\"command\",\"command\":\"echo keep\"}]\n}]}}",
                 format!(
-                    "{{\"hooks\":{{\"SessionStart\":[{{\n  \"matcher\":\"keep\",\n  \"hooks\":[{{\"type\":\"command\",\"command\":\"echo keep\"}}]\n}},{canonical}]}}}}"
+                    "{{\"hooks\":{{\"SessionStart\":[{{\n  \"matcher\":\"keep\",\n  \"hooks\":[{{\"type\":\"command\",\"command\":\"echo keep\"}}]\n}},{canonical}],\"PostToolUse\":[{edited}]}}}}"
                 ),
             ),
         ];
@@ -677,6 +754,69 @@ mod tests {
         for (input, expected) in cases {
             assert_eq!(install(input, settings_path, hook_path).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn install_adds_the_edit_hook_to_post_tool_use_with_the_edit_tools_matcher() {
+        let (settings_path, hook_path) = paths();
+        let installed = install("{}", settings_path, hook_path).unwrap();
+        let settings: Value = serde_json::from_str(&installed).unwrap();
+        let groups = settings["hooks"]["PostToolUse"].as_array().unwrap();
+        assert_eq!(
+            groups.len(),
+            1,
+            "one PostToolUse group after install, got {groups:?}"
+        );
+        assert_eq!(groups[0]["matcher"], "Edit|Write|MultiEdit|NotebookEdit");
+        let command = groups[0]["hooks"][0]["command"].as_str().unwrap();
+        assert!(
+            command.ends_with(" edited"),
+            "the hook runs the script with action edited, got {command}"
+        );
+        let pattern =
+            regex::Regex::new(&format!("^({})$", groups[0]["matcher"].as_str().unwrap())).unwrap();
+        for tool in ["Edit", "Write", "MultiEdit", "NotebookEdit"] {
+            assert!(pattern.is_match(tool), "edit tool {tool} is matched");
+        }
+        for tool in ["Read", "Bash", "Grep", "EditFoo"] {
+            assert!(!pattern.is_match(tool), "other tool {tool} is not matched");
+        }
+        assert_eq!(
+            install(&installed, settings_path, hook_path).unwrap(),
+            installed,
+            "a second install changes nothing"
+        );
+    }
+
+    #[test]
+    fn uninstall_removes_the_edit_hook_and_keeps_a_user_hook_in_the_same_group() {
+        let (settings_path, hook_path) = paths();
+        let user_hook = r#"{ "type" : "command", "command" : "echo keep", "timeout" : 3 }"#;
+        let edited = serde_json::to_string(&hook_command(hook_path, Some("edited"))).unwrap();
+        let input = format!(
+            "{{\n  \"hooks\": {{\n    \"PostToolUse\": [{{\"matcher\":\"Edit|Write|MultiEdit|NotebookEdit\",\"hooks\":[{{\"type\":\"command\",\"command\":{edited},\"timeout\":10}},{user_hook}]}}]\n  }}\n}}\n"
+        );
+
+        let removed = uninstall(&input, settings_path, hook_path).unwrap();
+
+        assert!(
+            !removed.contains(&edited),
+            "the edit hook is gone: {removed}"
+        );
+        assert!(
+            removed.contains(user_hook),
+            "the user hook stays: {removed}"
+        );
+
+        let installed = install("{}", settings_path, hook_path).unwrap();
+        let bare = uninstall(&installed, settings_path, hook_path).unwrap();
+        let settings: Value = serde_json::from_str(&bare).unwrap();
+        assert!(
+            settings["hooks"]
+                .as_object()
+                .is_none_or(|hooks| hooks.is_empty()),
+            "uninstall leaves no hook of ours, got {bare}"
+        );
     }
 
     #[test]
@@ -698,11 +838,12 @@ mod tests {
     }
 
     #[test]
-    fn install_is_a_byte_exact_noop_for_a_canonical_hook() {
+    fn install_is_a_byte_exact_noop_for_the_canonical_hooks() {
         let (settings_path, hook_path) = paths();
         let command = serde_json::to_string(&hook_command(hook_path, Some("session"))).unwrap();
+        let edited = canonical_hook_json(hook_path, &OWNED_HOOKS[1]).unwrap();
         let input = format!(
-            "{{\"hooks\":{{\"SessionStart\":[{{\"hooks\":[{{\"timeout\":10,\"command\":{command},\"type\":\"command\"}}],\"matcher\":\"{SESSION_START_MATCHER}\"}}]}},\"escaped\":\"\\u0061\"}}  \r\n\r\n"
+            "{{\"hooks\":{{\"SessionStart\":[{{\"hooks\":[{{\"timeout\":10,\"command\":{command},\"type\":\"command\"}}],\"matcher\":\"{SESSION_START_MATCHER}\"}}],\"PostToolUse\":[{edited}]}},\"escaped\":\"\\u0061\"}}  \r\n\r\n"
         );
 
         let updated = install(&input, settings_path, hook_path).unwrap();
@@ -727,7 +868,7 @@ mod tests {
         assert_eq!(groups[0]["matcher"], "*");
         assert_eq!(groups[0]["hooks"].as_array().unwrap().len(), 1);
         assert_eq!(groups[0]["hooks"][0]["command"], "echo keep");
-        assert_eq!(groups[1], canonical_hook_value(hook_path));
+        assert_eq!(groups[1], canonical_hook_value(hook_path, &OWNED_HOOKS[0]));
         assert_eq!(
             install(&installed, settings_path, hook_path).unwrap(),
             installed
@@ -746,7 +887,7 @@ mod tests {
     #[test]
     fn install_preserves_canonical_session_start_position_during_migration() {
         let (settings_path, hook_path) = paths();
-        let canonical = canonical_hook_json(hook_path).unwrap();
+        let canonical = canonical_hook_json(hook_path, &OWNED_HOOKS[0]).unwrap();
         let old_command = serde_json::to_string(&hook_command(hook_path, Some("working"))).unwrap();
         let session_start = format!(
             "\"SessionStart\":[{canonical},{{\"matcher\":\"foreign\",\"hooks\":[{{\"type\":\"command\",\"command\":\"echo keep\"}}]}}]"
@@ -758,11 +899,16 @@ mod tests {
         ]
         .concat();
         let input = ["{\"hooks\":{", &session_start, ",", &old_event, "}}"].concat();
-        let expected = ["{\"hooks\":{", &session_start, "}}"].concat();
+        let edited = canonical_hook_json(hook_path, &OWNED_HOOKS[1]).unwrap();
+        let edited_event = ["\"PostToolUse\":[", &edited, "]"].concat();
+        let expected = ["{\"hooks\":{", &session_start, ",", &edited_event, "}}"].concat();
 
         let updated = install(&input, settings_path, hook_path).unwrap();
 
-        assert_eq!(updated, expected);
+        assert_eq!(
+            updated, expected,
+            "install replaces the old working hook of PostToolUse with the edit hook and keeps SessionStart in place"
+        );
     }
 
     #[test]

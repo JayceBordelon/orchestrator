@@ -110,16 +110,72 @@ final class Workbench: ObservableObject {
     @Published private(set) var index: [String] = []
     private var indexing = false
 
+    // MARK: Live edits
+
+    /// Whom the editor follows to where they write.
+    enum Follow: Equatable {
+        case off
+        /// Whoever wrote last.
+        case any
+        /// One agent, by its pane.
+        case agent(String)
+    }
+
+    @Published private(set) var follow: Follow = .any
+    /// He scrolled or clicked in the editor, so it stays where he is until he says go on.
+    @Published private(set) var followPaused = false
+    /// How many changes each file got that he has not looked at.
+    @Published private(set) var unseen: [String: Int] = [:]
+    /// Where each agent wrote last: the file, the line, and when.
+    @Published private(set) var lastEdit: [String: Edit] = [:]
+    /// Where each open file stands between his text and what is on disk: a change that
+    /// waits for him because he has unsaved text, or a file that is gone.
+    @Published private(set) var conflicts: [String: FileConflict] = [:]
+    /// The file whose bar was just pointed at, because he must choose there first.
+    @Published private(set) var nudged: String?
+    /// The file whose changes since he last looked are shown side by side.
+    @Published private(set) var comparing: String?
+    /// The text each file had when he last looked at it.
+    private var seenText: [String: String] = [:]
+    /// Said when a file could not be written, for the test that nothing is lost in silence.
+    private(set) var writeFailures: [String] = []
+
+    struct Edit: Equatable {
+        var path: String
+        var line: Int
+        var at: Date
+    }
+
+    /// The change that waits for him in a file, where one does.
+    func held(_ path: String) -> FileConflict.Incoming? { conflicts[path]?.incoming }
+
+    /// The name of an agent by its pane, as the window knows it.
+    var nameOf: (String) -> String? = { _ in nil }
+    private(set) var watcher: ProjectWatcher?
+    private var who = Attributor()
+    /// Changes that no agent has claimed yet: where they were, for the flag that comes later.
+    private var unclaimed: [Int: Edit] = [:]
+    private var treeRefresh: Task<Void, Never>?
+    private var staleFolders: Set<String> = []
+
     /// Keys of the page that are the window's to act on.
     var onKey: (EditorKey, EditorReference?) -> Void = { _, _ in }
     /// The files that were open, so they open again.
     var onTabs: ([String], String?) -> Void = { _, _ in }
     private var loads: [String: Task<Void, Never>] = [:]
 
-    init(project: Project, bridge: EditorBridge?) {
+    /// `watches` is off in pictures and layout tests, which change nothing on disk.
+    init(project: Project, bridge: EditorBridge?, watches: Bool = true) {
         self.project = project
         self.bridge = bridge
         tree = TreeModel(root: project.root.path)
+        if watches {
+            let made = ProjectWatcher(root: project.root.path) { [weak self] batch in
+                Task { @MainActor in self?.take(batch) }
+            }
+            watcher = made
+            made.start()
+        }
         guard let bridge else {
             editor = .ready
             return
@@ -134,12 +190,15 @@ final class Workbench: ObservableObject {
 
     /// Shows a file, in a new tab where it has none.
     func open(_ path: String, line: Int? = nil, focus: Bool = true) {
+        // One name for one file, however it was asked for.
+        let path = PathKey.canonical(path)
         quickOpenShown = false
         tree.show(path)
         if let tab = tabs.first(where: { $0.id == path }) {
             select(tab.id, line: line, focus: focus)
             return
         }
+        look(path)
         withAnimation(Stage.Motion.ease(Stage.Motion.panel, reduced: Self.reduced)) {
             tabs.append(StageTab(id: path, name: (path as NSString).lastPathComponent))
         }
@@ -155,6 +214,8 @@ final class Workbench: ObservableObject {
                 self.tabs[at].body = .refused(why)
             case let .text(text):
                 self.tabs[at].body = .text
+                self.watcher?.track(path, text: text)
+                self.seenText[path] = text
                 let shows = self.active == path
                 self.bridge?.tell(.open(id: path, path: path, text: text, show: shows, line: line, focus: shows && focus)) { reply in
                     let ms = Int(Date().timeIntervalSince(began) * 1000)
@@ -167,7 +228,9 @@ final class Workbench: ObservableObject {
     func select(_ id: String, line: Int? = nil, focus: Bool = true) {
         guard let tab = tabs.first(where: { $0.id == id }) else { return }
         let changed = active != id
+        if changed { leave() }
         active = id
+        look(id)
         if changed { tabsChanged() }
         if tab.body == .text { bridge?.tell(.show(id: id, line: line, focus: focus)) }
     }
@@ -179,6 +242,10 @@ final class Workbench: ObservableObject {
         let wasText = tabs[at].body == .text
         withAnimation(Stage.Motion.ease(Stage.Motion.quick, reduced: Self.reduced)) { _ = tabs.remove(at: at) }
         dirty.remove(id)
+        conflicts[id] = nil
+        seenText[id] = nil
+        if comparing == id { comparing = nil }
+        watcher?.untrack(id)
         if wasText { bridge?.tell(.close(id: id)) }
         if active == id {
             active = nil
@@ -227,10 +294,302 @@ final class Workbench: ObservableObject {
             }
         case let .dirty(id, isDirty):
             if isDirty { dirty.insert(id) } else { dirty.remove(id) }
+            send(id, isDirty ? .typed : .untyped)
         case let .key(key, reference):
+            if key == .compare { return toggleCompare() }
+            if key == .escape { return endCompare() }
             onKey(key, reference)
-        case .log, .save, .followPaused, .focus, .cursor:
+        case .followPaused:
+            if follow != .off { followPaused = true }
+        case let .save(id, text, version, why):
+            save(id, text: text, version: version, byKey: why == "key")
+        case let .cursor(id, _, _, _):
+            // He moved in the file himself: he has seen it as it is now.
+            if id == active { saw(id) }
+        case .log, .focus:
             break
+        }
+    }
+
+    // MARK: What changed on disk
+
+    /// He has this file in front of him now, so its changes are seen.
+    private func look(_ path: String) {
+        if unseen[path] != nil { unseen[path] = nil }
+    }
+
+    /// He goes to another file. What this one holds now is what he saw of it last.
+    private func leave() {
+        guard let active, comparing != active else { return }
+        saw(active)
+    }
+
+    /// He has seen the file as it is on disk now: the next "what changed since I looked"
+    /// starts from here, and the quiet marks beside its lines go.
+    private func saw(_ path: String) {
+        guard let known = watcher?.knownText(path) else { return }
+        if seenText[path] != known {
+            seenText[path] = known
+            bridge?.tell(.seen(id: path))
+        }
+    }
+
+    // MARK: He and an agent in one file
+
+    /// One event for a file's state, and what it asks for is done.
+    private func send(_ path: String, _ event: FileConflict.Event) {
+        var state = conflicts[path] ?? FileConflict()
+        let effects = state.take(event)
+        if state != conflicts[path] { conflicts[path] = state == FileConflict() ? nil : state }
+        for effect in effects { run(effect, path) }
+    }
+
+    private func run(_ effect: FileConflict.Effect, _ path: String) {
+        switch effect {
+        case let .apply(text, _):
+            // What waited goes in now that his text is the saved one again.
+            bridge?.tell(.replace(id: path, text: text))
+        case let .replaceEditor(text):
+            bridge?.tell(.replace(id: path, text: text, force: true))
+            dirty.remove(path)
+        case .write:
+            guard let bridge else { return }
+            bridge.tell(.text(id: path)) { [weak self] reply in
+                guard let self, let text = reply.string("text") else { return }
+                self.write(path, text: text, version: reply.int("version") ?? 0)
+            }
+        case .nudge:
+            nudged = path
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Stage.Motion.wash))
+                if self?.nudged == path { self?.nudged = nil }
+            }
+        case let .compare(theirs):
+            comparing = path
+            bridge?.tell(.compare(id: path, original: theirs))
+        case .endCompare:
+            if comparing == path { comparing = nil }
+            bridge?.tell(.endCompare)
+        }
+    }
+
+    /// The bar's buttons, and their keys.
+    func takeTheirs(_ path: String? = nil) { if let path = path ?? active { send(path, .takeTheirs) } }
+    func keepMine(_ path: String? = nil) { if let path = path ?? active { send(path, .keepMine) } }
+
+    /// Command D. With a change that waits: his text beside theirs. Otherwise what
+    /// changed in the file since he last looked at it. Again, or Escape, ends it.
+    func toggleCompare() {
+        guard let path = active, activeTab?.body == .text else { return }
+        if comparing == path { return endCompare() }
+        if conflicts[path]?.incoming != nil { return send(path, .showDiff) }
+        guard let now = watcher?.knownText(path) else { return }
+        comparing = path
+        bridge?.tell(.compare(id: path, original: seenText[path] ?? now))
+    }
+
+    func endCompare() {
+        guard let path = comparing else { return }
+        if conflicts[path]?.comparing == true { return send(path, .hideDiff) }
+        comparing = nil
+        bridge?.tell(.endCompare)
+        saw(path)
+    }
+
+    /// The page gives his text to be written: he pressed Command S, or stopped typing.
+    private func save(_ path: String, text: String, version: Int, byKey: Bool) {
+        var state = conflicts[path] ?? FileConflict()
+        // The page knows of his typing before the app does.
+        if !state.dirty { _ = state.take(.typed) }
+        let effects = state.take(.saveAsked(byKey: byKey))
+        conflicts[path] = state
+        for effect in effects {
+            if effect == .write { write(path, text: text, version: version) } else { run(effect, path) }
+        }
+    }
+
+    /// Writes his text. Never over a change on disk that the app has not shown him yet.
+    private func write(_ path: String, text: String, version: Int) {
+        let known = watcher?.knownText(path)
+        let isGone = !FileManager.default.fileExists(atPath: path)
+        if !isGone, let known, case let .text(disk) = FileText.read(path), disk != known {
+            // Someone wrote a moment ago and the system has not said so yet.
+            watcher?.expect(path, text: disk)
+            send(path, .diskChanged(text: disk, agent: nil))
+            return
+        }
+        watcher?.expect(path, text: text)
+        do {
+            if isGone { try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true) }
+            // In place, so the file keeps its mode and its owner.
+            try Data(text.utf8).write(to: URL(fileURLWithPath: path))
+            send(path, .saved)
+            bridge?.tell(.saved(id: path, version: version))
+            seenText[path] = text
+        } catch {
+            if let known { watcher?.expect(path, text: known) }
+            let words = "\((path as NSString).lastPathComponent) could not be saved: \(error.localizedDescription) Your text stays in the editor."
+            writeFailures.append(words)
+            notice = words
+            Log.shared.error("could not write \(path): \(error)")
+        }
+    }
+
+    /// Whether the editor goes to where this pane wrote.
+    func follows(_ pane: String?) -> Bool {
+        guard !followPaused, let pane else { return false }
+        switch follow {
+        case .off: return false
+        case .any: return true
+        case let .agent(only): return only == pane
+        }
+    }
+
+    /// Command Shift F, and the eye: following goes on, or is switched off.
+    func toggleFollow() {
+        if follow == .off || followPaused {
+            if follow == .off { follow = .any }
+            followPaused = false
+            bridge?.tell(.follow(true))
+        } else {
+            follow = .off
+            bridge?.tell(.follow(false))
+        }
+    }
+
+    /// The eye of one agent: only it is followed, or everyone again.
+    func followOnly(_ pane: String) {
+        follow = follow == .agent(pane) && !followPaused ? .any : .agent(pane)
+        followPaused = false
+        bridge?.tell(.follow(true))
+    }
+
+    /// Goes to where an agent wrote last. False where it has not written here.
+    @discardableResult
+    func jump(to pane: String) -> Bool {
+        guard let edit = lastEdit[pane], FileManager.default.fileExists(atPath: edit.path) else { return false }
+        open(edit.path, line: edit.line)
+        return true
+    }
+
+    /// One batch of what changed on disk. What is open is put into the editor in
+    /// hunks, at once. The tree is read again once, a moment later.
+    func take(_ batch: DiskBatch) {
+        for line in batch.skipped { Log.shared.info("not watched: \(line)") }
+        if !batch.folders.isEmpty {
+            staleFolders.formUnion(batch.folders)
+            if treeRefresh == nil {
+                treeRefresh = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(80))
+                    guard let self else { return }
+                    self.treeRefresh = nil
+                    let folders = self.staleFolders
+                    self.staleFolders = []
+                    self.tree.refresh(folders)
+                }
+            }
+        }
+        for change in batch.changes { take(change) }
+    }
+
+    private func take(_ change: DiskChange) {
+        let path = change.path
+        let isOpen = tabs.contains { $0.id == path && $0.body == .text }
+        switch change.kind {
+        case .gone:
+            if isOpen { send(path, .diskDeleted) }
+            if unseen[path] != nil { unseen[path] = nil }
+        case let .refused(why):
+            if isOpen, path == active { notice = "\((path as NSString).lastPathComponent) changed on disk and can not be shown any more. \(why)" }
+        case .touched:
+            let found = who.changed(path, at: change.at)
+            let edit = Edit(path: path, line: 1, at: change.at)
+            if path != active { unseen[path, default: 0] += 1 }
+            if let pane = found.pane { wrote(pane, edit, isOpen: false) } else { unclaimed[found.id] = edit }
+        case let .text(new, diff):
+            let found = who.changed(path, at: change.at)
+            let edit = Edit(path: path, line: diff.lastLine ?? 1, at: change.at)
+            let name = found.pane.map { nameOf($0) ?? "an agent" }
+            if found.pane == nil { unclaimed[found.id] = edit }
+            guard isOpen else {
+                if let pane = found.pane { wrote(pane, edit, isOpen: false) }
+                return
+            }
+            let follows = follows(found.pane)
+            if follows, active != path { select(path, focus: false) }
+            if path != active { unseen[path, default: 0] += 1 }
+            if let pane = found.pane { lastEdit[pane] = edit }
+            // Over his unsaved text nothing is written: the change waits, and the bar is up.
+            var state = conflicts[path] ?? FileConflict()
+            let effects = state.take(.diskChanged(text: new, agent: name))
+            if state != conflicts[path] { conflicts[path] = state == FileConflict() ? nil : state }
+            for effect in effects {
+                if case .apply = effect { put(path, new, diff, agent: name, follow: follows, heard: change.at) } else { run(effect, path) }
+            }
+        }
+        if unclaimed.count > 200 { unclaimed = unclaimed.filter { change.at.timeIntervalSince($0.value.at) < Attributor.window } }
+    }
+
+    /// Puts a change into the editor's text. His unsaved text is never written over:
+    /// there the change waits for him.
+    private func put(_ path: String, _ new: String, _ diff: LineDiff.Result, agent: String?, follow: Bool, heard: Date) {
+        guard let bridge else { return }
+        let whole = diff.whole || diff.endsChanged
+        let command: EditorCommand = whole
+            ? .replace(id: path, text: new)
+            : .apply(id: path, edits: diff.edits, base: diff.base, agent: agent, follow: follow, animate: path == active)
+        bridge.tell(command) { [weak self] reply in
+            guard let self else { return }
+            if reply.ok {
+                Self.onScreen?(path, Date().timeIntervalSince(heard))
+                return
+            }
+            switch reply.reason {
+            case "dirty": self.hold(path, new, agent)
+            case "stale":
+                // The hunks did not fit what the page holds. It takes the text whole.
+                bridge.tell(.replace(id: path, text: new)) { [weak self] again in
+                    if again.reason == "dirty" { self?.hold(path, new, agent) }
+                }
+            default: break
+            }
+        }
+    }
+
+    /// The page had his typing before the app knew of it, and refused the change. It waits.
+    private func hold(_ path: String, _ text: String, _ agent: String?) {
+        send(path, .typed)
+        send(path, .diskChanged(text: text, agent: agent))
+    }
+
+    /// For the tests of smoothness: a change is on screen, so long after it was heard.
+    nonisolated(unsafe) static var onScreen: ((String, TimeInterval) -> Void)?
+
+    /// An agent wrote this. The editor goes there where it follows that agent.
+    private func wrote(_ pane: String, _ edit: Edit, isOpen: Bool) {
+        lastEdit[pane] = edit
+        guard follows(pane), !isOpen else { return }
+        open(edit.path, line: edit.line, focus: false)
+    }
+
+    /// New entries of the runtime's journal. A change that was seen before its agent
+    /// said so gets its name now.
+    func heard(_ entries: [JournalEntry]) {
+        for claim in who.take(entries) {
+            guard let edit = unclaimed.removeValue(forKey: claim.change) else { continue }
+            let isOpen = tabs.contains { $0.id == edit.path && $0.body == .text }
+            let follows = follows(claim.pane)
+            if isOpen {
+                if var state = conflicts[edit.path], state.incoming != nil {
+                    state.named(nameOf(claim.pane) ?? "an agent")
+                    conflicts[edit.path] = state
+                }
+                lastEdit[claim.pane] = edit
+                if follows, active != edit.path { select(edit.path, focus: false) }
+                bridge?.tell(.flag(id: edit.path, line: edit.line, name: nameOf(claim.pane) ?? "an agent", follow: follows))
+            } else {
+                wrote(claim.pane, edit, isOpen: false)
+            }
         }
     }
 
@@ -262,6 +621,13 @@ final class Workbench: ObservableObject {
     }
 
     // MARK: Fixed content for tests and pictures
+
+    func show(unseen: [String: Int] = [:], lastEdit: [String: Edit] = [:], follow: Follow = .any, paused: Bool = false) {
+        self.unseen = unseen
+        self.lastEdit = lastEdit
+        self.follow = follow
+        followPaused = paused
+    }
 
     func show(tabs: [StageTab], active: String?, dirty: Set<String> = [], editor: EditorPhase = .ready, index: [String] = []) {
         self.tabs = tabs
