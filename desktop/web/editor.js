@@ -251,9 +251,17 @@
     }
     var clean = !isDirty(file);
     file.ours = true;
-    model.pushStackElement();
-    model.pushEditOperations(null, operations, function () { return null; });
-    model.pushStackElement();
+    if (model.canUndo() || model.canRedo()) {
+      // He has typed in this file: the change is one step of its history, under which
+      // his own steps stay.
+      model.pushStackElement();
+      model.pushEditOperations(null, operations, function () { return null; });
+      model.pushStackElement();
+    } else {
+      // A file he never typed in keeps no history of what agents write. It would grow
+      // for as long as they work.
+      model.applyEdits(operations);
+    }
     file.ours = false;
     if (clean) { file.saved = model.getAlternativeVersionId(); }
     if (isActive && above !== 0) {
@@ -330,6 +338,11 @@
       return { range: new monaco.Range(clampLine(file, hunk.from), 1, to, 1), options: { isWholeLine: true, linesDecorationsClassName: 'oc-seen', zIndex: -1 } };
     });
     file.marks = file.marks.concat(model.deltaDecorations([], marks));
+    // The newest marks are kept. An agent that writes for an hour leaves no pile of them.
+    if (file.marks.length > marksMost) {
+      model.deltaDecorations(file.marks.slice(0, file.marks.length - marksMost), []);
+      file.marks = file.marks.slice(file.marks.length - marksMost);
+    }
     if (!washTimer && file.washes.length) { washTimer = setTimeout(tick, config.wash / STEPS); }
   }
 
@@ -616,6 +629,12 @@
     return { ok: true };
   }
 
+  function decorationCount() {
+    var all = 0;
+    files.forEach(function (file) { all += file.model.getAllDecorations().length; });
+    return all;
+  }
+
   function endMeasure() {
     var found = measure || { frames: [], work: [], keys: [], waited: [], handled: [], applies: [] };
     if (measure) { measure.on = false; }
@@ -623,7 +642,8 @@
     var heap = window.performance && performance.memory ? performance.memory.usedJSHeapSize : null;
     return {
       ok: true, frames: found.frames, work: found.work, keys: found.keys, waited: found.waited, handled: found.handled,
-      applies: found.applies, heap: heap,
+      applies: found.applies, heap: heap, decorations: decorationCount(), over: document.getElementById('over').childNodes.length,
+      typing: typing.length,
       models: monaco.editor.getModels().length, nodes: document.getElementsByTagName('*').length
     };
   }
@@ -631,6 +651,8 @@
   // Keys typed by a test, as the keyboard would send them.
   function typeText(m) {
     if (measure) { measure.key = performance.now(); }
+    // As a real key does: what he types himself stops the editor from following an agent.
+    pause('key');
     editor.trigger('keyboard', 'type', { text: m.text });
     return { ok: true };
   }
@@ -717,6 +739,7 @@
   var idleQuiet = 48;
   var busy = 0;
   var foldingMost = 5000;
+  var marksMost = 200;
 
   function installIdle() {
     if (typeof window.requestIdleCallback === 'function' && typeof window.cancelIdleCallback === 'function') { return; }
@@ -770,9 +793,24 @@
       monaco = window.monaco;
       try { registry = platform.Registry.as(utils.Extensions.ColorContribution); } catch (error) { log('the color registry was not found: ' + error); }
       // What a file means across the project is the language server's to say, later.
+      // Until then no language service runs at all: each would keep a copy of every open
+      // file in a worker of its own and be told of every change an agent makes.
       var quiet = { noSemanticValidation: true, noSyntaxValidation: true, noSuggestionDiagnostics: true };
-      monaco.languages.typescript.typescriptDefaults.setDiagnosticsOptions(quiet);
-      monaco.languages.typescript.javascriptDefaults.setDiagnosticsOptions(quiet);
+      var none = {
+        completionItems: false, hovers: false, documentSymbols: false, definitions: false, references: false, documentHighlights: false,
+        rename: false, diagnostics: false, documentRangeFormattingEdits: false, documentFormattingEdits: false, signatureHelp: false,
+        onTypeFormattingEdits: false, codeActions: false, inlayHints: false, colors: false, foldingRanges: false, selectionRanges: false,
+        links: false, tokens: true
+      };
+      [monaco.languages.typescript.typescriptDefaults, monaco.languages.typescript.javascriptDefaults].forEach(function (defaults) {
+        defaults.setDiagnosticsOptions(quiet);
+        defaults.setModeConfiguration(none);
+        defaults.setEagerModelSync(false);
+      });
+      [monaco.languages.json.jsonDefaults, monaco.languages.css.cssDefaults, monaco.languages.css.scssDefaults, monaco.languages.css.lessDefaults,
+        monaco.languages.html.htmlDefaults, monaco.languages.html.handlebarDefaults, monaco.languages.html.razorDefaults].forEach(function (defaults) {
+        if (defaults && defaults.setModeConfiguration) { defaults.setModeConfiguration(none); }
+      });
       editor = monaco.editor.create(document.getElementById('stage'), {
         model: null, automaticLayout: true, minimap: { enabled: false }, smoothScrolling: true, scrollBeyondLastLine: false,
         renderLineHighlight: 'none', cursorSmoothCaretAnimation: 'on', cursorBlinking: 'solid',

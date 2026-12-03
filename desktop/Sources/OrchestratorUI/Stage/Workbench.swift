@@ -451,6 +451,18 @@ final class Workbench: ObservableObject {
         }
     }
 
+    /// When following last took the editor to another file.
+    private var followedAt = Date.distantPast
+
+    /// Whether following may take the editor to this file now. It stays with one file
+    /// for a moment, so several agents that write at once do not make it jump.
+    private func mayGo(to path: String, at: Date) -> Bool {
+        if path == active { return true }
+        guard at.timeIntervalSince(followedAt) >= Stage.Motion.stay else { return false }
+        followedAt = at
+        return true
+    }
+
     /// Whether the editor goes to where this pane wrote.
     func follows(_ pane: String?) -> Bool {
         guard !followPaused, let pane else { return false }
@@ -532,7 +544,7 @@ final class Workbench: ObservableObject {
                 if let pane = found.pane { wrote(pane, edit, isOpen: false) }
                 return
             }
-            let follows = follows(found.pane)
+            let follows = follows(found.pane) && mayGo(to: path, at: change.at)
             if follows, active != path { select(path, focus: false) }
             if path != active { unseen[path, default: 0] += 1 }
             if let pane = found.pane { lastEdit[pane] = edit }
@@ -585,7 +597,7 @@ final class Workbench: ObservableObject {
     /// An agent wrote this. The editor goes there where it follows that agent.
     private func wrote(_ pane: String, _ edit: Edit, isOpen: Bool) {
         lastEdit[pane] = edit
-        guard follows(pane), !isOpen else { return }
+        guard follows(pane), !isOpen, mayGo(to: edit.path, at: edit.at) else { return }
         open(edit.path, line: edit.line, focus: false)
     }
 
@@ -595,7 +607,7 @@ final class Workbench: ObservableObject {
         for claim in who.take(entries) {
             guard let edit = unclaimed.removeValue(forKey: claim.change) else { continue }
             let isOpen = tabs.contains { $0.id == edit.path && $0.body == .text }
-            let follows = follows(claim.pane)
+            let follows = follows(claim.pane) && (!isOpen || mayGo(to: edit.path, at: edit.at))
             if isOpen {
                 if var state = conflicts[edit.path], state.incoming != nil {
                     state.named(nameOf(claim.pane) ?? "an agent")

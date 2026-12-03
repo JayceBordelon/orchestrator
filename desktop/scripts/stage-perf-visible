@@ -28,7 +28,8 @@ while [ "$(date +%s)" -lt "$end" ]; do
         try=$((try + 1))
         run="$HOME/.local/state/orchestrator-work/kept/ide/test-runs/visible-$(date +%Y-%m-%d-%H%M)-$commit"
         echo "$(date +%H:%M) the Mac is left alone and on the charger, run $try into $run"
-        ORCHESTRATOR_RT_TEST_VISIBLE=1 "$here/ide-test" --run "$run" --measures --filter "$filter" > "$run.summary" 2>&1
+        # A build folder of its own, so it never waits for a build of someone working in the checkout.
+        ORCHESTRATOR_RT_TEST_VISIBLE=1 "$here/ide-test" --run "$run" --measures --scratch-path "$here/../.build-visible" --filter "$filter" > "$run.summary" 2>&1
         status=$?
         log=$(ls "$run"/output-*.log 2>/dev/null | tail -1)
         skipped=$(grep -c "' skipped (" "$log" 2>/dev/null || echo 0)

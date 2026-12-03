@@ -183,4 +183,33 @@ final class WorkbenchTests: XCTestCase {
         }
         story.then("with the widest tree and rail, the editor keeps its least at every window width from 640 to 3000")
     }
+
+    func testFollowingStaysWithOneFileForAMomentWhenSeveralAgentsWriteAtOnce() throws {
+        let story = Story()
+        let root = try StageFixture.make()
+        let model = model()
+        model.openProject(root, bridge: nil)
+        let bench = try XCTUnwrap(model.workbench)
+        func path(_ name: String) -> String { PathKey.canonical(root.appendingPathComponent(name).path) }
+        let start = Date()
+        /// An agent's report and the change on disk it belongs to, so long after the start.
+        func writes(_ pane: String, _ name: String, at seconds: Double, seq: UInt64) {
+            let when = start.addingTimeInterval(seconds)
+            bench.heard([StageLiveTests.edited(seq, pane, path(name), at: when)])
+            bench.take(DiskBatch(changes: [DiskChange(path: path(name), kind: .touched, at: when)], folders: [], skipped: [], heard: when))
+        }
+        story.given("following whoever writes, and no file open")
+        story.when("scout writes cart.ts")
+        writes("scout", "src/cart.ts", at: 0, seq: 1)
+        story.expect(bench.active ?? "", path("src/cart.ts"), "the editor goes to cart.ts")
+        story.when("fixer writes types.ts 0.2 s later, and scout writes format.ts 0.4 s after the start")
+        writes("fixer", "src/types.ts", at: 0.2, seq: 2)
+        writes("scout", "src/format.ts", at: 0.4, seq: 3)
+        story.expect(bench.active ?? "", path("src/cart.ts"), "the editor stays with cart.ts: it does not jump between files several times a second")
+        story.expect(bench.unseen[path("src/types.ts")], 1, "the file it did not go to is marked as changed instead")
+        story.expect(bench.lastEdit["fixer"]?.path ?? "", path("src/types.ts"), "and the agent's row still knows where it wrote")
+        story.when("fixer writes README.md \(Stage.Motion.stay + 0.1) s after the editor last moved")
+        writes("fixer", "README.md", at: Stage.Motion.stay + 0.1, seq: 4)
+        story.expect(bench.active ?? "", path("README.md"), "now the editor goes on to that file")
+    }
 }
