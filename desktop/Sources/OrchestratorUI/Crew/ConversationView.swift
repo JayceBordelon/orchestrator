@@ -100,14 +100,17 @@ struct ConversationView: View {
 }
 
 /// The reply of the orchestrator as it is written. It looks as the finished reply
-/// does and has its id, so the finished one takes its place and nothing moves.
+/// does and stands where it will, so the finished one takes its place and nothing moves.
+/// Its view id is its own: text right after a tool result is block 0 of its message,
+/// the same id the finished reply has, and two views with one id in the lazy stack
+/// kept an old drawing, so a reply froze at its first words (Dec 3).
 struct LiveBlocksView: View {
     @ObservedObject var live: LiveFeed
     var grew: () -> Void
 
     var body: some View {
         ForEach(live.blocks) { block in
-            LiveText(text: block.text).frame(maxWidth: .infinity, alignment: .leading).id(block.id)
+            LiveText(text: block.text).frame(maxWidth: .infinity, alignment: .leading).id("live " + block.id)
         }
         .onChange(of: live.blocks.last?.text.count) { grew() }
     }
