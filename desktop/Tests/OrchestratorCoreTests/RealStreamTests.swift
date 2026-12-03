@@ -99,9 +99,10 @@ final class RealStreamTests: XCTestCase {
             if let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] { live.take(object) }
         }
         let lastLive = try XCTUnwrap(live.blocks.last)
-        let finished = try XCTUnwrap(said.first { $0.id == lastLive.id }, "the transcript names it \(lastLive.id)")
+        let message = String(lastLive.id.split(separator: " ").first ?? "")
+        let finished = try XCTUnwrap(said.last { $0.id.hasPrefix(message + " ") }, "the transcript has \(message)")
         XCTAssertEqual(finished.text, LiveReply.shown(lastLive.text))
-        XCTAssertTrue(live.pending(besides: Set(said.map(\.id))).isEmpty)
+        XCTAssertTrue(live.pending(besides: LiveReply.said(said)).isEmpty, "the finished reply takes the live one's place")
     }
 
     func testItsOwnQuestionTakesTheKeyOfTheApp() async throws {

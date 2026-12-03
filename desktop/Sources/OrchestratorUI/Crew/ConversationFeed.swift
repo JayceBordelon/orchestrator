@@ -7,7 +7,7 @@ import OrchestratorCore
 @MainActor
 public final class ConversationFeed: ObservableObject {
     @Published public private(set) var conversation = Conversation() {
-        didSet { live.said = Set(conversation.messages.suffix(60).map(\.id)) }
+        didSet { live.said = LiveReply.said(conversation.messages.suffix(60).map { $0 }) }
     }
     /// The reply while it is written. Its own object, so a token redraws only it.
     public let live = LiveFeed()

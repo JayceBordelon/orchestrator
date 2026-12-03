@@ -56,7 +56,8 @@ The orchestrator's reply shows as it is written. Its pane runs `orchestrator mas
 (`src/stream_master/`), which hosts Claude Code in print mode with stream-json and keeps
 every line of the stream in `master-live.jsonl` beside the runtime's socket. `LiveTail`
 follows that file with a file watch off the main thread and `LiveReply` builds each text
-block under the id the transcript reader gives the finished one ("message id, index").
+block of the reply, known by its message id and its text (the transcript writes thinking
+and text as lines of their own, so an index within the message is no key).
 `LiveFeed` tells the view at most every 33 ms, and `LiveBlocksView` draws each block in a
 hosting view of its own (`LiveText`), so the AppKit records of a changing text go with it.
 When the transcript has the block, the finished reply takes its place with the same text,
