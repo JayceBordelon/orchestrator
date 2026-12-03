@@ -176,7 +176,10 @@ enum TestHooks {
         guard window.isVisible, let wallpaper, wallpaper.isVisible,
             NSScreen.screens.first.map({ wallpaper.frame.contains($0.frame) }) == true,
             let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
-        else { return false }
+        else {
+            CaptureSession.why("window visible \(window.isVisible), backdrop \(wallpaper.map { "visible \($0.isVisible), \($0.frame)" } ?? "none"), screen \(NSScreen.screens.first?.frame ?? .zero)")
+            return false
+        }
         let screen = NSScreen.screens[0].frame
         let region = CGRect(
             x: window.frame.minX, y: screen.height - window.frame.maxY, width: window.frame.width,
@@ -189,7 +192,10 @@ enum TestHooks {
             else { return false }
             let mine = entry[kCGWindowOwnerPID as String] as? Int32 == getpid()
             let alpha = entry[kCGWindowAlpha as String] as? Double ?? 1
-            if !mine && alpha > 0 && rect.intersects(region) { return false }
+            if !mine && alpha > 0 && rect.intersects(region) {
+                CaptureSession.why("in front: \(entry[kCGWindowOwnerName as String] as? String ?? "?") layer \(entry[kCGWindowLayer as String] as? Int ?? 0) at \(rect)")
+                return false
+            }
         }
         return false
     }
@@ -202,10 +208,10 @@ enum TestHooks {
         // else is on the screen can not be in it.
         let byNumber = wallpaper == nil
         guard byNumber || nobodyIsHere() else {
-            return Log.shared.error("no picture: someone is at the Mac")
+            CaptureSession.why("no picture: someone is at the Mac"); return Log.shared.error("no picture: someone is at the Mac")
         }
         guard byNumber || ownsRegion(of: window) else {
-            return Log.shared.error("no picture: something else is in front of the test window")
+            CaptureSession.why("no picture: something else is in front of the test window"); return Log.shared.error("no picture: something else is in front of the test window")
         }
         let screen = NSScreen.screens[0].frame
         let file = NSTemporaryDirectory() + "orchestrator-test-\(getpid()).png"
@@ -216,16 +222,22 @@ enum TestHooks {
             "\(Int(window.frame.minX)),\(Int(screen.height - window.frame.maxY)),\(Int(window.frame.width)),\(Int(window.frame.height))",
             file,
         ]
+        let said = Pipe()
+        capture.standardError = said
         try? capture.run()
         capture.waitUntilExit()
+        if capture.terminationStatus != 0 || !FileManager.default.fileExists(atPath: file) {
+            let words = String(data: said.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            CaptureSession.why("screencapture status \(capture.terminationStatus), file \(FileManager.default.fileExists(atPath: file)), \(words.prefix(160))")
+        }
         defer { try? FileManager.default.removeItem(atPath: file) }
         // Something may have come in front while the picture was taken.
         guard byNumber || (ownsRegion(of: window) && nobodyIsHere()) else {
-            return Log.shared.error("picture thrown away: something came in front")
+            CaptureSession.why("picture thrown away: something came in front"); return Log.shared.error("picture thrown away: something came in front")
         }
         guard let data = FileManager.default.contents(atPath: file), let source = NSBitmapImageRep(data: data),
             let image = source.cgImage
-        else { return Log.shared.error("no picture of the window") }
+        else { CaptureSession.why("no picture of the window in the file"); return Log.shared.error("no picture of the window") }
         shots += 1
         var lines = ""
         for host in TerminalHost.live {
@@ -314,6 +326,11 @@ enum CaptureSession {
             await run(window, directory)
             leave(directory, "done")
         }
+    }
+
+    /// Why a picture was not taken, once each, into the report: the log goes with the home.
+    static func why(_ reason: String) {
+        if !report.contains("  no picture: \(reason)"), report.count < 400 { report.append("  no picture: \(reason)") }
     }
 
     private static func wait(_ seconds: Double) async { try? await Task.sleep(for: .milliseconds(Int(seconds * 1000))) }
