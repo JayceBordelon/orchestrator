@@ -125,8 +125,12 @@ final class FakeAgents: @unchecked Sendable {
                     seq += 1
                     return (files[index].path, files[index].pane, lines.joined(separator: "\n") + "\n", seq)
                 }
-                try? Data(text.utf8).write(to: URL(fileURLWithPath: path))
-                onWrite?(path, pane, number)
+                // A thread of its own has no pool that is emptied by itself: without this each
+                // write would leave its temporaries behind and the test would grow, not the app.
+                autoreleasepool {
+                    try? Data(text.utf8).write(to: URL(fileURLWithPath: path))
+                    onWrite?(path, pane, number)
+                }
                 count += 1
                 lock.withLock { writes = count }
             }
