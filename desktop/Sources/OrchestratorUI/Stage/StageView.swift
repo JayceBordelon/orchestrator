@@ -30,7 +30,7 @@ struct StageView: View {
                 bar
                 Hairline()
                 HStack(spacing: 0) {
-                    FileTreeView(bench: bench, tree: bench.tree)
+                    FileTreeView(bench: bench, tree: bench.tree, marks: bench.marks)
                         .frame(width: max(widths.tree, Stage.treeLeast), alignment: .leading)
                         .frame(width: widths.tree, alignment: .leading)
                         .clipped()
@@ -286,8 +286,8 @@ struct TabBar: View {
                 HStack(spacing: 0) {
                     ForEach(bench.tabs) { tab in
                         TabView(
-                            name: tab.name, path: bench.project.relative(tab.id), isShown: tab.id == bench.active,
-                            isDirty: bench.dirty.contains(tab.id), changes: bench.unseen[tab.id] ?? 0,
+                            id: tab.id, name: tab.name, path: bench.project.relative(tab.id), isShown: tab.id == bench.active,
+                            isDirty: bench.dirty.contains(tab.id), marks: bench.marks,
                             select: { bench.select(tab.id) }, close: { bench.close(tab.id) })
                             .id(tab.id)
                             .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -340,17 +340,19 @@ struct FollowControl: View {
 }
 
 struct TabView: View {
+    let id: String
     let name: String
     let path: String
     let isShown: Bool
     let isDirty: Bool
-    var changes = 0
+    @ObservedObject var marks: StageMarks
     let select: () -> Void
     let close: () -> Void
     @Environment(\.textScale) private var scale
     @State private var hover = false
 
     var body: some View {
+        let changes = marks.shown[id] ?? 0
         HStack(spacing: 6) {
             // An agent wrote in it and he has not looked yet.
             Circle().fill(Theme.accent).frame(width: 6, height: 6).opacity(changes > 0 ? 1 : 0)
@@ -396,6 +398,7 @@ struct TabView: View {
 struct FileTreeView: View {
     @ObservedObject var bench: Workbench
     @ObservedObject var tree: TreeModel
+    @ObservedObject var marks: StageMarks
     @Environment(\.textScale) private var scale
 
     var body: some View {
@@ -414,7 +417,7 @@ struct FileTreeView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(tree.rows) { row in
-                            FileRowView(row: row, isShown: row.entry.path == bench.active, scale: scale, changes: Self.changes(row, bench.unseen)) {
+                            FileRowView(row: row, isShown: row.entry.path == bench.active, scale: scale, changes: Self.changes(row, marks.shown)) {
                                 if row.entry.isFolder { tree.toggle(row.entry.path) } else { bench.open(row.entry.path) }
                             }
                             .equatable()
@@ -595,7 +598,7 @@ struct AgentInStage: View {
 
     var body: some View {
         if let bench {
-            Watching(bench: bench, model: model, row: row, scale: scale)
+            Watching(bench: bench, marks: bench.marks, model: model, row: row, scale: scale)
         } else {
             CompactAgentRow(row: row, selected: model.open.contains(row.id), scale: scale) { model.toggle(row.id) }
         }
@@ -603,15 +606,15 @@ struct AgentInStage: View {
 
     private struct Watching: View {
         @ObservedObject var bench: Workbench
+        @ObservedObject var marks: StageMarks
         let model: AppModel
         let row: AgentRow
         let scale: CGFloat
 
         var body: some View {
-            let edit = bench.lastEdit[row.id]
             CompactAgentRow(
                 row: row, selected: model.open.contains(row.id), scale: scale,
-                file: edit.map { bench.project.relative($0.path) },
+                file: marks.files[row.id].map { bench.project.relative($0) },
                 followed: bench.follow == .agent(row.id) && !bench.followPaused,
                 follow: { bench.followOnly(row.id) }
             ) {

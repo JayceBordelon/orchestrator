@@ -66,7 +66,14 @@ enum Presence {
     /// Asked for with `ORCHESTRATOR_RT_TEST_VISIBLE=1`, by `scripts/stage-perf-visible`.
     static let visibleAsked = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_TEST_VISIBLE"] == "1"
     /// How long the Mac must have been left alone before a window is shown on it.
-    static let patience = 600.0
+    static let patience = Double(ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_TEST_IDLE"] ?? "") ?? 600
+
+    /// A locked screen, or a display that sleeps, draws no window and counts no frames.
+    static var canBeSeen: Bool {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        let locked = session == nil || session?["CGSSessionScreenIsLocked"] as? Bool == true
+        return !locked && CGDisplayIsAsleep(CGMainDisplayID()) == 0
+    }
 }
 
 /// Writes files as agents do: so many edits a second, taking turns over a few files.
@@ -324,6 +331,7 @@ final class StagePerfTests: XCTestCase {
         let visible = Presence.visibleAsked
         if visible {
             guard Presence.onCharger else { throw XCTSkip("the Mac is not on the charger, so no window is shown and nothing is measured") }
+            guard Presence.canBeSeen else { throw XCTSkip("the screen is locked or asleep, so a window would not be drawn and no frame would be counted") }
             guard Presence.idle >= Presence.patience else {
                 throw XCTSkip("the person was at the Mac \(Int(Presence.idle)) s ago. A window is shown only after \(Int(Presence.patience)) s without a key or a move")
             }
@@ -358,6 +366,7 @@ final class StagePerfTests: XCTestCase {
         guard let best else { return }
         story.then("the best run is judged")
         story.expect(best.run.frames.count > Int(scenario.seconds * 40), "frames kept coming for the whole run, nothing stood still", actual: "\(best.run.frames.count) frames in \(scenario.seconds) s")
+        if visible, best.run.frames.count == 0 { return story.expect(false, "the window was drawn at all", actual: "no frame was counted, so the screen was not showing it and nothing was measured") }
         if best.run.typed > 0 {
             story.expect(best.run.keys.count >= best.run.typed * 9 / 10, "nearly every key was measured", actual: "\(best.run.keys.count) of \(best.run.typed)")
         }

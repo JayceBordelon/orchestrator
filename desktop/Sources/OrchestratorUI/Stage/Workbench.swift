@@ -85,6 +85,32 @@ final class TreeModel: ObservableObject {
     }
 }
 
+/// The marks of what agents wrote: which files have changes he has not seen, and where
+/// each agent wrote last.
+@MainActor
+final class StageMarks: ObservableObject {
+    /// The counts as they are, which grow with every write.
+    fileprivate(set) var unseen: [String: Int] = [:] {
+        didSet {
+            let capped = unseen.mapValues { min($0, 100) }
+            if capped != shown { shown = capped }
+        }
+    }
+    /// The counts as they are drawn: up to 99, then "99+". A file an agent writes all
+    /// the time stops being drawn anew once its count shows that.
+    @Published private(set) var shown: [String: Int] = [:]
+    /// Published only when an agent is in another file than before: the line and the
+    /// time change with every write and nothing that is drawn shows them.
+    @Published fileprivate(set) var files: [String: String] = [:]
+    fileprivate(set) var lastEdit: [String: Workbench.Edit] = [:]
+
+    fileprivate func set(_ edits: [String: Workbench.Edit]) {
+        lastEdit = edits
+        let now = edits.mapValues(\.path)
+        if now != files { files = now }
+    }
+}
+
 /// What the stage of one project shows: its tree, its tabs and its editor. Nothing here
 /// is known to the server.
 @MainActor
@@ -124,10 +150,19 @@ final class Workbench: ObservableObject {
     @Published private(set) var follow: Follow = .any
     /// He scrolled or clicked in the editor, so it stays where he is until he says go on.
     @Published private(set) var followPaused = false
+    /// What changes with every write of an agent. It is an object of its own, watched
+    /// only by the dots and the agents' rows, so a write does not draw the window again.
+    let marks = StageMarks()
     /// How many changes each file got that he has not looked at.
-    @Published private(set) var unseen: [String: Int] = [:]
+    private(set) var unseen: [String: Int] {
+        get { marks.unseen }
+        set { if marks.unseen != newValue { marks.unseen = newValue } }
+    }
     /// Where each agent wrote last: the file, the line, and when.
-    @Published private(set) var lastEdit: [String: Edit] = [:]
+    private(set) var lastEdit: [String: Edit] {
+        get { marks.lastEdit }
+        set { marks.set(newValue) }
+    }
     /// Where each open file stands between his text and what is on disk: a change that
     /// waits for him because he has unsaved text, or a file that is gone.
     @Published private(set) var conflicts: [String: FileConflict] = [:]
