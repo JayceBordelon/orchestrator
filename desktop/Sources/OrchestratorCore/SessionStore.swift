@@ -60,6 +60,16 @@ public final class SessionStore: ObservableObject {
     @Published public private(set) var masterState: AgentState = .unknown
     /// Entries that arrived while the app was looking.
     public var onTraffic: ([JournalEntry]) -> Void = { _ in }
+    /// Every report of an agent that it wrote a file, whatever the scope: a project's
+    /// window shows who wrote its files also when that agent works for another
+    /// orchestrator. The same report may be told twice.
+    public var onEdits: ([JournalEntry]) -> Void = { _ in }
+
+    /// The reports of edits among what the journal gave, of every workspace: the scope
+    /// of a window says whose agents it lists, not whose writes its files show.
+    public nonisolated static func edits(_ all: [JournalEntry], after: UInt64 = 0) -> [JournalEntry] {
+        all.filter { $0.kind == .edited && $0.atMs > after }
+    }
     private var wasRead = false
     private var seenUntil: UInt64?
     @Published public private(set) var journal: [JournalEntry] = []
@@ -329,6 +339,8 @@ public final class SessionStore: ObservableObject {
                 return
             }
             readUntil = all.last?.seq ?? readUntil
+            let edits = Self.edits(all, after: seenUntil ?? 0)
+            if hasHistory || seenUntil != nil, wasRead, !edits.isEmpty { onEdits(edits) }
             let entries = all.filter { asked.holds($0, projects: projectWorkspaces) }
             // What happened before the app looked is history, not traffic.
             if hasHistory || seenUntil != nil, wasRead { onTraffic(entries.filter { $0.atMs > seenUntil ?? 0 && !toldEarly.contains($0.seq) }) }
@@ -566,6 +578,8 @@ public final class SessionStore: ObservableObject {
                 newsAgain = false
                 let from = readUntil, asked = scope
                 guard let all = try? await api.history(after: from), from == readUntil, asked == scope else { continue }
+                let edits = Self.edits(all)
+                if !edits.isEmpty { onEdits(edits) }
                 let news = all.filter { asked.holds($0, projects: projectWorkspaces) && !toldEarly.contains($0.seq) }
                 if !news.isEmpty {
                     toldEarly.formUnion(news.map(\.seq))

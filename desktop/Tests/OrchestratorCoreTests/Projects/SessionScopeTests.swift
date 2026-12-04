@@ -107,6 +107,11 @@ final class SessionScopeTests: XCTestCase {
             ]
             story.expect(got, [home, alpha, beta], "a step of the pane \(pane.debugDescription) is held by [home, alpha, beta]")
         }
+        story.when("an agent of the home workspace (w2:p1) reports that it edited a file, and the window is on project w4")
+        let edit = JournalEntry(seq: 7, atMs: 50, kind: .edited, paneID: "w2:p1")
+        story.expect(SessionScope.project(workspaceID: "w4").holds(edit, projects: projects), false, "the step is not one of that window's own agents, so it is not listed there")
+        story.expect(SessionStore.edits([entry("w4:p1"), edit]).map(\.seq), [7], "but the report of the edit is given to the window all the same: its editor shows who wrote its files, whoever they work for")
+        story.expect(SessionStore.edits([edit], after: 50).isEmpty, "what happened before the app looked is not told as news")
         story.expect(SessionScope.workspace(ofPane: "w3:p2"), "w3", "the workspace is read from the pane's id")
         story.expect(SessionScope.workspace(ofPane: ":p2"), nil, "an id without a workspace has none")
     }

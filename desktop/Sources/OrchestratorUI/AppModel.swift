@@ -229,10 +229,10 @@ public final class AppModel: ObservableObject {
             // After the store has it, so what follows reads the new state.
             DispatchQueue.main.async { self?.orchestratorChanged(to: state) }
         }.store(in: &bag)
+        // What an agent wrote gets its name in the editor, whoever that agent works for.
+        store.onEdits = { [weak self] entries in self?.workbench?.heard(entries) }
         store.onTraffic = { [weak self] entries in
             guard let self else { return }
-            // What an agent wrote gets its name in the editor.
-            self.workbench?.heard(entries)
             let failed = Set(self.store.rows.filter { $0.state == .failed }.map(\.id))
             // What the person did themselves is in History only.
             for entry in entries where Self.isShown(entry) {

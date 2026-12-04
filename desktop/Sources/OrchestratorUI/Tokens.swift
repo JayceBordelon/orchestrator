@@ -506,7 +506,7 @@ enum Stage {
         static let autosave = 1.0
         /// Following stays with one file at least this long, so that several agents
         /// writing at once do not make the editor jump between their files.
-        static let stay = 1.5
+        static let stay = 1.0
         /// A tab that an agent's write opened stays this long after the last write to it.
         static let linger = 3.0
         /// After his key, click or wheel in the editor, following does not take it to

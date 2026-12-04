@@ -225,6 +225,53 @@ final class StageArrivalTests: XCTestCase {
         story.expect((rig.ask(.state()).values["decorations"] as? [Any])?.isEmpty == false, "and the changed line is marked")
     }
 
+    /// What Jayce saw on switch 9: an agent that works for another orchestrator edits
+    /// six files of the project, some seconds apart and some at once.
+    func testSixEditsOfAnAgentFromOutsideTheProjectEachComeToTheFrontAndAreFollowed() throws {
+        let story = Story()
+        let notes = (1...120).map { "note \($0)" }.joined(separator: "\n") + "\n"
+        let (rig, root) = try rig(story, ["notes.md": notes])
+        defer { rig.close() }
+        func path(_ name: String) -> String { root.appendingPathComponent(name).path }
+        let cart = path("src/cart.ts"), notesPath = path("notes.md"), format = path("src/format.ts"), checkout = path("src/checkout.ts"), readme = path("README.md")
+        let pane = "w2:p1"
+        story.expect(rig.model.store.rows.contains { $0.id == pane }, false, "the pane \(pane) is no agent of this window: it works for another orchestrator")
+        story.given("notes.md open by him, 120 lines, and he touches nothing")
+        rig.open("notes.md")
+        var seq: UInt64 = 0
+        /// One edit, and what must hold a moment after it.
+        func edit(_ step: String, _ file: String, _ text: String, line: Int?) throws {
+            seq += 1
+            story.when(step)
+            let began = Date()
+            try agentWrites(rig, seq, pane, file, text)
+            story.wait(for: "\((file as NSString).lastPathComponent) to be in front", seconds: Stage.Motion.stay + 3) {
+                rig.bench.active == file && rig.bench.tabs.first { $0.id == file }?.body == .text
+            }
+            story.note(String(format: "in front %.0f ms after the write", Date().timeIntervalSince(began) * 1000))
+            story.wait(for: "the page to show it with the text on disk", seconds: 5) { rig.ask(.state()).string("active") == file && self.text(rig, file) == text }
+            if let line {
+                rig.turn(0.6)
+                let seen = inView(rig, line)
+                story.expect(seen.0, "line \(line), where the change is, is in view", actual: seen.1)
+            }
+        }
+        var lines = notes.components(separatedBy: "\n")
+        try edit("1. it writes the whole body of src/cart.ts", cart, "export const total = (items) => items.reduce((sum, it) => sum + it.price * it.qty, 0);\n", line: nil)
+        rig.turn(2.0)
+        lines.replaceSubrange(98..<104, with: ["note 99, rewritten", "and one more line"])
+        try edit("2. two seconds later it removes and adds around line 99 of notes.md", notesPath, lines.joined(separator: "\n"), line: 99)
+        rig.turn(2.0)
+        try edit("3. two seconds later it changes line 1 of src/format.ts", format, "export const money = (n: number) => `${n.toFixed(2)} EUR`;\n", line: 1)
+        rig.turn(1.0)
+        lines.removeSubrange(2..<5)
+        try edit("4. a second later it removes lines 3 to 5 of notes.md, back at the top", notesPath, lines.joined(separator: "\n"), line: 3)
+        try edit("5. at once it writes the new file src/checkout.ts", checkout, "export const checkout = () => fetch(\"/pay\");\n", line: 1)
+        try edit("6. at once it appends a section to README.md", readme, StageFixture.files["README.md"]! + "\n## More\n\nA new section.\n", line: 6)
+        story.expect(rig.bench.followPaused, false, "following was on all the time")
+        story.expect(isTab(rig, notesPath), "his own tab, notes.md, is still there")
+    }
+
     func testWithFollowingSwitchedOffNothingOpensByItself() throws {
         let story = Story()
         let (rig, root) = try rig(story)

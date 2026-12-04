@@ -192,6 +192,10 @@ final class Workbench: ObservableObject {
 
     /// The name of an agent by its pane, as the window knows it.
     var nameOf: (String) -> String? = { _ in nil }
+    /// The names the journal gave with the reports of edits, for agents this window has no row of.
+    private var names: [String: String] = [:]
+    /// What an agent is called in the editor.
+    private func called(_ pane: String) -> String { nameOf(pane) ?? names[pane] ?? "an agent" }
     private(set) var watcher: ProjectWatcher?
     private var who = Attributor()
     /// Changes that no agent has claimed yet: where they were, for the flag that comes later.
@@ -210,7 +214,7 @@ final class Workbench: ObservableObject {
     /// Gives the page what changed in a file that is behind, as hunks from what the page
     /// holds, so that it comes to the front with the wash on everything he has not seen
     /// and the lines typing in.
-    private func catchUp(_ path: String) {
+    private func catchUp(_ path: String, follow: Bool = false) {
         guard let entry = behind.removeValue(forKey: path), let bridge else { return }
         guard let held = pageText[path], held.utf8.count <= FileText.most else {
             pageText[path] = entry.text
@@ -221,7 +225,7 @@ final class Workbench: ObservableObject {
         }
         let diff = LineDiff.edits(from: held, to: entry.text)
         trace?.note("caught up", ["path": path, "agent": entry.agent ?? ""])
-        put(path, entry.text, diff, agent: entry.agent, follow: false, heard: Date())
+        put(path, entry.text, diff, agent: entry.agent, follow: follow, heard: Date())
     }
 
     /// Every file that is behind gets its newest text now, for what reads the page's
@@ -441,7 +445,7 @@ final class Workbench: ObservableObject {
     }
 
     /// `his` is false where the editor goes to a file by itself, after an agent.
-    func select(_ id: String, line: Int? = nil, focus: Bool = true, his: Bool = true) {
+    func select(_ id: String, line: Int? = nil, focus: Bool = true, his: Bool = true, follow: Bool = false) {
         guard let tab = tabs.first(where: { $0.id == id }) else { return }
         if his { self.his(id) }
         let changed = active != id
@@ -453,7 +457,7 @@ final class Workbench: ObservableObject {
         if tab.body == .text {
             // Shown first, so what it missed comes in before his eyes.
             bridge?.tell(.show(id: id, line: line, focus: focus))
-            catchUp(id)
+            catchUp(id, follow: follow)
         }
     }
 
@@ -768,9 +772,33 @@ final class Workbench: ObservableObject {
         if path == active { return true }
         // Never away from a file he is at work in: his next key would land elsewhere.
         if let active, dirty.contains(active) || at.timeIntervalSince(handAt) < Stage.Motion.hands { return false }
-        guard at.timeIntervalSince(followedAt) >= Stage.Motion.stay else { return false }
+        let since = at.timeIntervalSince(followedAt)
+        guard since >= Stage.Motion.stay else {
+            // It comes to the front as soon as the editor may leave the file it is with.
+            comesNext(path, in: Stage.Motion.stay - since)
+            return false
+        }
         followedAt = at
+        next?.cancel()
+        next = nil
         return true
+    }
+
+    /// The file that waits to come to the front, the newest one that had to wait.
+    private var next: Task<Void, Never>?
+
+    private func comesNext(_ path: String, in seconds: Double) {
+        next?.cancel()
+        next = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0.01, seconds)))
+            guard let self, !Task.isCancelled else { return }
+            self.next = nil
+            guard self.follow != .off, !self.followPaused, self.active != path, self.tabs.contains(where: { $0.id == path }) else { return }
+            if let active = self.active, self.dirty.contains(active) || Date().timeIntervalSince(self.handAt) < Stage.Motion.hands { return }
+            self.followedAt = Date()
+            self.select(path, focus: false, his: false, follow: true)
+            self.trace?.note("followed", ["path": path, "later": true])
+        }
     }
 
     /// Whether the editor goes to where this pane wrote.
@@ -854,7 +882,7 @@ final class Workbench: ObservableObject {
         case let .text(new, diff):
             let found = who.changed(path, at: change.at)
             let edit = Edit(path: path, line: diff.lastLine ?? 1, at: change.at)
-            let name = found.pane.map { nameOf($0) ?? "an agent" }
+            let name = found.pane.map { called($0) }
             if found.pane == nil { unclaimed[found.id] = edit }
             guard isOpen else {
                 let before = offText[path]
@@ -942,7 +970,7 @@ final class Workbench: ObservableObject {
     /// where the editor may go there now, else behind what is in front.
     private func wrote(_ pane: String, _ edit: Edit, before: String? = nil) {
         lastEdit[pane] = edit
-        let name = nameOf(pane) ?? "an agent"
+        let name = called(pane)
         trace?.note("wrote", ["path": edit.path, "agent": name])
         let waited = beforeUnclaimed.removeValue(forKey: edit.path)
         guard follows(pane) else { return }
@@ -960,20 +988,21 @@ final class Workbench: ObservableObject {
     /// New entries of the runtime's journal. A change that was seen before its agent
     /// said so gets its name now.
     func heard(_ entries: [JournalEntry]) {
+        for entry in entries { if let name = entry.name, !name.isEmpty { names[entry.paneID] = name } }
         for claim in who.take(entries) {
             guard let edit = unclaimed.removeValue(forKey: claim.change) else { continue }
             let isOpen = tabs.contains { $0.id == edit.path && $0.body == .text }
             let follows = follows(claim.pane) && (!isOpen || mayGo(to: edit.path, at: edit.at))
             if isOpen {
-                if behind[edit.path] != nil, behind[edit.path]?.agent == nil { behind[edit.path]?.agent = nameOf(claim.pane) ?? "an agent" }
+                if behind[edit.path] != nil, behind[edit.path]?.agent == nil { behind[edit.path]?.agent = called(claim.pane) }
                 if var state = conflicts[edit.path], state.incoming != nil {
-                    state.named(nameOf(claim.pane) ?? "an agent")
+                    state.named(called(claim.pane))
                     conflicts[edit.path] = state
                 }
                 lastEdit[claim.pane] = edit
                 if follows, active != edit.path { select(edit.path, focus: false, his: false) }
-                bridge?.tell(.flag(id: edit.path, line: edit.line, name: nameOf(claim.pane) ?? "an agent", follow: follows))
-                trace?.note("named", ["path": edit.path, "agent": nameOf(claim.pane) ?? "an agent", "line": edit.line])
+                bridge?.tell(.flag(id: edit.path, line: edit.line, name: called(claim.pane), follow: follows))
+                trace?.note("named", ["path": edit.path, "agent": called(claim.pane), "line": edit.line])
             } else {
                 wrote(claim.pane, edit)
             }

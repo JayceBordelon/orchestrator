@@ -186,7 +186,11 @@ commands of the menu act on the window in front.
   editor goes back to where he was. A tab he opened, clicked, moved in or typed in is
   his and never leaves by itself. The agents' tabs are not among those that open again
   next time. Only a write that an agent's `edited` entry claims opens a tab: a checkout
-  or a build that writes a hundred files opens none.
+  or a build that writes a hundred files opens none. The reports of edits reach every
+  window whatever its scope (`SessionStore.onEdits`), so a project's editor also shows the
+  writes of an agent that works for another orchestrator. A file that had to wait behind
+  because the editor stays with one file for a moment comes to the front when that moment
+  is over (`comesNext`).
 - What changes with every write (`StageMarks`: the counts of unseen changes, the file an
   agent is in) is an object of its own, watched by the dots and the agents' rows and
   published only when what is drawn changes. A write never draws the window again.
