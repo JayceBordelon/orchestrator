@@ -187,12 +187,15 @@ final class StageRig {
         view.appearance?.performAsCurrentDrawingAppearance { view.cacheDisplay(in: view.bounds, to: image) }
         guard let web = bench.bridge?.view, web.window != nil, web.alphaValue > 0, !web.isHiddenOrHasHiddenAncestor else { return image }
         var shown = true
-        var ancestor: NSView? = web
+        var ancestor: NSView? = web.superview
         while let current = ancestor {
             if current.alphaValue < 0.5 { shown = false }
             ancestor = current.superview
         }
         guard shown else { return image }
+        // The page as far as it has faded in, and the picture of its look before over it
+        // while that fades.
+        let fraction = web.alphaValue, cover = bench.bridge?.cover
         var snap: NSImage?
         var done = false
         web.takeSnapshot(with: nil) { found, _ in
@@ -206,7 +209,8 @@ final class StageRig {
         NSGraphicsContext.current = context
         // The bitmap's origin is at its foot.
         let rect = view.isFlipped ? NSRect(x: frame.minX, y: view.bounds.height - frame.maxY, width: frame.width, height: frame.height) : frame
-        snap.draw(in: rect)
+        snap.draw(in: rect, from: .zero, operation: .sourceOver, fraction: fraction)
+        if let cover, let old = cover.image { old.draw(in: rect, from: .zero, operation: .sourceOver, fraction: cover.alphaValue) }
         NSGraphicsContext.restoreGraphicsState()
         return image
     }

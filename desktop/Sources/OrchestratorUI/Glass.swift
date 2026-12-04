@@ -90,9 +90,38 @@ class MainWindow: NSWindow {
     /// A new window comes in: it fades up on the curve as it comes to the front, so
     /// the stage and its rail are never seen to pop in. At once with motion reduced.
     func comeIn(reduced: Bool) {
-        alphaValue = reduced ? 1 : 0
+        fadeIn(reduced: reduced)
         makeKeyAndOrderFront(nil)
+    }
+
+    func fadeIn(reduced: Bool) {
+        alphaValue = reduced ? 1 : 0
         Stage.Motion.fade(self, to: 1, Stage.Motion.panel, reduced: reduced)
+    }
+
+    private var lookWatch: NSKeyValueObservation?
+
+    /// Light and dark cross over in the whole window, the editor's page with it.
+    func watchLook() {
+        lookWatch = observe(\.effectiveAppearance, options: [.old, .new]) { window, change in
+            guard change.oldValue?.name != change.newValue?.name else { return }
+            MainActor.assumeIsolated {
+                window.crossLook(reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, seen: window.occlusionState.contains(.visible))
+            }
+        }
+    }
+
+    /// What was drawn in the look before fades into what is drawn in the new one, in
+    /// the time of a panel on the curve. Core Animation does it, SwiftUI draws nothing
+    /// more. Not where nobody sees it, and not with motion reduced.
+    func crossLook(reduced: Bool, seen: Bool) {
+        guard seen, !reduced, !Stage.Motion.still, let layer = contentView?.layer else { return }
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = Stage.Motion.panel
+        fade.timingFunction = Stage.Motion.timing
+        // Core Animation keeps every transition under this one key.
+        layer.add(fade, forKey: kCATransition)
     }
 
     override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect {
