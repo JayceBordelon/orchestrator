@@ -119,20 +119,33 @@ final class StageGrowthTests: XCTestCase {
         let began = Date()
         while Date().timeIntervalSince(began) < seconds {
             spin(step)
-            let page = autoreleasepool { () -> EditorReply in
-                _ = rig.ask(.startMeasure())
-                return rig.ask(.endMeasure)
+            // In a pool of its own: what the counting reads (the tools' whole output) would else
+            // stay until the test ends and be counted as the app's.
+            var failed = false
+            autoreleasepool {
+                let page = autoreleasepool { () -> EditorReply in
+                    _ = rig.ask(.startMeasure())
+                    return rig.ask(.endMeasure)
+                }
+                guard let dependencies = Self.dependencies(pid), let footprint = Self.footprint(pid) else {
+                    failed = true
+                    return
+                }
+                let sample = Sample(
+                    at: Date().timeIntervalSince(began), dependencies: dependencies, footprint: footprint, views: Self.views(rig.view),
+                    page: Self.footprint(pagePid()) ?? 0, nodes: page.int("nodes") ?? 0, models: page.int("models") ?? 0)
+                samples.append(sample)
+                // For a look from outside at what grew: the heap by class and the memory map, kept as files.
+                if let folder = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_TEST_RUN"], samples.count % 5 == 1 {
+                    let name = String(format: "%04.0f", sample.at)
+                    try? Self.tool("/usr/bin/heap", ["\(pid)"]).write(toFile: "\(folder)/heap-\(name).txt", atomically: true, encoding: .utf8)
+                    try? Self.tool("/usr/bin/vmmap", ["-summary", "\(pid)"]).write(toFile: "\(folder)/vmmap-\(name).txt", atomically: true, encoding: .utf8)
+                }
+                story.note(String(format: "at %4.0f s: %d dependency records, app %d MB, %d views, page %d MB, %d nodes, %d models, %d writes so far, %d decorations, %d over, %d typing",
+                    sample.at, sample.dependencies, sample.footprint, sample.views, sample.page, sample.nodes, sample.models, agents.writes,
+                    page.int("decorations") ?? -1, page.int("over") ?? -1, page.int("typing") ?? -1) + ", \(bench.renewals) renewals of the page, \(Self.pages(pid)) pages alive")
             }
-            guard let dependencies = Self.dependencies(pid), let footprint = Self.footprint(pid) else {
-                throw XCTSkip("heap or footprint gave nothing for this process, so nothing can be counted here")
-            }
-            let sample = Sample(
-                at: Date().timeIntervalSince(began), dependencies: dependencies, footprint: footprint, views: Self.views(rig.view),
-                page: Self.footprint(pagePid()) ?? 0, nodes: page.int("nodes") ?? 0, models: page.int("models") ?? 0)
-            samples.append(sample)
-            story.note(String(format: "at %4.0f s: %d dependency records, app %d MB, %d views, page %d MB, %d nodes, %d models, %d writes so far, %d decorations, %d over, %d typing",
-                sample.at, sample.dependencies, sample.footprint, sample.views, sample.page, sample.nodes, sample.models, agents.writes,
-                page.int("decorations") ?? -1, page.int("over") ?? -1, page.int("typing") ?? -1) + ", \(bench.renewals) renewals of the page, \(Self.pages(pid)) pages alive")
+            if failed { throw XCTSkip("heap or footprint gave nothing for this process, so nothing can be counted here") }
         }
         agents.stop()
         story.expect(samples.count >= 3, "there are at least three samples to compare", actual: "\(samples.count)")
