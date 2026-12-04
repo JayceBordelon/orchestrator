@@ -264,6 +264,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         window.isRestorable = true
         window.identifier = NSUserInterfaceItemIdentifier(name)
         window.contentView = NSHostingView(rootView: MainView(model: model))
+        window.watchLook()
         window.delegate = self
         window.placeButtons()
         window.center()

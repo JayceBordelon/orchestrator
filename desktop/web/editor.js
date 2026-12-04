@@ -544,11 +544,13 @@
     glide = { at: from, frame: 0 };
     function step(now) {
       if (began === null) { began = now; }
-      var t = Math.min((now - began) / config.panel, 1);
+      // Tests hold it at a share of its time to look at the frame in the middle.
+      var held = typeof window.__ocHeld === 'number';
+      var t = held ? window.__ocHeld : Math.min((now - began) / config.panel, 1);
       var at = from + (to - from) * ease(t);
       editor.setScrollTop(at, 1);
       record.frames.push(Math.round(editor.getScrollTop()));
-      if (t < 1 && glide) { glide.at = at; glide.frame = requestAnimationFrame(step); } else { glide = null; }
+      if ((t < 1 || held) && glide) { glide.at = at; glide.frame = requestAnimationFrame(step); } else { glide = null; }
     }
     glide.frame = requestAnimationFrame(step);
     return true;
