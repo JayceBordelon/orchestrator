@@ -1,0 +1,24 @@
+#!/bin/bash
+# Scenario K: icon themes. Search Open VSX for vscode-icons, install it (timed), the tree with
+# it in dark and light and at large text, back to Material, remove it, and a theme that fails
+# (a search with no hits, and an extension that is no icon theme). Reaches open-vsx.org only.
+. "$(dirname "${BASH_SOURCE[0]}")/uxtest-lib.sh"; . "$UX/env"
+settings_shot() { rm -f "$trace/picture-$1.png"; tell "settings $1 ${2:-560}"; for _ in $(seq 100); do [ -s "$trace/picture-$1.png" ] && break; sleep 0.1; done; cp "$trace/picture-$1.png" "$shots/$1.png" && echo "$shots/$1.png"; }
+icons() { ask icons "icons $*" | python3 -c 'import json,sys; r=json.load(sys.stdin)["reply"]; s=r["search"]; r["search"]=s if isinstance(s,str) or isinstance(s,dict) else [h["id"] for h in s][:3]; print(json.dumps(r))'; }
+tell "open src/cart.ts" "open src/ui/View1.tsx" "open package.json"; sleep 1.5
+icons find vscode-icons >/dev/null; sleep 3; icons state
+a=$(now); tell "icons install 0"; sleep 0.3; settings_shot K2-installing
+for _ in $(seq 120); do icons state | grep -q '"installing": \[\]' && break; sleep 0.5; done
+echo "install took $(python3 -c "print(round($(now)-$a,1))") s"; icons state
+sleep 1; settings_shot K3-installed; shot K4-tree-vscode-icons-dark
+tell "look light"; sleep 2; shot K5-tree-vscode-icons-light; settings_shot K5b-settings-light
+tell "text 1.6"; sleep 2; shot K6-tree-large-text-light; settings_shot K6b-settings-large-text 560
+tell "text 1" "look dark"; sleep 2
+tell "icons use material"; sleep 1.5; shot K7-back-to-material
+id=$(icons state | python3 -c 'import json,sys; print((json.load(sys.stdin)["installed"] or [""])[0])')
+tell "icons remove $id"; sleep 1.5; icons state; settings_shot K8-removed
+icons find zzqqxx-no-such-theme >/dev/null; sleep 3; icons state; settings_shot K9-no-hits
+icons find prettier >/dev/null; sleep 3; icons state
+# A search hit that names no icon theme in its title (a formatter that ships one): installs, then removed.
+tell "icons install 1"; sleep 6; icons state; settings_shot K10-formatter-hit
+id=$(icons state | python3 -c 'import json,sys; print((json.load(sys.stdin)["installed"] or [""])[0])'); tell "icons remove $id"; sleep 1; icons state

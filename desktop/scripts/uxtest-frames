@@ -1,0 +1,28 @@
+#!/bin/bash
+# Smoothness: the editor page's own frame times (requestAnimationFrame gaps, its measure of
+# startMeasure/endMeasure) while scout lands 20 edits in 4 s on the file in front, and the app's
+# main thread gaps over the same time. Prints p50, p95, p99, max and frames over 25 and 50 ms.
+. "$(dirname "${BASH_SOURCE[0]}")/uxtest-lib.sh"; . "$UX/env"
+reset_project; sleep 2
+tell "open src/big.ts"; sleep 2
+n=$(ls "$trace"/reply-frames-*.json 2>/dev/null | wc -l | tr -d ' '); tell frames; sleep 0.5
+tell 'page m0 {"type":"startMeasure"}'; sleep 0.5
+for i in $(seq 1 20); do
+    line=$(( (i * 277) % 5900 + 50 ))
+    sub scout src/big.ts "s.replace('value$(printf %04d $line) = $line * 2;', 'value$(printf %04d $line) = $line * 9; // burst $i')"
+    sleep 0.15
+done
+sleep 1.5
+ask m1 'page m1 {"type":"endMeasure"}' > "$UX/measure.json"
+m=$(ls "$trace"/reply-frames-*.json | wc -l | tr -d ' '); tell frames; sleep 1
+python3 - "$UX/measure.json" "$trace/reply-frames-$((m + 1)).json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["reply"]
+f = sorted(r["frames"])
+q = lambda p: f[min(len(f) - 1, int(len(f) * p))]
+print(f"editor page: {len(f)} frames, p50 {q(.5):.1f} ms, p95 {q(.95):.1f}, p99 {q(.99):.1f}, max {f[-1]:.1f}, over 25 ms {sum(x > 25 for x in f)}, over 50 ms {sum(x > 50 for x in f)}")
+w = sorted(r["work"]) or [0]
+print(f"page work per frame: p50 {w[len(w)//2]:.1f} ms, max {w[-1]:.1f} ms, decorations {r['decorations']}, models {r['models']}")
+try: print("app main thread:", json.load(open(sys.argv[2]))["reply"])
+except Exception as e: print("app frames missing", e)
+PY

@@ -1,0 +1,21 @@
+#!/bin/bash
+# Scenario C: he types in notes.ts (not saved, a key every half second) and scout edits the
+# same file. The choice bar, side by side, then: C1 he stops typing and does nothing (does
+# the editor's own save write over scout's change?), C2 he takes theirs, C3 keeps his.
+. "$(dirname "${BASH_SOURCE[0]}")/uxtest-lib.sh"; . "$UX/env"
+reset_project; sleep 2
+f=src/notes.ts
+t0=$(now)
+tell "type $f"; sleep 3
+sub scout $f "s + 'notes.push(\"from scout\");\n'"
+sleep 1; shot C-choice-bar
+state > "$UX/c-state1.json"; cat "$UX/c-state1.json"
+sleep 2; tell "stop"; echo "C1: he stopped typing at $(python3 -c "print(round($(now)-$t0,1))") s"
+sleep 4; shot C1-after-stop-4s
+echo "disk after he stopped:"; cat "$PROJECT/$f"
+tell dump; sleep 1; python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); [print(k.split("/repo/")[1], {x: (v[x][:120] if isinstance(v[x], str) else v[x]) for x in v}) for k, v in d["files"].items()]' "$trace/dump-1.json" 2>/dev/null || ls "$trace"
+tell "choice compare"; sleep 1.5; shot C-compare
+tell "choice end"; sleep 1
+tell "choice theirs"; sleep 1.5; shot C2-took-theirs
+echo "disk after theirs:"; cat "$PROJECT/$f"
+since "$t0" | grep -vE " ux "

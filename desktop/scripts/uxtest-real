@@ -1,0 +1,35 @@
+#!/bin/bash
+# The realistic run: one real Claude Code agent (Haiku, the stream host the runtime starts as
+# "orchestrator master") builds a small feature in shop: a new folder with two files, edits to
+# two files, a removal and a rename. Its hook comes from the project's .claude/settings.json.
+# Pictures every 2 s while it works, the trace at the end. A few small Haiku turns.
+. "$(dirname "${BASH_SOURCE[0]}")/uxtest-lib.sh"; . "$UX/env"
+reset_project; sleep 2
+mkdir -p "$PROJECT/.claude"; cp "$UX/hook/settings.json" "$PROJECT/.claude/settings.json"
+tell "open README.md"; sleep 1
+status() { o agent list 2>/dev/null | python3 -c 'import json,sys
+for a in json.load(sys.stdin)["result"]["agents"]:
+    if sys.argv[1] in (a.get("name"), a.get("pane_id")): print(a.get("agent_status",""))' "$1" | head -1; }
+if ! grep -q "^builder " "$UX/agents"; then
+    pane=$(o pane split "$MASTER" --direction right --cwd "$PROJECT" --no-focus | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["pane"]["pane_id"])')
+    sleep 1
+    o pane run "$pane" "orchestrator master --model haiku --setting-sources project,local --dangerously-skip-permissions" >/dev/null
+    for _ in $(seq 240); do case "$(status "$pane")" in idle|done) break ;; esac; sleep 0.5; done
+    o agent rename "$pane" builder >/dev/null
+    echo "builder $pane" >> "$UX/agents"
+fi
+echo "builder is $(status builder)"
+t0=$(now)
+o agent prompt builder "Do exactly this with your Write and Edit tools, one step at a time, no questions, no other commands except the two named. 1) Write src/payments/stripe.ts with a function charge(amount: number) that returns { ok: true, amount }. 2) Write src/payments/index.ts that re-exports charge from ./stripe. 3) Edit src/cart.ts: add 'export const TAX_RATE = 0.0825;' above total and make total return subtotal(items) * (1 + TAX_RATE). 4) Edit src/api/checkout.ts: throw new Error(\"empty cart\") first thing in checkout when cart.items is empty. 5) Run with Bash: rm docs/page3.md 6) Run with Bash: git mv src/format.ts src/money.ts 7) Edit src/money.ts: add 'export const cents = (n: number) => Math.round(n * 100);' at the end. Then answer done." >/dev/null
+sleep 3
+n=0
+while [ $n -lt 90 ]; do
+    n=$((n + 1))
+    [ $((n % 4)) = 0 ] && shot "R-$(printf %02d $n)" >/dev/null
+    case "$(status builder)" in idle|done) [ $n -gt 6 ] && break ;; blocked) echo "builder asks something, not answered"; break ;; esac
+    sleep 0.5
+done
+sleep 5; shot R-end
+echo "turn took $(python3 -c "print(round($(now)-$t0))") s"
+since "$t0" | grep -vE " ux |tree" | cut -c1-200
+git -C "$PROJECT" status --short

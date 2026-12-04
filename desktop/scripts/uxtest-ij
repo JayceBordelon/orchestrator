@@ -1,0 +1,31 @@
+#!/bin/bash
+# Scenario I: I1 scout writes format.ts (its tab opens by itself) and removes it while the tab
+# is open. I2 scout writes types.ts and renames it while open. I3 he opens cart.ts himself,
+# scout edits it, the tab must stay. Scenario J: odd files opened by hand and written by scout:
+# an image, a binary, a 400 kB single line, Latin-1 text, an empty file, a dotfile.
+. "$(dirname "${BASH_SOURCE[0]}")/uxtest-lib.sh"; . "$UX/env"
+reset_project; sleep 2
+tell "open README.md"; sleep 2
+t0=$(now)
+sub scout src/format.ts "s + '// about to go\n'"; sleep 0.8
+rm "$PROJECT/src/format.ts"; sleep 1; shot I1-removed-open
+sleep 4; shot I1-removed-later
+echo "I1:"; since "$t0" | grep -vE " ux " | cut -c1-200
+t1=$(now)
+sub scout src/types.ts "s + '// about to move\n'"; sleep 0.8
+mv "$PROJECT/src/types.ts" "$PROJECT/src/model.ts"; sleep 1; shot I2-renamed-open
+sleep 4; shot I2-renamed-later
+echo "I2:"; since "$t1" | grep -vE " ux " | cut -c1-200
+t2=$(now)
+tell "open src/cart.ts"; sleep 1.5
+sub scout src/cart.ts "s + '// scout in his file\n'"; sleep 6; shot I3-his-tab-stays
+echo "I3:"; since "$t2" | grep -vE " ux " | cut -c1-200
+for f in assets/logo.png assets/blob.bin docs/oneline.json docs/latin1.txt docs/empty.md .env.example; do
+    t=$(now); tell "open $f"; sleep 2.5; shot "J-$(basename "$f")"
+    echo "J $f: $(since "$t" | grep -vE " ux " | tr '\n' ' ' | cut -c1-250)"
+done
+t3=$(now)
+printf 'more text\n' >> "$PROJECT/docs/empty.md"; report scout docs/empty.md; sleep 1.5; shot J-empty-written
+python3 -c "import sys; open(sys.argv[1],'ab').write(b'Cr\xe8me\n')" "$PROJECT/docs/latin1.txt"; report scout docs/latin1.txt; sleep 1.5; shot J-latin1-written
+echo "J writes: $(since "$t3" | grep -vE " ux " | tr '\n' ' ' | cut -c1-400)"
+grep -iE "refused|notice|can not|cannot" "$(directory)/desktop-logs/desktop.log" | tail -5

@@ -1,0 +1,22 @@
+#!/bin/bash
+# Scenario H: an agent works in a git worktree of the project (shop-lane, branch lane). Its
+# stand in pane is started in the lane. Does the project window follow it, is its tab named as
+# its copy, does the tree say anything?
+. "$(dirname "${BASH_SOURCE[0]}")/uxtest-lib.sh"; . "$UX/env"
+reset_project; sleep 2
+LANE="$PROJECT-lane"
+if ! grep -q "^laner " "$UX/agents"; then
+    pane=$(o pane split "$MASTER" --direction right --cwd "$LANE" --no-focus | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["pane"]["pane_id"])')
+    sleep 1; o pane run "$pane" "exec -a claude perl $here/uxtest-agent.pl $UX/cmd laner" >/dev/null 2>&1
+    for _ in $(seq 40); do o agent list 2>/dev/null | grep -q "\"pane_id\":\"$pane\"" && break; sleep 0.25; done; sleep 1
+    for _ in 1 2 3 4 5; do o agent rename "$pane" laner >/dev/null 2>&1; sleep 0.5; o agent list | grep -q '"name":"laner"' && break; done
+    echo "laner $pane" >> "$UX/agents"
+fi
+tell "open README.md"; sleep 2
+t0=$(now)
+sub laner "$LANE/src/cart.ts" "s + '// laner in its lane\n'"; sleep 1.2; shot H1-lane-edit
+sleep 1.5
+sub laner "$LANE/src/newfile.ts" "''" 2>/dev/null || { printf 'export const lane = 1;\n' > "$LANE/src/newfile.ts"; report laner "$LANE/src/newfile.ts"; }
+sleep 1.2; shot H2-lane-new-file
+sleep 4; shot H3-after
+since "$t0" | grep -vE " ux " | cut -c1-220

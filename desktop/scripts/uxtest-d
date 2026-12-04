@@ -1,0 +1,23 @@
+#!/bin/bash
+# Scenario D: he reads big.ts (scrolled to the middle) and moves the wheel now and then.
+# D1 scout writes cart.ts within the 5 s of his hand: does it come to the front later, and
+# is his place kept? D2 scout writes types.ts while he only looks (no hand for 6 s).
+. "$(dirname "${BASH_SOURCE[0]}")/uxtest-lib.sh"; . "$UX/env"
+reset_project; sleep 2
+wheel() { tell 'js w document.querySelector(".monaco-editor").dispatchEvent(new WheelEvent("wheel", {deltaY: 40, bubbles: true})); return 1'; }
+tell "open src/big.ts"; sleep 2
+tell 'page sc {"type":"scroll","top":90000}'; sleep 1
+before=$(state); echo "his place: $before" | cut -c1-200
+t0=$(now)
+wheel; sleep 1
+sub scout src/cart.ts "s + '// while he reads\n'"
+sleep 1; shot D1-hand-1s
+sleep 6; shot D1-hand-7s
+echo "after 7 s: $(state | cut -c1-200)"
+sleep 6
+t1=$(now)
+sub scout src/types.ts "s + '// while he only looks\n'"
+sleep 1.5; shot D2-no-hand
+echo "after D2: $(state | cut -c1-200)"
+sleep 4; echo "D2 +5.5 s: $(state | cut -c1-200)"
+since "$t0" | grep -vE " ux "

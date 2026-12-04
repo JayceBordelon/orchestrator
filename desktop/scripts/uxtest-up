@@ -35,7 +35,7 @@ echo $! > "$UX/server.pid"
 for _ in $(seq 150); do o api snapshot >/dev/null 2>&1 && break; sleep 0.2; done
 o api snapshot >/dev/null 2>&1 || { echo "the runtime did not answer" >&2; exit 1; }
 "${clean[@]}" ORCHESTRATOR_RT_DESKTOP_DIR="$dir" ORCHESTRATOR_RT_DESKTOP_QUIET=1 ORCHESTRATOR_RT_STAGE_TRACE="$trace" \
-    ORCHESTRATOR_RT_UI_SHOTS="$UX/uishots" ORCHESTRATOR_RT_TEST_RUN="$UX/testrun" ${UX_APP_ENV:-} "$app" > "$UX/app.log" 2>&1 &
+    ORCHESTRATOR_RT_UI_SHOTS="$UX/uishots" ORCHESTRATOR_RT_TEST_RUN="/tmp/orch-uxtest/testrun" ${UX_APP_ENV:-} "$app" > "$UX/app.log" 2>&1 &
 echo $! > "$UX/app.pid"
 for _ in $(seq 200); do [ -S "$dir/orchestrator-app.sock" ] && break; sleep 0.2; done
 [ -S "$dir/orchestrator-app.sock" ] || { echo "the app has no socket" >&2; exit 1; }

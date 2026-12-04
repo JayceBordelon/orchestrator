@@ -33,15 +33,16 @@ report() {
     pane=$(pane_of "$1")
     [ -n "$pane" ] || { echo "no agent $1" >&2; return 1; }
     case "$path" in /*) ;; *) path="$PROJECT/$path" ;; esac
-    printf '%s\n' "printf '{\"id\":\"ux\",\"method\":\"pane.report_edit\",\"params\":{\"pane_id\":\"$pane\",\"source\":\"orchestrator:claude\",\"path\":\"$path\"}}\\n' | nc -U '$(directory)/orchestrator.sock' >> '$UX/reports.log'; echo >> '$UX/reports.log'" > "$UX/cmd/$1.tmp"
-    mv "$UX/cmd/$1.tmp" "$UX/cmd/$1.$(python3 -c 'import time; print(time.time_ns())')"
+    printf '%s\n' "printf '{\"id\":\"ux\",\"method\":\"pane.report_edit\",\"params\":{\"pane_id\":\"$pane\",\"source\":\"orchestrator:claude\",\"path\":\"$path\"}}\\n' | nc -U '$(directory)/orchestrator.sock' >> '$UX/reports.log'; echo >> '$UX/reports.log'" > "$UX/cmd/$1.$$.$BASHPID.tmp"
+    mv "$UX/cmd/$1.$$.$BASHPID.tmp" "$UX/cmd/$1.$(python3 -c 'import time; print(time.time_ns())')"
 }
 # write <agent> <path> : writes stdin to the file (atomically, as Claude's Write and Edit do) and reports it.
 write() {
     local path=$2
     case "$path" in /*) ;; *) path="$PROJECT/$path" ;; esac
     mkdir -p "$(dirname "$path")"
-    cat > "$path.uxtmp" && mv "$path.uxtmp" "$path"
+    # In place, as Claude Code's Write does. UX_ATOMIC=1 writes a temp file and renames it.
+    if [ -n "${UX_ATOMIC:-}" ]; then cat > "$path.uxtmp" && mv "$path.uxtmp" "$path"; else cat > "$path"; fi
     echo "$(now) write $1 ${path#"$PROJECT"/}" >> "$UX/writes.log"
     report "$1" "$path"
 }
@@ -49,13 +50,14 @@ write() {
 sub() {
     local path=$2
     case "$path" in /*) ;; *) path="$PROJECT/$path" ;; esac
-    python3 -c 'import sys; p=sys.argv[1]; s=open(p, encoding="utf-8", errors="surrogateescape").read(); s=eval(sys.argv[2]); open(p+".uxtmp","w", encoding="utf-8", errors="surrogateescape").write(s)' "$path" "$3" && mv "$path.uxtmp" "$path"
+    python3 -c 'import sys; p=sys.argv[1]; s=open(p, encoding="utf-8", errors="surrogateescape").read(); s=eval(sys.argv[2]); open(p+(".uxtmp" if sys.argv[3] else ""),"w", encoding="utf-8", errors="surrogateescape").write(s)' "$path" "$3" "${UX_ATOMIC:-}" && { [ -z "${UX_ATOMIC:-}" ] || mv "$path.uxtmp" "$path"; }
     echo "$(now) edit $1 ${path#"$PROJECT"/}" >> "$UX/writes.log"
     report "$1" "$path"
 }
 
 # shot <name>: a picture of the project's window, drawn by the app itself (uxtest-shots.patch).
 shot() {
+    [ -n "${UX_NOSHOT:-}" ] && return 0
     mkdir -p "$shots"
     rm -f "$trace/picture-$1.png"
     tell "picture $1"
@@ -86,3 +88,7 @@ ask() {
 state() { ask state "page state {\"type\":\"state\"}" | python3 -c 'import json,sys; r=json.load(sys.stdin)["reply"]; r.pop("text",None); print(json.dumps({k:r.get(k) for k in ("active","lines","scrollTop","firstLine","lastLine","dirty","follow","gliding","comparing","flag","open","decorations")}))'; }
 # What the trace said since a moment: tail of it as one line a step.
 since() { python3 "$here/uxtest-trace" "$trace/trace.jsonl" "${1:-0}"; }
+# reset: the project back to its first commit, everything new removed.
+reset_project() {
+    git -C "$PROJECT" checkout -q -f main && git -C "$PROJECT" reset -q --hard && git -C "$PROJECT" clean -qfd
+}

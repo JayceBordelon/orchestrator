@@ -1,0 +1,27 @@
+#!/bin/bash
+# Scenario L: the window. L1 a small window. L2 he types (not saved) and the window is closed in
+# the middle, then the project is opened again: is his text kept, are the tabs back? L3 a second
+# project open beside it while scout writes in shop: the other window must not react.
+# Run it last: from then on both windows read the stage commands, so start anew after it.
+. "$(dirname "${BASH_SOURCE[0]}")/uxtest-lib.sh"; . "$UX/env"
+reset_project; sleep 2
+tell "open src/cart.ts" "open README.md"; sleep 1.5
+tell "size 900 560"; sleep 1.5; shot L1-small-900x560
+tell "size 700 480"; sleep 1.5; shot L1-smaller-700x480
+tell "size 1440 880"; sleep 1
+tell "type src/notes.ts"; sleep 3.2
+t0=$(now)
+tell "shut"; sleep 2
+echo "L2 after close, disk notes.ts:"; cat "$PROJECT/src/notes.ts"
+grep -E "closed|ended" "$(directory)/desktop-logs/desktop.log" | tail -3
+printf '{"id":"open","method":"project.open","params":{"path":"%s"}}\n' "$PROJECT" | nc -U "$(directory)/orchestrator-app.sock"; echo
+sleep 4; tell frames; sleep 1; shot L2-reopened
+since "$t0" | grep -vE " ux " | head -20
+state | cut -c1-300
+mkdir -p "$UX/repo/other"; printf '# other\n' > "$UX/repo/other/README.md"; printf 'x = 1\n' > "$UX/repo/other/main.py"
+t1=$(now)
+printf '{"id":"open2","method":"project.open","params":{"path":"%s"}}\n' "$UX/repo/other" | nc -U "$(directory)/orchestrator-app.sock"; echo
+sleep 4
+sub scout src/cart.ts "s + '// while two projects are open\n'"; sleep 2
+echo "L3:"; since "$t1" | grep -vE " ux " | cut -c1-200
+grep -c '"kind":"opened"' "$trace/trace.jsonl"

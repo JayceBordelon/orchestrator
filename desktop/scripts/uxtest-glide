@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""Reads the editor page's state (reply json on stdin) and says where the view is and how
+its last glide went.   uxtest-glide <name> <line that should be in view>"""
+import json, sys
+r = json.load(sys.stdin)["reply"]
+g = r.get("glide") or {}
+fr = g.get("frames", [])
+steps = [b - a for a, b in zip(fr, fr[1:])]
+way = (g.get("to") or 0) - (g.get("from") or 0)
+back = sum(1 for s in steps if s * way < 0)
+want = int(sys.argv[2])
+inview = r["firstLine"] <= want <= r["lastLine"]
+flag = (r.get("flag") or {}).get("line")
+print(f"{sys.argv[1]:10} want {want:>5}: view {r['firstLine']}-{r['lastLine']} in view {inview}, "
+      f"glide to line {g.get('line')} ({g.get('from')} to {g.get('to')} px) {len(fr)} frames, "
+      f"biggest step {max(map(abs, steps)) if steps else 0} px, backward {back}, flag at {flag}")

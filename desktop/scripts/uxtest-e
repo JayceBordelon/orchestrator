@@ -1,0 +1,20 @@
+#!/bin/bash
+# Scenario E: big.ts (6000 lines) is open in front, his own tab. scout edits near the
+# bottom, the middle, the top, rewrites 500 lines, and removes 200. After each: did the
+# view go there (the changed line in view), how long the glide took, its frames.
+. "$(dirname "${BASH_SOURCE[0]}")/uxtest-lib.sh"; . "$UX/env"
+reset_project; sleep 2
+f=src/big.ts
+tell "open $f"; sleep 2; tell 'page sc {"type":"scroll","top":0}'; sleep 1
+check() { # check <name> <line>
+    sleep 2.5
+    ask g 'page g {"type":"state"}' | "$here/uxtest-glide" "$1" "$2"
+    shot "E-$1"
+}
+t0=$(now)
+sub scout $f 's.replace("value5900 = 5900 * 2;", "value5900 = 5900 * 3; // changed near the bottom")'; check bottom 5901
+sub scout $f 's.replace("value3000 = 3000 * 2;", "value3000 = 3000 * 3; // changed in the middle")'; check middle 3001
+sub scout $f 's.replace("value0010 = 10 * 2;", "value0010 = 10 * 3; // changed at the top")'; check top 11
+sub scout $f 'chr(10).join([l if not (1000 <= i < 1500) else l.replace("* 2", "* 7 // rewritten") for i, l in enumerate(s.split(chr(10)))])'; check rewrite 1001
+sub scout $f 'chr(10).join([l for i, l in enumerate(s.split(chr(10))) if not (4000 <= i < 4200)])'; check removal 4000
+since "$t0" | grep -E "applied|followed|named|held"

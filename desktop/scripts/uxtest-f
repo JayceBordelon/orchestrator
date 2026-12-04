@@ -1,0 +1,43 @@
+#!/bin/bash
+# Scenario F: bursts. F1 scout writes cart.ts 20 times in 2 s. F2 scout writes 24 files once
+# each within about 1.5 s. Counts front changes and tabs, compares what the editor holds with
+# the disk at the end, and the app's frame gaps during each.
+. "$(dirname "${BASH_SOURCE[0]}")/uxtest-lib.sh"; . "$UX/env"
+reset_project; sleep 2
+tell "open README.md"; sleep 2
+frames() { ask "frames-$1" frames | python3 -c 'import json,sys; print("frames:", json.load(sys.stdin)["reply"])' 2>/dev/null; }
+tell frames; sleep 0.5
+t0=$(now)
+for i in $(seq 1 20); do sub scout src/cart.ts "s + '// burst $i\n'"; sleep 0.05; done
+sleep 1; shot F1-burst-end
+sleep 4
+echo "F1"; since "$t0" | grep -vE " ux |tree" | awk '{print $2}' | sort | uniq -c
+ls "$trace"/reply-frames-* >/dev/null 2>&1; n=$(ls "$trace"/reply-frames-*.json 2>/dev/null | wc -l | tr -d ' '); rm -f "$trace/reply-frames-$((n+1)).json"
+tell frames; sleep 1; cat "$trace/reply-frames-$((n+1)).json" 2>/dev/null | tr -d '\n '; echo
+tell dump; sleep 2
+python3 - "$trace" "$PROJECT" <<'PY'
+import json, sys, glob, os
+d = json.load(open(sorted(glob.glob(sys.argv[1] + "/dump-*.json"), key=os.path.getmtime)[-1]))
+for path, v in d["files"].items():
+    disk = open(path).read()
+    print("F1 match" if v["text"] == disk else "F1 MISMATCH", path.split("/repo/")[1], "dirty", v["dirty"])
+PY
+sleep 3
+t1=$(now)
+files=$(cd "$PROJECT" && ls src/ui/*.tsx docs/page*.md src/*.ts tests/* | head -24)
+for f in $files; do sub fixer "$f" "s + '\n// fixer touched\n'" & sleep 0.06; done; wait
+sleep 0.8; shot F2-many-files-0.8s
+sleep 2; shot F2-many-files-3s
+max=$(since "$t1" --json | python3 -c '
+import json, sys
+open_ = set(); most = 0
+for o in json.load(sys.stdin):
+    if o["kind"] in ("followed",) and o.get("opened"): open_.add(o["path"])
+    if o["kind"] == "left": open_.discard(o["path"])
+    most = max(most, len(open_))
+print(most)')
+sleep 5
+echo "F2 most agent tabs open at once: $max"
+since "$t1" | grep -vE " ux |tree" | awk '{print $2}' | sort | uniq -c
+n=$(ls "$trace"/reply-frames-*.json | wc -l | tr -d ' '); tell frames; sleep 1; cat "$trace/reply-frames-$((n+1)).json" | tr -d '\n '; echo
+since "$t1" | grep -E "front|left" | head -60

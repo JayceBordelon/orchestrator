@@ -1,0 +1,25 @@
+#!/bin/bash
+# Scenario B: two agents at once. B1 scout and fixer each edit their own file within the
+# same tenth of a second, four rounds 1.5 s apart. B2 both edit the same file in turns,
+# 0.7 s apart. Counts how often the front changes, pictures in the middle.
+. "$(dirname "${BASH_SOURCE[0]}")/uxtest-lib.sh"; . "$UX/env"
+reset_project; sleep 2
+tell "open README.md"; sleep 2
+t0=$(now)
+for r in 1 2 3 4; do
+    sub scout src/cart.ts "s + '// scout round $r\n'" &
+    sub fixer tests/cart.test.ts "s + '// fixer round $r\n'" &
+    wait
+    [ "$r" = 2 ] && { sleep 0.4; shot B1-round2; }
+    sleep 1.5
+done
+sleep 4; t1=$(now)
+for r in 1 2 3 4 5 6; do
+    who=$([ $((r % 2)) = 1 ] && echo scout || echo fixer)
+    sub "$who" src/types.ts "s + '// $who turn $r\n'"
+    [ "$r" = 4 ] && { sleep 0.3; shot B2-turn4; }
+    sleep 0.7
+done
+sleep 1; shot B2-end; sleep 4; shot B2-after
+echo "B1"; since "$t0" | awk -v t1="$(python3 -c "print($t1-$t0)")" '$1+0 < t1'
+echo "B2"; since "$t1"

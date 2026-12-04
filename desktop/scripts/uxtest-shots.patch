@@ -12,10 +12,10 @@ index a6beafa7..b8578e0c 100644
              case "type": if words.count > 1 { type(words[1]) }
 diff --git a/desktop/Sources/OrchestratorUI/Stage/UXTestHooks.swift b/desktop/Sources/OrchestratorUI/Stage/UXTestHooks.swift
 new file mode 100644
-index 00000000..1e846ad2
+index 00000000..c29f1830
 --- /dev/null
 +++ b/desktop/Sources/OrchestratorUI/Stage/UXTestHooks.swift
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,220 @@
 +import AppKit
 +import OrchestratorCore
 +import SwiftUI
@@ -137,7 +137,7 @@ index 00000000..1e846ad2
 +        let bounds = content.bounds
 +        guard let rep = content.bitmapImageRepForCachingDisplay(in: bounds) else { return }
 +        content.cacheDisplay(in: bounds, to: rep)
-+        let webs = allViews(content).compactMap { $0 as? WKWebView }.filter { !$0.isHidden && $0.window != nil && $0.frame.width > 10 }
++        let webs = allViews(content).compactMap { $0 as? WKWebView }.filter { !$0.isHiddenOrHasHiddenAncestor && $0.window != nil && $0.frame.width > 10 && seen($0) > 0.01 }
 +        var left = webs.count
 +        func finish() {
 +            if let data = rep.representation(using: .png, properties: [:]) { try? data.write(to: file) }
@@ -154,7 +154,7 @@ index 00000000..1e846ad2
 +                        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
 +                        let flipped = content.isFlipped
 +                        let target = flipped ? NSRect(x: rect.minX, y: bounds.height - rect.maxY, width: rect.width, height: rect.height) : rect
-+                        image.draw(in: target)
++                        image.draw(in: target, from: .zero, operation: .sourceOver, fraction: CGFloat(seen(web)))
 +                        NSGraphicsContext.restoreGraphicsState()
 +                    }
 +                    left -= 1
@@ -199,6 +199,17 @@ index 00000000..1e846ad2
 +
 +    static var woken: Set<ObjectIdentifier> = []
 +    static var activity: NSObjectProtocol?
++
++    /// How much of a view shows, its own and its ancestors' alpha together (SwiftUI's
++    /// opacity lands on the layers).
++    static func seen(_ view: NSView) -> Double {
++        var alpha = 1.0, at: NSView? = view
++        while let v = at {
++            alpha *= Double(v.alphaValue) * Double(v.layer?.opacity ?? 1)
++            at = v.superview
++        }
++        return alpha
++    }
 +
 +    static func allViews(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(allViews) }
 +

@@ -1,0 +1,34 @@
+#!/bin/bash
+# Scenario G: changes nobody claims. G1 git checkout of a branch that differs in 12 files
+# (one of them open in front, one removed). G2 a formatter over every .ts file (sed -i).
+# G3 an install that makes node_modules of 3000 files. No tab may open, the tree must stay usable.
+. "$(dirname "${BASH_SOURCE[0]}")/uxtest-lib.sh"; . "$UX/env"
+reset_project; sleep 2
+tell "open src/ui/View1.tsx" "open docs/page6.md" "open README.md"; sleep 2
+count() { since "$1" | grep -vE " ux " | awk '{print $2}' | sort | uniq -c | tr '\n' ' '; echo; }
+t0=$(now)
+git -C "$PROJECT" checkout -q other
+sleep 1.5; shot G1-checkout-1.5s
+echo "G1 checkout: $(count "$t0")"
+state | cut -c1-160
+sleep 3; t1=$(now)
+( cd "$PROJECT" && find src -name '*.ts' -exec sed -i '' 's/;$/; /' {} + )
+sleep 1.5; shot G2-formatter
+echo "G2 formatter: $(count "$t1")"
+sleep 3; t2=$(now)
+python3 - "$PROJECT" <<'PY'
+import os, sys
+root = os.path.join(sys.argv[1], "node_modules")
+for p in range(150):
+    d = os.path.join(root, f"pkg{p}", "lib")
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(root, f"pkg{p}", "package.json"), "w").write('{"name":"pkg%d"}' % p)
+    for f in range(19):
+        open(os.path.join(d, f"f{f}.js"), "w").write("module.exports = %d;\n" % f)
+PY
+sleep 2; shot G3-node-modules
+echo "G3 node_modules: $(count "$t2")"
+echo "trace lines in G3: $(since "$t2" | wc -l)"
+since "$t2" | grep tree | head -3 | cut -c1-300
+tell frames; sleep 1; cat "$trace"/reply-frames-*.json | tail -1
+since "$t0" | grep -E "front|followed|notice|left" | head
