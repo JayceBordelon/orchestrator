@@ -49,6 +49,10 @@ cp "$root/desktop/web/editor.html" "$root/desktop/web/editor.css" "$root/desktop
 cp -R "$root/desktop/vendor/monaco-editor/min/vs" "$app/Contents/Resources/editor/vs"
 cp "$root/desktop/vendor/monaco-editor/LICENSE" "$app/Contents/Resources/monaco-editor-LICENSE.txt"
 cp "$root/desktop/vendor/monaco-editor/ThirdPartyNotices.txt" "$app/Contents/Resources/monaco-editor-ThirdPartyNotices.txt"
+# The file tree's built in icons: the theme's JSON and SVGs, and its license.
+mkdir -p "$app/Contents/Resources/icon-themes"
+cp -R "$root/desktop/vendor/material-icon-theme" "$app/Contents/Resources/icon-themes/material-icon-theme"
+cp "$root/desktop/vendor/material-icon-theme/LICENSE.txt" "$app/Contents/Resources/material-icon-theme-LICENSE.txt"
 swiftc -O "$root/desktop/Sources/OrchestratorUI/Mark.swift" "$root/desktop/scripts/icons/main.swift" -o "$work/icons"
 "$work/icons" "$work"
 iconutil -c icns "$work/icon.iconset" -o "$app/Contents/Resources/icon.icns"

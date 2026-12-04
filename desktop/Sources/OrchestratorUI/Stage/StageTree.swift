@@ -24,9 +24,14 @@ struct FileTreeView: View {
     @ObservedObject var bench: Workbench
     @ObservedObject var tree: TreeModel
     @ObservedObject var marks: StageMarks
+    /// The icon theme of the app, shared by every window.
+    @ObservedObject var icons = IconThemeStore.shared
     @Environment(\.textScale) private var scale
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
+        let variant = IconThemeStore.variant(dark: scheme == .dark, contrast: contrast == .increased)
         VStack(alignment: .leading, spacing: 0) {
             SwiftUI.Text("FILES").font(Crew.font(11, scale, .semibold)).kerning(0.8).foregroundStyle(Theme.muted)
                 .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
@@ -44,7 +49,8 @@ struct FileTreeView: View {
                         ForEach(tree.rows) { row in
                             // With lanes a change in a lane's copy counts on the project's own file.
                             FileRowView(row: row, isShown: row.entry.path == bench.frontInProject, scale: scale,
-                                changes: Self.changes(row, bench.lanes.lanes.isEmpty ? marks.shown : bench.marks)) {
+                                changes: Self.changes(row, bench.lanes.lanes.isEmpty ? marks.shown : bench.marks),
+                                picture: Self.picture(row, icons.theme, variant)) {
                                 if row.entry.isFolder { tree.toggle(row.entry.path) } else { bench.open(row.entry.path) }
                             }
                             .equatable()
@@ -71,6 +77,8 @@ struct FileTreeView: View {
             }
             return took
         }
+        // A theme that could not be read says so once, quietly, where notices are.
+        .onChange(of: icons.notice) { _, said in if let said { bench.notice = said } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Files of \(bench.project.name)")
     }
@@ -94,6 +102,14 @@ struct FileTreeView: View {
             .probe("tree-word")
     }
 
+    /// The theme's picture of a row, nil where our own icon stands in.
+    static func picture(_ row: FileRow, _ theme: IconTheme?, _ variant: IconTheme.Variant) -> URL? {
+        guard let theme else { return nil }
+        if row.entry.isFolder { return theme.folder(row.entry.name, open: row.isOpen, variant: variant) }
+        let parent = (row.entry.path as NSString).deletingLastPathComponent
+        return theme.file(row.entry.name, parent: (parent as NSString).lastPathComponent, variant: variant)
+    }
+
     /// The changes he has not seen in a file, or in everything under a closed folder.
     static func changes(_ row: FileRow, _ unseen: [String: Int]) -> Int {
         guard !unseen.isEmpty else { return 0 }
@@ -109,6 +125,8 @@ struct FileRowView: View, Equatable {
     let isShown: Bool
     let scale: CGFloat
     var changes = 0
+    /// The icon theme's picture, nil for our own icon.
+    var picture: URL?
     let action: () -> Void
     @State private var hover = false
     /// Lights once when a change comes, and fades.
@@ -116,14 +134,16 @@ struct FileRowView: View, Equatable {
     @State private var litAt = Date.distantPast
     @Environment(\.mayEase) private var mayEase
 
-    static func == (a: FileRowView, b: FileRowView) -> Bool { a.row == b.row && a.isShown == b.isShown && a.scale == b.scale && a.changes == b.changes }
+    static func == (a: FileRowView, b: FileRowView) -> Bool { a.row == b.row && a.isShown == b.isShown && a.scale == b.scale && a.changes == b.changes && a.picture == b.picture }
 
     var body: some View {
         let indent = Tree.indent * scale
         Button(action: action) {
             HStack(spacing: Tree.gap * scale) {
                 // The folder itself says whether it is open, so there is no arrow.
-                if row.entry.isFolder {
+                if let picture, ThemeIconCache.image(picture, side: Tree.icon * scale) != nil {
+                    ThemedIconView(url: picture, scale: scale)
+                } else if row.entry.isFolder {
                     FolderIconView(isOpen: row.isOpen, scale: scale)
                 } else {
                     FileIconView(look: FileIcons.cached(row.entry.name), scale: scale)

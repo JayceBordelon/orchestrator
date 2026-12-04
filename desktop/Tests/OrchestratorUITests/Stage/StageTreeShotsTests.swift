@@ -53,6 +53,7 @@ final class StageTreeShotsTests: XCTestCase {
             try Data("export {}\n".utf8).write(to: URL(fileURLWithPath: path("src/api/checkout.ts")))
             story.wait(for: "the changes to be seen", seconds: 10) { rig.bench.unseen.count == 2 }
 
+            story.wait(for: "the built in icon theme to be read", seconds: 10) { IconThemeStore.shared.theme != nil }
             let host = NSHostingView(rootView: FileTreeView(bench: rig.bench, tree: rig.bench.tree, marks: rig.bench.live)
                 .environment(\.textScale, 1))
             host.frame = NSRect(x: 0, y: 0, width: 280, height: 720)
@@ -69,17 +70,78 @@ final class StageTreeShotsTests: XCTestCase {
                 host.layoutSubtreeIfNeeded()
                 RunLoop.main.run(until: Date().addingTimeInterval(0.1))
             }
-            let image = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
-            host.appearance?.performAsCurrentDrawingAppearance { host.cacheDisplay(in: host.bounds, to: image) }
+            let image = Self.draw(host)
             let colors = Set(stride(from: 0, to: image.pixelsHigh, by: 7).flatMap { y in
                 stride(from: 0, to: image.pixelsWide, by: 5).map { image.colorAt(x: $0, y: y)?.description ?? "" }
             })
             story.expect(colors.count > 8, "the tree shows more than a ground", actual: "\(colors.count) colors")
-            if let folder = Story.runFolder?.appendingPathComponent("pictures") {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                try Shots.write(image, folder.appendingPathComponent("tree-\(dark ? "dark" : "light").png").path)
-                story.note("picture kept: pictures/tree-\(dark ? "dark" : "light").png")
-            }
+            try Self.keep(image, "tree-\(dark ? "dark" : "light")", story)
         }
+    }
+
+    /// Answers recorded from open-vsx.org, from the core tests' fixtures.
+    final class Recorded: OpenVSXTransport, @unchecked Sendable {
+        static let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("OrchestratorCoreTests/Fixtures/openvsx")
+        func get(_ url: URL, most: Int) async throws -> Data {
+            let api = "https://open-vsx.org/api"
+            let pages = [OpenVSX.searchURL("icons").absoluteString: "search-icons.json",
+                         "\(api)/vscode-icons-team/vscode-icons/13.0.0/file/package.json": "manifest-vscode-icons.json",
+                         "\(api)/miguelsolorio/fluent-icons/0.0.19/file/package.json": "manifest-fluent-icons.json",
+                         "\(api)/BeardedBear/beardedicons/1.22.0/file/package.json": "manifest-beardedicons.json"]
+            guard let name = pages[url.absoluteString] else { throw URLError(.fileDoesNotExist) }
+            return try Data(contentsOf: Self.folder.appendingPathComponent(name))
+        }
+    }
+
+    func testTheFileIconsSettingsWithTheBuiltInThemeAndAnOpenVSXSearch() throws {
+        let story = Story()
+        for dark in [false, true] {
+            story.given("the file icons settings, \(dark ? "dark" : "light"), with Material chosen and a search for icons")
+            let store = IconThemeStore(defaults: UserDefaults(suiteName: "icons-\(UUID().uuidString)")!,
+                                       library: IconThemeLibrary(folder: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("icons-\(UUID().uuidString)")),
+                                       transport: Recorded())
+            story.wait(for: "the theme", seconds: 10) { store.theme != nil }
+            store.find("icons")
+            story.wait(for: "the search", seconds: 10) { if case .found = store.search { return true } else { return false } }
+            if case let .found(hits) = store.search {
+                story.expect(hits.map(\.id), ["vscode-icons-team.vscode-icons", "BeardedBear.beardedicons"], "only extensions with file icon themes are shown")
+            }
+            _ = store.preview(.material)
+            let host = NSHostingView(rootView: FileIconsSettings(store: store).padding(24).frame(width: 640, alignment: .topLeading)
+                .background(Stage.chrome).environment(\.textScale, 1))
+            let size = host.fittingSize
+            host.frame = NSRect(origin: .zero, size: NSSize(width: 640, height: max(size.height, 400)))
+            let window = NSWindow(contentRect: NSRect(x: -30_000, y: -30_000, width: 640, height: host.frame.height), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            host.appearance = window.appearance
+            window.contentView = host
+            defer {
+                window.orderOut(nil)
+                window.contentView = nil
+            }
+            for _ in 0..<6 {
+                host.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            }
+            try Self.keep(Self.draw(host), "file-icons-settings-\(dark ? "dark" : "light")", story)
+            store.choose(.simple)
+            story.expect(store.choice, .simple, "a choice is taken")
+            story.expect(store.defaults.string(forKey: IconThemeStore.defaultsKey) ?? "", "simple", "and kept")
+        }
+    }
+
+    static func draw(_ host: NSView) -> NSBitmapImageRep {
+        let image = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+        host.appearance?.performAsCurrentDrawingAppearance { host.cacheDisplay(in: host.bounds, to: image) }
+        return image
+    }
+
+    static func keep(_ image: NSBitmapImageRep, _ name: String, _ story: Story) throws {
+        guard let folder = Story.runFolder?.appendingPathComponent("pictures") else { return }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Shots.write(image, folder.appendingPathComponent("\(name).png").path)
+        story.note("picture kept: pictures/\(name).png")
     }
 }

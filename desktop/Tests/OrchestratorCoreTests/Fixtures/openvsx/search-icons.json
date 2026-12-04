@@ -1,0 +1,88 @@
+{
+ "extensions": [
+  {
+   "averageRating": 5.0,
+   "deprecated": false,
+   "description": "Icons for Visual Studio Code",
+   "displayName": "vscode-icons",
+   "downloadCount": 1651420,
+   "files": {
+    "signature": "https://open-vsx.org/api/vscode-icons-team/vscode-icons/13.0.0/file/vscode-icons-team.vscode-icons-13.0.0.sigzip",
+    "icon": "https://open-vsx.org/api/vscode-icons-team/vscode-icons/13.0.0/file/logo.png",
+    "sha256": "https://open-vsx.org/api/vscode-icons-team/vscode-icons/13.0.0/file/vscode-icons-team.vscode-icons-13.0.0.sha256",
+    "download": "https://open-vsx.org/api/vscode-icons-team/vscode-icons/13.0.0/file/vscode-icons-team.vscode-icons-13.0.0.vsix",
+    "publicKey": "https://open-vsx.org/api/-/public-key/14ccb407-4e79-41ed-be5a-6d608325c45a"
+   },
+   "name": "vscode-icons",
+   "namespace": "vscode-icons-team",
+   "reviewCount": 3,
+   "timestamp": "2026-09-29T20:04:18.073853Z",
+   "url": "https://open-vsx.org/api/vscode-icons-team/vscode-icons",
+   "verified": true,
+   "version": "13.0.0"
+  },
+  {
+   "deprecated": false,
+   "description": "Sharp looking icons for vscode",
+   "displayName": "Sharp Icons",
+   "downloadCount": 6121,
+   "files": {
+    "download": "https://open-vsx.org/api/rylydou/sharp-icons/1.3.3/file/rylydou.sharp-icons-1.3.3.vsix",
+    "signature": "https://open-vsx.org/api/rylydou/sharp-icons/1.3.3/file/rylydou.sharp-icons-1.3.3.sigzip",
+    "icon": "https://open-vsx.org/api/rylydou/sharp-icons/1.3.3/file/icon.png",
+    "sha256": "https://open-vsx.org/api/rylydou/sharp-icons/1.3.3/file/rylydou.sharp-icons-1.3.3.sha256",
+    "publicKey": "https://open-vsx.org/api/-/public-key/14ccb407-4e79-41ed-be5a-6d608325c45a"
+   },
+   "name": "sharp-icons",
+   "namespace": "rylydou",
+   "timestamp": "2026-11-08T17:58:40.212261Z",
+   "url": "https://open-vsx.org/api/rylydou/sharp-icons",
+   "verified": true,
+   "version": "1.3.3"
+  },
+  {
+   "averageRating": 5.0,
+   "deprecated": false,
+   "description": "The icons with a long beard.",
+   "displayName": "Bearded Icons",
+   "downloadCount": 61816,
+   "files": {
+    "icon": "https://open-vsx.org/api/BeardedBear/beardedicons/1.22.0/file/icon.png",
+    "download": "https://open-vsx.org/api/BeardedBear/beardedicons/1.22.0/file/BeardedBear.beardedicons-1.22.0.vsix",
+    "signature": "https://open-vsx.org/api/BeardedBear/beardedicons/1.22.0/file/BeardedBear.beardedicons-1.22.0.sigzip",
+    "sha256": "https://open-vsx.org/api/BeardedBear/beardedicons/1.22.0/file/BeardedBear.beardedicons-1.22.0.sha256",
+    "publicKey": "https://open-vsx.org/api/-/public-key/14ccb407-4e79-41ed-be5a-6d608325c45a"
+   },
+   "name": "beardedicons",
+   "namespace": "BeardedBear",
+   "reviewCount": 2,
+   "timestamp": "2025-06-18T22:21:28.681599Z",
+   "url": "https://open-vsx.org/api/BeardedBear/beardedicons",
+   "verified": true,
+   "version": "1.22.0"
+  },
+  {
+   "averageRating": 3.6666666666666665,
+   "deprecated": false,
+   "description": "Fluent product icons for Visual Studio Code",
+   "displayName": "Fluent Icons",
+   "downloadCount": 106843,
+   "files": {
+    "download": "https://open-vsx.org/api/miguelsolorio/fluent-icons/0.0.19/file/miguelsolorio.fluent-icons-0.0.19.vsix",
+    "signature": "https://open-vsx.org/api/miguelsolorio/fluent-icons/0.0.19/file/miguelsolorio.fluent-icons-0.0.19.sigzip",
+    "sha256": "https://open-vsx.org/api/miguelsolorio/fluent-icons/0.0.19/file/miguelsolorio.fluent-icons-0.0.19.sha256",
+    "icon": "https://open-vsx.org/api/miguelsolorio/fluent-icons/0.0.19/file/icon.png",
+    "publicKey": "https://open-vsx.org/api/-/public-key/14ccb407-4e79-41ed-be5a-6d608325c45a"
+   },
+   "name": "fluent-icons",
+   "namespace": "miguelsolorio",
+   "reviewCount": 3,
+   "timestamp": "2024-10-28T03:44:36.861379Z",
+   "url": "https://open-vsx.org/api/miguelsolorio/fluent-icons",
+   "verified": true,
+   "version": "0.0.19"
+  }
+ ],
+ "offset": 0,
+ "totalSize": 157
+}
