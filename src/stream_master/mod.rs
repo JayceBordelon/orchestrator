@@ -266,7 +266,9 @@ impl Host {
             Change::SendNow => self.interrupt_now(stdin, true),
             Change::Nothing => {}
         }
-        self.publish(started_anew);
+        // Again at the end of each turn, so an app that opened on the end of a long
+        // file learns that this master has a host and what waits.
+        self.publish(started_anew || value["type"] == "result");
         if let Some(session) = self.turn.session_id.clone() {
             if self.reported.as_deref() != Some(session.as_str()) {
                 self.reported = Some(session.clone());

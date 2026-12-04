@@ -31,8 +31,9 @@ public final class ConversationFeed: ObservableObject {
         // A turn that ended is in the transcript now: read it, so the finished reply
         // takes the live one's place at once.
         live.onTurnEnded = { [weak self] in self?.read() }
-        store.$journal.sink { [weak self, weak store] journal in
-            self?.senders = Conversation.Senders(journal: journal, master: store?.master?.paneID)
+        // Both, so a journal that comes before the master is known is read again.
+        store.$journal.combineLatest(store.$master.map { $0?.paneID }.removeDuplicates()).sink { [weak self] journal, master in
+            self?.senders = Conversation.Senders(journal: journal, master: master)
         }.store(in: &bag)
         store.$masterState.removeDuplicates().sink { [weak self] state in
             self?.state = state
@@ -57,6 +58,9 @@ public final class ConversationFeed: ObservableObject {
         guard isSeen else { return pace(15) }
         pace(state == .working || state == .blocked ? 0.5 : 3)
     }
+
+    /// Another agent sent this, not the person.
+    public func fromAgent(_ text: String) -> Bool { senders.sender(of: text) != nil }
 
     private func pace(_ seconds: TimeInterval) {
         guard timer?.timeInterval != seconds else { return }
@@ -113,6 +117,10 @@ public final class ConversationFeed: ObservableObject {
 public final class LiveFeed: ObservableObject {
     public static let file = "master-live.jsonl"
     @Published public private(set) var blocks: [LiveReply.Block] = []
+    /// The person's messages that wait in Claude's queue, from the stream host.
+    @Published public private(set) var waiting: [LiveReply.Waiting] = []
+    /// The orchestrator runs in the stream host, which keeps Claude Code's queue.
+    @Published public private(set) var hosted = false
     var onTurnEnded: (() -> Void)?
     /// What the conversation has, by id: those are not live any more.
     var said: Set<String> = [] {
@@ -138,6 +146,8 @@ public final class LiveFeed: ObservableObject {
         guard tail?.url != url else { return }
         tail?.stop()
         reply = LiveReply()
+        waiting = []
+        hosted = false
         let tail = LiveTail(url: url) { [weak self] reply in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.take(reply) } }
         }
@@ -147,14 +157,19 @@ public final class LiveFeed: ObservableObject {
     }
 
     /// Fixed content, for tests and pictures.
-    public func show(_ blocks: [LiveReply.Block]) {
+    public func show(_ blocks: [LiveReply.Block], waiting: [LiveReply.Waiting] = [], hosted: Bool = false) {
         tail?.stop()
         tail = nil
         self.blocks = blocks
+        self.waiting = waiting
+        self.hosted = hosted
     }
 
     private func take(_ new: LiveReply) {
         reply = new
+        // Few and rare, they are told at once.
+        if waiting != new.waiting { waiting = new.waiting }
+        if hosted != new.hosted { hosted = new.hosted }
         if new.turnsEnded != turnsEnded {
             turnsEnded = new.turnsEnded
             onTurnEnded?()

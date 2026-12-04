@@ -101,6 +101,14 @@ public final class AppModel: ObservableObject {
     var isSending: Bool { sending != nil }
     /// On its way. On disk before it goes, so a crash does not send it again.
     @Published var sending: String?
+    /// Send now was pressed: what waits goes, then Claude Code's send-now key.
+    var wantsSendNow = false
+    /// Waiting messages the person removed, hidden until the host no longer lists them.
+    @Published var removing: Set<String> = []
+    /// When Escape was last pressed on a written message: a second press clears it.
+    var escapedAt: Date?
+    /// "Esc again to clear" shows, for the time of a second press.
+    @Published var escapeAgain = false
     /// Sent and shown at once, until the transcript has it.
     @Published var echoes: [Echo] = []
     struct Echo: Equatable { let text: String; let at: Date }

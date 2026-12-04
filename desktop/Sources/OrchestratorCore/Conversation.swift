@@ -128,12 +128,25 @@ public struct Conversation: Equatable, Sendable {
             String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(400))
         }
 
-        func sender(of text: String) -> String? { byText[Self.key(text)] }
+        public func sender(of text: String) -> String? { byText[Self.key(text)] }
     }
 
     /// Takes one line of the transcript. A line that is not understood is skipped.
     public mutating func take(_ line: [String: Any], senders: Senders = Senders()) {
         // The summary Claude Code writes when it compacts is its own, never the person's.
+        // A message the person sent while Claude worked, taken in within the turn.
+        if line["type"] as? String == "attachment", line["isSidechain"] as? Bool != true,
+            let attachment = line["attachment"] as? [String: Any], attachment["type"] as? String == "queued_command",
+            (attachment["commandMode"] as? String ?? "prompt") == "prompt"
+        {
+            let prompt = attachment["prompt"]
+            let content: Any = (prompt as? String) ?? (prompt as? [[String: Any]]) ?? ""
+            let id = line["uuid"] as? String ?? UUID().uuidString
+            let date = (line["timestamp"] as? String).flatMap(Self.date)
+            takeUser(["content": content], id: id, date: date, senders: senders, withinTurn: true)
+            if messages.count > Self.most { messages.removeFirst(messages.count - Self.most) }
+            return
+        }
         guard line["isSidechain"] as? Bool != true,
             line["isCompactSummary"] as? Bool != true, line["isVisibleInTranscriptOnly"] as? Bool != true,
             let type = line["type"] as? String, type == "user" || type == "assistant",
@@ -151,7 +164,7 @@ public struct Conversation: Equatable, Sendable {
         if messages.count > Self.most { messages.removeFirst(messages.count - Self.most) }
     }
 
-    private mutating func takeUser(_ message: [String: Any], id: String, date: Date?, senders: Senders) {
+    private mutating func takeUser(_ message: [String: Any], id: String, date: Date?, senders: Senders, withinTurn: Bool = false) {
         var text = ""
         var results = 0
         var images = 0
@@ -189,6 +202,8 @@ public struct Conversation: Equatable, Sendable {
         let kind: Kind = senders.sender(of: text).map { .reported(from: $0) } ?? .you
         let pictures = (0..<images).map { $0 < sources.count ? sources[$0] : "" }
         messages.append(Message(id: id, kind: kind, text: said, date: date, pictures: pictures))
+        // Taken in within a turn, the work goes on.
+        if withinTurn { return }
         // What was said starts the next work.
         work = Work(began: date, last: date)
         asked = nil

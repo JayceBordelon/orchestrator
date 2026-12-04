@@ -37,6 +37,21 @@ final class ConversationTests: XCTestCase {
         XCTAssertFalse(said.messages.contains { $0.text.contains("rm -rf") || $0.text.contains("secret") })
     }
 
+    /// A message sent while Claude worked is recorded as a queued command when the
+    /// running turn takes it in. It is the person's message, and the work goes on.
+    func testAMessageTakenInMidTurnIsTheirs() {
+        var said = Conversation()
+        said.take(line("user", "run the three commands", at: 0))
+        said.take(line("assistant", [["type": "tool_use", "id": "t1", "name": "Bash", "input": ["command": "sleep 5", "description": "Wait"]]], at: 1))
+        said.take(["type": "attachment", "uuid": "q1", "timestamp": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_796_000_002)),
+            "attachment": ["type": "queued_command", "prompt": "also say PINEAPPLE", "commandMode": "prompt"]])
+        XCTAssertEqual(said.messages.map(\.text), ["run the three commands", "also say PINEAPPLE"])
+        XCTAssertEqual(said.messages.last?.kind, .you)
+        XCTAssertEqual(said.work?.steps, ["Wait"], "the work of the turn goes on")
+        said.take(["type": "attachment", "uuid": "q2", "attachment": ["type": "queued_command", "prompt": "/compact", "commandMode": "bash"]])
+        XCTAssertEqual(said.messages.count, 2, "a command of another kind is no message")
+    }
+
     /// What the person pasted is their message: Claude Code records a paste with marks
     /// around it, and the message was dropped as the program's own (Dec 2, 18:39).
     func testAPastedMessageIsShown() {

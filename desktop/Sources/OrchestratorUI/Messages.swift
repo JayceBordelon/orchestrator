@@ -1,6 +1,23 @@
 import AppKit
 import OrchestratorCore
 
+/// One message that waits to go in, shown at the end of the conversation with
+/// Send now and Remove.
+public struct Queued: Identifiable, Equatable {
+    public enum Place: Equatable {
+        /// Held by the app, by its place in the outbox.
+        case app(Int)
+        /// On its way to the runtime.
+        case sending
+        /// In Claude's queue, by its uuid.
+        case claude(String)
+    }
+
+    public let id: String
+    public let encoded: String
+    public let place: Place
+}
+
 /// What the person says to the orchestrator. There is no other way to say
 /// anything, and nothing is lost: text goes only when the server took it.
 extension AppModel {
@@ -148,10 +165,12 @@ extension AppModel {
             // It goes once the orchestrator's own question is answered.
             outbox.append(text)
             clearMessage()
-        case .working:
+        case .working where !masterHosted:
             outbox.append(text)
             clearMessage()
-        case .idle, .done, .unknown:
+        case .working, .idle, .done, .unknown:
+            // In the stream host it goes at once and waits in Claude's queue, which
+            // takes it in after the running tool calls, as Claude Code does.
             clearMessage()
             // Behind what is on its way or waits, never past it.
             if isSending || !outbox.isEmpty {
@@ -174,8 +193,9 @@ extension AppModel {
         // A second click on the same answer adds nothing.
         guard sending != text, !outbox.contains(text) else { return }
         switch store.masterState {
-        case .blocked, .working: outbox.append(text)
-        case .idle, .done, .unknown:
+        case .blocked: outbox.append(text)
+        case .working where !masterHosted: outbox.append(text)
+        case .working, .idle, .done, .unknown:
             if isSending || !outbox.isEmpty {
                 outbox.append(text)
                 sendNext(asked: true)
@@ -185,7 +205,7 @@ extension AppModel {
         }
     }
 
-    private func clearMessage() {
+    func clearMessage() {
         messageText?.put("", replacing: true)
         draft = ""
         attachments = []
@@ -236,7 +256,10 @@ extension AppModel {
 
     private func sendNext(asked: Bool = false) {
         let state = store.masterState
-        guard !store.location.isWatched, !isSending, !outbox.isEmpty, state == .idle || state == .done || asked && state == .unknown else { return }
+        let free = state == .idle || state == .done || asked && state == .unknown
+        // The stream host queues what comes while Claude works, and Send now sends it.
+        let queues = state == .working && (masterHosted || wantsSendNow)
+        guard !store.location.isWatched, !isSending, !outbox.isEmpty, free || queues else { return }
         let text = outbox.removeFirst()
         if let answer = queuedAnswers.removeValue(forKey: text),
             store.rows.first(where: { $0.id == answer.pane })?.question?.fingerprint != answer.question
@@ -277,6 +300,8 @@ extension AppModel {
                 notice = "It is not certain that this was sent. Look at the orchestrator before you send it again."
             }
             saveMessagesNow()
+            if told == .sent, wantsSendNow { return sendNowWhenDelivered() }
+            if told != .sent { wantsSendNow = false }
             guard told == .sent, !outbox.isEmpty else { return }
             // The orchestrator's state says when, unless it does not change.
             try? await Task.sleep(for: .seconds(2))
@@ -298,12 +323,159 @@ extension AppModel {
         }
     }
 
-    /// Closes what lies over the orchestrator, or stops its turn.
+    /// Closes what lies over the orchestrator, or stops its turn. As in Claude Code,
+    /// Escape twice clears what is written and keeps it in the history.
     public func escape() {
         if paletteShown || showsHistory || searching != nil || !open.isEmpty { return closeAll() }
         // In a project Escape goes back to the editor. Stopping a turn is Command Period.
         if let workbench { return workbench.focusEditor() }
-        if store.masterState == .working { keyToOrchestrator("\u{1b}") }
+        if store.masterState == .working {
+            escapedAt = nil
+            return keyToOrchestrator("\u{1b}")
+        }
+        let written = (messageText?.string ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !written.isEmpty else { return }
+        if let at = escapedAt, Date().timeIntervalSince(at) < Self.twice {
+            escapedAt = nil
+            clearKeepingHistory()
+        } else {
+            escapedAt = Date()
+            hintEscapeAgain()
+        }
+    }
+
+    /// Claude Code's time for the second press.
+    static let twice: TimeInterval = 0.8
+
+    /// Ctrl C: stops the turn while it runs, else clears what is written.
+    public func controlC() {
+        if store.masterState == .working { return stopOrchestrator() }
+        clearKeepingHistory()
+    }
+
+    /// Takes what is written away, and Up brings it back, as Claude Code's history does.
+    func clearKeepingHistory() {
+        let written = (messageText?.string ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !written.isEmpty else { return }
+        sent.append(written)
+        if sent.count > 200 { sent.removeFirst() }
+        messageText?.put("", replacing: true)
+        draft = ""
+    }
+
+    private func hintEscapeAgain() {
+        escapeAgain = true
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.twice))
+            self?.escapeAgain = false
+        }
+    }
+
+    /// The agent whose page is shown, while it works.
+    var shownWorkingAgent: AgentRow? {
+        guard searching == nil, !showsHistory, let row = openRows.last, row.state == .working else { return nil }
+        return row
+    }
+
+    /// Command Period: the agent whose page is shown stops, else the orchestrator.
+    /// Escape goes back from the page, as before.
+    public func stopShown() {
+        guard let row = shownWorkingAgent else { return stopOrchestrator() }
+        Task { await store.interrupt(row) }
+    }
+
+    // MARK: Claude Code's queue
+
+    /// The orchestrator runs in the stream host, which keeps Claude Code's queue.
+    var masterHosted: Bool { feed.live.hosted }
+
+    /// What waits to go in, oldest first: what Claude holds in its queue, what is on
+    /// its way, and what the app holds while the orchestrator asks something (or, for
+    /// an orchestrator without the host, while it works). Messages of agents that
+    /// wait in the same queue are not the person's and are not shown.
+    public var queued: [Queued] {
+        var out: [Queued] = []
+        if masterHosted {
+            out += feed.live.waiting.filter { !removing.contains($0.id) && !feed.fromAgent($0.text) }
+                .map { Queued(id: $0.id, encoded: $0.encoded, place: .claude($0.id)) }
+            if store.masterState == .working, let sending { out.append(Queued(id: "sending", encoded: sending, place: .sending)) }
+        }
+        out += outbox.enumerated().map { Queued(id: "app \($0.offset) \($0.element.hashValue)", encoded: $0.element, place: .app($0.offset)) }
+        return out
+    }
+
+    /// Claude Code's Send now (Ctrl Enter, Ctrl X Ctrl S): what is written goes too,
+    /// and the turn makes way for what waits.
+    public func sendNow() {
+        let typed = (messageText?.string ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !Outgoing(files: attachments, text: typed).isEmpty { sendMessage() }
+        guard store.masterState == .working, !store.location.isWatched else { return }
+        guard !queued.isEmpty else { return }
+        wantsSendNow = true
+        sendNowWhenDelivered()
+    }
+
+    /// Once nothing is on its way, the key goes. The host sends it to Claude when
+    /// the message is in its queue, Claude Code in a terminal at once.
+    func sendNowWhenDelivered() {
+        guard wantsSendNow else { return }
+        guard store.masterState == .working else {
+            wantsSendNow = false
+            return sendNext()
+        }
+        if !outbox.isEmpty { return sendNext() }
+        guard !isSending else { return }
+        wantsSendNow = false
+        Task { await store.typeToMaster(Self.sendNowKeys, what: "Send now") }
+    }
+
+    /// Ctrl X Ctrl S, which every Claude Code takes as Send now in any terminal.
+    static let sendNowKeys = "\u{18}\u{13}"
+
+    /// The host's command that takes one waiting message out of Claude's queue.
+    static func cancelKeys(_ uuid: String) -> String { "\u{1b}_orchestrator:cancel:\(uuid)\u{1b}\\" }
+
+    /// Takes one waiting message out, unsent.
+    public func remove(_ item: Queued) {
+        switch item.place {
+        case let .app(index): removeQueued(index)
+        case .sending: break
+        case let .claude(uuid):
+            removing.insert(uuid)
+            Task { await store.typeToMaster(Self.cancelKeys(uuid), what: "Remove") }
+        }
+    }
+
+    /// Takes one waiting message back to the bar to edit.
+    public func edit(_ item: Queued) {
+        switch item.place {
+        case let .app(index): editQueued(index)
+        case .sending: break
+        case .claude:
+            remove(item)
+            let message = Outgoing(item.encoded)
+            message.files.forEach { attach($0) }
+            putInMessage(message.text)
+        }
+    }
+
+    /// Up with messages waiting: they all come back to the bar to edit, before what
+    /// is written, as in Claude Code. False when nothing waits.
+    @discardableResult
+    public func takeBackQueued() -> Bool {
+        let all = queued.filter { $0.place != .sending }
+        guard !all.isEmpty else { return false }
+        for item in all {
+            guard case let .claude(uuid) = item.place else { continue }
+            removing.insert(uuid)
+            Task { await store.typeToMaster(Self.cancelKeys(uuid), what: "Take back") }
+        }
+        outbox = []
+        queuedAnswers = [:]
+        putBack(all.map(\.encoded))
+        saveMessagesNow()
+        focusMessage()
+        return true
     }
 
     /// One key the person pressed, for the orchestrator's own program. Never
