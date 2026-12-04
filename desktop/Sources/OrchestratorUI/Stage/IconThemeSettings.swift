@@ -107,7 +107,8 @@ struct FileIconsSettings: View {
                 Fit(note, .small, color: Theme.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            IconPreview(store: store, choice: choice)
+            // At large text the row is full and the names say enough.
+            if scale <= 1.25 { IconPreview(store: store, choice: choice) }
             if let removes {
                 Button("Remove") { store.remove(removes) }.accessibilityLabel("Remove \(title)")
             }
