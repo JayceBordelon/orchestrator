@@ -507,6 +507,10 @@ enum Stage {
         /// Following stays with one file at least this long, so that several agents
         /// writing at once do not make the editor jump between their files.
         static let stay = 1.5
+        /// A tab that an agent's write opened stays this long after the last write to it.
+        static let linger = 3.0
+        /// After his wheel or click in the editor, following leaves the view alone this long.
+        static let rest = 1.0
 
         /// Layout tests judge where things are at once, so nothing may be on its way.
         nonisolated(unsafe) static var still = false

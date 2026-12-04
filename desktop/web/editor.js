@@ -11,7 +11,7 @@
   var files = new Map();
   var active = null;
   var ready = false;
-  var config = { autosave: 1000, hold: 5600, wash: 2400, hunk: 400, panel: 220, quick: 120, reduced: false, ease: [0.2, 0.7, 0.2, 1] };
+  var config = { autosave: 1000, hold: 5600, wash: 2400, hunk: 400, panel: 220, quick: 120, rest: 1000, reduced: false, ease: [0.2, 0.7, 0.2, 1] };
   var follow = { on: true };
   var flag = { id: null, line: 0, name: '' };
   var typing = [];
@@ -55,7 +55,7 @@
     var marks = m.marks || {};
     for (var name in marks) { root.setProperty('--oc-' + name, marks[name]); }
     if (m.motion) {
-      ['autosave', 'hold', 'wash', 'hunk', 'panel', 'quick'].forEach(function (key) { if (typeof m.motion[key] === 'number') { config[key] = m.motion[key]; } });
+      ['autosave', 'hold', 'wash', 'hunk', 'panel', 'quick', 'rest'].forEach(function (key) { if (typeof m.motion[key] === 'number') { config[key] = m.motion[key]; } });
       if (Array.isArray(m.motion.ease) && m.motion.ease.length === 4) { config.ease = m.motion.ease; }
       config.reduced = !!m.motion.reduced;
       root.setProperty('--oc-quick', config.quick + 'ms');
@@ -293,7 +293,7 @@
       if (isActive) { placeFlag(false); }
     }
     if (isActive) {
-      if (m.follow && follow.on) { glideTo(last); }
+      if (m.follow && mayFollow()) { glideTo(last); }
       if (m.animate && !config.reduced) { animate(file, hunks); }
     }
     var took = performance.now() - began;
@@ -484,7 +484,7 @@
     flag.name = String(m.name);
     if (active === file && !comparing) {
       placeFlag(false);
-      if (m.follow && follow.on) { glideTo(flag.line); }
+      if (m.follow && mayFollow()) { glideTo(flag.line); }
     }
     return { ok: true };
   }
@@ -502,12 +502,18 @@
     return { ok: true };
   }
 
+  // Following is never switched off by what he does in the editor. His hand wins
+  // over a glide on its way, and after his wheel or click the view is his for a
+  // moment: the next change that lands after it is gone to again.
+  var hand = -Infinity;
+
   function pause(why) {
-    // His hand wins over a glide on its way.
     stopGlide();
-    if (!follow.on) { return; }
-    follow.on = false;
-    post('followPaused', { why: why });
+    if (why !== 'key') { hand = performance.now(); }
+  }
+
+  function mayFollow() {
+    return follow.on && performance.now() - hand >= config.rest;
   }
 
   // MARK: Gliding to a line

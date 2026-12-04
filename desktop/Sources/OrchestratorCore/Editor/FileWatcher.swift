@@ -278,6 +278,16 @@ public final class ProjectWatcher: @unchecked Sendable {
         }
     }
 
+    /// The file is closed, and what it holds stays known like that of any file that
+    /// changed lately, so its next change comes as hunks.
+    public func release(_ path: String) {
+        guard let text = lock.withLock({ () -> String? in
+            pinned.remove(path)
+            return known[path]
+        }) else { return }
+        remember(path, text)
+    }
+
     /// The text the app itself is about to write, so its own write is no change.
     public func expect(_ path: String, text: String) {
         lock.withLock { if known[path] != nil || pinned.contains(path) { known[path] = text } }

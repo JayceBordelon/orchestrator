@@ -100,7 +100,7 @@ final class StageLiveTests: XCTestCase {
         story.expect(rig.bench.unseen[readme], nil, "until he opens it")
     }
 
-    func testFollowModeGoesToWhereAnAgentWritesPausesWhenHeMovesAndGoesOnWhenAsked() throws {
+    func testFollowModeGoesToWhereAnAgentWritesAndHisHandNeverSwitchesItOff() throws {
         let story = Story()
         let long = (1...200).map { "export const value\($0) = \($0);" }.joined(separator: "\n") + "\n"
         let (rig, root) = try rig(story, ["src/long.ts": long])
@@ -123,18 +123,18 @@ final class StageLiveTests: XCTestCase {
         story.expect((state.values["flag"] as? [String: Any])?["name"] as? String ?? "", "docs", "with the flag of docs on it")
         story.when("he scrolls in the editor himself")
         rig.script("document.getElementById('stage').dispatchEvent(new WheelEvent('wheel', {deltaY: 40, bubbles: true})); 0")
-        story.wait(for: "following to pause", seconds: 3) { rig.bench.followPaused }
-        story.when("the agent writes cart.ts while following is paused")
+        rig.turn(0.2)
+        story.expect(rig.bench.followPaused, false, "following is not paused by his hand")
+        story.expect(rig.bench.follow, .any, "and it is still on")
+        story.when("the agent writes cart.ts a moment later")
+        // Following stays with a file for a moment before it goes to another.
+        rig.turn(Stage.Motion.stay + 0.1)
         rig.model.workbench?.heard([Self.edited(2, "w1:p5", cart)])
         let cartBefore = try String(contentsOfFile: cart, encoding: .utf8)
         try write(cart, cartBefore + "// more\n")
-        story.wait(for: "cart.ts to be marked as changed", seconds: 5) { rig.bench.unseen[cart] == 1 }
-        story.expect(rig.bench.active ?? "", longPath, "the editor stays where he is")
-        story.when("he asks to go on following, and the agent writes a file that is not open at all")
-        // Following stays with a file for a moment before it goes to another.
+        story.wait(for: "the editor to go to cart.ts, though he asked for nothing", seconds: 5) { rig.bench.active == cart }
+        story.when("the agent writes a file that is not open at all")
         rig.turn(Stage.Motion.stay + 0.1)
-        rig.bench.toggleFollow()
-        story.expect(rig.bench.followPaused, false, "following goes on")
         rig.model.workbench?.heard([Self.edited(3, "w1:p5", checkout)])
         try write(checkout, try String(contentsOfFile: checkout, encoding: .utf8) + "// guarded\n")
         story.wait(for: "the editor to open checkout.ts by itself", seconds: 5) { rig.bench.active == checkout }

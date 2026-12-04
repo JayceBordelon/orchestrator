@@ -170,11 +170,22 @@ commands of the menu act on the window in front.
   it, or last moved in it).
 - Command L puts the selected lines into the entry box as a chip (`FileReference`,
   `path:first-last`), which goes with the message as files do. It sends nothing.
-- Following. The editor goes to where an agent writes (`Workbench.follow`). Anything he
-  does in the editor himself pauses that, and Command Shift F or the eye goes on with it.
-  The page never scrolls to a line that is in view already, and following stays with one
-  file for `Stage.Motion.stay`, so several agents that write at once do not make the
-  editor jump between their files (which also grew the page's memory without end).
+- Following. The editor goes to where an agent writes (`Workbench.follow`), and the eye
+  is the one switch for all of it. Nothing he does in the editor switches it off: his
+  wheel or click stops a glide on its way and keeps the view his for `Stage.Motion.rest`,
+  and the next change that lands is gone to again. His cursor and selection are never
+  moved. The page never scrolls to a line that is in view already, and following stays
+  with one file for `Stage.Motion.stay` before it goes to another. It never leaves a file
+  with unsaved text of his, because his next key would land in the other file.
+- Tabs the agents open. A file an agent writes that has no tab gets one by itself
+  (`Workbench.arrived`), in front where following may go there, else behind with its mark.
+  It opens on the text of before (what the watcher remembered, or the last commit for a
+  first write) and the change comes in as hunks, so the editor glides to the lines. The
+  tab leaves `Stage.Motion.linger` after the last write to it, each on its own, and the
+  editor goes back to where he was. A tab he opened, clicked, moved in or typed in is
+  his and never leaves by itself. The agents' tabs are not among those that open again
+  next time. Only a write that an agent's `edited` entry claims opens a tab: a checkout
+  or a build that writes a hundred files opens none.
 - What changes with every write (`StageMarks`: the counts of unseen changes, the file an
   agent is in) is an object of its own, watched by the dots and the agents' rows and
   published only when what is drawn changes. A write never draws the window again.

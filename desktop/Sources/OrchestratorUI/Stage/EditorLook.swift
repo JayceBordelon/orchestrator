@@ -23,6 +23,7 @@ enum EditorLook {
             motion: [
                 "quick": Stage.Motion.quick * 1000, "panel": Stage.Motion.panel * 1000, "hunk": Stage.Motion.hunk * 1000,
                 "wash": Stage.Motion.wash * 1000, "hold": Stage.Motion.hold * 1000, "autosave": Stage.Motion.autosave * 1000,
+                "rest": Stage.Motion.rest * 1000,
             ],
             ease: Stage.Motion.curve, reduced: reduced,
             fontFamily: Stage.codeFamily, fontSize: Double((Stage.codeSize * scale).rounded()), lineHeight: Double((Stage.codeLine * scale).rounded()))

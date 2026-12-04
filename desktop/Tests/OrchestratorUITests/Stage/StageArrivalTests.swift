@@ -1,0 +1,241 @@
+import AppKit
+import OrchestratorTestSupport
+import XCTest
+
+@testable import OrchestratorCore
+@testable import OrchestratorUI
+
+/// What an agent writes opens by itself, is gone to as its lines land, and leaves by
+/// itself a moment after the last write. His own tabs are never taken from him.
+@MainActor
+final class StageArrivalTests: XCTestCase {
+    private static let long = (1...240).map { "export const value\($0) = \($0);" }.joined(separator: "\n") + "\n"
+
+    private func rig(_ story: Story, _ files: [String: String] = [:], git: Bool = false) throws -> (StageRig, URL) {
+        let root = try StageFixture.make(files)
+        if git {
+            let environment = ["PATH": "/usr/bin:/bin", "HOME": NSTemporaryDirectory(), "GIT_CONFIG_NOSYSTEM": "1"]
+            for arguments in [["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit", "-q", "-m", "first"]] {
+                _ = Shell.output("/usr/bin/git", ["-C", root.path] + arguments, environment: environment, timeout: 20)
+            }
+        }
+        let rig = StageRig(story, project: root, size: NSSize(width: 1300, height: 800), rows: CrewShotsTests.rows(), state: .working)
+        rig.ready()
+        // The system needs a moment before it listens to a new folder.
+        rig.turn(0.6)
+        return (rig, root)
+    }
+
+    private func write(_ path: String, _ text: String) throws { try Data(text.utf8).write(to: URL(fileURLWithPath: path)) }
+    private func text(_ rig: StageRig, _ path: String) -> String { rig.ask(.state(id: path)).string("text") ?? "<the page does not have the file>" }
+    private func isTab(_ rig: StageRig, _ path: String) -> Bool { rig.bench.tabs.contains { $0.id == path } }
+
+    private func inView(_ rig: StageRig, _ line: Int) -> (Bool, String) {
+        let state = rig.ask(.state())
+        let first = state.int("firstLine") ?? 0, last = state.int("lastLine") ?? 0
+        return (first <= line && line <= last, "lines \(first) to \(last) are in view")
+    }
+
+    /// An agent's tool wrote the file: the journal says so, and the disk has it.
+    private func agentWrites(_ rig: StageRig, _ seq: UInt64, _ pane: String, _ path: String, _ text: String) throws {
+        rig.model.workbench?.heard([StageLiveTests.edited(seq, pane, path)])
+        try write(path, text)
+    }
+
+    func testAFileAnAgentWritesOpensByItselfInFrontAndLeavesByItselfAfterTheLastWrite() throws {
+        let story = Story()
+        let (rig, root) = try rig(story)
+        defer { rig.close() }
+        let cart = root.appendingPathComponent("src/cart.ts").path, types = root.appendingPathComponent("src/types.ts").path
+        var kept: [[String]] = []
+        let before = rig.bench.onTabs
+        rig.bench.onTabs = { tabs, active in
+            kept.append(tabs)
+            before(tabs, active)
+        }
+        rig.open("src/cart.ts")
+        story.given("cart.ts open by him and in front, types.ts not open, and he touches nothing from here on")
+        story.when("pane w1:p5 (docs) writes types.ts")
+        let began = Date()
+        try agentWrites(rig, 1, "w1:p5", types, "export type Item = { name: string; price: number; qty: number };\nexport type Tax = number;\n")
+        story.wait(for: "types.ts to be in front by itself", seconds: 5) { rig.bench.active == types }
+        story.note("in front \(Int(Date().timeIntervalSince(began) * 1000)) ms after the write")
+        story.expect(rig.bench.arrived.contains(types), "the tab is the agent's, not his")
+        story.wait(for: "the page to have the file", seconds: 5) { rig.bench.tabs.first { $0.id == types }?.body == .text }
+        rig.turn(0.4)
+        story.expect(text(rig, types).contains("export type Tax = number;"), "the page shows what the agent wrote", actual: text(rig, types))
+        story.expect(rig.ask(.state()).string("active") ?? "", types, "and it is the file the page shows")
+        try rig.keep("arrival-1-opened-by-itself")
+        story.expect(kept.allSatisfy { !$0.contains(types) }, "the agent's tab is not among the tabs that open again next time", actual: "\(kept)")
+
+        story.when("the agent writes it again 1.5 seconds later")
+        rig.turn(1.5)
+        let again = Date()
+        try write(types, "export type Item = { name: string; price: number; qty: number };\nexport type Tax = number;\nexport type Sum = number;\n")
+        story.wait(for: "the second write to be in the page", seconds: 5) { self.text(rig, types).contains("Sum") }
+        rig.turn(Stage.Motion.linger - 1.0)
+        story.expect(isTab(rig, types), "\(Stage.Motion.linger - 1.0) s after the second write the tab is still there: a burst of writes keeps it open")
+        story.wait(for: "the tab to leave by itself", seconds: 6) { !self.isTab(rig, types) }
+        let stayed = Date().timeIntervalSince(again)
+        story.expect(stayed >= Stage.Motion.linger - 0.1 && stayed < Stage.Motion.linger + 1.5, "it left about \(Stage.Motion.linger) s after the last write", actual: String(format: "%.2f s after it", stayed))
+        story.expect(rig.bench.active ?? "", cart, "the editor is back on the file he had in front")
+        story.expect(isTab(rig, cart), "his own tab is still there")
+        rig.turn(0.4)
+        story.expect(rig.ask(.state()).string("active") ?? "", cart, "and the page shows his file again")
+        story.expect(!(rig.ask(.state()).values["open"] as? [String] ?? []).contains(types), "the page has let the agent's file go")
+        try rig.keep("arrival-2-left-by-itself")
+
+        story.when("a long time passes with no write")
+        rig.turn(Stage.Motion.linger + 0.5)
+        story.expect(isTab(rig, cart), "his own tab never leaves by itself")
+    }
+
+    func testEveryFileWrittenAtOnceGetsItsTabAndEachLeavesOnItsOwn() throws {
+        let story = Story()
+        let (rig, root) = try rig(story)
+        defer { rig.close() }
+        let types = root.appendingPathComponent("src/types.ts").path, format = root.appendingPathComponent("src/format.ts").path
+        let readme = root.appendingPathComponent("README.md").path
+        rig.open("README.md")
+        story.given("README.md open by him, and two agents that write two other files within a moment")
+        try agentWrites(rig, 1, "w1:p5", types, "export type Item = { name: string };\n")
+        try agentWrites(rig, 2, "w1:p2", format, "export const money = (n: number) => `${n.toFixed(2)} EUR`;\n")
+        story.wait(for: "both files to have a tab", seconds: 5) { self.isTab(rig, types) && self.isTab(rig, format) }
+        story.expect(rig.bench.arrived, [types, format], "both tabs are the agents'")
+        let front = rig.bench.active ?? ""
+        story.expect(front == types || front == format, "one of them is in front", actual: front)
+        story.note("the other waits behind with its mark: the editor stays with one file for \(Stage.Motion.stay) s")
+        story.when("only format.ts is written again, two seconds later")
+        rig.turn(2.0)
+        try write(format, "export const money = (n: number) => `${n.toFixed(2)} USD`;\n")
+        story.wait(for: "types.ts to leave", seconds: 5) { !self.isTab(rig, types) }
+        story.expect(isTab(rig, format), "format.ts is still open: it was written later")
+        story.expect(rig.bench.active ?? "", format, "and the editor is on it, the agents' file written last")
+        story.wait(for: "format.ts to leave too", seconds: 6) { !self.isTab(rig, format) }
+        story.expect(rig.bench.active ?? "", readme, "then the editor is back on his file")
+        story.expect(rig.bench.tabs.map(\.id), [readme], "and only his tab is left")
+    }
+
+    func testATabHeMadeHisOwnStays() throws {
+        let story = Story()
+        let (rig, root) = try rig(story)
+        defer { rig.close() }
+        let types = root.appendingPathComponent("src/types.ts").path, format = root.appendingPathComponent("src/format.ts").path
+        let checkout = root.appendingPathComponent("src/api/checkout.ts").path
+        story.given("no file open")
+        story.when("an agent writes types.ts and he then clicks its tab")
+        try agentWrites(rig, 1, "w1:p5", types, "export type Item = { name: string };\n")
+        story.wait(for: "types.ts to open", seconds: 5) { rig.bench.tabs.first { $0.id == types }?.body == .text }
+        rig.bench.select(types)
+        story.expect(rig.bench.arrived.isEmpty, "the tab is his now")
+        story.when("an agent writes format.ts and he then types into it")
+        rig.turn(Stage.Motion.stay + 0.1)
+        try agentWrites(rig, 2, "w1:p5", format, "export const money = (n: number) => `${n.toFixed(2)} EUR`;\n")
+        story.wait(for: "format.ts to be in front", seconds: 5) { rig.bench.active == format && rig.bench.tabs.first { $0.id == format }?.body == .text }
+        rig.turn(0.3)
+        _ = rig.ask(.focus)
+        _ = rig.ask(.type("// mine\n"))
+        story.wait(for: "his text to be seen as not saved", seconds: 3) { rig.bench.dirty.contains(format) }
+        story.expect(!rig.bench.arrived.contains(format), "the tab is his now")
+        story.when("an agent writes checkout.ts while his text in format.ts is not saved")
+        _ = rig.ask(.type("// more of mine\n"))
+        try agentWrites(rig, 3, "w1:p5", checkout, try String(contentsOfFile: checkout, encoding: .utf8) + "// guarded\n")
+        story.wait(for: "checkout.ts to get its tab", seconds: 5) { self.isTab(rig, checkout) }
+        story.expect(rig.bench.active ?? "", format, "the editor stays on the file he types in: his next key must not land in another file")
+        story.expect(rig.bench.unseen[checkout] != nil, "the agent's file waits behind with its mark")
+        story.when("more than the moment passes")
+        rig.turn(Stage.Motion.linger + 1.0)
+        story.expect(isTab(rig, types), "the tab he clicked is still there")
+        story.expect(isTab(rig, format), "the tab he typed in is still there")
+        story.expect(!isTab(rig, checkout), "the agent's tab he did not touch has left")
+        let saved = try String(contentsOfFile: format, encoding: .utf8)
+        story.expect(saved.contains("// mine"), "and his text was saved to disk meanwhile", actual: saved)
+    }
+
+    func testTheEditorGoesToTheLinesAsTheyLandAlsoInAFileThatWasClosedAgain() throws {
+        let story = Story()
+        let (rig, root) = try rig(story, ["src/long.ts": Self.long])
+        defer { rig.close() }
+        let longPath = root.appendingPathComponent("src/long.ts").path
+        rig.open("README.md")
+        story.given("long.ts with 240 lines, not open")
+        story.when("an agent changes line 200 of it")
+        var now = Self.long.replacingOccurrences(of: "export const value200 = 200;", with: "export const value200 = 201; // docs")
+        try agentWrites(rig, 1, "w1:p5", longPath, now)
+        story.wait(for: "long.ts to open by itself", seconds: 5) { rig.bench.active == longPath && rig.bench.tabs.first { $0.id == longPath }?.body == .text }
+        story.note("its first write: what the file held before is not known and there is no commit to ask, so it opens at the top")
+        story.wait(for: "the tab to leave again", seconds: 8) { !self.isTab(rig, longPath) }
+
+        story.when("the agent adds three lines after line 120 of the file that is closed again")
+        var lines = now.components(separatedBy: "\n")
+        lines.insert(contentsOf: ["// one", "// two", "// three"], at: 120)
+        now = lines.joined(separator: "\n")
+        try agentWrites(rig, 2, "w1:p5", longPath, now)
+        story.wait(for: "long.ts to open again", seconds: 5) { rig.bench.active == longPath && rig.bench.tabs.first { $0.id == longPath }?.body == .text }
+        rig.turn(0.8)
+        var seen = inView(rig, 122)
+        story.expect(seen.0, "the added lines are in view: the editor went to where they landed", actual: seen.1)
+        var state = rig.ask(.state())
+        story.expect((state.values["flag"] as? [String: Any])?["name"] as? String ?? "", "docs", "with the flag of docs on them")
+        story.expect(text(rig, longPath), now, "and the page has the file as it is on disk")
+        let glide = state.values["glide"] as? [String: Any]
+        story.expect((glide?["frames"] as? [Any])?.count ?? 0 > 2, "it went there over several frames, not in one jump", actual: "\((glide?["frames"] as? [Any])?.count ?? 0) frames")
+        try rig.keep("arrival-3-gone-to-the-added-lines")
+
+        story.when("the agent removes lines 31 to 40 while the file is open, with his cursor on line 123")
+        _ = rig.ask(.select(startLine: 123, startColumn: 4, endLine: 123, endColumn: 9))
+        lines.removeSubrange(30..<40)
+        now = lines.joined(separator: "\n")
+        try agentWrites(rig, 3, "w1:p5", longPath, now)
+        story.wait(for: "the removal to be in the page", seconds: 5) { self.text(rig, longPath) == now }
+        rig.turn(0.8)
+        seen = inView(rig, 31)
+        story.expect(seen.0, "the place where the lines were is in view", actual: seen.1)
+        state = rig.ask(.state())
+        story.expect(state.values["selection"] as? [Int] ?? [], [113, 4, 113, 9], "his selection is on the same text as before, ten lines up: following never moves it")
+
+        story.when("he turns the wheel, and a moment later the agent changes line 180")
+        rig.script("document.getElementById('stage').dispatchEvent(new WheelEvent('wheel', {deltaY: 30, bubbles: true})); 0")
+        rig.turn(Stage.Motion.rest + 0.2)
+        lines[179] = "// changed far below"
+        now = lines.joined(separator: "\n")
+        try agentWrites(rig, 4, "w1:p5", longPath, now)
+        story.wait(for: "the change to be in the page", seconds: 5) { self.text(rig, longPath) == now }
+        rig.turn(0.8)
+        seen = inView(rig, 180)
+        story.expect(seen.0, "the editor goes there, though he scrolled before and asked for nothing", actual: seen.1)
+        story.expect(rig.bench.followPaused, false, "following was never paused")
+    }
+
+    func testTheFirstWriteToAFileOfARepositoryLandsOnWhatIsNewSinceTheLastCommit() throws {
+        let story = Story()
+        let (rig, root) = try rig(story, ["src/long.ts": Self.long], git: true)
+        defer { rig.close() }
+        let longPath = root.appendingPathComponent("src/long.ts").path
+        story.expect(FileIndex.committed(longPath) ?? "", Self.long, "git gives the text of the last commit")
+        story.given("a repository with long.ts committed, the file never opened and never written while the app ran")
+        story.when("an agent changes line 190")
+        let now = Self.long.replacingOccurrences(of: "export const value190 = 190;", with: "export const value190 = 0; // changed")
+        try agentWrites(rig, 1, "w1:p5", longPath, now)
+        story.wait(for: "long.ts to open by itself", seconds: 5) { rig.bench.active == longPath && rig.bench.tabs.first { $0.id == longPath }?.body == .text }
+        story.wait(for: "the page to have the new text", seconds: 5) { self.text(rig, longPath) == now }
+        rig.turn(0.8)
+        let seen = inView(rig, 190)
+        story.expect(seen.0, "line 190 is in view", actual: seen.1)
+        story.expect((rig.ask(.state()).values["decorations"] as? [Any])?.isEmpty == false, "and the changed line is marked")
+    }
+
+    func testWithFollowingSwitchedOffNothingOpensByItself() throws {
+        let story = Story()
+        let (rig, root) = try rig(story)
+        defer { rig.close() }
+        let types = root.appendingPathComponent("src/types.ts").path
+        rig.open("README.md")
+        rig.bench.toggleFollow()
+        story.given("following switched off with the eye")
+        try agentWrites(rig, 1, "w1:p5", types, "export type Item = { name: string };\n")
+        story.wait(for: "the write to be marked", seconds: 5) { rig.bench.unseen[types] != nil }
+        rig.turn(0.5)
+        story.expect(!isTab(rig, types), "no tab opens: the eye is his switch for all of it")
+    }
+}

@@ -406,7 +406,7 @@ struct FollowControl: View {
         .probe("follow")
         .accessibilityLabel(words)
         .accessibilityHint(on ? "The editor goes to where agents write. Press to stop that." : "Press and the editor goes to where agents write.")
-        .help(on ? "The editor goes to where agents write. Scrolling or clicking in it pauses that." : bench.followPaused ? "Paused because you moved in the editor. Press to go on following." : "Press and the editor goes to where agents write.")
+        .help(on ? "The editor opens what agents write and goes to the lines as they land. Press to stop that." : bench.followPaused ? "Paused because you moved in the editor. Press to go on following." : "Press and the editor goes to where agents write.")
     }
 }
 

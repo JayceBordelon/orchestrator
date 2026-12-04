@@ -13,6 +13,17 @@ public enum FileIndex {
         return walk(root)
     }
 
+    /// The text a file has in the last commit of its repository. Nil where it has none
+    /// there, or is no text the editor shows.
+    public static func committed(_ path: String) -> String? {
+        let folder = (path as NSString).deletingLastPathComponent, name = (path as NSString).lastPathComponent
+        let environment = ["PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "HOME": NSHomeDirectory(), "GIT_OPTIONAL_LOCKS": "0"]
+        guard let data = Shell.output("/usr/bin/git", ["-C", folder, "show", "HEAD:./" + name], environment: environment, timeout: 2),
+            !data.isEmpty, data.count <= FileText.most, !data.contains(0)
+        else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
     static func git(_ root: String) -> [String]? {
         guard FileManager.default.fileExists(atPath: root + "/.git") else { return nil }
         let environment = ["PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "HOME": NSHomeDirectory(), "GIT_OPTIONAL_LOCKS": "0"]
