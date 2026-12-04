@@ -75,6 +75,9 @@ public enum EditorCommand: Equatable, Sendable {
     case blur
     case find
     case save(id: String?)
+    /// Saves what he stopped typing in a while ago. The page does that by its own clock
+    /// too, which the system may hold back in a window nobody looks at.
+    case idle
     case undo
     case redo
     case state(id: String? = nil)
@@ -107,6 +110,7 @@ public enum EditorCommand: Equatable, Sendable {
         case .blur: "blur"
         case .find: "find"
         case .save: "save"
+        case .idle: "idle"
         case .undo: "undo"
         case .redo: "redo"
         case .state: "state"
@@ -123,7 +127,7 @@ public enum EditorCommand: Equatable, Sendable {
     /// Every name the page knows, for the test that both ends know the same.
     public static let names = [
         "theme", "open", "show", "close", "apply", "replace", "saved", "seen", "follow", "reveal", "compare", "endCompare",
-        "clearFlag", "flag", "focus", "blur", "find", "save", "undo", "redo", "state", "text", "colors", "startMeasure", "endMeasure",
+        "clearFlag", "flag", "focus", "blur", "find", "save", "idle", "undo", "redo", "state", "text", "colors", "startMeasure", "endMeasure",
         "type", "select", "scroll",
     ]
 
@@ -192,7 +196,7 @@ public enum EditorCommand: Equatable, Sendable {
             out["follow"] = follow
         case let .startMeasure(scroll):
             out["scroll"] = scroll
-        case .endCompare, .clearFlag, .focus, .blur, .find, .undo, .redo, .colors, .endMeasure:
+        case .endCompare, .clearFlag, .focus, .blur, .find, .idle, .undo, .redo, .colors, .endMeasure:
             break
         }
         return out

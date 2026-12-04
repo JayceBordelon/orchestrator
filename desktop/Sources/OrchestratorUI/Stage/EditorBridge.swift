@@ -119,6 +119,7 @@ final class EditorBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         view.allowsBackForwardNavigationGestures = false
         view.setAccessibilityLabel("Editor")
         view.onLook = { [weak self] in self?.sendTheme() }
+        if StageTrace.folder != nil { Self.takeAsSeen(view) }
         load()
     }
 
@@ -136,6 +137,15 @@ final class EditorBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         for feature in features where (feature.value(forKey: "key") as? String) == "PreferPageRenderingUpdatesNear60FPSEnabled" {
             unsafeBitCast(method_getImplementation(method), to: Setter.self)(preferences, set, false, feature)
         }
+    }
+
+    /// In a test run that proves from outside what the page shows: WebKit takes the
+    /// window as seen though it is out of sight, so the page's clocks run as on a screen.
+    static func takeAsSeen(_ view: WKWebView) {
+        let selector = Selector(("_setWindowOcclusionDetectionEnabled:"))
+        guard let method = class_getInstanceMethod(WKWebView.self, selector) else { return }
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+        unsafeBitCast(method_getImplementation(method), to: Setter.self)(view, selector, false)
     }
 
     func load() {

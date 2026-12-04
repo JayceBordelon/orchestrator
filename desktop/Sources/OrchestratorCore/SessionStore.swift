@@ -280,9 +280,15 @@ public final class SessionStore: ObservableObject {
 
     private func refreshOnce() async {
         lastRefresh = Date()
+        // The journal is asked for beside the snapshot, not after it: what an agent just
+        // wrote is told to the window a round trip sooner.
+        let from = readUntil
+        async let early = try? api.history(after: from)
+        async let shot = api.snapshot()
+        let ahead = await early
         let whole: SessionSnapshot
         do {
-            whole = try await api.snapshot()
+            whole = try await shot
         } catch {
             if await moved() {
                 refreshAgain = true
@@ -310,18 +316,13 @@ public final class SessionStore: ObservableObject {
         }
         startAttempted = false
         wasLive = true
-        // Rarely changes, and then with an event of the journal.
-        // Asked again only when the journal moved, an empty answer included.
-        if !parentsRead || journal.last?.seq != parentsAt {
-            parents = await api.parents()
-            parentsAt = journal.last?.seq
-            parentsRead = true
-        }
         // Before the journal is taken, so a step of another project is never shown here.
         let asked = scope
         projectWorkspaces = whole.projectWorkspaces
         let snapshot = whole.scoped(to: asked)
-        if let all = try? await api.history(after: readUntil) {
+        // Another runtime numbers its steps anew: then what was asked ahead is not the answer.
+        let read = from == readUntil ? ahead : try? await api.history(after: readUntil)
+        if let all = read ?? nil {
             // The scope was changed while this was asked: the next turn reads it anew.
             guard scope == asked else {
                 refreshAgain = true
@@ -330,7 +331,8 @@ public final class SessionStore: ObservableObject {
             readUntil = all.last?.seq ?? readUntil
             let entries = all.filter { asked.holds($0, projects: projectWorkspaces) }
             // What happened before the app looked is history, not traffic.
-            if hasHistory || seenUntil != nil, wasRead { onTraffic(entries.filter { $0.atMs > seenUntil ?? 0 }) }
+            if hasHistory || seenUntil != nil, wasRead { onTraffic(entries.filter { $0.atMs > seenUntil ?? 0 && !toldEarly.contains($0.seq) }) }
+            toldEarly = toldEarly.filter { $0 > readUntil }
             seenUntil = nil
             // A published value tells every view to draw again, even set to what it was:
             // only what changed is set, so a quiet second draws nothing.
@@ -348,6 +350,13 @@ public final class SessionStore: ObservableObject {
         guard scope == asked else {
             refreshAgain = true
             return
+        }
+        // Rarely changes, and then with an event of the journal.
+        // Asked again only when the journal moved, an empty answer included.
+        if !parentsRead || journal.last?.seq != parentsAt {
+            parents = await api.parents()
+            parentsAt = journal.last?.seq
+            parentsRead = true
         }
         self.snapshot = snapshot
         await readScreens(snapshot)
@@ -520,12 +529,14 @@ public final class SessionStore: ObservableObject {
 
     /// Events come in bursts. One refresh answers all of them.
     private func soon() {
+        newsNow()
         guard !pending else { return }
         pending = true
-        // A burst of events makes one refresh, and refreshes stay 250 ms apart: a busy
-        // agent sends events far faster than anything on screen can use.
+        // A burst of events makes one refresh, and refreshes stay 120 ms apart: a busy
+        // agent sends events far faster than anything on screen can use. The first
+        // event after a quiet moment is answered at once.
         let since = lastRefresh.map { Date().timeIntervalSince($0) } ?? 1
-        let wait = max(0.06, 0.25 - since)
+        let wait = max(0.005, 0.12 - since)
         Task {
             try? await Task.sleep(for: .milliseconds(Int(wait * 1000)))
             pending = false
@@ -534,6 +545,36 @@ public final class SessionStore: ObservableObject {
     }
 
     private var lastRefresh: Date?
+    /// Steps of the journal that were told before their refresh, so they are told once.
+    private var toldEarly: Set<UInt64> = []
+    private var newsRunning = false
+    private var newsAgain = false
+
+    /// What agents just did is told at once, without the whole picture a refresh
+    /// reads: an edit gets its agent's name and the editor goes there right away. Only
+    /// steps of this window's scope by the workspaces known so far, the rest and the
+    /// journal itself come with the refresh.
+    private func newsNow() {
+        guard phase == .live, hasHistory, wasRead, seenUntil == nil else { return }
+        if newsRunning {
+            newsAgain = true
+            return
+        }
+        newsRunning = true
+        Task {
+            repeat {
+                newsAgain = false
+                let from = readUntil, asked = scope
+                guard let all = try? await api.history(after: from), from == readUntil, asked == scope else { continue }
+                let news = all.filter { asked.holds($0, projects: projectWorkspaces) && !toldEarly.contains($0.seq) }
+                if !news.isEmpty {
+                    toldEarly.formUnion(news.map(\.seq))
+                    onTraffic(news)
+                }
+            } while newsAgain
+            newsRunning = false
+        }
+    }
 
     private func readScreens(_ snapshot: SessionSnapshot) async {
         // One whose program ended has its last words on its screen.

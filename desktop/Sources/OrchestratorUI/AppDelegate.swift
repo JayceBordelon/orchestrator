@@ -273,7 +273,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     private func show(_ window: MainWindow, model: AppModel) {
         if TestRun.isHidden {
-            model.isSeen = false
+            // A run that proves from outside what the window shows takes it as seen, out of sight as it is.
+            model.isSeen = StageTrace.folder != nil
             window.park()
         } else if Self.quiet {
             // Nobody may answer a test agent by accident.
@@ -302,7 +303,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     /// Each window says for itself whether anyone can see it.
     public func windowDidChangeOcclusionState(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
-        let seen = window.occlusionState.contains(.visible)
+        let seen = window.occlusionState.contains(.visible) || (TestRun.isHidden && StageTrace.folder != nil)
         let model = model(of: window)
         if model.isSeen != seen { model.isSeen = seen }
     }

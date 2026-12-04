@@ -159,7 +159,7 @@ for agent in json.load(sys.stdin)["result"]["agents"]:
 poller=$!
 
 say WHEN "1. fixer edits a file that is open in front, and writes one whole with the Write tool"
-tell "open README.md" "open src/api/checkout.ts" "open src/cart.ts"
+tell "open docs/page1.md" "open README.md" "open src/api/checkout.ts" "open src/cart.ts"
 ask "$fixer" 240 "With your Edit tool, in src/cart.ts add the line 'export const TAX_RATE = 0.0825;' above the comment of subtotal. Then with your Write tool write README.md anew with the three lines '# shop', '', 'Totals include sales tax.'. $rule"
 
 say WHEN "2. the eye is off, and fixer edits a file that is not open"
@@ -168,7 +168,10 @@ ask "$fixer" 240 "With your Edit tool change 'view 3' to 'view three' in src/ui/
 
 say WHEN "3. the eye is on again, and fixer edits a file that is open behind and one that is not open"
 tell "follow on"
-ask "$fixer" 240 "With your Edit tool, in src/api/checkout.ts add the line '  if (!cart.items.length) throw new Error(\"empty cart\");' as the first line inside checkout. Then with your Edit tool change 'Text of page 5.' to 'Text of the fifth page.' in docs/page5.md. $rule"
+ask "$fixer" 240 "With your Edit tool, in src/api/checkout.ts add the line '  if (!cart.items.length) throw new Error(\"empty cart\");' as the first line inside checkout. $rule"
+# The editor stays with a file for a moment before it goes to the next, so this is a turn of its own.
+sleep 2
+ask "$fixer" 240 "With your Edit tool change 'Text of page 5.' to 'Text of the fifth page.' in docs/page5.md. $rule"
 
 say WHEN "4. fixer makes a new file and deletes one"
 ask "$fixer" 240 "With your Write tool make the new file src/tax.ts with the one line 'export const rate = 0.0825;'. Then run this one command with your Bash tool: rm docs/page9.md && stat -f %Fm docs > $work/removed-at. $rule"
@@ -183,6 +186,7 @@ token="WALRUS$(( RANDOM % 9000 + 1000 ))"
 tell "follow off" "say src/notes.ts // the word is $token"
 wait_for "the editor saved his words by itself" 20 trace_has '"kind":"saved"'
 expect "his words are on disk" 1 "$(grep -c "$token" "$repo/src/notes.ts")"
+tell "dump"
 asked=$(python3 -c 'import time; print(time.time())')
 ask "$fixer" 240 "Read src/notes.ts with your Read tool and answer with only the word that follows 'the word is' in it. No other tool."
 answer=$(o agent read "$fixer" --source recent --lines 40 --format text 2>/dev/null | python3 -c 'import json,sys

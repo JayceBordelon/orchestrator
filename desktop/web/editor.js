@@ -154,6 +154,7 @@
       post('dirty', { id: file.id, dirty: dirty });
     }
     busy = performance.now();
+    file.typed = busy;
     if (measure && measure.key !== null) {
       var pressed = measure.key, tick = measure.tick;
       measure.key = null;
@@ -672,7 +673,21 @@
     select: function (m) { editor.setSelection(new monaco.Range(m.range[0], m.range[1], m.range[2], m.range[3])); return { ok: true }; },
     scroll: function (m) { editor.setScrollTop(m.top, 1); return { ok: true }; },
     find: function () { editor.getAction('actions.find').run(); return { ok: true }; },
-    save: function (m) { var file = m.id ? files.get(m.id) : active; if (file) { save(file, 'key'); } return { ok: !!file }; }
+    save: function (m) { var file = m.id ? files.get(m.id) : active; if (file) { save(file, 'key'); } return { ok: !!file }; },
+    // The app asks now and then while he has unsaved text: a timer of a page nobody
+    // looks at may be held back by the system, and his text must not wait for that.
+    idle: function () {
+      var now = performance.now(), count = 0;
+      files.forEach(function (file) {
+        if (config.autosave > 0 && isDirty(file) && now - (file.typed || 0) >= config.autosave && file.asked !== file.model.getAlternativeVersionId()) {
+          file.asked = file.model.getAlternativeVersionId();
+          if (file.timer) { clearTimeout(file.timer); file.timer = null; }
+          save(file, 'idle');
+          count += 1;
+        }
+      });
+      return { ok: true, saved: count };
+    }
   };
 
   function receive(raw) {

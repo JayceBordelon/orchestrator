@@ -302,6 +302,22 @@ final class Workbench: ObservableObject {
         }
     }
 
+    private var nudge: Timer?
+
+    /// While he has unsaved text the page is asked now and then to save what he left
+    /// alone for a moment. Its own clock does that too, but the system may hold the
+    /// clock of a window back that nobody looks at, and an agent would read old text.
+    private func nudgeWhileUnsaved() {
+        if dirty.isEmpty {
+            nudge?.invalidate()
+            nudge = nil
+        } else if nudge == nil {
+            nudge = Timer.scheduledTimer(withTimeInterval: Stage.Motion.autosave / 2, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.bridge?.tell(.idle) }
+            }
+        }
+    }
+
     /// In a test run that asks for it: what the stage showed, written down.
     private var trace: StageTrace?
 
@@ -469,6 +485,7 @@ final class Workbench: ObservableObject {
         case let .dirty(id, isDirty):
             touched = Date()
             if isDirty { dirty.insert(id) } else { dirty.remove(id) }
+            nudgeWhileUnsaved()
             send(id, isDirty ? .typed : .untyped)
         case let .key(key, reference):
             if key == .compare { return toggleCompare() }
@@ -752,13 +769,14 @@ final class Workbench: ObservableObject {
         let command: EditorCommand = whole
             ? .replace(id: path, text: new)
             : .apply(id: path, edits: diff.edits, base: diff.base, agent: agent, follow: follow, animate: path == active)
+        let told = Date()
         bridge.tell(command) { [weak self] reply in
             guard let self else { return }
             if reply.ok {
                 self.drawn += 1
                 self.renewWhenQuiet()
                 Self.onScreen?(path, Date().timeIntervalSince(heard))
-                self.trace?.note("applied", ["path": path, "agent": agent ?? "", "ms": Date().timeIntervalSince(heard) * 1000, "sha": StageTrace.sha(new), "line": diff.lastLine ?? 0])
+                self.trace?.note("applied", ["path": path, "agent": agent ?? "", "ms": Date().timeIntervalSince(heard) * 1000, "sha": StageTrace.sha(new), "line": diff.lastLine ?? 0, "page": Date().timeIntervalSince(told) * 1000, "own": reply.values["ms"] as? Double ?? -1, "before": told.timeIntervalSince(heard) * 1000])
                 return
             }
             switch reply.reason {
