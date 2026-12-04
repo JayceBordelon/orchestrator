@@ -65,6 +65,14 @@ final class StageGrowthTests: XCTestCase {
         return nil
     }
 
+    /// How many editor pages the app holds. One, also after the page was renewed.
+    static func pages(_ pid: Int32) -> Int {
+        for line in tool("/usr/bin/heap", ["\(pid)"]).split(separator: "\n") where line.hasSuffix("EditorBridge                                      Swift   orchestrator-desktopPackageTests") || (line.contains(" EditorBridge ") && !line.contains("Ear")) {
+            return Int(line.split(separator: " ", omittingEmptySubsequences: true).first ?? "") ?? -1
+        }
+        return 0
+    }
+
     static func views(_ view: NSView) -> Int { 1 + view.subviews.reduce(0) { $0 + views($1) } }
 
     func testNothingGrowsWhileAgentsWriteWithTheEditorOpen() throws {
@@ -96,19 +104,25 @@ final class StageGrowthTests: XCTestCase {
         defer { agents.stop() }
         let pid = ProcessInfo.processInfo.processIdentifier
         // The page of the moment: the editor renews its page after many changes.
-        func pagePid() -> Int32 { (bench.bridge?.view.value(forKey: "_webProcessIdentifier") as? Int32) ?? 0 }
+        // In a pool of its own: a view the test reads here would else be held until the test
+        // ends, and every page that was replaced would stay with all its memory.
+        func pagePid() -> Int32 { autoreleasepool { (bench.bridge?.view.value(forKey: "_webProcessIdentifier") as? Int32) ?? 0 } }
         func spin(_ length: Double) {
             let end = Date().addingTimeInterval(length)
-            while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            // Each turn of the loop in a pool of its own, as in the app, where the loop
+            // empties its pool every turn. Here the loop runs inside the test, and what
+            // is let go in a turn would else wait for the end of the test.
+            while Date() < end { autoreleasepool { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) } }
         }
         spin(warm)
         var samples: [Sample] = []
         let began = Date()
         while Date().timeIntervalSince(began) < seconds {
             spin(step)
-            let measure = rig.ask(.startMeasure())
-            _ = measure
-            let page = rig.ask(.endMeasure)
+            let page = autoreleasepool { () -> EditorReply in
+                _ = rig.ask(.startMeasure())
+                return rig.ask(.endMeasure)
+            }
             guard let dependencies = Self.dependencies(pid), let footprint = Self.footprint(pid) else {
                 throw XCTSkip("heap or footprint gave nothing for this process, so nothing can be counted here")
             }
@@ -118,7 +132,7 @@ final class StageGrowthTests: XCTestCase {
             samples.append(sample)
             story.note(String(format: "at %4.0f s: %d dependency records, app %d MB, %d views, page %d MB, %d nodes, %d models, %d writes so far, %d decorations, %d over, %d typing",
                 sample.at, sample.dependencies, sample.footprint, sample.views, sample.page, sample.nodes, sample.models, agents.writes,
-                page.int("decorations") ?? -1, page.int("over") ?? -1, page.int("typing") ?? -1) + ", \(bench.renewals) renewals of the page")
+                page.int("decorations") ?? -1, page.int("over") ?? -1, page.int("typing") ?? -1) + ", \(bench.renewals) renewals of the page, \(Self.pages(pid)) pages alive")
         }
         agents.stop()
         story.expect(samples.count >= 3, "there are at least three samples to compare", actual: "\(samples.count)")

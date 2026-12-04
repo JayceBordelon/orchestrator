@@ -149,6 +149,16 @@ final class EditorBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         unsafeBitCast(method_getImplementation(method), to: Setter.self)(view, selector, false)
     }
 
+    /// A page that was replaced is closed: WebKit ends its process and lets its memory go
+    /// now, not when the last thing that knows the view forgets it.
+    static func end(_ view: NSView) {
+        guard let web = view as? WKWebView else { return }
+        web.navigationDelegate = nil
+        web.configuration.userContentController.removeAllScriptMessageHandlers()
+        let close = NSSelectorFromString("_close")
+        if web.responds(to: close) { web.perform(close) }
+    }
+
     func load() {
         isReady = false
         failure = nil

@@ -191,7 +191,13 @@ final class StageLiveTests: XCTestCase {
         _ = rig.ask(.show(id: path, line: 150))
         rig.turn(0.6)
         let before = rig.ask(.state())
-        let first = rig.bench.bridge
+        // In a pool of its own: what the test itself reads is let go here, not when the test ends.
+        var first: EditorBridge?
+        weak var old: EditorBridge?
+        autoreleasepool {
+            first = rig.bench.bridge
+            old = first
+        }
         story.given("long.ts in front at line \(before.int("firstLine") ?? 0), cart.ts open behind it, and a page that is renewed after 25 changes once he has not touched it for 0.4 s (the app's own numbers are 2000 and 60 s)")
         story.when("an agent changes long.ts 30 times")
         var lines = long
@@ -209,7 +215,12 @@ final class StageLiveTests: XCTestCase {
         story.expect(after.int("firstLine") ?? -1, before.int("firstLine") ?? -2, "at the same first line, so he sees the same lines as before")
         story.expect((after.values["open"] as? [String] ?? []).sorted(), [cart, path].sorted(), "and the other open file is in the new page too")
         story.expect(rig.bench.bridge?.view.superview != nil, "the new page is in the window", actual: "it is not in any view")
-        story.expect(first?.view.superview == nil, "and the old one is out of it", actual: "the old page is still in the window")
+        autoreleasepool {
+            story.expect(first?.view.superview == nil, "and the old one is out of it", actual: "the old page is still in the window")
+            first = nil
+        }
+        rig.turn(1.5)
+        story.expect(old == nil, "and nothing holds the old page any more, so its memory is given back", actual: "the old page is still held")
         story.when("an agent writes again")
         lines[150] = "export const again = true; // after the renewal"
         try write(path, lines.joined(separator: "\n") + "\n")

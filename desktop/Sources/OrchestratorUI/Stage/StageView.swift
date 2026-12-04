@@ -331,7 +331,13 @@ struct EditorHost: NSViewRepresentable {
         bridge.view.autoresizingMask = [.width, .height]
         bridge.view.alphaValue = 1
         holder.addSubview(bridge.view)
-        for view in old { view.removeFromSuperview() }
+        for view in old {
+            // The window must not hold the old page as the one that has the keys, or it
+            // would stay for good with all its memory.
+            if let first = holder.window?.firstResponder as? NSView, first.isDescendant(of: view) { holder.window?.makeFirstResponder(nil) }
+            view.removeFromSuperview()
+            EditorBridge.end(view)
+        }
     }
 }
 
