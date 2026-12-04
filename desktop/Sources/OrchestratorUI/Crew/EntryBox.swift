@@ -30,6 +30,7 @@ struct EntryBox: View {
                     .buttonStyle(.plain).font(Crew.small(scale)).foregroundStyle(Theme.muted)
                 }
                 .padding(.horizontal, 6)
+                .transition(.opacity)
             }
             ForEach(model.passed.prefix(2)) { passed in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -40,10 +41,11 @@ struct EntryBox: View {
                     Button("Dismiss") { model.dismissPassed(passed.id) }.buttonStyle(.plain).font(Crew.small(scale)).foregroundStyle(Theme.muted)
                 }
                 .padding(.horizontal, 6)
+                .transition(.opacity)
             }
             HStack(alignment: .bottom, spacing: 10) {
                 VStack(alignment: .leading, spacing: 8) {
-                    if !model.attachments.isEmpty { AttachmentChips(model: model) }
+                    if !model.attachments.isEmpty { AttachmentChips(model: model).transition(.opacity) }
                     MessageField(model: model, height: $textHeight, scale: scale, placeholder: placeholder)
                         .frame(height: fieldHeight)
                 }
@@ -69,6 +71,11 @@ struct EntryBox: View {
             .overlay(RoundedRectangle(cornerRadius: alone ? Crew.Radius.alone : Crew.Radius.entry, style: .continuous).strokeBorder(Theme.line, lineWidth: Crew.hair))
             .shadow(color: Theme.black.opacity(alone ? 0.06 : 0.04), radius: alone ? 14 : 8, y: alone ? 4 : 2)
         }
+        // A chip, a word above the box: each fades in where the box makes room, and out.
+        // What he types never starts it.
+        .eased(Stage.Motion.panel, value: model.attachments)
+        .eased(Stage.Motion.panel, value: told)
+        .eased(Stage.Motion.panel, value: model.passed.prefix(2).map(\.id))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Message to the orchestrator")
     }

@@ -34,8 +34,9 @@ body.comparing #stage { visibility: hidden; }
 #flag.shown { opacity: 1; }
 #flag.still { transition: opacity var(--oc-quick) var(--oc-ease); }
 
-body.reduced .oc-gone { animation-duration: var(--oc-quick); }
-body.reduced #flag, body.reduced #flag.still { transition: opacity var(--oc-quick) var(--oc-ease); }
+/* With motion reduced nothing moves or fades: the end is there at once. */
+body.reduced .oc-gone { animation: none; opacity: 0; }
+body.reduced #flag, body.reduced #flag.still { transition: none; }
 
 /* Monaco's own chrome follows the app: no shadow line under a scrolled top. */
 .monaco-editor .scroll-decoration { box-shadow: none !important; }

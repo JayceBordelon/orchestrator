@@ -382,9 +382,8 @@ final class Workbench: ObservableObject {
             return
         }
         look(path)
-        withAnimation(Stage.Motion.ease(Stage.Motion.panel, reduced: Self.reduced)) {
-            tabs.append(StageTab(id: path, name: (path as NSString).lastPathComponent))
-        }
+        // The tab bar eases it in, where someone sees it.
+        tabs.append(StageTab(id: path, name: (path as NSString).lastPathComponent))
         active = path
         tabsChanged()
         loads[path] = Task { [weak self] in
@@ -428,7 +427,7 @@ final class Workbench: ObservableObject {
         loads[id]?.cancel()
         loads[id] = nil
         let wasText = tabs[at].body == .text
-        withAnimation(Stage.Motion.ease(Stage.Motion.quick, reduced: Self.reduced)) { _ = tabs.remove(at: at) }
+        tabs.remove(at: at)
         dirty.remove(id)
         conflicts[id] = nil
         behind[id] = nil
@@ -452,8 +451,6 @@ final class Workbench: ObservableObject {
     }
 
     private func tabsChanged() { onTabs(tabs.map(\.id), active) }
-
-    static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     // MARK: The editor
 

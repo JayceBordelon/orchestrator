@@ -281,7 +281,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             window.ignoresMouseEvents = true
             window.orderBack(nil)
         } else {
-            window.makeKeyAndOrderFront(nil)
+            window.comeIn(reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             NSApp.activate()
         }
     }
@@ -513,7 +513,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc func actualSize(_ sender: Any?) { model.changeFont(by: 0) }
     @objc func toggleAgents(_ sender: Any?) {
         if let bench = model.workbench { return bench.railShown.toggle() }
-        withAnimation(.easeOut(duration: Crew.Motion.panel)) { model.sidebarShown.toggle() }
+        withAnimation(Stage.Motion.ease(Stage.Motion.panel, reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || !model.isSeen)) { model.sidebarShown.toggle() }
     }
     @objc func showSettings(_ sender: Any?) { SettingsWindow.show(model) }
     @objc func showLogs(_ sender: Any?) { NSWorkspace.shared.open(Log.shared.directory) }

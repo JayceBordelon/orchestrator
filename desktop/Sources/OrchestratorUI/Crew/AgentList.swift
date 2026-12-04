@@ -74,6 +74,7 @@ struct AgentRowView: View {
     @Environment(\.textScale) private var scale
     @State private var hover = false
     @State private var pulse = false
+    @Environment(\.mayEase) private var mayEase
 
     var body: some View {
         Button(action: action) {
@@ -118,9 +119,9 @@ struct AgentRowView: View {
         .onHover { hover = $0 }
         // Who comes to need you lights once.
         .onChange(of: row.state == .needsYou) { _, needs in
-            guard needs, !TestRun.isOn else { return }
-            withAnimation(.easeOut(duration: Crew.Motion.rise)) { pulse = true }
-            withAnimation(.easeIn(duration: Crew.Motion.fade).delay(0.35)) { pulse = false }
+            guard needs, !TestRun.isOn, mayEase else { return }
+            withAnimation(Stage.Motion.ease(Stage.Motion.panel)) { pulse = true }
+            withAnimation(Stage.Motion.ease(Stage.Motion.wash)?.delay(Stage.Motion.panel)) { pulse = false }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(row.shownName), \(row.model.map { "\($0), " } ?? "")\(row.state.word). \(Gist.of(row))")
@@ -170,6 +171,8 @@ struct StateDot: View {
             Circle().strokeBorder(Theme.color(state), lineWidth: Crew.ring).opacity(ring ? 1 : 0)
             Spinner(compact: true, active: working).opacity(working ? 1 : 0)
         }
+        // One state crosses into the next, its color with it.
+        .eased(Stage.Motion.quick, value: state)
         .frame(width: Crew.dot, height: Crew.dot)
         .accessibilityHidden(true)
     }
@@ -186,11 +189,22 @@ struct ProgressBar: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Theme.text.opacity(0.09))
                 Capsule().fill(state == .done ? Theme.color(.done) : (state == .needsYou ? Theme.color(.needsYou) : Theme.accent))
-                    .frame(width: max(total > 0 ? proxy.size.width * CGFloat(min(done, total)) / CGFloat(total) : 0, done > 0 ? 3 : 0))
+                    .frame(width: Self.width(done: done, total: total, room: proxy.size.width))
+                    // It eases to its new length, and its color crosses with the state.
+                    .eased(Stage.Motion.panel, value: Share(done: done, total: total))
+                    .eased(Stage.Motion.quick, value: state)
             }
         }
         .frame(height: 3)
         .accessibilityLabel("\(done) of \(total) done")
+    }
+
+    private struct Share: Equatable { let done, total: Int }
+
+    /// How long the filled part is in the room there is. It never shrinks below a
+    /// stub once something is done.
+    static func width(done: Int, total: Int, room: CGFloat) -> CGFloat {
+        max(total > 0 ? room * CGFloat(min(done, total)) / CGFloat(total) : 0, done > 0 ? 3 : 0)
     }
 }
 

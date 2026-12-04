@@ -14,6 +14,7 @@ struct CrewView: View {
     var embedded = false
     @Environment(\.textScale) private var scale
     @Environment(\.crewGutter) private var gutter
+    @Environment(\.mayEase) private var mayEase
     @AppStorage("sidebarWidth") private var sidebarWidth = Double(Crew.sidebar)
 
     init(model: AppModel, now: Date? = nil, embedded: Bool = false) {
@@ -120,7 +121,7 @@ struct CrewView: View {
             }
             if !narrow {
                 barButton("sidebar.right", model.sidebarShown ? "Hide the agents" : "Show the agents") {
-                    withAnimation(.easeOut(duration: Crew.Motion.panel)) { model.sidebarShown.toggle() }
+                    withAnimation(Stage.Motion.ease(Stage.Motion.panel, reduced: !mayEase)) { model.sidebarShown.toggle() }
                 }
             }
         }
@@ -175,7 +176,7 @@ struct DropsIntoMessage: ViewModifier {
                         .transition(.opacity)
                 }
             }
-            .animation(.easeOut(duration: Theme.Motion.quick), value: over)
+            .eased(Stage.Motion.quick, value: over)
     }
 
     private func take(_ providers: [NSItemProvider]) -> Bool {

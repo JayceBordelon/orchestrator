@@ -87,6 +87,14 @@ class MainWindow: NSWindow {
 
     static let farAway = NSPoint(x: -40_000, y: -40_000)
 
+    /// A new window comes in: it fades up on the curve as it comes to the front, so
+    /// the stage and its rail are never seen to pop in. At once with motion reduced.
+    func comeIn(reduced: Bool) {
+        alphaValue = reduced ? 1 : 0
+        makeKeyAndOrderFront(nil)
+        Stage.Motion.fade(self, to: 1, Stage.Motion.panel, reduced: reduced)
+    }
+
     override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect {
         TestRun.isHidden ? frame : super.constrainFrameRect(frame, to: screen)
     }
