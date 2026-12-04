@@ -691,6 +691,7 @@ private struct AppearancePage: View {
                 SettingsSwitch(title: look.title, isOn: model.isOn(look)) { model.set(look, $0) }
             }
         }
+        FileIconsSettings(store: IconThemeStore.shared)
     }
 }
 

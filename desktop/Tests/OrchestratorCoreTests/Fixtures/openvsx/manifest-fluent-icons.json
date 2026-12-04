@@ -1,0 +1,15 @@
+{
+ "name": "fluent-icons",
+ "publisher": "miguelsolorio",
+ "version": "0.0.19",
+ "displayName": "Fluent Icons",
+ "contributes": {
+  "productIconThemes": [
+   {
+    "id": "fluent-icons",
+    "label": "Fluent Icons",
+    "path": "./theme/fluent-icons.json"
+   }
+  ]
+ }
+}

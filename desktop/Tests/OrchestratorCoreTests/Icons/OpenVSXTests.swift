@@ -1,0 +1,123 @@
+import XCTest
+
+@testable import OrchestratorCore
+
+/// Answers recorded from open-vsx.org on 2026-12-04, given back without a network.
+final class Recorded: OpenVSXTransport, @unchecked Sendable {
+    var pages: [String: Data] = [:]
+    private(set) var asked: [URL] = []
+    private let lock = NSLock()
+
+    static let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Fixtures/openvsx")
+
+    static func fixture(_ name: String) -> Data { (try? Data(contentsOf: folder.appendingPathComponent(name))) ?? Data() }
+
+    func get(_ url: URL, most: Int) async throws -> Data {
+        lock.lock()
+        asked.append(url)
+        let page = pages[url.absoluteString]
+        lock.unlock()
+        guard let page else { throw URLError(.fileDoesNotExist) }
+        guard page.count <= most else { throw SafeZip.Failure.tooBig }
+        return page
+    }
+
+    var askedHosts: Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        return Set(asked.compactMap(\.host))
+    }
+}
+
+final class OpenVSXTests: XCTestCase {
+    func recorded() -> Recorded {
+        let transport = Recorded()
+        transport.pages[OpenVSX.searchURL("icons").absoluteString] = Recorded.fixture("search-icons.json")
+        let api = "https://open-vsx.org/api"
+        transport.pages["\(api)/vscode-icons-team/vscode-icons/13.0.0/file/package.json"] = Recorded.fixture("manifest-vscode-icons.json")
+        transport.pages["\(api)/miguelsolorio/fluent-icons/0.0.19/file/package.json"] = Recorded.fixture("manifest-fluent-icons.json")
+        transport.pages["\(api)/BeardedBear/beardedicons/1.22.0/file/package.json"] = Recorded.fixture("manifest-beardedicons.json")
+        // sharp-icons' package.json was not recorded: it can not be read, and is left out.
+        return transport
+    }
+
+    func testTheSearchAsksOpenVSXInTheThemesCategory() {
+        let url = OpenVSX.searchURL("material icons")
+        XCTAssertEqual(url.host, "open-vsx.org")
+        XCTAssertEqual(url.path, "/api/-/search")
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(items.first { $0.name == "category" }?.value, "Themes")
+        XCTAssertEqual(items.first { $0.name == "query" }?.value, "material icons")
+        XCTAssertEqual(OpenVSX.metadataURL("PKief", "material-icon-theme").absoluteString, "https://open-vsx.org/api/PKief/material-icon-theme")
+    }
+
+    func testTheRecordedSearchIsRead() async throws {
+        let hits = try await OpenVSX(transport: recorded()).search("icons")
+        XCTAssertEqual(hits.map(\.id), ["vscode-icons-team.vscode-icons", "rylydou.sharp-icons", "BeardedBear.beardedicons", "miguelsolorio.fluent-icons"])
+        let first = try XCTUnwrap(hits.first)
+        XCTAssertEqual(first.title, "vscode-icons")
+        XCTAssertEqual(first.version, "13.0.0")
+        XCTAssertEqual(first.files?.download?.absoluteString,
+                       "https://open-vsx.org/api/vscode-icons-team/vscode-icons/13.0.0/file/vscode-icons-team.vscode-icons-13.0.0.vsix")
+        XCTAssertNotNil(first.files?.sha256)
+    }
+
+    func testOnlyExtensionsThatBringFileIconThemesAreShown() async throws {
+        let transport = recorded()
+        let hits = try await OpenVSX(transport: transport).searchIconThemes("icons")
+        XCTAssertEqual(hits.map(\.id), ["vscode-icons-team.vscode-icons", "BeardedBear.beardedicons"],
+                       "fluent-icons brings product icons only, and sharp-icons could not be read")
+        XCTAssertEqual(transport.askedHosts, ["open-vsx.org"])
+    }
+
+    func testIconThemesOfAManifest() {
+        XCTAssertEqual(OpenVSX.iconThemes(Recorded.fixture("manifest-vscode-icons.json")),
+                       [OpenVSX.Contribution(id: "vscode-icons", label: "VSCode Icons", path: "dist/src/vsicons-icon-theme.json")])
+        XCTAssertEqual(OpenVSX.iconThemes(Recorded.fixture("manifest-fluent-icons.json")), [])
+        XCTAssertEqual(OpenVSX.iconThemes(Data("nonsense".utf8)), [])
+    }
+
+    func testTheMetadataRecordedNamesItsFiles() throws {
+        struct Meta: Decodable { var files: OpenVSX.Hit.Files }
+        let meta = try JSONDecoder().decode(Meta.self, from: Recorded.fixture("meta-vscode-icons.json"))
+        XCTAssertEqual(meta.files.manifest?.absoluteString, "https://open-vsx.org/api/vscode-icons-team/vscode-icons/13.0.0/file/package.json")
+    }
+
+    func testNeverAnyHostButOpenVSX() async {
+        XCTAssertTrue(OpenVSX.allowed(URL(string: "https://open-vsx.org/api/x")!))
+        XCTAssertTrue(OpenVSX.allowed(URL(string: "https://openvsx.eclipsecontent.org/x/y.vsix")!))
+        XCTAssertFalse(OpenVSX.allowed(URL(string: "http://open-vsx.org/api/x")!), "never plain http")
+        XCTAssertFalse(OpenVSX.allowed(URL(string: "https://marketplace.visualstudio.com/_apis/public/gallery")!))
+        XCTAssertFalse(OpenVSX.allowed(URL(string: "https://open-vsx.org.evil.com/x")!))
+        let hit = OpenVSX.Hit(namespace: "a", name: "b", version: "1", files: .init(download: URL(string: "https://marketplace.visualstudio.com/x.vsix")))
+        let transport = Recorded()
+        do {
+            _ = try await OpenVSX(transport: transport).download(hit)
+            XCTFail("a download from elsewhere is refused")
+        } catch {
+            XCTAssertEqual(error as? OpenVSX.Failure, .notOpenVSX("https://marketplace.visualstudio.com/x.vsix"))
+        }
+        XCTAssertTrue(transport.asked.isEmpty, "nothing was asked")
+    }
+
+    func testADownloadMustMatchItsChecksum() async throws {
+        var zip = ZipMaker()
+        zip.add("extension/package.json", "{}")
+        let vsix = zip.make()
+        let download = URL(string: "https://open-vsx.org/api/a/b/1/file/a.b-1.vsix")!, sum = URL(string: "https://open-vsx.org/api/a/b/1/file/a.b-1.sha256")!
+        let hit = OpenVSX.Hit(namespace: "a", name: "b", version: "1", files: .init(download: download, sha256: sum))
+        let transport = Recorded()
+        transport.pages[download.absoluteString] = vsix
+        transport.pages[sum.absoluteString] = Data("\(OpenVSX.sha256(vsix))  a.b-1.vsix\n".utf8)
+        let got = try await OpenVSX(transport: transport).download(hit)
+        XCTAssertEqual(got, vsix)
+        transport.pages[sum.absoluteString] = Data(String(repeating: "0", count: 64).utf8)
+        do {
+            _ = try await OpenVSX(transport: transport).download(hit)
+            XCTFail("a wrong checksum is refused")
+        } catch {
+            XCTAssertEqual(error as? OpenVSX.Failure, .checksum)
+        }
+    }
+}

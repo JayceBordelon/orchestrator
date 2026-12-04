@@ -662,3 +662,35 @@ protocol Fades: AnyObject {
 
 extension NSView: Fades {}
 extension NSWindow: Fades {}
+
+/// The inks and type of the file tree's icons: soft, and a little brighter in dark.
+extension FileTint {
+    var hex: (light: UInt32, dark: UInt32) {
+        switch self {
+        case .apricot: (0xE07B39, 0xF0965A)
+        case .cobalt: (0x3B7DD8, 0x6FA5F0)
+        case .sky: (0x2A97C2, 0x5CC0E6)
+        case .butter: (0xC29A1E, 0xE8C55A)
+        case .amber: (0xD08419, 0xEBAA4D)
+        case .sage: (0x479757, 0x6FC283)
+        case .seafoam: (0x34A08A, 0x62C9B2)
+        case .lagoon: (0x2C8888, 0x5BBDBD)
+        case .lilac: (0x8A63D2, 0xAD8DEB)
+        case .rose: (0xCC5289, 0xEC86B4)
+        case .brick: (0xCF5246, 0xEE8479)
+        case .coral: (0xDD6644, 0xF08C70)
+        case .cocoa: (0xA36C45, 0xC9946C)
+        case .slate: (0x5A7696, 0x8FA8C4)
+        case .stone: (0x7A8587, 0x9AA6A8)
+        }
+    }
+}
+
+extension Tree {
+    static let folderFront = Theme.dynamic(0xE9AC5E, 0xDDA764)
+    static let folderBack = Theme.dynamic(0xCF8C3E, 0xB0803F)
+    /// The sheet that shows inside an open folder.
+    static let folderPaper = Theme.dynamic(0xFFFBF4, 0xF3E6D2)
+    static func glyph(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold) }
+    static func letters(_ size: CGFloat) -> Font { .system(size: size, weight: .heavy, design: .rounded) }
+}

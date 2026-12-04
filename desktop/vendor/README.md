@@ -23,3 +23,13 @@ c280cdcf0b0c13d1a2bf01af958d4387ed06d7f6c918401d00c4adcae1bc72b6). Only `min/vs`
 without the `nls.messages.*.js` translations, with `LICENSE` and `ThirdPartyNotices.txt`.
 No patches. `scripts/bundle` copies it into the app's Resources, and the app serves it to
 its one editor page itself (`EditorFiles`). Nothing is loaded from a network.
+
+# material-icon-theme
+
+Version 5.41.0, MIT (Copyright (c) 2025 Material Extensions), by Philipp Kief and
+contributors, from Open VSX https://open-vsx.org/api/PKief/material-icon-theme, the file
+`PKief.material-icon-theme-5.41.0.vsix` (sha256
+80dde1f393b9be78f372eab9056ade2333c675dee3f48d43d1dbd081236a97d2). Only
+`dist/material-icons.json`, `icons/` (the SVGs) and `LICENSE.txt` are kept, nothing of its
+code. No patches. The file tree's default icons. `scripts/bundle` copies it into the app's
+Resources as `icon-themes/material-icon-theme`.

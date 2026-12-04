@@ -1,0 +1,15 @@
+{
+ "name": "beardedicons",
+ "publisher": "BeardedBear",
+ "version": "1.22.0",
+ "displayName": "Bearded Icons",
+ "contributes": {
+  "iconThemes": [
+   {
+    "id": "bearded-icons",
+    "label": "Bearded Icons",
+    "path": "./icons.json"
+   }
+  ]
+ }
+}
