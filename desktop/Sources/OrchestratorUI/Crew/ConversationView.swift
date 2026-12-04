@@ -18,7 +18,10 @@ struct ConversationView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18 * scale) {
                     ForEach(conversation.messages) { message in
+                        // The finished reply takes the live one's place in the same frame,
+                        // with no fade between: two texts crossing would be seen twice.
                         MessageView(message: message, from: reporter(message)).equatable().id(message.id)
+                            .transition(.identity)
                     }
                     // What you sent shows at once, as on claude.ai, until the transcript has it.
                     ForEach(echoes, id: \.self) { encoded in
@@ -41,6 +44,9 @@ struct ConversationView: View {
                     QuestionCards(model: model, store: store, feed: feed)
                     Color.clear.frame(height: 1).id("end")
                 }
+                // A question card fades in and rises a little, and fades out when it is
+                // answered, and what is around it makes room. Only who asks starts it.
+                .eased(Stage.Motion.panel, value: QuestionCards.asking(store))
                 .padding(.top, 24 * scale)
                 .padding(.bottom, 12)
                 .frame(maxWidth: Crew.column)
@@ -112,7 +118,9 @@ struct LiveBlocksView: View {
     var body: some View {
         ForEach(live.blocks) { block in
             LiveText(text: block.text).frame(maxWidth: .infinity, alignment: .leading).id("live " + block.id)
+                .transition(.identity)
         }
+        .transaction { $0.animation = nil }
         .onChange(of: live.blocks.last?.text.count) { grew() }
     }
 }
@@ -153,6 +161,7 @@ struct MessageView: View, Equatable {
     var from: String?
     @Environment(\.textScale) private var scale
     @State private var open = false
+    @Environment(\.mayEase) private var mayEase
 
     static func == (a: MessageView, b: MessageView) -> Bool {
         a.message.id == b.message.id && a.message.text == b.message.text && a.message.pictures == b.message.pictures && a.from == b.from
@@ -164,7 +173,7 @@ struct MessageView: View, Equatable {
         case .reply: MarkdownText(text: message.text).equatable().frame(maxWidth: .infinity, alignment: .leading)
         case .reported:
             VStack(alignment: .leading, spacing: 6) {
-                Button { withAnimation(.easeOut(duration: Theme.Motion.quick)) { open.toggle() } } label: {
+                Button { withAnimation(Stage.Motion.ease(Stage.Motion.quick, reduced: !mayEase)) { open.toggle() } } label: {
                     HStack(spacing: 6) {
                         Image(systemName: open ? "chevron.down" : "chevron.right").font(Crew.font(9, 1, .semibold))
                         SwiftUI.Text("\(from ?? "An agent") reported").font(Crew.small(scale))
@@ -217,10 +226,11 @@ struct WorkingLine: View {
     var now: Date?
     @Environment(\.textScale) private var scale
     @State private var open = false
+    @Environment(\.mayEase) private var mayEase
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button { withAnimation(.easeOut(duration: Theme.Motion.quick)) { open.toggle() } } label: {
+            Button { withAnimation(Stage.Motion.ease(Stage.Motion.quick, reduced: !mayEase)) { open.toggle() } } label: {
                 HStack(spacing: 8) {
                     Spinner()
                     if let now {
@@ -329,6 +339,11 @@ struct QuestionCards: View {
     @ObservedObject var store: SessionStore
     @ObservedObject var feed: ConversationFeed
 
+    /// Who asks, in order: a card comes and goes when this changes.
+    static func asking(_ store: SessionStore) -> [String] {
+        (store.masterState == .blocked ? ["master"] : []) + store.waiting.map(\.id)
+    }
+
     var body: some View {
         if store.masterState == .blocked {
             if let ask = model.shownMasterAsk {
@@ -336,16 +351,19 @@ struct QuestionCards: View {
                     sent: model.answered[store.master?.paneID ?? ""] == ask.id,
                     answer: { model.answerMaster($0, shown: ask.id) }, other: { model.answerInWords(nil) },
                     dismiss: { model.dismissMasterQuestion() })
+                    .transition(QuestionCard.comes)
             } else if let question = store.masterQuestion {
                 QuestionCard(who: "The orchestrator", model: nil, gist: question.gist, options: question.options,
                     sent: model.answered[store.master?.paneID ?? ""] == question.fingerprint,
                     answer: { model.answerMaster($0, shown: question.fingerprint) }, other: { model.answerInWords(nil) },
                     dismiss: { model.dismissMasterQuestion() })
+                    .transition(QuestionCard.comes)
             } else {
                 QuestionCard(who: "The orchestrator", model: nil, gist: "The orchestrator is waiting on a question of its own.", options: [],
                     sent: model.answered[store.master?.paneID ?? ""] == "",
                     answer: { _ in }, other: { model.answerInWords(nil) },
                     dismiss: { model.dismissMasterQuestion() })
+                    .transition(QuestionCard.comes)
             }
         }
         ForEach(store.waiting) { row in
@@ -353,6 +371,7 @@ struct QuestionCards: View {
                 options: row.question?.options ?? [],
                 sent: row.question.map { model.answered[row.id] == $0.fingerprint } ?? false,
                 answer: { model.answerAgent(row, option: $0) }, other: { model.answerInWords(row) })
+            .transition(QuestionCard.comes)
         }
     }
 }
@@ -374,6 +393,9 @@ struct QuestionCard: View {
     var dismiss: (() -> Void)?
     @Environment(\.textScale) private var scale
 
+    /// How a card comes and goes: a fade, and a rise of one unit.
+    static let comes = AnyTransition.opacity.combined(with: .offset(y: Theme.unit))
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10 * scale) {
             HStack(spacing: 8) {
@@ -385,13 +407,16 @@ struct QuestionCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             if sent {
                 SwiftUI.Text("Answer sent").font(Crew.small(scale)).foregroundStyle(Theme.muted)
+                    .transition(.opacity)
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) { buttons }
                     VStack(alignment: .leading, spacing: 8) { buttons }
                 }
+                .transition(.opacity)
             }
         }
+        .eased(Stage.Motion.quick, value: sent)
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Crew.Radius.card, style: .continuous).fill(Crew.card))

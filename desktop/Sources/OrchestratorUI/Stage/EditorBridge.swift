@@ -118,7 +118,8 @@ final class EditorBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         view.allowsMagnification = false
         view.allowsBackForwardNavigationGestures = false
         view.setAccessibilityLabel("Editor")
-        view.onLook = { [weak self] in self?.sendTheme() }
+        view.onLook = { [weak self] in self?.lookChanged() }
+        isSeen = { [weak view] in view?.window?.occlusionState.contains(.visible) ?? false }
         load()
     }
 
@@ -179,11 +180,45 @@ final class EditorBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate
 
     var isDark: Bool { view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
 
-    func sendTheme() {
+    /// Whether someone sees the page: its window on the screen and not hidden behind
+    /// others. Tests say it of a window nobody sees.
+    var isSeen: () -> Bool = { false }
+    static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    private var mayEase: Bool { isSeen() && !Self.reduced }
+
+    /// The page as it was drawn in the look before, over the page while it fades away.
+    private(set) var cover: NSImageView?
+
+    /// The system's look changed. The page takes it a moment later, when its message
+    /// has come, so what it drew before lies over it and fades: the look crosses over
+    /// and is never seen to jump.
+    func lookChanged() {
+        guard isReady, mayEase, view.superview != nil else { return sendTheme() }
+        view.takeSnapshot(with: nil) { [weak self] image, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                guard let image, let holder = self.view.superview else { return self.sendTheme() }
+                self.cover?.removeFromSuperview()
+                let cover = NSImageView(frame: self.view.frame)
+                cover.image = image
+                cover.imageScaling = .scaleAxesIndependently
+                cover.autoresizingMask = [.width, .height]
+                holder.addSubview(cover, positioned: .above, relativeTo: self.view)
+                self.cover = cover
+                self.sendTheme { [weak self] in
+                    Stage.Motion.fade(cover, to: 0, Stage.Motion.panel, reduced: !(self?.mayEase ?? false)) {
+                        cover.removeFromSuperview()
+                        if self?.cover === cover { self?.cover = nil }
+                    }
+                }
+            }
+        }
+    }
+
+    func sendTheme(then done: (() -> Void)? = nil) {
         guard isReady else { return }
-        let theme = EditorLook.theme(
-            dark: isDark, reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, ids: colorIDs, scale: scale)
-        deliver(.theme(theme)) { _ in }
+        let theme = EditorLook.theme(dark: isDark, reduced: Self.reduced, ids: colorIDs, scale: scale)
+        deliver(.theme(theme)) { _ in done?() }
     }
 
     // MARK: From the page
@@ -222,13 +257,9 @@ final class EditorBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         }
     }
 
+    /// Monaco stands: the page fades in, at once with motion reduced or where nobody sees it.
     private func reveal() {
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = Stage.Motion.quick
-            context.timingFunction = CAMediaTimingFunction(
-                controlPoints: Float(Stage.Motion.curve[0]), Float(Stage.Motion.curve[1]), Float(Stage.Motion.curve[2]), Float(Stage.Motion.curve[3]))
-            view.animator().alphaValue = 1
-        }
+        Stage.Motion.fade(view, to: 1, Stage.Motion.quick, reduced: !mayEase)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }

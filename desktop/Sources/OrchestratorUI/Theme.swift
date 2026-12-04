@@ -98,6 +98,24 @@ extension EnvironmentValues {
     var mayEase: Bool { isSeen && !accessibilityReduceMotion }
 }
 
+/// A change of `value` takes `seconds` of the scale on the one curve, where someone
+/// sees it and motion is not reduced. Otherwise its end is there at once.
+private struct Eases<Value: Equatable>: ViewModifier {
+    let seconds: Double
+    let value: Value
+    @Environment(\.mayEase) private var mayEase
+
+    func body(content: Content) -> some View {
+        content.animation(Stage.Motion.ease(seconds, reduced: !mayEase), value: value)
+    }
+}
+
+extension View {
+    func eased<Value: Equatable>(_ seconds: Double, value: Value) -> some View {
+        modifier(Eases(seconds: seconds, value: value))
+    }
+}
+
 /// Side by side when it fits, else one under the other. Nothing is cut.
 struct Flow<Leading: View, Trailing: View>: View {
     var spacing: CGFloat = Theme.unit
@@ -154,7 +172,7 @@ struct StateLabel: View {
         }
         .foregroundStyle(Theme.color(state))
         .contentTransition(.opacity)
-        .animation(mayEase ? .easeInOut(duration: Theme.Motion.settle) : nil, value: state)
+        .animation(Stage.Motion.ease(Stage.Motion.quick, reduced: !mayEase), value: state)
         .fixedSize(horizontal: false, vertical: true)
     }
 }

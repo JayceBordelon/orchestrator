@@ -78,6 +78,7 @@ struct AttachmentChips: View {
                     .background(RoundedRectangle(cornerRadius: Crew.Radius.row, style: .continuous).fill(Theme.text.opacity(0.05)))
                     .overlay(RoundedRectangle(cornerRadius: Crew.Radius.row, style: .continuous).strokeBorder(Theme.line, lineWidth: Crew.hair))
                     .help(path)
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("Attached: \(Self.name(path))")
                 }

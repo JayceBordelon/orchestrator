@@ -510,11 +510,81 @@ enum Stage {
 
         /// Layout tests judge where things are at once, so nothing may be on its way.
         nonisolated(unsafe) static var still = false
+        /// Tests hold every motion at this share of its time, so the frame in the middle
+        /// can be drawn and measured. Nil lets it run.
+        nonisolated(unsafe) static var held: Double?
 
-        /// With motion reduced a fade stays a fade and everything else is at once.
+        /// With motion reduced, or where nobody sees it, the end comes at once.
         static func ease(_ seconds: Double, reduced: Bool = false) -> Animation? {
-            if still || (reduced && seconds != quick) { return nil }
-            return .timingCurve(curve[0], curve[1], curve[2], curve[3], duration: seconds)
+            if still || reduced { return nil }
+            return Animation(Glide(duration: seconds))
+        }
+
+        /// How far along the curve is at a share of its time: cubic-bezier(curve), as
+        /// CSS has it, so the app and the page move alike.
+        static func progress(_ time: Double) -> Double {
+            let t = min(max(time, 0), 1)
+            if t == 0 || t == 1 { return t }
+            func at(_ a: Double, _ b: Double, _ s: Double) -> Double { 3 * a * s * (1 - s) * (1 - s) + 3 * b * s * s * (1 - s) + s * s * s }
+            var low = 0.0, high = 1.0, s = t
+            for _ in 0..<30 {
+                s = (low + high) / 2
+                if at(curve[0], curve[2], s) < t { low = s } else { high = s }
+            }
+            return at(curve[1], curve[3], s)
+        }
+
+        /// The same curve for what Core Animation moves (a window, the editor's page).
+        static var timing: CAMediaTimingFunction {
+            CAMediaTimingFunction(controlPoints: Float(curve[0]), Float(curve[1]), Float(curve[2]), Float(curve[3]))
+        }
+
+        /// What a held fade does when tests let it go.
+        nonisolated(unsafe) static var heldEnds: [() -> Void] = []
+
+        /// Tests let held motion run to its end.
+        @MainActor static func letGo() {
+            held = nil
+            let ends = heldEnds
+            heldEnds = []
+            for end in ends { end() }
+        }
+
+        /// A window or a view of AppKit fades to `alpha` on the curve. With motion
+        /// reduced it is there at once.
+        @MainActor static func fade<Fading: Fades>(_ thing: Fading, to alpha: CGFloat, _ seconds: Double, reduced: Bool, then done: (@MainActor () -> Void)? = nil) {
+            if still || reduced {
+                thing.alphaValue = alpha
+                done?()
+                return
+            }
+            if let held {
+                let from = thing.alphaValue
+                thing.alphaValue = from + (alpha - from) * CGFloat(progress(held))
+                heldEnds.append {
+                    thing.alphaValue = alpha
+                    done?()
+                }
+                return
+            }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = seconds
+                context.timingFunction = timing
+                thing.animator().alphaValue = alpha
+            } completionHandler: {
+                MainActor.assumeIsolated { done?() }
+            }
+        }
+
+        /// The one animation of the app: the curve over a duration of the scale.
+        struct Glide: CustomAnimation {
+            let duration: Double
+
+            func animate<V: VectorArithmetic>(value: V, time: TimeInterval, context: inout AnimationContext<V>) -> V? {
+                if let held = Motion.held { return value.scaled(by: Motion.progress(held)) }
+                if time >= duration { return nil }
+                return value.scaled(by: Motion.progress(time / duration))
+            }
         }
     }
 
@@ -575,3 +645,13 @@ enum Stage {
         static let match: UInt32 = 0x55
     }
 }
+
+/// What AppKit can fade: a window or a view.
+@MainActor
+protocol Fades: AnyObject {
+    var alphaValue: CGFloat { get set }
+    func animator() -> Self
+}
+
+extension NSView: Fades {}
+extension NSWindow: Fades {}

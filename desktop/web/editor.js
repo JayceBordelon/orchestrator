@@ -122,7 +122,7 @@
     if (typeof m.line === 'number') {
       var line = clampLine(file, m.line);
       editor.setPosition({ lineNumber: line, column: 1 });
-      editor.revealLineInCenterIfOutsideViewport(line, config.reduced ? 1 : 0);
+      glideTo(line);
     }
     if (m.focus) { editor.focus(); }
     return { ok: true };
@@ -292,9 +292,7 @@
       if (isActive) { placeFlag(false); }
     }
     if (isActive) {
-      if (m.follow && follow.on) {
-        editor.revealLineInCenterIfOutsideViewport(last, config.reduced ? 1 : 0);
-      }
+      if (m.follow && follow.on) { glideTo(last); }
       if (m.animate && !config.reduced) { animate(file, hunks); }
     }
     var took = performance.now() - began;
@@ -485,7 +483,7 @@
     flag.name = String(m.name);
     if (active === file && !comparing) {
       placeFlag(false);
-      if (m.follow && follow.on) { editor.revealLineInCenterIfOutsideViewport(flag.line, config.reduced ? 1 : 0); }
+      if (m.follow && follow.on) { glideTo(flag.line); }
     }
     return { ok: true };
   }
@@ -504,16 +502,62 @@
   }
 
   function pause(why) {
+    // His hand wins over a glide on its way.
+    stopGlide();
     if (!follow.on) { return; }
     follow.on = false;
     post('followPaused', { why: why });
+  }
+
+  // MARK: Gliding to a line
+
+  // Following goes to a line that is out of view on the app's curve in the time of a
+  // panel, as everything else moves. Monaco's own smooth scroll has a curve and a time
+  // of its own. A line in view already is not moved to, and with motion reduced the
+  // view is there at once.
+  var glide = null, lastGlide = null;
+
+  function stopGlide() {
+    if (glide) { cancelAnimationFrame(glide.frame); glide = null; }
+  }
+
+  function glideTo(line) {
+    if (!active) { return false; }
+    line = clampLine(active, line);
+    var visible = editor.getVisibleRanges();
+    var inside = visible.some(function (range) { return line >= range.startLineNumber && line <= range.endLineNumber; });
+    if (inside) { return false; }
+    var layout = editor.getLayoutInfo();
+    var height = editor.getOption(monaco.editor.EditorOption.lineHeight);
+    var most = Math.max(0, editor.getScrollHeight() - layout.height);
+    var to = Math.round(Math.min(most, Math.max(0, editor.getTopForLineNumber(line) - layout.height / 2 + height / 2)));
+    var from = glide ? glide.at : editor.getScrollTop();
+    stopGlide();
+    lastGlide = { line: line, from: from, to: to, duration: config.reduced ? 0 : config.panel, ease: config.ease.slice(), frames: [] };
+    if (config.reduced || Math.abs(to - from) < 1) {
+      editor.setScrollTop(to, 1);
+      lastGlide.frames.push(to);
+      return true;
+    }
+    var began = null, record = lastGlide;
+    glide = { at: from, frame: 0 };
+    function step(now) {
+      if (began === null) { began = now; }
+      var t = Math.min((now - began) / config.panel, 1);
+      var at = from + (to - from) * ease(t);
+      editor.setScrollTop(at, 1);
+      record.frames.push(Math.round(editor.getScrollTop()));
+      if (t < 1 && glide) { glide.at = at; glide.frame = requestAnimationFrame(step); } else { glide = null; }
+    }
+    glide.frame = requestAnimationFrame(step);
+    return true;
   }
 
   function reveal(m) {
     var file = files.get(m.id);
     if (!file || file !== active) { return { ok: false, reason: 'closed' }; }
     var line = clampLine(file, m.line);
-    editor.revealLineInCenterIfOutsideViewport(line, config.reduced ? 1 : 0);
+    glideTo(line);
     if (m.select) { editor.setPosition({ lineNumber: line, column: 1 }); }
     return { ok: true };
   }
@@ -578,7 +622,7 @@
       scrollTop: isActive ? editor.getScrollTop() : null,
       firstLine: visible.length ? visible[0].startLineNumber : null, lastLine: visible.length ? visible[visible.length - 1].endLineNumber : null,
       selection: selection ? [selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn] : null,
-      decorations: decorations, follow: follow.on, comparing: comparing, original: comparing && compareModels ? compareModels.getValue() : null,
+      decorations: decorations, follow: follow.on, comparing: comparing, glide: lastGlide, gliding: !!glide, original: comparing && compareModels ? compareModels.getValue() : null,
       flag: flag.id === file.id ? { line: flag.line, name: flag.name, shown: node.classList.contains('shown'), text: node.textContent } : null,
       focused: isActive ? editor.hasTextFocus() : false, open: Array.from(files.keys())
     };

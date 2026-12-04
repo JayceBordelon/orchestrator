@@ -20,7 +20,7 @@ struct StageView: View {
     @ObservedObject var bench: Workbench
     var now: Date?
     @Environment(\.textScale) private var scale
-    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.mayEase) private var mayEase
     @AppStorage("stageTreeWidth") private var treeWidth = Double(Stage.tree)
     @AppStorage("stageRailWidth") private var railWidth = Double(Stage.rail)
 
@@ -51,6 +51,10 @@ struct StageView: View {
                         NoticeBar(bench: bench)
                         EditorArea(bench: bench)
                     }
+                    // A bar comes down over the editor and goes up again, and the editor
+                    // moves with it. Nothing jumps.
+                    .eased(Stage.Motion.panel, value: ChoiceBar.shows(bench))
+                    .eased(Stage.Motion.panel, value: bench.notice != nil)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Stage.ground)
                     .probe("editor")
@@ -67,8 +71,8 @@ struct StageView: View {
                         }
                 }
             }
-            .animation(Stage.Motion.ease(Stage.Motion.panel, reduced: reduced), value: bench.treeShown)
-            .animation(Stage.Motion.ease(Stage.Motion.panel, reduced: reduced), value: bench.railShown)
+            .eased(Stage.Motion.panel, value: bench.treeShown)
+            .eased(Stage.Motion.panel, value: bench.railShown)
         }
         .ignoresSafeArea()
         .background(Stage.chrome)
@@ -96,8 +100,8 @@ struct StageView: View {
                 .transition(.opacity)
             }
         }
-        .animation(Stage.Motion.ease(Stage.Motion.quick, reduced: reduced), value: bench.quickOpenShown)
-        .animation(Stage.Motion.ease(Stage.Motion.quick, reduced: reduced), value: bench.searchShown)
+        .eased(Stage.Motion.quick, value: bench.quickOpenShown)
+        .eased(Stage.Motion.quick, value: bench.searchShown)
     }
 
     /// How wide the tree and the rail are. In a narrow window the tree goes first, and
@@ -166,6 +170,12 @@ struct ChoiceBar: View {
     @ObservedObject var bench: Workbench
     @Environment(\.textScale) private var scale
 
+    /// Whether the bar is up for the file in front.
+    static func shows(_ bench: Workbench) -> Bool {
+        guard let path = bench.active, let state = bench.conflicts[path] else { return false }
+        return state.asks
+    }
+
     var body: some View {
         if let path = bench.active, let state = bench.conflicts[path], state.asks, let words = state.words(file: (path as NSString).lastPathComponent) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -186,7 +196,10 @@ struct ChoiceBar: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 8)
             .background(Theme.color(.needsYou).opacity(bench.nudged == path ? 0.22 : 0.10))
+            .eased(Stage.Motion.quick, value: bench.nudged == path)
             .overlay(alignment: .bottom) { Hairline() }
+            .clipped()
+            .transition(.move(edge: .top).combined(with: .opacity))
             .probe("choice")
             .accessibilityElement(children: .contain)
             .accessibilityLabel("A change waits for you. \(words)")
@@ -221,7 +234,9 @@ struct NoticeBar: View {
                     .buttonStyle(.plain).font(Stage.label(scale)).foregroundStyle(Theme.muted)
             }
             .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(Stage.ground)
             .overlay(alignment: .bottom) { Hairline() }
+            .transition(.move(edge: .top).combined(with: .opacity))
             .probe("notice")
             .accessibilityElement(children: .contain)
             .accessibilityLabel(words)
@@ -244,8 +259,9 @@ struct EditorArea: View {
                     .accessibilityHidden(!showsEditor)
             }
             // One set of views, of which one is seen: nothing is put in or taken out.
-            word(for: state)
+            word(for: state).transition(.opacity)
         }
+        .eased(Stage.Motion.quick, value: state)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -323,6 +339,7 @@ struct EditorHost: NSViewRepresentable {
 struct TabBar: View {
     @ObservedObject var bench: Workbench
     @Environment(\.textScale) private var scale
+    @Environment(\.mayEase) private var mayEase
 
     var body: some View {
         ScrollViewReader { reader in
@@ -337,9 +354,13 @@ struct TabBar: View {
                             .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
+                // A tab that opens comes in from the side, one that closes goes, and the
+                // others move to their places.
+                .eased(Stage.Motion.panel, value: bench.tabs.map(\.id))
             }
             .onChange(of: bench.active) { _, id in
-                if let id { reader.scrollTo(id) }
+                guard let id else { return }
+                withAnimation(Stage.Motion.ease(Stage.Motion.panel, reduced: !mayEase)) { reader.scrollTo(id) }
             }
         }
         .frame(height: Stage.tabs)
@@ -403,6 +424,7 @@ struct TabView: View {
             // An agent wrote in it and he has not looked yet.
             Circle().fill(Theme.accent).frame(width: 6, height: 6).opacity(changes > 0 ? 1 : 0)
                 .frame(width: changes > 0 ? 6 : 0)
+                .eased(Stage.Motion.quick, value: changes > 0)
                 .accessibilityHidden(true)
             SwiftUI.Text(name).font(Stage.label(scale, isShown ? .medium : .regular))
                 .foregroundStyle(isShown ? Theme.text : Theme.muted)
@@ -427,6 +449,9 @@ struct TabView: View {
         .frame(height: Stage.tabs)
         .background(isShown ? Stage.ground : (hover ? Theme.hover : Theme.clear))
         .overlay(alignment: .top) { Theme.accent.frame(height: Stage.tabMark).opacity(isShown ? 1 : 0) }
+        // The tab that is shown, and the one under the pointer, cross into their look.
+        .eased(Stage.Motion.quick, value: isShown)
+        .eased(Stage.Motion.quick, value: hover)
         .overlay(alignment: .trailing) { Hairline(vertical: true) }
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
@@ -533,7 +558,7 @@ struct FileRowView: View, Equatable {
     /// Lights once when a change comes, and fades.
     @State private var lit = false
     @State private var litAt = Date.distantPast
-    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.mayEase) private var mayEase
 
     static func == (a: FileRowView, b: FileRowView) -> Bool { a.row == b.row && a.isShown == b.isShown && a.scale == b.scale && a.changes == b.changes }
 
@@ -552,11 +577,13 @@ struct FileRowView: View, Equatable {
                 SwiftUI.Text(changes > 99 ? "99+" : changes > 1 ? "\(changes)" : "").font(Stage.tiny(scale)).monospacedDigit().foregroundStyle(Theme.accent)
                     .lineLimit(1).fixedSize()
                 Circle().fill(Theme.accent).frame(width: 6, height: 6).opacity(changes > 0 ? 1 : 0)
+                    .eased(Stage.Motion.quick, value: changes > 0)
             }
             .padding(.leading, 6 + CGFloat(row.depth) * Stage.indent).padding(.trailing, 8)
             .frame(height: Stage.row * max(scale, 1))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Stage.Radius.row, style: .continuous).fill(isShown ? Theme.selected : (hover ? Theme.hover : Theme.clear)))
+            .background(RoundedRectangle(cornerRadius: Stage.Radius.row, style: .continuous).fill(isShown ? Theme.selected : (hover ? Theme.hover : Theme.clear))
+                .eased(Stage.Motion.quick, value: hover))
             .background(RoundedRectangle(cornerRadius: Stage.Radius.row, style: .continuous).fill(Theme.accent.opacity(lit ? 0.18 : 0)))
             .contentShape(Rectangle())
         }
@@ -565,10 +592,11 @@ struct FileRowView: View, Equatable {
         .onChange(of: changes) { old, new in
             // Once, and not again while it still fades: an agent that writes many times a
             // second must not start an animation for each write.
-            guard new > old, !Stage.Motion.still, Date().timeIntervalSince(litAt) > Stage.Motion.wash else { return }
+            // With motion reduced, or where nobody sees it, the dot alone says it.
+            guard new > old, mayEase, !Stage.Motion.still, Date().timeIntervalSince(litAt) > Stage.Motion.wash else { return }
             litAt = Date()
             lit = true
-            withAnimation(Stage.Motion.ease(Stage.Motion.wash, reduced: reduced) ?? .linear(duration: Stage.Motion.quick)) { lit = false }
+            withAnimation(Stage.Motion.ease(Stage.Motion.wash)) { lit = false }
         }
         .probe("file")
         .accessibilityElement(children: .ignore)
@@ -630,6 +658,7 @@ struct CompactAgents: View {
                     .font(Crew.small(scale)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 16).padding(.bottom, 12)
+                    .transition(.opacity)
                     .probe("agents-word")
             } else {
                 // Renewed after many changes, as the list of the crew is: AppKit keeps a
@@ -639,15 +668,21 @@ struct CompactAgents: View {
                         ForEach(rows) { row in
                             AgentInStage(model: model, bench: bench, row: row, scale: scale)
                                 .onHover { model.hovered = $0 ? row.id : (model.hovered == row.id ? nil : model.hovered) }
+                                .transition(.opacity)
                         }
                     }
                     .padding(.horizontal, 8).padding(.bottom, 8)
                 }
                 .id(generation)
                 .frame(height: min(CGFloat(rows.count) * tall + 8, max(most - 40, tall + 8)))
+                .transition(.opacity)
                 .onChange(of: store.rows) { renewWhenQuiet() }
             }
         }
+        // A row that comes fades in where the others make room, one that goes fades out,
+        // and one that comes to need you moves to the top. Only who is there and in what
+        // order starts it, never what a row says.
+        .eased(Stage.Motion.panel, value: rows.map(\.id))
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Agents")
@@ -712,6 +747,7 @@ struct CompactAgentRow: View {
     var follow: (() -> Void)?
     let action: () -> Void
     @State private var hover = false
+    @Environment(\.mayEase) private var mayEase
 
     /// What it is at: the file it writes while it works, else its own sentence.
     private var line: String {
@@ -733,18 +769,25 @@ struct CompactAgentRow: View {
                     SwiftUI.Text(row.progress.flatMap { $0.total > 0 ? "\($0.done)/\($0.total)" : nil } ?? "")
                         .font(Stage.tiny(scale)).monospacedDigit().foregroundStyle(Theme.muted).lineLimit(1).fixedSize()
                 }
+                // Its color crosses with the state. The words themselves change at once:
+                // a text that animates leaves a record in AppKit for every frame.
                 SwiftUI.Text(sentence).font(Stage.tiny(scale))
-                    .foregroundStyle(row.state == .needsYou ? Theme.color(.needsYou) : Theme.muted)
+                    .animation(Stage.Motion.ease(Stage.Motion.quick, reduced: !mayEase)) {
+                        $0.foregroundStyle(row.state == .needsYou ? Theme.color(.needsYou) : Theme.muted)
+                    }
                     .lineLimit(1).truncationMode(.tail)
                     .padding(.leading, 14)
                 ProgressBar(done: row.progress?.done ?? 0, total: row.progress?.total ?? 0, state: row.state)
                     .padding(.leading, 14)
                     .opacity((row.progress?.total ?? 0) > 0 ? 1 : 0)
+                    .eased(Stage.Motion.quick, value: (row.progress?.total ?? 0) > 0)
             }
             .padding(.horizontal, 8)
             .frame(height: Stage.agentRow * max(scale, 1))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Stage.Radius.row, style: .continuous).fill(selected ? Theme.selected : (hover ? Theme.hover : Theme.clear)))
+            .background(RoundedRectangle(cornerRadius: Stage.Radius.row, style: .continuous).fill(selected ? Theme.selected : (hover ? Theme.hover : Theme.clear))
+                .eased(Stage.Motion.quick, value: hover)
+                .eased(Stage.Motion.quick, value: selected))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -760,6 +803,7 @@ struct CompactAgentRow: View {
                 }
                 .buttonStyle(.plain)
                 .opacity(hover || followed ? 1 : 0)
+                .eased(Stage.Motion.quick, value: hover || followed)
                 .padding(.trailing, 4).padding(.top, 2)
                 .accessibilityLabel(followed ? "Follow everyone" : "Follow only \(row.shownName)")
                 .help(followed ? "The editor follows only \(row.shownName). Press to follow everyone." : "Follow only \(row.shownName)")
