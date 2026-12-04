@@ -202,6 +202,22 @@ commands of the menu act on the window in front.
   server behind it. What changes often in the rail (`CompactAgents`) lives in a scroll
   view that is renewed, as the crew's list is.
 
+- Motion. Every change of state moves on one curve, `Stage.Motion.curve`
+  (cubic-bezier 0.2, 0.7, 0.2, 1), in a time of its scale: `quick` for fades and hovers,
+  `panel` for panels, bars, cards, rows, tabs and the flag, `hunk` at most for a hunk
+  typing in, `wash` for the wash. SwiftUI takes it as `.eased(seconds, value:)`, which
+  moves only where `mayEase` holds (someone sees the window and motion is not reduced),
+  else the end is there at once. AppKit takes it as `Stage.Motion.fade` (the editor's
+  page fading in, a new window) and `Stage.Motion.timing` (the window crossing over to a
+  new look, `MainWindow.crossLook`). The page takes the same values from `EditorLook`,
+  and following glides to its line on the curve (`glideTo` in `editor.js`), never with
+  Monaco's own smooth scroll. The curve is one custom animation (`Stage.Motion.Glide`)
+  that tests hold at a share of its time (`Stage.Motion.held`) to draw the frame in the
+  middle (`StageMotionTests`). A transition is only on what comes and goes rarely
+  (a card, a bar, a chip, a row, a tab). An animation is started by who is there, never
+  by what a row says, so a write of an agent starts none. Only the working dot and the
+  turning glyph loop.
+
 Escape in the entry box goes back to the editor in a project's window. Stopping the
 orchestrator's turn is Command Period there.
 
