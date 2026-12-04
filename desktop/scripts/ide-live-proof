@@ -40,12 +40,14 @@ wait_for() { # wait_for <what> <seconds> <command...>
     done
     say OK "$what"
 }
-mkdir -p "$work/x" "$work/s" "$work/tmp" "$work/hook" "$work/repo" || exit 2
+mkdir -p "$work/x" "$work/s" "$work/tmp" "$work/hook" "$work/repo" "$work/bin" || exit 2
+# The agents call the server under test by its name, whatever its file is called.
+ln -s "$bin" "$work/bin/orchestrator"
 chmod 700 "$work"
 # One clean environment for the runtime, its panes and the app: nothing of the runtime
 # this is run from reaches the one made here.
 clean=(env -i "HOME=$HOME" "USER=$USER" SHELL=/bin/bash LANG=en_US.UTF-8 TERM=xterm-256color
-    "PATH=$(dirname "$bin"):$(dirname "$claude"):/usr/bin:/bin:/usr/sbin:/sbin"
+    "PATH=$work/bin:$(dirname "$claude"):/usr/bin:/bin:/usr/sbin:/sbin"
     "XDG_CONFIG_HOME=$work/x" "XDG_STATE_HOME=$work/s" "TMPDIR=$work/tmp" BASH_SILENCE_DEPRECATION_WARNING=1)
 o() { "${clean[@]}" "$bin" "$@"; }
 finish() {
@@ -179,7 +181,11 @@ ask "$fixer" 240 "With your Write tool make the new file src/tax.ts with the one
 say WHEN "5. scout, in its own worktree, edits its copy of a file and then once more while it is open"
 ask "$scout" 240 "With your Edit tool change 'n.toFixed(2)' to 'n.toFixed(3)' in src/format.ts. $rule"
 sleep 2
-ask "$scout" 240 "With your Edit tool add the line '// scout was here' as the very first line of src/format.ts. $rule"
+for _ in 1 2; do
+    grep -q 'scout was here' "$lane/src/format.ts" && break
+    ask "$scout" 240 "With your Edit tool add the line '// scout was here' as the very first line of src/format.ts. $rule"
+done
+expect "scout made its second edit in its copy" 1 "$(grep -c 'scout was here' "$lane/src/format.ts")"
 
 say WHEN "6. he types into a file and the editor saves it by itself, then fixer reads the file"
 token="WALRUS$(( RANDOM % 9000 + 1000 ))"
