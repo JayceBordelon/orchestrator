@@ -65,14 +65,14 @@ final class StageArrivalTests: XCTestCase {
         rig.turn(0.4)
         story.expect(text(rig, types).contains("export type Tax = number;"), "the page shows what the agent wrote", actual: text(rig, types))
         story.expect(rig.ask(.state()).string("active") ?? "", types, "and it is the file the page shows")
-        try rig.keep("arrival-1-opened-by-itself")
         story.expect(kept.allSatisfy { !$0.contains(types) }, "the agent's tab is not among the tabs that open again next time", actual: "\(kept)")
 
-        story.when("the agent writes it again 1.5 seconds later")
-        rig.turn(1.5)
+        story.when("the agent writes it again a second later")
+        rig.turn(1.0)
         let again = Date()
-        try write(types, "export type Item = { name: string; price: number; qty: number };\nexport type Tax = number;\nexport type Sum = number;\n")
+        try agentWrites(rig, 2, "w1:p5", types, "export type Item = { name: string; price: number; qty: number };\nexport type Tax = number;\nexport type Sum = number;\n")
         story.wait(for: "the second write to be in the page", seconds: 5) { self.text(rig, types).contains("Sum") }
+        try rig.keep("arrival-1-opened-by-itself")
         rig.turn(Stage.Motion.linger - 1.0)
         story.expect(isTab(rig, types), "\(Stage.Motion.linger - 1.0) s after the second write the tab is still there: a burst of writes keeps it open")
         story.wait(for: "the tab to leave by itself", seconds: 6) { !self.isTab(rig, types) }
