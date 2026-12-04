@@ -1,0 +1,180 @@
+import AppKit
+import OrchestratorCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The measures of the tree.
+enum Tree {
+    /// The side of a file's or a folder's icon.
+    static let icon: CGFloat = 16
+    static let row: CGFloat = 26
+    /// How far each level of folders steps in.
+    static let indent: CGFloat = 14
+    /// Where the first icon starts inside its row.
+    static let lead: CGFloat = 8
+    static let gap: CGFloat = 7
+    /// The thin lines that show which folder a row is in.
+    static let guide = Theme.text.opacity(0.08)
+    /// The rows fade and slide this far as a folder opens.
+    static let slide: CGFloat = -4
+}
+
+/// The project's folders and files. A folder opens in place.
+struct FileTreeView: View {
+    @ObservedObject var bench: Workbench
+    @ObservedObject var tree: TreeModel
+    @ObservedObject var marks: StageMarks
+    @Environment(\.textScale) private var scale
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SwiftUI.Text("FILES").font(Crew.font(11, scale, .semibold)).kerning(0.8).foregroundStyle(Theme.muted)
+                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+                .accessibilityHidden(true)
+            switch tree.phase {
+            case .loading:
+                Theme.clear
+            case .unreadable:
+                word("This folder can not be read.")
+            case .shown where tree.rows.isEmpty:
+                word("This folder is empty.")
+            case .shown:
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(tree.rows) { row in
+                            // With lanes a change in a lane's copy counts on the project's own file.
+                            FileRowView(row: row, isShown: row.entry.path == bench.frontInProject, scale: scale,
+                                changes: Self.changes(row, bench.lanes.lanes.isEmpty ? marks.shown : bench.marks)) {
+                                if row.entry.isFolder { tree.toggle(row.entry.path) } else { bench.open(row.entry.path) }
+                            }
+                            .equatable()
+                            .transition(.opacity.combined(with: .offset(y: Tree.slide)))
+                        }
+                    }
+                    // A folder's rows come and go with it. Only the list of rows starts it.
+                    .eased(Stage.Motion.panel, value: tree.rows.map(\.id))
+                    .padding(.horizontal, 8).padding(.bottom, 12)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Stage.chrome)
+        // A folder dropped here opens as a project in a window of its own, a file opens in a tab.
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            var took = false
+            for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                took = true
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    DispatchQueue.main.async { MainActor.assumeIsolated { FileTreeView.dropped(url, on: bench) } }
+                }
+            }
+            return took
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Files of \(bench.project.name)")
+    }
+
+    /// What a dropped file or folder does. Said in words where a folder can not be opened.
+    static func dropped(_ url: URL, on bench: Workbench) {
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) else { return }
+        guard isFolder.boolValue else { return bench.open(url.path) }
+        if let windows = AppModel.windows {
+            if case let .refused(why) = windows.open(url.path) { bench.notice = why }
+        } else {
+            bench.notice = "This window can not open another folder."
+        }
+    }
+
+    private func word(_ text: String) -> some View {
+        SwiftUI.Text(text).font(Crew.small(scale)).foregroundStyle(Theme.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16).padding(.top, 6)
+            .probe("tree-word")
+    }
+
+    /// The changes he has not seen in a file, or in everything under a closed folder.
+    static func changes(_ row: FileRow, _ unseen: [String: Int]) -> Int {
+        guard !unseen.isEmpty else { return 0 }
+        if !row.entry.isFolder { return unseen[row.entry.path] ?? 0 }
+        guard !row.isOpen else { return 0 }
+        let under = row.entry.path + "/"
+        return unseen.reduce(0) { $0 + ($1.key.hasPrefix(under) ? $1.value : 0) }
+    }
+}
+
+struct FileRowView: View, Equatable {
+    let row: FileRow
+    let isShown: Bool
+    let scale: CGFloat
+    var changes = 0
+    let action: () -> Void
+    @State private var hover = false
+    /// Lights once when a change comes, and fades.
+    @State private var lit = false
+    @State private var litAt = Date.distantPast
+    @Environment(\.mayEase) private var mayEase
+
+    static func == (a: FileRowView, b: FileRowView) -> Bool { a.row == b.row && a.isShown == b.isShown && a.scale == b.scale && a.changes == b.changes }
+
+    var body: some View {
+        let indent = Tree.indent * scale
+        Button(action: action) {
+            HStack(spacing: Tree.gap * scale) {
+                // The folder itself says whether it is open, so there is no arrow.
+                if row.entry.isFolder {
+                    FolderIconView(isOpen: row.isOpen, scale: scale)
+                } else {
+                    FileIconView(look: FileIcons.cached(row.entry.name), scale: scale)
+                }
+                SwiftUI.Text(row.entry.name).font(Stage.label(scale, isShown ? .medium : .regular))
+                    .foregroundStyle(row.entry.isFolder || isShown ? Theme.text : Theme.text.opacity(0.82))
+                    .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                // The same views always: a count that shows from two on, and the dot.
+                SwiftUI.Text(changes > 99 ? "99+" : changes > 1 ? "\(changes)" : "").font(Stage.tiny(scale)).monospacedDigit().foregroundStyle(Theme.accent)
+                    .lineLimit(1).fixedSize()
+                Circle().fill(Theme.accent).frame(width: 6, height: 6).opacity(changes > 0 ? 1 : 0)
+                    .eased(Stage.Motion.quick, value: changes > 0)
+            }
+            .padding(.leading, Tree.lead * scale + CGFloat(row.depth) * indent).padding(.trailing, 8)
+            .frame(height: Tree.row * max(scale, 1))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: Stage.Radius.tab, style: .continuous).fill(isShown ? Theme.selected : (hover ? Theme.hover : Theme.clear))
+                .eased(Stage.Motion.quick, value: hover))
+            .background(RoundedRectangle(cornerRadius: Stage.Radius.tab, style: .continuous).fill(Theme.accent.opacity(lit ? 0.18 : 0)))
+            // One thin line for each folder the row is in, under the middle of that folder's icon.
+            .background(alignment: .leading) {
+                if row.depth > 0 {
+                    HStack(spacing: 0) {
+                        ForEach(0..<row.depth, id: \.self) { _ in
+                            Tree.guide.frame(width: 1).padding(.leading, (Tree.icon * scale) / 2).frame(width: indent, alignment: .leading)
+                        }
+                    }
+                    .padding(.leading, Tree.lead * scale)
+                    .accessibilityHidden(true)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .onChange(of: changes) { old, new in
+            // Once, and not again while it still fades: an agent that writes many times a
+            // second must not start an animation for each write.
+            // With motion reduced, or where nobody sees it, the dot alone says it.
+            guard new > old, mayEase, !Stage.Motion.still, Date().timeIntervalSince(litAt) > Stage.Motion.wash else { return }
+            litAt = Date()
+            lit = true
+            withAnimation(Stage.Motion.ease(Stage.Motion.wash)) { lit = false }
+        }
+        .probe("file")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel((row.entry.isFolder ? "Folder \(row.entry.name), \(row.isOpen ? "open" : "closed")" : row.entry.name)
+            + (changes > 0 ? ", \(changes) change\(changes == 1 ? "" : "s") you have not seen" : ""))
+        .accessibilityAddTraits(isShown ? [.isSelected, .isButton] : .isButton)
+        // A name that is cut in its row is whole where the pointer rests.
+        .help(row.entry.name)
+    }
+}
