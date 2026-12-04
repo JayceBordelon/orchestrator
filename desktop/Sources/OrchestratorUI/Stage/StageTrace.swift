@@ -1,3 +1,4 @@
+import Combine
 import CryptoKit
 import Foundation
 import OrchestratorCore
@@ -6,8 +7,11 @@ import OrchestratorCore
 /// stage writes down what it showed, so a script outside the app can prove that every
 /// edit of a real agent arrived, with its name and in time. The same folder takes
 /// commands, one a line in a file named `do`: `open <file>` opens a file, `type <file>` types into a file without
-/// saving, `stop` ends that, `dump` writes the text of every open file as the editor
-/// holds it. Nothing of this exists in the app a person runs.
+/// saving, `stop` ends that, `say <file> <words>` types the words once and leaves the
+/// saving to the editor, `follow on` and `follow off` are the eye, `dump` writes the text of every open file as the editor
+/// holds it. It also writes down what the tree, the agents' rows and the reply that
+/// is being written show, each time they change. Nothing of this exists in the app a
+/// person runs.
 @MainActor
 final class StageTrace {
     static let folder: URL? = {
@@ -21,6 +25,8 @@ final class StageTrace {
     private var typist: Task<Void, Never>?
     private var dumps = 0
     private let began = Date()
+    private var bag: Set<AnyCancellable> = []
+    private var rows: [String: String] = [:]
 
     init?(_ bench: Workbench) {
         guard let folder = Self.folder else { return nil }
@@ -28,6 +34,23 @@ final class StageTrace {
         self.bench = bench
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         note("opened", ["project": bench.project.root.path])
+        // The tree: which rows came and went.
+        var before: Set<String> = []
+        bench.tree.$rows.sink { [weak self] rows in
+            let now = Set(rows.map(\.id))
+            let came = now.subtracting(before).sorted(), went = before.subtracting(now).sorted()
+            let first = before.isEmpty
+            before = now
+            if !first, !(came.isEmpty && went.isEmpty) { self?.note("tree", ["came": came, "went": went]) }
+        }.store(in: &bag)
+        // The dots beside files he has not looked at.
+        var dots: Set<String> = []
+        bench.live.$shown.sink { [weak self] shown in
+            let now = Set(shown.keys)
+            for path in now.subtracting(dots).sorted() { self?.note("dot", ["path": path]) }
+            dots = now
+        }.store(in: &bag)
+        bench.$active.removeDuplicates().sink { [weak self] path in self?.note("front", ["path": path ?? ""]) }.store(in: &bag)
         let descriptor = open(folder.path, O_EVTONLY)
         guard descriptor >= 0 else { return }
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
@@ -37,11 +60,38 @@ final class StageTrace {
         self.source = source
     }
 
-    /// One line of the trace: what happened, when, and to which file.
+    /// The agents' rows and the reply that is being written, each time they change.
+    func watch(_ model: AppModel) {
+        model.store.$rows.sink { [weak self] rows in
+            guard let self else { return }
+            for row in rows {
+                let progress = row.progress.map { "\($0.done)/\($0.total) \($0.now)" } ?? ""
+                let line = "\(row.state.word)|\(progress)"
+                if self.rows[row.id] != line {
+                    self.rows[row.id] = line
+                    self.note("row", ["agent": row.name, "state": row.state.word, "progress": progress])
+                }
+            }
+        }.store(in: &bag)
+        model.feed.live.$blocks.sink { [weak self] blocks in
+            let count = blocks.reduce(0) { $0 + $1.text.count }
+            if count > 0 { self?.note("live", ["chars": count, "blocks": blocks.count]) }
+        }.store(in: &bag)
+        model.feed.$conversation.map(\.messages.count).removeDuplicates().sink { [weak self] count in
+            self?.note("said", ["messages": count])
+        }.store(in: &bag)
+    }
+
+    /// One line of the trace: what happened, when, and to which file. Where it names a
+    /// file, also when the disk says that file was written last.
     func note(_ kind: String, _ fields: [String: Any]) {
         var object = fields
         object["kind"] = kind
         object["at"] = Date().timeIntervalSince1970
+        if let path = fields["path"] as? String, !path.isEmpty {
+            var info = stat()
+            if stat(path, &info) == 0 { object["mtime"] = Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9 }
+        }
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return }
         let file = folder.appendingPathComponent("trace.jsonl")
         if !FileManager.default.fileExists(atPath: file.path) { try? Data().write(to: file) }
@@ -61,6 +111,24 @@ final class StageTrace {
             case "type": if words.count > 1 { type(words[1]) }
             case "open":
                 if words.count > 1, let bench { bench.open(bench.project.root.appendingPathComponent(words[1]).path, focus: false) }
+            case "say":
+                let parts = line.split(separator: " ", maxSplits: 2).map(String.init)
+                if parts.count == 3, let bench {
+                    let path = PathKey.canonical(bench.project.root.appendingPathComponent(parts[1]).path)
+                    bench.open(path, focus: true)
+                    Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(1.5))
+                        guard let self, let bench = self.bench, bench.active == path else { return }
+                        bench.bridge?.tell(.type(parts[2]))
+                        self.note("said it", ["path": path, "words": parts[2]])
+                    }
+                }
+            case "follow":
+                // `follow off` and `follow on`, as the eye in the tab bar.
+                if words.count > 1, let bench, (words[1] == "off") != (bench.follow == .off && !bench.followPaused) || (words[1] == "on" && bench.followPaused) {
+                    bench.toggleFollow()
+                    note("follow", ["on": bench.follow != .off])
+                }
             case "stop":
                 typist?.cancel()
                 typist = nil

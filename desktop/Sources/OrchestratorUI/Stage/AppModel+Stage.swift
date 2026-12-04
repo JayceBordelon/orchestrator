@@ -41,6 +41,7 @@ extension AppModel {
             self?.defaults.set(["tabs": tabs, "active": active ?? ""], forKey: key)
         }
         let kept = defaults.dictionary(forKey: key)
+        bench.traces(self)
         workbench = bench
         defaults.set(project.root.path, forKey: Self.projectKey)
         // What was open the last time opens again, where it is still there.

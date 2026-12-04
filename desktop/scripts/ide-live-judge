@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Judges a run of ide-live-proof: for each thing that must be live, how long after the
+disk's own time (or the runtime's own time) the app showed it. Writes live-table.md.
+
+  ide-live-judge <run folder> <repository> <worktree>
+"""
+import json, os, sys
+
+run, repo, lane = sys.argv[1:4]
+failed = 0
+rows = []
+
+
+def load(name):
+    path = os.path.join(run, name)
+    if not os.path.exists(path):
+        return []
+    out = []
+    for line in open(path, encoding="utf-8", errors="replace"):
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            pass
+    return out
+
+
+trace = load("trace/trace.jsonl")
+opened = next((e["at"] for e in trace if e["kind"] == "opened"), 0)
+
+
+def row(point, what, ms, budget, note=""):
+    """One line of the table. ms None means it was never shown."""
+    global failed
+    if ms is None:
+        verdict = "FAIL, never shown"
+    elif budget is None:
+        verdict = "measured"
+    else:
+        verdict = "ok" if ms <= budget else "FAIL"
+    if verdict.startswith("FAIL"):
+        failed += 1
+    shown = "none" if ms is None else f"{ms:.0f} ms"
+    rows.append((point, what, shown, "" if budget is None else f"{budget} ms", verdict, note))
+    print(f"         {'OK   ' if not verdict.startswith('FAIL') else 'FAIL '} {point} {what}: {shown}{' (budget ' + str(budget) + ' ms)' if budget else ''} {note}")
+
+
+def notes(kind, path=None, **more):
+    out = [e for e in trace if e["kind"] == kind and (path is None or e.get("path") == path)]
+    for key, value in more.items():
+        out = [e for e in out if e.get(key) == value]
+    return out
+
+
+def after_disk(kind, path, **more):
+    """The first note of this kind after each write of the file: how long after the disk's time."""
+    found = {}
+    for e in notes(kind, path, **more):
+        mtime = e.get("mtime", 0)
+        if mtime > opened and mtime not in found:
+            found[mtime] = (e["at"] - mtime) * 1000
+    return [found[key] for key in sorted(found)]
+
+
+def first(values):
+    return values[0] if values else None
+
+
+journal = []
+try:
+    journal = json.load(open(os.path.join(run, "journal.json")))["result"]["entries"]
+except (OSError, ValueError, KeyError):
+    pass
+edited = {}
+for entry in journal:
+    if entry.get("kind") == "edited":
+        edited.setdefault(entry["text"], []).append(entry["at_ms"] / 1000)
+
+
+def after_report(kind, path, **more):
+    """The first note of this kind after the hook's report of the edit: how long after the report."""
+    reports = edited.get(path, [])
+    out = []
+    for at in reports:
+        later = [e["at"] for e in notes(kind, path, **more) if e["at"] >= at - 0.5]
+        if later:
+            out.append((min(later, key=lambda t: abs(t - at)) - at) * 1000)
+    return out
+
+
+def p(*parts):
+    return os.path.join(repo, *parts)
+
+
+cart, readme, view3, checkout, page5 = p("src/cart.ts"), p("README.md"), p("src/ui/view3.ts"), p("src/api/checkout.ts"), p("docs/page5.md")
+row("1", "an Edit of fixer in the file in front: the text is in the editor", first(after_disk("applied", cart)), 100, "after the disk's time of the write")
+row("1", "its name is on that edit (the flag with fixer)", first(after_report("named", cart, agent="fixer") or [0.0] if notes("applied", cart, agent="fixer") else after_report("named", cart, agent="fixer")), 100,
+    "after the hook's report reached the runtime" if not notes("applied", cart, agent="fixer") else "it was known when the text came")
+shown = after_disk("applied", readme) or after_disk("marked", readme)
+row("1", "a Write of fixer of an open file (README.md): the text is in the editor or the file is marked", first(shown), 100, "after the disk's time")
+row("2", "a file that is not open (src/ui/view3.ts) has its dot", first(after_disk("dot", view3)), 100, "after the disk's time")
+row("3", "the editor goes to an open file as fixer writes it (src/api/checkout.ts in front)", first(after_disk("front", checkout)), 100, "after the disk's time")
+row("3", "the text of that write is in the editor", first(after_disk("applied", checkout)), 100, "after the disk's time")
+went = first(after_report("followed", page5, opened=True))
+row("3", "the editor opens a file that was not open as fixer writes it (docs/page5.md)", went, 100, "after the hook's report: who wrote is known only then")
+disk = first(after_disk("followed", page5, opened=True))
+row("3", "the same, from the disk's time (the hook runs after the tool)", disk, None, "Claude Code runs the hook after its tool, this wait is its own")
+
+
+def tree(name, key):
+    return next((e["at"] for e in trace if e["kind"] == "tree" and p(name) in e.get(key, [])), None)
+
+
+def stamp(name):
+    try:
+        return float(open(os.path.join(run, name)).read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+made, removed = stamp("made-at"), stamp("removed-at")
+came, gone = tree("src/tax.ts", "came"), tree("docs/page9.md", "went")
+row("4", "a new file (src/tax.ts) is in the tree", None if came is None or made is None else (came - made) * 1000, 100, "after the disk's time of its birth")
+row("4", "a deleted file (docs/page9.md) is out of the tree", None if gone is None or removed is None else (gone - removed) * 1000, 100, "after the folder's time of the removal")
+copy = os.path.join(lane, "src/format.ts")
+times = after_disk("applied", copy)
+row("5", "scout, in its worktree: its second edit of its copy, open in the editor", times[-1] if times else None, 100, "after the disk's time")
+row("5", "scout's first edit opens its copy in the editor", first(after_report("followed", copy)), 100, "after the hook's report")
+said = next((e["at"] for e in trace if e["kind"] == "said it"), None)
+saved = next((e for e in trace if e["kind"] == "saved"), None)
+row("6", "his typing is saved by the editor itself", None if not (said and saved) else (saved["at"] - said) * 1000, 1300, "after his last key: it waits 1 s on purpose")
+read = open(os.path.join(run, "fixer-read.txt")).read() if os.path.exists(os.path.join(run, "fixer-read.txt")) else ""
+print(f"         {'OK   ' if 'WALRUS' in read else 'FAIL '} 6 fixer read the file and answered with his word")
+if "WALRUS" not in read:
+    failed += 1
+live = [e for e in trace if e["kind"] == "live"]
+sizes = [e["chars"] for e in live]
+steps = len(set(sizes))
+gaps = [(b["at"] - a["at"]) * 1000 for a, b in zip(live, live[1:]) if b["chars"] > a["chars"]]
+gaps.sort()
+middle = gaps[len(gaps) // 2] if gaps else None
+ok = steps >= 10
+if not ok:
+    failed += 1
+rows.append(("7", f"the orchestrator's reply grows as it is written: {steps} steps to {max(sizes) if sizes else 0} letters", "none" if middle is None else f"{middle:.0f} ms", "", "ok" if ok else "FAIL",
+             f"between two steps, half of them (the longest {gaps[-1]:.0f} ms)" if gaps else ""))
+print(f"         {'OK   ' if ok else 'FAIL '} 7 the reply grew in {steps} steps" + (f", {middle:.0f} ms between two, the longest {gaps[-1]:.0f} ms" if gaps else ""))
+# The rows against what the runtime said at that time, asked every few hundredths of a second.
+polls = load("states.jsonl")
+seen, changes = {}, []
+for poll in polls:
+    if seen.get(poll["agent"]) != poll["state"]:
+        if poll["agent"] in seen:
+            changes.append(poll)
+        seen[poll["agent"]] = poll["state"]
+late = []
+for change in changes:
+    if change["agent"] not in ("fixer", "scout"):
+        continue
+    word = {"working": "working", "idle": "idle", "done": "done", "blocked": "needs you"}.get(change["state"], change["state"])
+    near = [e["at"] for e in trace if e["kind"] == "row" and e.get("agent") == change["agent"] and e.get("state", "").lower().startswith(word[:4]) and abs(e["at"] - change["at"]) < 5]
+    if near:
+        late.append((min(near, key=lambda t: abs(t - change["at"])) - change["at"]) * 1000)
+late.sort()
+if late:
+    row("7", f"an agent's row changes its state ({len(late)} changes of fixer and scout)", late[-1], 150, f"the slowest, against the runtime asked every 0.05 s (half of them {late[len(late) // 2]:.0f} ms)")
+else:
+    row("7", "an agent's row changes its state", None, 150)
+wrote = after_report("wrote", cart, agent="fixer") + after_report("wrote", checkout, agent="fixer") + after_report("wrote", view3, agent="fixer")
+row("7", "an agent's row names the file it writes", max(wrote) if wrote else None, 100, f"the slowest of {len(wrote)}, after the hook's report")
+
+
+def find_progress(node):
+    if isinstance(node, dict):
+        if node.get("done") == 2 and node.get("total") == 3 and "at_ms" in node:
+            return node["at_ms"] / 1000
+        for value in node.values():
+            found = find_progress(value)
+            if found:
+                return found
+    elif isinstance(node, list):
+        for value in node:
+            found = find_progress(value)
+            if found:
+                return found
+    return None
+
+
+at = None
+try:
+    at = find_progress(json.load(open(os.path.join(run, "snapshot.json"))))
+except (OSError, ValueError):
+    pass
+shown = next((e["at"] for e in trace if e["kind"] == "row" and e.get("progress", "").startswith("2/3")), None)
+row("7", "an agent's row shows its n of m (2 of 3)", None if shown is None or at is None else (shown - at) * 1000, 100, "after the runtime's time of the report")
+
+with open(os.path.join(run, "live-table.md"), "w") as out:
+    out.write("| | What must be live | Shown after | Budget | Verdict | Measured from |\n| --- | --- | ---: | ---: | --- | --- |\n")
+    for line in rows:
+        out.write("| " + " | ".join(line) + " |\n")
+print(f"         the table: {os.path.join(run, 'live-table.md')}")
+sys.exit(min(failed, 100))

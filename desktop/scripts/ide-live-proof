@@ -1,0 +1,211 @@
+#!/bin/bash
+# Is everything live? Proven from outside on the build a person gets: a runtime of its own
+# (its folders under /tmp, never the runtime the person works in), the app out of sight
+# on it, a scratch repository with a worktree, and real Claude Code (Haiku) as the
+# project's orchestrator and as two agents, one of them in the worktree. The app writes
+# down what it showed and when (the stage's trace), and the judge compares each time
+# with the disk's own time of the write.
+#   ide-live-proof [--bin <server binary>] [--app <app executable>] [<folder for the run>]
+# Without options: the release server and app of this checkout (scripts/bundle builds them).
+# It answers no prompt of an agent. It costs a few small Haiku turns.
+set -u
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+bin="$root/target/desktop/release/orchestrator"
+app="$root/desktop/.build/release/OrchestratorDesktop"
+run=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --bin) bin=$2; shift 2 ;;
+        --app) app=$2; shift 2 ;;
+        *) run=$1; shift ;;
+    esac
+done
+run=${run:-$HOME/.local/state/orchestrator-work/kept/ide/test-runs/$(date +%Y-%m-%d-%H%M%S)-live-proof}
+mkdir -p "$run/trace"
+log="$run/live.log"
+work=/private/tmp/orch-live-$$
+failed=0
+began=$(date +%s)
+server=0 desktop=0 poller=0
+claude=$(command -v claude) || { echo "no claude in the PATH" >&2; exit 2; }
+
+say() { printf '[%4ss] %-5s %s\n' "$(( $(date +%s) - began ))" "$1" "$2" | tee -a "$log"; }
+expect() { if [ "$2" = "$3" ]; then say OK "$1"; else say FAIL "$1"; say "" "  expected: $2"; say "" "  actual:   $3"; failed=$((failed + 1)); fi; }
+wait_for() { # wait_for <what> <seconds> <command...>
+    local what=$1 end=$(( $(date +%s) + $2 )); shift 2
+    while ! "$@" >/dev/null 2>&1; do
+        if [ "$(date +%s)" -ge "$end" ]; then say FAIL "waited for $what, and it did not come"; failed=$((failed + 1)); return 1; fi
+        sleep 0.2
+    done
+    say OK "$what"
+}
+mkdir -p "$work/x" "$work/s" "$work/tmp" "$work/hook" "$work/repo" || exit 2
+chmod 700 "$work"
+# One clean environment for the runtime, its panes and the app: nothing of the runtime
+# this is run from reaches the one made here.
+clean=(env -i "HOME=$HOME" "USER=$USER" SHELL=/bin/bash LANG=en_US.UTF-8 TERM=xterm-256color
+    "PATH=$(dirname "$bin"):$(dirname "$claude"):/usr/bin:/bin:/usr/sbin:/sbin"
+    "XDG_CONFIG_HOME=$work/x" "XDG_STATE_HOME=$work/s" "TMPDIR=$work/tmp" BASH_SILENCE_DEPRECATION_WARNING=1)
+o() { "${clean[@]}" "$bin" "$@"; }
+finish() {
+    [ "$poller" -gt 1 ] && kill "$poller" 2>/dev/null
+    [ "$desktop" -gt 1 ] && kill "$desktop" 2>/dev/null
+    if [ "$server" -gt 1 ]; then
+        o server stop >/dev/null 2>&1
+        for _ in $(seq 1 40); do kill -0 "$server" 2>/dev/null || break; sleep 0.25; done
+        kill "$server" 2>/dev/null
+    fi
+    [ -n "${directory:-}" ] && cp "$directory/master-host.log" "$run/master-host.log" 2>/dev/null
+    [ -n "${directory:-}" ] && cp "$directory/desktop-logs/desktop.log" "$run/app-desktop.log" 2>/dev/null
+    say NOTE "kept: $run (log, trace, table). The scratch repository and the runtime's folders are removed."
+    /bin/rm -r "/private/tmp/orch-live-$$"
+}
+trap finish EXIT
+
+[ -x "$bin" ] || { say FAIL "no server at $bin"; exit 1; }
+[ -x "$app" ] || { say FAIL "no app at $app"; exit 1; }
+help=$(o --help 2>&1)
+directory=""
+for name in orchestrator orchestrator-dev; do case "$help" in *"$work/x/$name"*) directory="$work/x/$name" ;; esac; done
+[ -n "$directory" ] || { say FAIL "the server would not keep its runtime under $work/x, so it is not started"; exit 1; }
+say TEST "everything live, with real Claude Code ($("$claude" --version 2>/dev/null | head -1), haiku). server $bin ($(o --version 2>&1 | head -1)), app $app, runtime $directory"
+mkdir -p "$directory"
+
+cp "$root/src/integration/assets/claude/orchestrator-agent-state.sh" "$work/hook/orchestrator-agent-state.sh"
+chmod +x "$work/hook/orchestrator-agent-state.sh"
+settings='{"hooks":{"PostToolUse":[{"matcher":"Edit|Write|MultiEdit|NotebookEdit","hooks":[{"type":"command","command":"'"$work"'/hook/orchestrator-agent-state.sh edited","timeout":10}]}]}}'
+host="$bin master --model haiku --setting-sources project,local --dangerously-skip-permissions"
+printf 'onboarding = false\nmaster_command = "%s"\n\n[agents]\nbypass_permissions = true\n' "$host" > "$directory/config.toml"
+
+say GIVEN "a repository of 30 files with a worktree for an agent"
+repo="$work/repo/shop"
+lane="$work/repo/shop-scout"
+mkdir -p "$repo/src/api" "$repo/src/ui" "$repo/tests" "$repo/docs" "$repo/.claude"
+printf 'import { Item } from "./types";\n\n// The sum of what is in the cart, before tax.\nexport function subtotal(items: Item[]) {\n  let sum = 0;\n  for (const it of items) sum += it.price * it.qty;\n  return sum;\n}\n\nexport function total(items: Item[]) {\n  return subtotal(items);\n}\n' > "$repo/src/cart.ts"
+printf 'import { total } from "../cart";\n\nexport async function checkout(cart) {\n  const amount = total(cart.items);\n  return fetch("/pay", { method: "POST", body: JSON.stringify({ amount }) });\n}\n' > "$repo/src/api/checkout.ts"
+printf 'export type Item = { name: string; price: number; qty: number };\n' > "$repo/src/types.ts"
+printf 'export const money = (n: number) => n.toFixed(2);\n' > "$repo/src/format.ts"
+printf '// Notes of the person.\nexport const notes: string[] = [];\n' > "$repo/src/notes.ts"
+printf '# shop\n\nA small shop, for tests.\n' > "$repo/README.md"
+printf 'test("total", () => expect(0).toBe(0));\n' > "$repo/tests/cart.test.ts"
+for n in $(seq 1 12); do printf 'export const view%s = "view %s";\n' "$n" "$n" > "$repo/src/ui/view$n.ts"; done
+for n in $(seq 1 10); do printf '# Page %s\n\nText of page %s.\n' "$n" "$n" > "$repo/docs/page$n.md"; done
+printf '{\n  "name": "shop",\n  "version": "1.0.0"\n}\n' > "$repo/package.json"
+printf '%s\n' "$settings" > "$repo/.claude/settings.json"
+git -C "$repo" init -q -b main
+git -C "$repo" -c user.name=t -c user.email=t@t.invalid -c commit.gpgsign=false add -A
+git -C "$repo" -c user.name=t -c user.email=t@t.invalid -c commit.gpgsign=false commit -q -m first
+git -C "$repo" worktree add -q -b scout "$lane"
+expect "the repository has its files" 31 "$(git -C "$repo" ls-files | wc -l | tr -d ' ')"
+
+say GIVEN "a runtime of its own, and the app out of sight on it"
+"${clean[@]}" "$bin" server > "$run/server.log" 2>&1 &
+server=$!
+wait_for "the runtime answers" 30 o api snapshot || exit 1
+"${clean[@]}" ORCHESTRATOR_RT_DESKTOP_DIR="$directory" ORCHESTRATOR_RT_DESKTOP_QUIET=1 ORCHESTRATOR_RT_STAGE_TRACE="$run/trace" "$app" > "$run/app.log" 2>&1 &
+desktop=$!
+wait_for "the app has its socket" 40 test -S "$directory/orchestrator-app.sock" || exit 1
+
+say WHEN "the folder is opened as a project, as orchestrator open does it"
+printf '{"id":"open","method":"project.open","params":{"path":"%s"}}\n' "$repo" | nc -U "$directory/orchestrator-app.sock" > "$run/open.json" 2>&1
+say NOTE "the app answered: $(cat "$run/open.json")"
+wait_for "the stage wrote that it is open" 30 grep -q '"kind":"opened"' "$run/trace/trace.jsonl" || exit 1
+project() { o api snapshot | python3 -c '
+import json, sys
+snapshot = json.load(sys.stdin)["result"]["snapshot"]
+for workspace in snapshot["workspaces"]:
+    if (workspace.get("project_root") or "").endswith("/shop"):
+        panes = [p for p in snapshot["panes"] if p["workspace_id"] == workspace["workspace_id"]]
+        print(panes[0]["pane_id"] if panes else "")
+'; }
+has_project() { [ -n "$(project)" ]; }
+wait_for "the runtime has the project's workspace and its orchestrator's pane" 30 has_project || exit 1
+master=$(project)
+status() { o agent list 2>/dev/null | python3 -c '
+import json, sys
+for agent in json.load(sys.stdin)["result"]["agents"]:
+    if sys.argv[1] in (agent.get("name"), agent.get("pane_id")): print(agent.get("agent_status", ""))
+' "$1" | head -1; }
+idle() { case "$(status "$1")" in idle|done) return 0 ;; *) return 1 ;; esac; }
+wait_for "the project's orchestrator (real Claude Code, stream host) is ready in pane $master" 120 idle "$master" || exit 1
+
+tell() { printf '%s\n' "$@" > "$run/trace/do.tmp" && mv "$run/trace/do.tmp" "$run/trace/do"; sleep 1.2; }
+trace_has() { grep -q "$1" "$run/trace/trace.jsonl"; }
+agent() { # agent <name> <folder>: real Claude Code in a pane of the project's workspace
+    local pane
+    pane=$(o pane split "$master" --direction right --cwd "$2" --no-focus | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["pane"]["pane_id"])')
+    sleep 1
+    o pane run "$pane" "$host" >/dev/null 2>>"$log"
+    wait_for "$1 (real Claude Code) is ready in $2" 120 idle "$pane" >&2 || return 1
+    o agent rename "$pane" "$1" >/dev/null 2>>"$log"
+    echo "$pane"
+}
+ask() { # ask <pane> <seconds> <prompt>: one turn, waited for
+    o agent prompt "$1" "$3" >/dev/null 2>>"$log"
+    sleep 3
+    wait_for "the turn of $1 ended" "$2" idle "$1"
+}
+rule="Do exactly this and nothing else, no questions, no other commands. Then answer with the one word done."
+
+fixer=$(agent fixer "$repo") || exit 1
+scout=$(agent scout "$lane") || exit 1
+# Who is in which state, seen from outside every few hundredths of a second, to compare the rows with.
+( while :; do o agent list 2>/dev/null | python3 -c '
+import json, sys, time
+for agent in json.load(sys.stdin)["result"]["agents"]:
+    print(json.dumps({"at": time.time(), "agent": agent.get("name") or agent.get("pane_id"), "state": agent.get("agent_status", "")}))
+' >> "$run/states.jsonl" 2>/dev/null; sleep 0.03; done ) &
+poller=$!
+
+say WHEN "1. fixer edits a file that is open in front, and writes one whole with the Write tool"
+tell "open README.md" "open src/api/checkout.ts" "open src/cart.ts"
+ask "$fixer" 240 "With your Edit tool, in src/cart.ts add the line 'export const TAX_RATE = 0.0825;' above the comment of subtotal. Then with your Write tool write README.md anew with the three lines '# shop', '', 'Totals include sales tax.'. $rule"
+
+say WHEN "2. the eye is off, and fixer edits a file that is not open"
+tell "follow off" "open src/cart.ts"
+ask "$fixer" 240 "With your Edit tool change 'view 3' to 'view three' in src/ui/view3.ts. $rule"
+
+say WHEN "3. the eye is on again, and fixer edits a file that is open behind and one that is not open"
+tell "follow on"
+ask "$fixer" 240 "With your Edit tool, in src/api/checkout.ts add the line '  if (!cart.items.length) throw new Error(\"empty cart\");' as the first line inside checkout. Then with your Edit tool change 'Text of page 5.' to 'Text of the fifth page.' in docs/page5.md. $rule"
+
+say WHEN "4. fixer makes a new file and deletes one"
+ask "$fixer" 240 "With your Write tool make the new file src/tax.ts with the one line 'export const rate = 0.0825;'. Then run this one command with your Bash tool: rm docs/page9.md && stat -f %Fm docs > $work/removed-at. $rule"
+
+say WHEN "5. scout, in its own worktree, edits its copy of a file and then once more while it is open"
+ask "$scout" 240 "With your Edit tool change 'n.toFixed(2)' to 'n.toFixed(3)' in src/format.ts. $rule"
+sleep 2
+ask "$scout" 240 "With your Edit tool add the line '// scout was here' as the very first line of src/format.ts. $rule"
+
+say WHEN "6. he types into a file and the editor saves it by itself, then fixer reads the file"
+token="WALRUS$(( RANDOM % 9000 + 1000 ))"
+tell "follow off" "say src/notes.ts // the word is $token"
+wait_for "the editor saved his words by itself" 20 trace_has '"kind":"saved"'
+expect "his words are on disk" 1 "$(grep -c "$token" "$repo/src/notes.ts")"
+asked=$(python3 -c 'import time; print(time.time())')
+ask "$fixer" 240 "Read src/notes.ts with your Read tool and answer with only the word that follows 'the word is' in it. No other tool."
+answer=$(o agent read "$fixer" --source recent --lines 40 --format text 2>/dev/null | python3 -c 'import json,sys
+raw = sys.stdin.read()
+try: print(json.loads(raw)["result"]["read"]["text"])
+except Exception: print(raw)')
+printf '%s\n' "$answer" > "$run/fixer-read.txt"
+expect "fixer read what he typed (its answer has the word)" 1 "$(grep -c "$token" "$run/fixer-read.txt" | awk '{print ($1 > 0) ? 1 : 0}')"
+
+say WHEN "7. the project's orchestrator writes a long reply, and fixer reports its progress"
+ask "$master" 240 "Write a paragraph of eight sentences about walruses. No tool."
+ask "$fixer" 240 "Run this one command with your Bash tool and nothing else: orchestrator progress 2 3 'reading the cart'. Then answer with the one word done."
+sleep 2
+printf '{"id":"journal","method":"orchestration.history","params":{}}\n' | nc -U "$directory/orchestrator.sock" > "$run/journal.json" 2>/dev/null
+o api snapshot > "$run/snapshot.json" 2>/dev/null
+[ -f "$work/removed-at" ] && cp "$work/removed-at" "$run/removed-at"
+stat -f %FB "$repo/src/tax.ts" > "$run/made-at" 2>/dev/null
+cp "$directory/master-live.jsonl" "$run/" 2>/dev/null; cp "$directory"/*live*.jsonl "$run/" 2>/dev/null
+kill "$poller" 2>/dev/null; poller=0
+
+say THEN "what the trace and the disk say"
+python3 "$here/ide-live-judge" "$run" "$repo" "$lane" | tee -a "$log"
+judged=${PIPESTATUS[0]}
+[ "$judged" = 0 ] || failed=$((failed + judged))
+say NOTE "$( [ "$failed" = 0 ] && echo "everything is live" || echo "$failed things do not hold" )"
+exit "$((failed > 0))"

@@ -305,6 +305,9 @@ final class Workbench: ObservableObject {
     /// In a test run that asks for it: what the stage showed, written down.
     private var trace: StageTrace?
 
+    /// In a test run the trace also follows the agents' rows and the reply being written.
+    func traces(_ model: AppModel) { trace?.watch(model) }
+
     // MARK: Lanes. What they do is in Workbench+Lanes.swift.
 
     /// The agents that write in a checkout of their own. Their folders are watched
@@ -601,6 +604,7 @@ final class Workbench: ObservableObject {
             // In place, so the file keeps its mode and its owner.
             try Data(text.utf8).write(to: URL(fileURLWithPath: path))
             send(path, .saved)
+            trace?.note("saved", ["path": path, "sha": StageTrace.sha(text)])
             bridge?.tell(.saved(id: path, version: version))
             seenText[path] = text
             pageText[path] = text
@@ -669,13 +673,18 @@ final class Workbench: ObservableObject {
         if !batch.folders.isEmpty {
             staleFolders.formUnion(batch.folders)
             if treeRefresh == nil {
+                // The first change is read at once, so a new file is in the tree as soon as
+                // the disk says so. What follows within a moment is read once, after it.
+                let first = staleFolders
+                staleFolders = []
+                tree.refresh(first)
                 treeRefresh = Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(80))
                     guard let self else { return }
                     self.treeRefresh = nil
                     let folders = self.staleFolders
                     self.staleFolders = []
-                    self.tree.refresh(folders)
+                    if !folders.isEmpty { self.tree.refresh(folders) }
                 }
             }
         }
@@ -708,6 +717,7 @@ final class Workbench: ObservableObject {
             }
             let follows = follows(found.pane) && mayGo(to: path, at: change.at)
             if follows, active != path { select(path, focus: false) }
+            if follows { trace?.note("followed", ["path": path, "agent": name ?? "", "line": edit.line, "ms": Date().timeIntervalSince(change.at) * 1000]) }
             if path != active { unseen[path, default: 0] += 1 }
             if let pane = found.pane { lastEdit[pane] = edit }
             // Over his unsaved text nothing is written: the change waits, and the bar is up.
@@ -779,6 +789,7 @@ final class Workbench: ObservableObject {
         trace?.note("wrote", ["path": edit.path, "agent": nameOf(pane) ?? "an agent"])
         guard follows(pane), !isOpen, mayGo(to: edit.path, at: edit.at) else { return }
         open(edit.path, line: edit.line, focus: false)
+        trace?.note("followed", ["path": edit.path, "agent": nameOf(pane) ?? "an agent", "line": edit.line, "ms": Date().timeIntervalSince(edit.at) * 1000, "opened": true])
     }
 
     /// New entries of the runtime's journal. A change that was seen before its agent
