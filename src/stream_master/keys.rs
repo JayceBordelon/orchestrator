@@ -1,6 +1,8 @@
 //! What the master's terminal sends, as keys. The runtime and the app type there:
 //! a paste for each file and for the text, then Enter, Escape to stop, digits and
-//! arrows for a question.
+//! arrows for a question. Claude Code's Send now is Ctrl+X Ctrl+S in any terminal
+//! and Ctrl+Enter where the terminal tells it apart. The app names a waiting
+//! message with an application command of its own, `ESC _ orchestrator:… ESC \\`.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Input {
@@ -15,6 +17,10 @@ pub(crate) enum Input {
     Backspace,
     CtrlC,
     CtrlD,
+    /// Claude Code's `chat:sendNow`.
+    SendNow,
+    /// What the app asks of the host by name, as "cancel:<uuid>".
+    Command(String),
 }
 
 /// Bytes in, keys out. A paste or an escape sequence may come in pieces.
@@ -26,6 +32,8 @@ pub(crate) struct Keys {
 
 const PASTE_START: &[u8] = b"\x1b[200~";
 const PASTE_END: &[u8] = b"\x1b[201~";
+const CTRL_X: u8 = 0x18;
+const COMMAND_START: &[u8] = b"\x1b_orchestrator:";
 
 impl Keys {
     pub(crate) fn feed(&mut self, bytes: &[u8]) -> Vec<Input> {
@@ -70,9 +78,27 @@ impl Keys {
                     at += 1;
                     continue;
                 }
-                if PASTE_START.starts_with(rest) {
+                if PASTE_START.starts_with(rest) || COMMAND_START.starts_with(rest) {
                     self.pending = rest.to_vec();
                     return flush(out, text);
+                }
+                if rest.starts_with(COMMAND_START) {
+                    let body = &rest[COMMAND_START.len()..];
+                    let end = body
+                        .iter()
+                        .position(|&b| b == 0x07)
+                        .map(|at| (at, 1))
+                        .or_else(|| find(body, b"\x1b\\").map(|at| (at, 2)));
+                    let Some((end, mark)) = end else {
+                        self.pending = rest.to_vec();
+                        return flush(out, text);
+                    };
+                    out = flush(out, std::mem::take(&mut text));
+                    out.push(Input::Command(
+                        String::from_utf8_lossy(&body[..end]).into_owned(),
+                    ));
+                    at += COMMAND_START.len() + end + mark;
+                    continue;
                 }
                 let (input, used) = escape_sequence(rest);
                 out = flush(out, std::mem::take(&mut text));
@@ -81,6 +107,31 @@ impl Keys {
                 }
                 at += used;
                 continue;
+            }
+            if byte == CTRL_X {
+                // A chord: Ctrl+X Ctrl+S is Send now, Ctrl+X Enter a plain send.
+                match buf.get(at + 1) {
+                    None => {
+                        self.pending = vec![CTRL_X];
+                        return flush(out, text);
+                    }
+                    Some(0x13) => {
+                        out = flush(out, std::mem::take(&mut text));
+                        out.push(Input::SendNow);
+                        at += 2;
+                        continue;
+                    }
+                    Some(b'\r') => {
+                        out = flush(out, std::mem::take(&mut text));
+                        out.push(Input::Enter);
+                        at += 2;
+                        continue;
+                    }
+                    Some(_) => {
+                        at += 1;
+                        continue;
+                    }
+                }
             }
             let control = match byte {
                 b'\r' | b'\n' => Some(Input::Enter),
@@ -124,6 +175,10 @@ fn escape_sequence(rest: &[u8]) -> (Option<Input>, usize) {
                 Some(b'B') => Some(Input::Down),
                 Some(b'u') if &rest[2..end - 1] == b"27" => Some(Input::Escape),
                 Some(b'u') if &rest[2..end - 1] == b"13" => Some(Input::Enter),
+                // Ctrl+Enter, as the kitty keyboard protocol and xterm's
+                // modifyOtherKeys send it.
+                Some(b'u') if &rest[2..end - 1] == b"13;5" => Some(Input::SendNow),
+                Some(b'~') if &rest[2..end - 1] == b"27;5;13" => Some(Input::SendNow),
                 _ => None,
             };
             (key, end)
@@ -186,5 +241,35 @@ mod tests {
             keys.feed(b"ab\x7f"),
             vec![Input::Text("ab".into()), Input::Backspace]
         );
+    }
+
+    #[test]
+    fn send_now_is_ctrl_x_ctrl_s_or_ctrl_enter() {
+        let mut keys = Keys::default();
+        assert_eq!(keys.feed(b"\x18\x13"), vec![Input::SendNow]);
+        assert!(
+            keys.feed(b"\x18").is_empty(),
+            "the chord may come in two reads"
+        );
+        assert_eq!(keys.feed(b"\x13"), vec![Input::SendNow]);
+        assert_eq!(keys.feed(b"\x1b[13;5u"), vec![Input::SendNow]);
+        assert_eq!(keys.feed(b"\x1b[27;5;13~"), vec![Input::SendNow]);
+        assert_eq!(keys.feed(b"\x18\r"), vec![Input::Enter]);
+        assert_eq!(keys.feed(b"\x18q"), vec![Input::Text("q".into())]);
+    }
+
+    #[test]
+    fn a_command_of_the_app_names_a_message() {
+        let mut keys = Keys::default();
+        assert_eq!(
+            keys.feed(b"\x1b_orchestrator:cancel:abc-1\x1b\\x"),
+            vec![
+                Input::Command("cancel:abc-1".into()),
+                Input::Text("x".into())
+            ]
+        );
+        assert!(keys.feed(b"\x1b_orches").is_empty());
+        assert!(keys.feed(b"trator:cancel:z").is_empty());
+        assert_eq!(keys.feed(b"\x07"), vec![Input::Command("cancel:z".into())]);
     }
 }

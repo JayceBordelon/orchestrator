@@ -59,6 +59,23 @@ impl Draft {
         }
     }
 
+    /// What the person wrote without the files, and the files, as the app shows
+    /// a message that waits.
+    pub(crate) fn split(&self) -> (String, Vec<String>) {
+        let mut text = String::new();
+        let mut files = Vec::new();
+        for part in &self.parts {
+            match part {
+                Part::Pasted(pasted) => match attachment(pasted) {
+                    Some(path) => files.push(path.display().to_string()),
+                    None => text.push_str(pasted),
+                },
+                Part::Typed(typed) => text.push_str(typed),
+            }
+        }
+        (text.trim().to_string(), files)
+    }
+
     /// What the prompt box shows.
     pub(crate) fn shown(&self) -> String {
         let mut pictures = 0;
@@ -144,8 +161,10 @@ fn picture(path: &std::path::Path) -> Option<Value> {
     Some(json!({"type": "image", "source": {"type": "base64", "media_type": media, "data": data}}))
 }
 
-pub(crate) fn user_line(content: Value) -> Value {
-    json!({"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": null})
+/// The line of one message. Its uuid is how Claude names it when it says what
+/// became of it.
+pub(crate) fn user_line(content: Value, uuid: &str) -> Value {
+    json!({"type": "user", "uuid": uuid, "message": {"role": "user", "content": content}, "parent_tool_use_id": null})
 }
 
 #[cfg(test)]
@@ -184,6 +203,9 @@ mod tests {
             format!("[Image: source: {}]", png.display())
         );
         assert_eq!(draft.shown().matches("[File #").count(), 2);
+        let (text, files) = draft.split();
+        assert_eq!(text, "what is this?");
+        assert_eq!(files.len(), 2);
         draft.backspace();
         draft.backspace();
         assert_eq!(draft.parts.len(), 1);

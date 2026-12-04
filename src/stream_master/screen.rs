@@ -8,6 +8,7 @@ use super::turn::{Said, Turn};
 pub(crate) fn lines(
     turn: &Turn,
     draft: &str,
+    waiting: &[String],
     width: usize,
     height: usize,
     now_ms: u64,
@@ -57,6 +58,15 @@ pub(crate) fn lines(
             bottom.push(format!("✻ {}… ({seconds}s · esc to interrupt)", turn.word));
             bottom.push(String::new());
         }
+        // What waits, under the turning word, as Claude Code shows its queue.
+        for text in waiting {
+            for (at, line) in wrap(text, width.saturating_sub(4)).into_iter().enumerate() {
+                bottom.push(format!("{}{line}", if at == 0 { "  > " } else { "    " }));
+            }
+        }
+        if !waiting.is_empty() {
+            bottom.push(String::new());
+        }
         bottom.push(rule.clone());
         let mut first = true;
         for line in wrap(draft, width.saturating_sub(2)) {
@@ -67,7 +77,9 @@ pub(crate) fn lines(
             bottom.push("❯ ".to_string());
         }
         bottom.push(rule);
-        bottom.push(if turn.working {
+        bottom.push(if turn.working && !waiting.is_empty() {
+            "  ⏵⏵ bypass permissions on · esc to interrupt · ctrl+x ctrl+s to send now · ↑ to edit queued".to_string()
+        } else if turn.working {
             "  ⏵⏵ bypass permissions on · esc to interrupt".to_string()
         } else {
             "  ⏵⏵ bypass permissions on".to_string()
@@ -157,12 +169,12 @@ mod tests {
     #[test]
     fn idle_shows_the_prompt_box_and_working_the_word() {
         let mut turn = Turn::default();
-        let idle = lines(&turn, "", 60, 12, 0);
+        let idle = lines(&turn, "", &[], 60, 12, 0);
         assert_eq!(idle.len(), 12);
         assert!(idle.iter().any(|line| line == "❯ "));
         assert!(!text(&idle).contains("esc to interrupt"));
         turn.person_said("hello".into(), 0);
-        let working = lines(&turn, "", 60, 12, 3_000);
+        let working = lines(&turn, "", &[], 60, 12, 3_000);
         assert!(
             working
                 .iter()
@@ -180,7 +192,7 @@ mod tests {
             "subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": {"questions": [
                 {"question": "Which accent?", "header": "Accent", "options": [
                     {"label": "Ember", "description": "A warm orange red"}, {"label": "Tide", "description": ""}]}]}}}), 0);
-        let screen = text(&lines(&turn, "", 80, 20, 0));
+        let screen = text(&lines(&turn, "", &[], 80, 20, 0));
         assert!(screen.contains(" ☐ Accent\n\n│ Which accent?\n\n❯ 1. Ember\n     A warm orange red\n  2. Tide\n  3. Type something.\n\nEnter to select · ↑/↓ to navigate · Esc to cancel"), "{screen}");
     }
 
@@ -193,27 +205,50 @@ mod tests {
         let mut turn = Turn::default();
         turn.take(&json!({"type": "result", "subtype": "success"}), 0);
         assert_eq!(
-            state(&text(&lines(&turn, "", 100, 30, 0))),
+            state(&text(&lines(&turn, "", &[], 100, 30, 0))),
             AgentState::Idle
         );
         assert_eq!(
-            state(&text(&lines(&turn, "half typed", 100, 30, 0))),
+            state(&text(&lines(&turn, "half typed", &[], 100, 30, 0))),
             AgentState::Idle
         );
         turn.person_said("go".into(), 0);
         assert_eq!(
-            state(&text(&lines(&turn, "", 100, 30, 61_000))),
+            state(&text(&lines(&turn, "", &[], 100, 30, 61_000))),
             AgentState::Working
         );
         turn.take(&json!({"type": "control_request", "request_id": "r", "request": {
             "subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": {"questions": [
                 {"question": "Which?", "header": "Pick", "options": [
                     {"label": "One", "description": "the first"}, {"label": "Two", "description": ""}]}]}}}), 0);
-        let asking = text(&lines(&turn, "", 100, 30, 0));
+        let asking = text(&lines(&turn, "", &[], 100, 30, 0));
         assert_eq!(state(&asking), AgentState::Blocked);
         assert_eq!(
             crate::orchestration::answer_keys(&asking, 2).unwrap(),
             ["2"]
+        );
+    }
+
+    /// Queued messages stand under the turning word with Claude Code's hints, and
+    /// the runtime still reads the screen as working.
+    #[test]
+    fn what_waits_is_shown_with_the_keys_of_claude_code() {
+        use crate::detect::{detect_agent, Agent, AgentState};
+        let mut turn = Turn::default();
+        turn.person_said("go".into(), 0);
+        let waiting = vec!["and then this".to_string()];
+        let screen = text(&lines(&turn, "", &waiting, 100, 30, 2_000));
+        assert!(
+            screen.contains("✻ Gestating… (2s · esc to interrupt)\n\n  > and then this\n"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("esc to interrupt · ctrl+x ctrl+s to send now · ↑ to edit queued"),
+            "{screen}"
+        );
+        assert_eq!(
+            detect_agent(Some(Agent::Claude), &screen).state,
+            AgentState::Working
         );
     }
 
