@@ -1,0 +1,16 @@
+#!/bin/bash
+# Ends what uxtest-up started, by the pids it noted, and removes /private/tmp/orch-uxtest.
+#   uxtest-down [--keep]     --keep leaves the folder (trace, films) for a look
+set -u
+. "$(dirname "${BASH_SOURCE[0]}")/uxtest-lib.sh"
+[ -f "$UX/app.pid" ] && kill "$(cat "$UX/app.pid")" 2>/dev/null
+if [ -f "$UX/server.pid" ]; then
+    o server stop >/dev/null 2>&1
+    for _ in $(seq 40); do kill -0 "$(cat "$UX/server.pid")" 2>/dev/null || break; sleep 0.25; done
+    kill "$(cat "$UX/server.pid")" 2>/dev/null
+fi
+for key in "$UX/repo/shop" "$UX/repo/shop-lane" "$UX/repo/other"; do defaults delete OrchestratorDesktop "stageTabs:$key" >/dev/null 2>&1; done
+case "$(defaults read OrchestratorDesktop stageProject 2>/dev/null)" in "$UX"/*) defaults delete OrchestratorDesktop stageProject >/dev/null 2>&1 ;; esac
+[ "${1:-}" = --keep ] && exit 0
+[ -d "$UX" ] && /bin/rm -r "${UX:?}"
+echo "down"

@@ -1,0 +1,227 @@
+diff --git a/desktop/Sources/OrchestratorUI/Stage/StageTrace.swift b/desktop/Sources/OrchestratorUI/Stage/StageTrace.swift
+index a6beafa7..b8578e0c 100644
+--- a/desktop/Sources/OrchestratorUI/Stage/StageTrace.swift
++++ b/desktop/Sources/OrchestratorUI/Stage/StageTrace.swift
+@@ -106,6 +106,7 @@ final class StageTrace {
+         guard let text = try? String(contentsOf: file, encoding: .utf8) else { return }
+         try? FileManager.default.removeItem(at: file)
+         for line in text.split(separator: "\n") {
++            if let bench, UXTestHooks.handle(String(line), bench: bench, folder: folder, note: { self.note($0, $1) }) { continue }
+             let words = line.split(separator: " ", maxSplits: 1).map(String.init)
+             switch words.first {
+             case "type": if words.count > 1 { type(words[1]) }
+diff --git a/desktop/Sources/OrchestratorUI/Stage/UXTestHooks.swift b/desktop/Sources/OrchestratorUI/Stage/UXTestHooks.swift
+new file mode 100644
+index 00000000..1e846ad2
+--- /dev/null
++++ b/desktop/Sources/OrchestratorUI/Stage/UXTestHooks.swift
+@@ -0,0 +1,209 @@
++import AppKit
++import OrchestratorCore
++import SwiftUI
++import WebKit
++
++/// UX test only, never committed to the product (kept as desktop/scripts/uxtest-shots.patch).
++/// More commands for the stage trace's `do` file, for a test that has no Screen Recording:
++///   picture <name>            the project's window drawn in process, editor page included
++///   settings <name> [w]       the File icons part of Settings drawn alone, w points wide
++///   js <tag> <code>           runs code in the editor page, its answer in reply-<tag>.json
++///   page <tag> <json>         one message to the editor page (state, startMeasure, endMeasure ...)
++///   select <file> | close <file>   as his click on a tab, and on its x
++///   choice theirs|mine|compare|end
++///   size <w> <h> | look dark|light | text <scale> | tree on|off | rail on|off | shut
++///   icons find <words> | install <n> | use <key> | remove <id> | state
++///   frames                    the app's frame gaps since the last time, in frames-<n>.json
++@MainActor
++enum UXTestHooks {
++    static var count = 0
++
++    static func handle(_ line: String, bench: Workbench, folder: URL, note: (String, [String: Any]) -> Void) -> Bool {
++        let words = line.split(separator: " ", maxSplits: 2).map(String.init)
++        guard let first = words.first else { return false }
++        let rest = words.dropFirst().joined(separator: " ")
++        func reply(_ tag: String, _ object: Any) {
++            let data = (try? JSONSerialization.data(withJSONObject: ["reply": object], options: [.prettyPrinted, .sortedKeys])) ?? Data()
++            try? data.write(to: folder.appendingPathComponent("reply-\(tag).json"))
++        }
++        let window = bench.bridge?.view.window
++        awake(window)
++        switch first {
++        case "picture":
++            guard let window, words.count > 1 else { return true }
++            picture(window, to: folder.appendingPathComponent("picture-\(words[1]).png"))
++        case "settings":
++            guard words.count > 1 else { return true }
++            let wide = words.count > 2 ? Double(words[2]) ?? 560 : 560
++            settings(to: folder.appendingPathComponent("picture-\(words[1]).png"), wide: wide, dark: window?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
++        case "js":
++            guard words.count > 2, let view = bench.bridge?.view else { return true }
++            view.callAsyncJavaScript(words[2], arguments: [:], in: nil, in: .page) { result in
++                switch result {
++                case let .success(value): reply(words[1], value)
++                case let .failure(error): reply(words[1], ["error": error.localizedDescription])
++                }
++            }
++        case "page":
++            guard words.count > 2, let view = bench.bridge?.view,
++                let object = try? JSONSerialization.jsonObject(with: Data(words[2].utf8)) as? [String: Any] else { return true }
++            var message = object
++            message["v"] = message["v"] ?? EditorProtocol.version
++            view.callAsyncJavaScript("return window.orchestratorEditor.receive(message)", arguments: ["message": message], in: nil, in: .page) { result in
++                switch result {
++                case let .success(value): reply(words[1], value)
++                case let .failure(error): reply(words[1], ["error": error.localizedDescription])
++                }
++            }
++        case "select":
++            bench.select(PathKey.canonical(bench.project.root.appendingPathComponent(rest).path))
++        case "close":
++            bench.close(PathKey.canonical(bench.project.root.appendingPathComponent(rest).path))
++        case "choice":
++            switch rest {
++            case "theirs": bench.takeTheirs()
++            case "mine": bench.keepMine()
++            case "compare": bench.toggleCompare()
++            default: bench.endCompare()
++            }
++        case "size":
++            guard let window, words.count > 2, let w = Double(words[1]), let h = Double(words[2]) else { return true }
++            window.setFrame(NSRect(x: window.frame.minX, y: window.frame.maxY - h, width: w, height: h), display: true)
++        case "look":
++            NSApp.appearance = NSAppearance(named: rest == "light" ? .aqua : .darkAqua)
++        case "text":
++            if let scale = Double(rest) { Preferences.textScale = CGFloat(scale); NotificationCenter.default.post(name: SolidSurfaces.changed, object: nil) }
++        case "tree": bench.treeShown = rest == "on"
++        case "rail": bench.railShown = rest == "on"
++        case "shut": window?.performClose(nil)
++        case "icons":
++            let store = IconThemeStore.shared
++            let parts = rest.split(separator: " ", maxSplits: 1).map(String.init)
++            switch parts.first {
++            case "find": store.find(parts.count > 1 ? parts[1] : "")
++            case "install":
++                if case let .found(hits) = store.search, let n = Int(parts.count > 1 ? parts[1] : ""), hits.indices.contains(n) { store.install(hits[n]) }
++            case "use": store.choose(IconThemeStore.Choice(key: parts.count > 1 ? parts[1] : ""))
++            case "remove": store.remove(parts.count > 1 ? parts[1] : "")
++            default: break
++            }
++            var search: Any = "idle"
++            switch store.search {
++            case .idle: search = "idle"
++            case .searching: search = "searching"
++            case let .failed(why): search = ["failed": why]
++            case let .found(hits): search = hits.map { ["id": $0.id, "title": $0.title, "version": $0.version ?? ""] }
++            }
++            reply("icons", ["choice": String(describing: store.choice), "installed": store.installed.map(\.id), "installing": Array(store.installing), "notice": store.notice ?? "", "search": search, "theme": store.theme != nil])
++        case "why":
++            let webs = window?.contentView.map { allViews($0).compactMap { $0 as? WKWebView } } ?? []
++            reply("why", ["windowVisible": window?.isVisible ?? false, "occlusion": window?.occlusionState.rawValue ?? 0, "frame": "\(window?.frame ?? .zero)",
++                          "screen": window?.screen != nil, "webs": webs.map { ["hidden": $0.isHiddenOrHasHiddenAncestor, "frame": "\($0.frame)", "inWindow": $0.window != nil] },
++                          "appHidden": NSApp.isHidden, "active": NSApp.isActive])
++        case "frames":
++            count += 1
++            let gaps = FrameMeter.shared.take().map(\.gap)
++            let sorted = gaps.sorted()
++            func at(_ q: Double) -> Double { sorted.isEmpty ? 0 : sorted[min(sorted.count - 1, Int(Double(sorted.count) * q))] * 1000 }
++            reply("frames-\(count)", ["count": gaps.count, "p50": at(0.5), "p99": at(0.99), "max": (sorted.last ?? 0) * 1000, "over25": gaps.filter { $0 > 0.025 }.count, "over50": gaps.filter { $0 > 0.05 }.count])
++        default:
++            return false
++        }
++        note("ux", ["did": line.prefix(80)])
++        return true
++    }
++
++    /// The window as it is drawn, the editor's page put in at its place.
++    static func picture(_ window: NSWindow, to file: URL) {
++        guard let content = window.contentView?.superview ?? window.contentView else { return }
++        let bounds = content.bounds
++        guard let rep = content.bitmapImageRepForCachingDisplay(in: bounds) else { return }
++        content.cacheDisplay(in: bounds, to: rep)
++        let webs = allViews(content).compactMap { $0 as? WKWebView }.filter { !$0.isHidden && $0.window != nil && $0.frame.width > 10 }
++        var left = webs.count
++        func finish() {
++            if let data = rep.representation(using: .png, properties: [:]) { try? data.write(to: file) }
++        }
++        if webs.isEmpty { return finish() }
++        for web in webs {
++          // A page nobody looks at may not have drawn lately: it is made to draw first.
++          web.callAsyncJavaScript("document.body.style.outline = '1px solid rgba(0,0,0,0.01)'; await new Promise(r => requestAnimationFrame(() => setTimeout(r, 30))); document.body.style.outline = ''; await new Promise(r => requestAnimationFrame(() => setTimeout(r, 30))); return 1", arguments: [:], in: nil, in: .page) { _ in
++            web.takeSnapshot(with: nil) { image, _ in
++                MainActor.assumeIsolated {
++                    if let image {
++                        let rect = web.convert(web.bounds, to: content)
++                        NSGraphicsContext.saveGraphicsState()
++                        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
++                        let flipped = content.isFlipped
++                        let target = flipped ? NSRect(x: rect.minX, y: bounds.height - rect.maxY, width: rect.width, height: rect.height) : rect
++                        image.draw(in: target)
++                        NSGraphicsContext.restoreGraphicsState()
++                    }
++                    left -= 1
++                    if left == 0 { finish() }
++                }
++            }
++          }
++        }
++    }
++
++    /// The page draws as in a window someone sees: WebKit holds back a page whose window
++    /// it takes as hidden, and a parked window is hidden to it.
++    static func awake(_ window: NSWindow?) {
++        guard let window, let content = window.contentView else { return }
++        // Ordered in where no display is, so the page is not hidden to itself. MainWindow
++        // keeps its frame far away in a hidden run, and parks itself on every orderFront, so
++        // NSWindow's own ordering is called. Never anywhere a display is.
++        if TestRun.isHidden, window is MainWindow, !window.isVisible, window.frame.minX < -10_000 {
++            window.ignoresMouseEvents = true
++            let pick = #selector(NSWindow.orderFrontRegardless)
++            typealias Order = @convention(c) (AnyObject, Selector) -> Void
++            let order = unsafeBitCast(class_getMethodImplementation(NSWindow.self, pick), to: Order.self)
++            order(window, pick)
++            if window.frame.minX > -10_000 || window.screen != nil { window.orderOut(nil) }
++        }
++        let off = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
++        for web in allViews(content).compactMap({ $0 as? WKWebView }) where web.responds(to: off) {
++            typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
++            let setter = unsafeBitCast(web.method(for: off), to: Setter.self)
++            guard !woken.contains(ObjectIdentifier(web)) else { continue }
++            woken.insert(ObjectIdentifier(web))
++            setter(web, off, false)
++            // WebKit reads whether the page is seen again when the view comes into a window.
++            if let holder = web.superview {
++                let below = holder.subviews.firstIndex(of: web).flatMap { $0 + 1 < holder.subviews.count ? holder.subviews[$0 + 1] : nil }
++                web.removeFromSuperview()
++                if let below { holder.addSubview(web, positioned: .below, relativeTo: below) } else { holder.addSubview(web) }
++            }
++        }
++        if activity == nil { activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "UX test pictures") }
++    }
++
++    static var woken: Set<ObjectIdentifier> = []
++    static var activity: NSObjectProtocol?
++
++    static func allViews(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(allViews) }
++
++    static var holder: NSWindow?
++
++    static func settings(to file: URL, wide: Double, dark: Bool) {
++        let root = FileIconsSettings(store: IconThemeStore.shared)
++            .padding(20)
++            .frame(width: wide)
++            .environment(\.textScale, Preferences.textScale)
++            .background(Theme.panel)
++        let host = NSHostingView(rootView: root)
++        host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
++        let size = host.fittingSize
++        host.frame = NSRect(origin: .zero, size: size)
++        let window = holder ?? NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
++        window.setFrameOrigin(MainWindow.farAway)
++        window.contentView = host
++        window.setContentSize(size)
++        holder = window
++        host.layoutSubtreeIfNeeded()
++        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
++        host.cacheDisplay(in: host.bounds, to: rep)
++        if let data = rep.representation(using: .png, properties: [:]) { try? data.write(to: file) }
++    }
++}

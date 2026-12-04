@@ -1,0 +1,64 @@
+#!/bin/bash
+# Makes the UX test's scratch project: a small shop in git with about 40 files of many
+# kinds, a 6000 line file, odd files (an image, a binary, a huge single line, Latin-1
+# text, an empty file, dotfiles), and a worktree beside it on branch lane.
+#   uxtest-project <folder>
+set -eu
+repo=${1:?folder}
+mkdir -p "$repo"/{src/api,src/ui,tests,docs,assets,scripts,.github/workflows}
+cd "$repo"
+printf 'import { Item } from "./types";\n\n// The sum of what is in the cart, before tax.\nexport function subtotal(items: Item[]) {\n  let sum = 0;\n  for (const it of items) sum += it.price * it.qty;\n  return sum;\n}\n\nexport function total(items: Item[]) {\n  return subtotal(items);\n}\n' > src/cart.ts
+printf 'import { total } from "../cart";\n\nexport async function checkout(cart) {\n  const amount = total(cart.items);\n  return fetch("/pay", { method: "POST", body: JSON.stringify({ amount }) });\n}\n' > src/api/checkout.ts
+printf 'export type Item = { name: string; price: number; qty: number };\n' > src/types.ts
+printf 'export const money = (n: number) => n.toFixed(2);\n' > src/format.ts
+printf '// Notes of the person.\nexport const notes: string[] = [];\n' > src/notes.ts
+for n in $(seq 1 8); do printf 'import React from "react";\n\nexport function View%s() {\n  return <div>view %s</div>;\n}\n' "$n" "$n" > "src/ui/View$n.tsx"; done
+printf '.cart { color: #333; }\n' > src/ui/cart.css
+printf 'test("total", () => expect(0).toBe(0));\n' > tests/cart.test.ts
+printf 'def test_total():\n    assert 1 == 1\n' > tests/test_total.py
+for n in $(seq 1 6); do printf '# Page %s\n\nText of page %s.\n' "$n" "$n" > "docs/page$n.md"; done
+printf '# shop\n\nA small shop, for tests.\n' > README.md
+printf '{\n  "name": "shop",\n  "version": "1.0.0",\n  "scripts": { "test": "jest" }\n}\n' > package.json
+printf '[package]\nname = "shop-tools"\nversion = "0.1.0"\n' > Cargo.toml
+printf 'name: ci\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n' > .github/workflows/ci.yml
+printf '#!/bin/sh\necho build\n' > scripts/build.sh
+printf 'FROM node:20\nCOPY . /app\n' > Dockerfile
+printf 'node_modules\ndist\n' > .gitignore
+printf 'SECRET=not-real\n' > .env.example
+printf 'root = true\n' > .editorconfig
+# A long file: 6000 lines of a generated module.
+python3 - <<'PY'
+lines = ["// A generated module of 6000 lines, for the long file checks."]
+for i in range(1, 6000):
+    lines.append(f"export const value{i:04d} = {i} * 2; // line {i + 1}")
+open("src/big.ts", "w").write("\n".join(lines) + "\n")
+# One line of 400 kB.
+open("docs/oneline.json", "w").write("[" + ",".join(f'{{"id":{i},"name":"item {i}"}}' for i in range(16000)) + "]\n")
+# Latin-1 text that is not UTF-8.
+open("docs/latin1.txt", "wb").write("Caf\xe9 cr\xe8me br\xfbl\xe9e, na\xefve fa\xe7ade.\n".encode("latin-1"))
+# A binary.
+import os
+open("assets/blob.bin", "wb").write(bytes(range(256)) * 64)
+# A small PNG (4x4 red).
+import zlib, struct
+def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+raw = b"".join(b"\x00" + b"\xff\x00\x00" * 4 for _ in range(4))
+png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+open("assets/logo.png", "wb").write(png)
+open("assets/icon.svg", "w").write('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="red"/></svg>\n')
+PY
+: > docs/empty.md
+git init -q -b main
+git -c user.name=t -c user.email=t@t.invalid -c commit.gpgsign=false add -A
+git -c user.name=t -c user.email=t@t.invalid -c commit.gpgsign=false commit -q -m first
+# A second branch that differs in a dozen files, for the checkout check.
+git checkout -q -b other
+for n in $(seq 1 8); do printf 'import React from "react";\n\nexport function View%s() {\n  return <section>other view %s</section>;\n}\n' "$n" "$n" > "src/ui/View$n.tsx"; done
+printf '# shop (other)\n\nThe other branch.\n' > README.md
+git rm -q docs/page6.md
+printf 'export const extra = true;\n' > src/extra.ts
+git add -A
+git -c user.name=t -c user.email=t@t.invalid -c commit.gpgsign=false commit -q -m other
+git checkout -q main
+git worktree add -q -b lane "$repo-lane"
+echo "project $repo: $(git ls-files | wc -l | tr -d ' ') files, worktree $repo-lane"

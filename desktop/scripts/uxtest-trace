@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""The stage's trace since a moment, one line a step, with seconds from that moment.
+   uxtest-trace <trace.jsonl> <since, epoch seconds> [--json]"""
+import json, sys
+
+path, since = sys.argv[1], float(sys.argv[2])
+rows = []
+for line in open(path):
+    try:
+        o = json.loads(line)
+    except Exception:
+        continue
+    if o.get("at", 0) < since or o["kind"] in ("live", "said", "row"):
+        continue
+    rows.append(o)
+if "--json" in sys.argv:
+    print(json.dumps(rows))
+    sys.exit()
+for o in rows:
+    t = o["at"] - since
+    p = o.get("path", "")
+    if "/repo/" in p:
+        p = p.split("/repo/", 1)[1]
+    extra = {k: v for k, v in o.items() if k not in ("at", "kind", "path", "mtime", "sha")}
+    for k, v in list(extra.items()):
+        if isinstance(v, float):
+            extra[k] = round(v, 1)
+        if isinstance(v, list):
+            extra[k] = [x.split("/repo/", 1)[-1] for x in v][:8] + (["..."] if len(v) > 8 else [])
+    lag = ""
+    if "mtime" in o:
+        lag = f" (+{(o['at'] - o['mtime']) * 1000:.0f} ms after write)"
+    print(f"{t:7.2f}s {o['kind']:9} {p} {extra if extra else ''}{lag}")

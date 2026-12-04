@@ -1,0 +1,79 @@
+#!/bin/bash
+# Starts the UX test's world and leaves it running: a runtime of its own under
+# /private/tmp/orch-uxtest, the release app out of sight on it, a scratch project
+# "shop" (git, about 40 files, a 6000 line file, odd files, a worktree "shop-lane")
+# opened as a project, and stand in agents (uxtest-agent.pl) named in $UX_AGENTS.
+# The app must be built with uxtest-shots.patch applied (git apply), for its pictures.
+#   uxtest-up            then the uxtest-* scenarios, then uxtest-down
+# Environment for the scenarios is in /private/tmp/orch-uxtest/env.
+set -u
+. "$(dirname "${BASH_SOURCE[0]}")/uxtest-lib.sh"
+[ -e "$UX/app.pid" ] && kill -0 "$(cat "$UX/app.pid")" 2>/dev/null && { echo "already up: $UX" >&2; exit 1; }
+[ -x "$bin" ] || { echo "no server at $bin (cargo build --release)" >&2; exit 1; }
+[ -x "$app" ] || { echo "no app at $app (swift build -c release in desktop)" >&2; exit 1; }
+mkdir -p "$UX"/{x,s,tmp,bin,hook,repo,trace,film,cmd} "$shots"
+chmod 700 "$UX"
+ln -sf "$bin" "$UX/bin/orchestrator"
+help=$(o --help 2>&1)
+dir=""
+for name in orchestrator orchestrator-dev; do case "$help" in *"$UX/x/$name"*) dir="$UX/x/$name" ;; esac; done
+[ -n "$dir" ] || { echo "the server would not keep its runtime under $UX/x" >&2; exit 1; }
+mkdir -p "$dir"
+printf '#!/bin/sh\nexec cat > /dev/null\n' > "$UX/bin/standin"; chmod +x "$UX/bin/standin"
+printf 'onboarding = false\nmaster_command = "%s"\n\n[agents]\nbypass_permissions = true\n' "$UX/bin/standin" > "$dir/config.toml"
+cp "$root/src/integration/assets/claude/orchestrator-agent-state.sh" "$UX/hook/orchestrator-agent-state.sh"
+chmod +x "$UX/hook/orchestrator-agent-state.sh"
+printf '{"hooks":{"PostToolUse":[{"matcher":"Edit|Write|MultiEdit|NotebookEdit","hooks":[{"type":"command","command":"%s/hook/orchestrator-agent-state.sh edited","timeout":10}]}]}}\n' "$UX" > "$UX/hook/settings.json"
+
+PROJECT="$UX/repo/shop"
+# Open tabs of an earlier run are kept in the app's defaults by the project's path.
+for key in "$PROJECT" "$PROJECT-lane" "$UX/repo/other"; do defaults delete OrchestratorDesktop "stageTabs:$key" >/dev/null 2>&1; done
+"$here/uxtest-project" "$PROJECT" || exit 1
+
+"${clean[@]}" "$bin" server > "$UX/server.log" 2>&1 &
+echo $! > "$UX/server.pid"
+for _ in $(seq 150); do o api snapshot >/dev/null 2>&1 && break; sleep 0.2; done
+o api snapshot >/dev/null 2>&1 || { echo "the runtime did not answer" >&2; exit 1; }
+"${clean[@]}" ORCHESTRATOR_RT_DESKTOP_DIR="$dir" ORCHESTRATOR_RT_DESKTOP_QUIET=1 ORCHESTRATOR_RT_STAGE_TRACE="$trace" \
+    ORCHESTRATOR_RT_UI_SHOTS="$UX/uishots" ORCHESTRATOR_RT_TEST_RUN="$UX/testrun" ${UX_APP_ENV:-} "$app" > "$UX/app.log" 2>&1 &
+echo $! > "$UX/app.pid"
+for _ in $(seq 200); do [ -S "$dir/orchestrator-app.sock" ] && break; sleep 0.2; done
+[ -S "$dir/orchestrator-app.sock" ] || { echo "the app has no socket" >&2; exit 1; }
+open_at=$(now)
+printf '{"id":"open","method":"project.open","params":{"path":"%s"}}\n' "$PROJECT" | nc -U "$dir/orchestrator-app.sock" > "$UX/open.json" 2>&1
+for _ in $(seq 150); do grep -q '"kind":"opened"' "$trace/trace.jsonl" 2>/dev/null && break; sleep 0.2; done
+echo "opened in $(python3 -c "import time; print(round(time.time() - $open_at, 2))") s: $(cat "$UX/open.json")"
+master=""
+for _ in $(seq 100); do
+    master=$(o api snapshot | python3 -c '
+import json, sys
+s = json.load(sys.stdin)["result"]["snapshot"]
+for w in s["workspaces"]:
+    if (w.get("project_root") or "").endswith("/shop"):
+        print([p for p in s["panes"] if p["workspace_id"] == w["workspace_id"]][0]["pane_id"])
+' 2>/dev/null)
+    [ -n "$master" ] && break; sleep 0.3
+done
+[ -n "$master" ] || { echo "no project workspace" >&2; exit 1; }
+: > "$UX/agents"
+for name in ${UX_AGENTS:-scout fixer}; do
+    pane=$(o pane split "$master" --direction right --cwd "$PROJECT" --no-focus | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["pane"]["pane_id"])')
+    sleep 1
+    o pane run "$pane" "exec -a claude perl $here/uxtest-agent.pl $UX/cmd $name" >/dev/null 2>&1
+    # Named once the runtime knows it as an agent, or its name would be the detected one.
+    for _ in $(seq 40); do o agent list 2>/dev/null | grep -q "\"pane_id\":\"$pane\"" && break; sleep 0.25; done
+    sleep 1
+    for _ in 1 2 3 4 5; do
+        o agent rename "$pane" "$name" >/dev/null 2>&1; sleep 0.5
+        o agent list 2>/dev/null | grep -q "\"name\":\"$name\"" && break
+    done
+    echo "$name $pane" >> "$UX/agents"
+done
+cat > "$UX/env" <<ENV
+PROJECT=$PROJECT
+MASTER=$master
+DIR=$dir
+ENV
+echo "up. project $PROJECT, master $master, agents: $(tr '\n' ' ' < "$UX/agents")"
+# Any stage command wakes the page (the patch turns WebKit's hidden window holding off).
+TELL_WAIT=0.3 tell frames

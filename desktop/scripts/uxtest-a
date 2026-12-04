@@ -1,0 +1,33 @@
+#!/bin/bash
+# Scenario A: one agent (scout) builds a small feature across files, as Claude Code
+# would: a new folder with new files, edits to two files, a file deleted, a file renamed
+# and then edited. Pictures after each step, the trace of it at the end.
+#   uxtest-a        (after uxtest-up)
+. "$(dirname "${BASH_SOURCE[0]}")/uxtest-lib.sh"; . "$UX/env"
+t0=$(now); echo "$t0" > "$UX/a.t0"
+tell "open README.md"; sleep 1.5
+shot A0-his-readme
+write scout src/payments/stripe.ts <<'TS'
+// Payments through Stripe.
+export async function charge(amount: number) {
+  return { ok: true, amount };
+}
+TS
+sleep 0.5; shot A1-new-file-0.5s; sleep 1
+write scout src/payments/index.ts <<'TS'
+export { charge } from "./stripe";
+TS
+sleep 0.5; shot A2-second-new-file; sleep 1
+sub scout src/cart.ts 's.replace("export function total", "export const TAX_RATE = 0.0825;\n\nexport function total").replace("return subtotal(items);", "return subtotal(items) * (1 + TAX_RATE);")'
+sleep 0.25; shot A3-cart-0.25s; sleep 0.5; shot A3-cart-0.75s; sleep 1
+sub scout src/api/checkout.ts 's.replace("  const amount", "  if (!cart.items.length) throw new Error(\"empty cart\");\n  const amount").replace("import { total } from \"../cart\";", "import { total } from \"../cart\";\nimport { charge } from \"../payments\";")'
+sleep 1; shot A4-checkout; sleep 0.5
+rm "$PROJECT/docs/page3.md"; echo "$(now) rm docs/page3.md" >> "$UX/writes.log"
+sleep 1; shot A5-deleted
+git -C "$PROJECT" mv src/format.ts src/money.ts; echo "$(now) mv format.ts money.ts" >> "$UX/writes.log"
+sleep 0.8
+sub scout src/money.ts 's + "export const cents = (n: number) => Math.round(n * 100);\n"'
+sleep 1; shot A6-renamed-edited
+sleep 4; shot A7-after-4s
+sleep 3; shot A8-after-7s
+since "$t0"
