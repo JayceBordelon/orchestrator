@@ -717,7 +717,8 @@
     undo: function () { editor.trigger('app', 'undo', null); return { ok: true }; },
     redo: function () { editor.trigger('app', 'redo', null); return { ok: true }; },
     select: function (m) { editor.setSelection(new monaco.Range(m.range[0], m.range[1], m.range[2], m.range[3])); return { ok: true }; },
-    scroll: function (m) { editor.setScrollTop(m.top, 1); return { ok: true }; },
+    // A place that is set wins over a glide on its way there.
+    scroll: function (m) { stopGlide(); editor.setScrollTop(m.top, 1); return { ok: true }; },
     find: function () { editor.getAction('actions.find').run(); return { ok: true }; },
     save: function (m) { var file = m.id ? files.get(m.id) : active; if (file) { save(file, 'key'); } return { ok: !!file }; },
     // The app asks now and then while he has unsaved text: a timer of a page nobody
