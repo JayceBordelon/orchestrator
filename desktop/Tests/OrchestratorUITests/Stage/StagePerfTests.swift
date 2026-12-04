@@ -259,6 +259,7 @@ final class StagePerfTests: XCTestCase {
             // He clicked into his file before he types, as a person does. The editor stays
             // with him while agents write elsewhere, because his text is not saved.
             rig.script("document.querySelector('#stage .view-lines').dispatchEvent(new MouseEvent('mousedown', {bubbles: true, clientX: 300, clientY: 200})); 0")
+            story.wait(for: "the app to know that his hand is in the file", seconds: 3) { rig.bench.handAt > .distantPast }
         }
         var screen: [Double] = []
         Workbench.onScreen = { path, _ in if let ms = agents.onScreen(path) { screen.append(ms) } }

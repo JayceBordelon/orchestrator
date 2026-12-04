@@ -601,7 +601,10 @@ final class Workbench: ObservableObject {
             }
         case let .dirty(id, isDirty):
             touched = Date()
-            if isDirty { his(id) }
+            if isDirty {
+                handAt = Date()
+                his(id)
+            }
             if isDirty { dirty.insert(id) } else { dirty.remove(id) }
             nudgeWhileUnsaved()
             send(id, isDirty ? .typed : .untyped)
@@ -609,13 +612,14 @@ final class Workbench: ObservableObject {
             if key == .compare { return toggleCompare() }
             if key == .escape { return endCompare() }
             onKey(key, reference)
-        case .followPaused:
+        case .hand:
             touched = Date()
-            if follow != .off { followPaused = true }
+            handAt = Date()
         case let .save(id, text, version, why):
             save(id, text: text, version: version, byKey: why == "key")
         case let .cursor(id, _, _, _):
             touched = Date()
+            handAt = Date()
             his(id)
             // He moved in the file himself: he has seen it as it is now.
             if id == active { saw(id) }
@@ -753,6 +757,8 @@ final class Workbench: ObservableObject {
         }
     }
 
+    /// When his hand was last in the editor: a key, a click or the wheel.
+    private(set) var handAt = Date.distantPast
     /// When following last took the editor to another file.
     private var followedAt = Date.distantPast
 
@@ -760,8 +766,8 @@ final class Workbench: ObservableObject {
     /// for a moment, so several agents that write at once do not make it jump.
     private func mayGo(to path: String, at: Date) -> Bool {
         if path == active { return true }
-        // Never away from a file with unsaved text of his: his next key would land elsewhere.
-        if let active, dirty.contains(active) { return false }
+        // Never away from a file he is at work in: his next key would land elsewhere.
+        if let active, dirty.contains(active) || at.timeIntervalSince(handAt) < Stage.Motion.hands { return false }
         guard at.timeIntervalSince(followedAt) >= Stage.Motion.stay else { return false }
         followedAt = at
         return true

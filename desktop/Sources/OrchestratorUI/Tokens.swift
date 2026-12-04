@@ -509,6 +509,9 @@ enum Stage {
         static let stay = 1.5
         /// A tab that an agent's write opened stays this long after the last write to it.
         static let linger = 3.0
+        /// After his key, click or wheel in the editor, following does not take it to
+        /// another file for this long: he is at work in the one in front.
+        static let hands = 5.0
         /// After his wheel or click in the editor, following leaves the view alone this long.
         static let rest = 1.0
 

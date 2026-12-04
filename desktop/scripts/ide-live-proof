@@ -174,12 +174,17 @@ ask "$fixer" 240 "With your Edit tool, in src/api/checkout.ts add the line '  if
 # The editor stays with a file for a moment before it goes to the next, so this is a turn of its own.
 sleep 2
 ask "$fixer" 240 "With your Edit tool change 'Text of page 5.' to 'Text of the fifth page.' in docs/page5.md. $rule"
+# The tab that write opened leaves by itself 3 s after it. Then the file is written again.
+sleep 5
+ask "$fixer" 240 "With your Edit tool change 'fifth page' to 'fifth page, once more' in docs/page5.md. $rule"
 
 say WHEN "4. fixer makes a new file and deletes one"
 ask "$fixer" 240 "With your Write tool make the new file src/tax.ts with the one line 'export const rate = 0.0825;'. Then run this one command with your Bash tool: rm docs/page9.md && stat -f %Fm docs > $work/removed-at. $rule"
 
 say WHEN "5. scout, in its own worktree, edits its copy of a file and then once more while it is open"
 ask "$scout" 240 "With your Edit tool change 'n.toFixed(2)' to 'n.toFixed(3)' in src/format.ts. $rule"
+# He opens scout's copy himself, so the tab is his and stays for the second edit.
+tell "open $(python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$lane/src/format.ts" "$repo")"
 sleep 2
 for _ in 1 2; do
     grep -q 'scout was here' "$lane/src/format.ts" && break

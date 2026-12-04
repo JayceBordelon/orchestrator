@@ -123,21 +123,26 @@ final class StageLiveTests: XCTestCase {
         story.expect((state.values["flag"] as? [String: Any])?["name"] as? String ?? "", "docs", "with the flag of docs on it")
         story.when("he scrolls in the editor himself")
         rig.script("document.getElementById('stage').dispatchEvent(new WheelEvent('wheel', {deltaY: 40, bubbles: true})); 0")
-        rig.turn(0.2)
+        story.wait(for: "the app to know of his hand", seconds: 3) { rig.bench.handAt > .distantPast }
         story.expect(rig.bench.followPaused, false, "following is not paused by his hand")
         story.expect(rig.bench.follow, .any, "and it is still on")
-        story.when("the agent writes cart.ts a moment later")
-        // Following stays with a file for a moment before it goes to another.
+        story.when("the agent writes cart.ts a moment after his hand was in long.ts")
         rig.turn(Stage.Motion.stay + 0.1)
         rig.model.workbench?.heard([Self.edited(2, "w1:p5", cart)])
         let cartBefore = try String(contentsOfFile: cart, encoding: .utf8)
         try write(cart, cartBefore + "// more\n")
+        story.wait(for: "cart.ts to be marked as changed", seconds: 5) { rig.bench.unseen[cart] == 1 }
+        story.expect(rig.bench.active ?? "", longPath, "the editor stays with the file he is at work in")
+        story.when("his hand has been off the editor for \(Stage.Motion.hands) s and the agent writes cart.ts again")
+        rig.turn(Stage.Motion.hands)
+        rig.model.workbench?.heard([Self.edited(5, "w1:p5", cart)])
+        try write(cart, cartBefore + "// more\n// and more\n")
         story.wait(for: "the editor to go to cart.ts, though he asked for nothing", seconds: 5) { rig.bench.active == cart }
         story.when("the agent writes a file that is not open at all")
         rig.turn(Stage.Motion.stay + 0.1)
         rig.model.workbench?.heard([Self.edited(3, "w1:p5", checkout)])
         try write(checkout, try String(contentsOfFile: checkout, encoding: .utf8) + "// guarded\n")
-        story.wait(for: "the editor to open checkout.ts by itself", seconds: 5) { rig.bench.active == checkout }
+        story.wait(for: "the editor to open checkout.ts by itself", seconds: 5) { rig.bench.active == checkout && rig.bench.tabs.first { $0.id == checkout }?.body == .text }
         rig.turn(0.5)
         state = rig.ask(.state())
         story.expect(state.string("active") ?? "", checkout, "the page shows the file the agent wrote")

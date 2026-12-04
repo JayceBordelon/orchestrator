@@ -231,7 +231,7 @@ final class EditorApplyTests: XCTestCase {
         story.when("he turns the wheel in the editor")
         rig.script("document.getElementById('stage').dispatchEvent(new WheelEvent('wheel', {deltaY: 30, bubbles: true})); 0")
         rig.run(0.1)
-        story.expect(!rig.events.contains { if case .followPaused = $0 { return true } else { return false } }, "the page does not say that following is paused: his hand never switches it off", actual: "\(rig.events.suffix(4))")
+        story.expect(rig.events.contains(.hand(why: "scroll")), "the page says that his hand is on the wheel", actual: "\(rig.events.suffix(4))")
         story.expect(rig.state().bool("follow") ?? false, true, "following stays on in the page")
         let held = rig.state().double("scrollTop") ?? -1
         write(10, "under his hand")

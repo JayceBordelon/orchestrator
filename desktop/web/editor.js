@@ -505,11 +505,15 @@
   // Following is never switched off by what he does in the editor. His hand wins
   // over a glide on its way, and after his wheel or click the view is his for a
   // moment: the next change that lands after it is gone to again.
-  var hand = -Infinity;
+  var hand = -Infinity, handSaid = -Infinity;
 
   function pause(why) {
     stopGlide();
-    if (why !== 'key') { hand = performance.now(); }
+    var now = performance.now();
+    if (why !== 'key') { hand = now; }
+    // The app hears of his hand, at most twice a second: it does not take the editor
+    // to another file while he is at work in this one.
+    if (now - handSaid >= 500) { handSaid = now; post('hand', { why: why }); }
   }
 
   function mayFollow() {

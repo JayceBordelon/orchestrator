@@ -237,7 +237,8 @@ public enum EditorEvent: Equatable, Sendable {
     /// His text, to be written. `why` is `key` for Cmd S and `idle` for a pause in typing.
     case save(id: String, text: String, version: Int, why: String)
     case key(EditorKey, reference: EditorReference?)
-    case followPaused(why: String)
+    /// His wheel, click or key in the editor: `scroll`, `click` or `key`.
+    case hand(why: String)
     case focus(Bool)
     case cursor(id: String, line: Int, column: Int, selected: Bool)
 
@@ -258,7 +259,7 @@ public enum EditorEvent: Equatable, Sendable {
         }
     }
 
-    public static let names = ["ready", "failed", "log", "dirty", "save", "key", "followPaused", "focus", "cursor"]
+    public static let names = ["ready", "failed", "log", "dirty", "save", "key", "hand", "focus", "cursor"]
 
     public static func decode(_ raw: String) -> Result<EditorEvent, Refusal> {
         guard let object = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any] else { return .failure(.notJSON) }
@@ -292,8 +293,8 @@ public enum EditorEvent: Equatable, Sendable {
                 reference = EditorReference(id: id, from: from, to: to, text: string("text") ?? "")
             }
             return .success(.key(key, reference: reference))
-        case "followPaused":
-            return .success(.followPaused(why: string("why") ?? ""))
+        case "hand":
+            return .success(.hand(why: string("why") ?? ""))
         case "focus":
             guard let on = bool("on") else { return .failure(.malformed(type)) }
             return .success(.focus(on))

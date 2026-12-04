@@ -106,6 +106,15 @@ went = first(after_report("followed", page5, opened=True))
 row("3", "the editor opens a file that was not open as fixer writes it (docs/page5.md)", went, 100, "after the hook's report: who wrote is known only then")
 disk = first(after_disk("followed", page5, opened=True))
 row("3", "the same, from the disk's time (the hook runs after the tool)", disk, None, "Claude Code runs the hook after its tool, this wait is its own")
+left = first(after_disk("left", page5))
+row("3", "the tab that write opened leaves by itself", left, 4500, "after the write: it stays 3 s on purpose")
+if left is not None and left < 2900:
+    failed += 1
+    print(f"         FAIL  3 the tab left too soon, {left:.0f} ms after the write")
+again = after_report("followed", page5, opened=True)
+row("3", "the file is written again after its tab left: it opens again by itself", again[1] if len(again) > 1 else None, 100, "after the hook's report")
+typed = [e for e in notes("applied", page5) if e.get("line", 0) >= 1]
+row("3", "and the change comes in on the text of before (hunks, with the agent's name)", (typed[-1]["ms"] if typed else None), None, "after the app heard of the write, the file is opened and read in that time")
 
 
 def tree(name, key):

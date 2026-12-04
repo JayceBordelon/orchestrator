@@ -61,7 +61,7 @@ final class EditorMessageTests: XCTestCase {
             (#"{"v":1,"type":"key","key":"quickOpen"}"#, .key(.quickOpen, reference: nil)),
             (#"{"v":1,"type":"key","key":"reference","id":"/p/a.ts","from":3,"to":5,"text":"abc"}"#,
                 .key(.reference, reference: EditorReference(id: "/p/a.ts", from: 3, to: 5, text: "abc"))),
-            (#"{"v":1,"type":"followPaused","why":"scroll"}"#, .followPaused(why: "scroll")),
+            (#"{"v":1,"type":"hand","why":"scroll"}"#, .hand(why: "scroll")),
             (#"{"v":1,"type":"focus","on":false}"#, .focus(false)),
             (#"{"v":1,"type":"cursor","id":"/p/a.ts","line":4,"column":9,"selected":true}"#, .cursor(id: "/p/a.ts", line: 4, column: 9, selected: true)),
         ]

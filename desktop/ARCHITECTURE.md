@@ -176,7 +176,8 @@ commands of the menu act on the window in front.
   and the next change that lands is gone to again. His cursor and selection are never
   moved. The page never scrolls to a line that is in view already, and following stays
   with one file for `Stage.Motion.stay` before it goes to another. It never leaves a file
-  with unsaved text of his, because his next key would land in the other file.
+  he is at work in (unsaved text, or his key, click or wheel within `Stage.Motion.hands`,
+  which the page says with `hand`), because his next key would land in the other file.
 - Tabs the agents open. A file an agent writes that has no tab gets one by itself
   (`Workbench.arrived`), in front where following may go there, else behind with its mark.
   It opens on the text of before (what the watcher remembered, or the last commit for a
