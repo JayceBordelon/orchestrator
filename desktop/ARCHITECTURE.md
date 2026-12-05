@@ -69,6 +69,19 @@ and two views with one id in a lazy stack keep an old drawing (`LiveSwapTests`).
 transcript stays the record. The host's screen speaks Claude Code's shapes, so states,
 the turning word and question cards come from the terminal as before.
 
+Skills and slash commands. The stream host keeps what Claude Code says the session
+offers (its `initialize` answer, `commands_changed` and each `init`) and writes it to
+`master-commands.json` beside the live file, which it removes when it ends
+(`src/stream_master/commands.rs`). Typing `/` at the start of the entry box opens
+`SlashMenuView` over it: name, argument hint, description and source, ranked by
+`SlashCommands.rank` (recently used first, kept in the app's defaults). Arrows, Ctrl N
+and Ctrl P, Tab, Return, the mouse and Escape work as in Claude Code, and after
+"/name " the field draws the argument hint. Without a host (Claude Code in a terminal)
+`SkillFolders` reads the person's, the project's and the plugins' skill folders. A
+command goes as the line typed, so the queue and Send now hold for it, and Claude Code
+runs it. The transcript's `<command-name>` lines become one `.command` message
+(`CommandRunView`), with what a built in command printed under it.
+
 It should feel as quick as a chat with one model, with its own look: what you send
 shows at once (`AppModel.echoes`, until the transcript has it), and nothing waits on a
 poll that an event can say sooner.
