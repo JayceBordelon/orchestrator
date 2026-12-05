@@ -809,6 +809,15 @@ public final class SessionStore: ObservableObject {
         }
     }
 
+    /// Keys of Claude Code for the orchestrator's own program, as a person at its
+    /// terminal would type them: Send now, or the host's command that removes one
+    /// waiting message. The server refuses while it asks something.
+    @discardableResult
+    public func typeToMaster(_ keys: String, what: String) async -> Bool {
+        guard let master else { return false }
+        return await perform(what, "pane.send_text", ["pane_id": master.paneID, "text": keys])
+    }
+
     /// Escape, the agent's own way to stop a turn. The program stays. An agent
     /// that asks something would take it as an answer, so it is checked first.
     public func interrupt(_ row: AgentRow) async {

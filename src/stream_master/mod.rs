@@ -12,6 +12,7 @@
 
 mod keys;
 mod message;
+mod queue;
 mod screen;
 mod turn;
 
@@ -25,6 +26,7 @@ use serde_json::{json, Value};
 
 use keys::{Input, Keys};
 use message::Draft;
+use queue::{Change, Queue};
 use turn::{Answered, Turn};
 
 /// The file the app reads the stream from, beside the runtime's socket.
@@ -106,6 +108,7 @@ pub(crate) fn run(args: &[String]) -> io::Result<i32> {
     let mut host = Host {
         live: Live::open(&dir.join(live_file(project_of_this_pane().as_deref()))),
         turn: Turn::default(),
+        queue: Queue::default(),
         draft: Draft::default(),
         keys: Keys::default(),
         frame: Vec::new(),
@@ -133,6 +136,12 @@ pub(crate) fn run(args: &[String]) -> io::Result<i32> {
             break;
         }
         host.draw();
+    }
+    if let Some(live) = host.live.as_mut() {
+        live.write(
+            &json!({"type": "orchestrator_host", "ended": true}).to_string(),
+            false,
+        );
     }
     let status = child.wait()?;
     log(&format!("claude ended: {status}"));
@@ -228,6 +237,7 @@ fn now_ms() -> u64 {
 struct Host {
     live: Option<Live>,
     turn: Turn,
+    queue: Queue,
     draft: Draft,
     keys: Keys,
     frame: Vec<String>,
@@ -243,12 +253,22 @@ impl Host {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             return;
         };
-        if let Some(live) = self.live.as_mut() {
-            live.write(line, value["type"] == "result");
-        }
+        let started_anew = match self.live.as_mut() {
+            Some(live) => live.write(line, value["type"] == "result"),
+            None => false,
+        };
         if let Some(response) = self.turn.take(&value, now_ms()) {
             send(stdin, &response);
         }
+        self.queue.init(&value);
+        match self.queue.lifecycle(&value) {
+            Change::Started(text) => self.turn.waited_went_in(text),
+            Change::SendNow => self.interrupt_now(stdin, true),
+            Change::Nothing => {}
+        }
+        // Again at the end of each turn, so an app that opened on the end of a long
+        // file learns that this master has a host and what waits.
+        self.publish(started_anew || value["type"] == "result");
         if let Some(session) = self.turn.session_id.clone() {
             if self.reported.as_deref() != Some(session.as_str()) {
                 self.reported = Some(session.clone());
@@ -257,14 +277,90 @@ impl Host {
         }
     }
 
-    fn interrupt(&mut self, stdin: &mut ChildStdin) {
+    fn request_id(&mut self) -> String {
         self.next_request += 1;
-        send(
-            stdin,
-            &json!({"type": "control_request",
-            "request_id": format!("host-{}", self.next_request),
-            "request": {"subtype": "interrupt"}}),
-        );
+        format!("host-{}", self.next_request)
+    }
+
+    /// Escape: the turn stops, Claude keeps what it did, and what waits goes next,
+    /// as in Claude Code.
+    fn interrupt(&mut self, stdin: &mut ChildStdin) {
+        self.interrupt_now(stdin, false);
+    }
+
+    fn interrupt_now(&mut self, stdin: &mut ChildStdin, send_now: bool) {
+        let id = self.request_id();
+        send(stdin, &queue::interrupt(id, send_now));
+    }
+
+    /// What waits for the app, when it changed or the file is new.
+    fn publish(&mut self, again: bool) {
+        if !self.queue.knows_lifecycle {
+            return;
+        }
+        if let (Some(line), Some(live)) = (self.queue.publish(again), self.live.as_mut()) {
+            live.write(&line.to_string(), false);
+        }
+    }
+
+    /// Enter: the draft goes to Claude, which queues it while it works.
+    fn submit(&mut self, stdin: &mut ChildStdin) {
+        let draft = std::mem::take(&mut self.draft);
+        let Some(content) = message::content(&draft) else {
+            return;
+        };
+        let uuid = queue::new_uuid();
+        let waits = self.turn.working;
+        if send(stdin, &message::user_line(content, &uuid)) {
+            let (text, files) = draft.split();
+            self.queue.sent(uuid, text, files, waits);
+            // One that waits is shown under the prompt until Claude takes it in.
+            if !(waits && self.queue.knows_lifecycle) {
+                self.turn.person_said(draft.shown(), now_ms());
+            }
+            self.publish(false);
+        }
+    }
+
+    /// Claude Code's Send now: the draft goes too, and what waits goes in now.
+    fn send_now(&mut self, stdin: &mut ChildStdin) {
+        let working = self.turn.working;
+        self.submit(stdin);
+        if working && self.queue.send_now() {
+            self.interrupt_now(stdin, true);
+        }
+    }
+
+    /// Up with an empty prompt while messages wait: they come back to edit.
+    fn take_back(&mut self, stdin: &mut ChildStdin) -> bool {
+        let back = self.queue.take_back();
+        if back.is_empty() {
+            return false;
+        }
+        for (at, sent) in back.iter().enumerate() {
+            let id = self.request_id();
+            send(stdin, &queue::cancel(id, &sent.uuid));
+            for file in &sent.files {
+                self.draft.paste(file);
+            }
+            if at > 0 {
+                self.draft.type_text("\n");
+            }
+            self.draft.type_text(&sent.text);
+        }
+        self.publish(false);
+        true
+    }
+
+    /// What the app asks by name.
+    fn command(&mut self, command: &str, stdin: &mut ChildStdin) {
+        if let Some(uuid) = command.strip_prefix("cancel:") {
+            if self.queue.remove(uuid) {
+                let id = self.request_id();
+                send(stdin, &queue::cancel(id, uuid));
+                self.publish(false);
+            }
+        }
     }
 
     fn typed(&mut self, bytes: &[u8], stdin: &mut ChildStdin) {
@@ -285,6 +381,11 @@ impl Host {
                         self.turn.question_backspace();
                         Answered::Nothing
                     }
+                    Input::Command(command) => {
+                        self.command(&command, stdin);
+                        Answered::Nothing
+                    }
+                    Input::SendNow => Answered::Nothing,
                     Input::Escape | Input::CtrlC | Input::CtrlD => {
                         if let Some(response) = self.turn.dismiss() {
                             send(stdin, &response);
@@ -304,20 +405,18 @@ impl Host {
                 Input::Text(text) => self.draft.type_text(&text),
                 Input::Paste(text) => self.draft.paste(&text),
                 Input::Backspace => self.draft.backspace(),
-                Input::Enter => {
-                    let draft = std::mem::take(&mut self.draft);
-                    if let Some(content) = message::content(&draft) {
-                        if send(stdin, &message::user_line(content)) {
-                            self.turn.person_said(draft.shown(), now_ms());
-                        }
-                    }
-                }
+                Input::Enter => self.submit(stdin),
+                Input::SendNow => self.send_now(stdin),
+                Input::Command(command) => self.command(&command, stdin),
                 Input::Escape if self.turn.working => self.interrupt(stdin),
                 Input::Escape => {}
                 Input::CtrlC if self.turn.working => self.interrupt(stdin),
                 Input::CtrlC => self.draft = Draft::default(),
                 Input::CtrlD if self.draft.is_empty() && !self.turn.working => {
                     self.stdin_open = false;
+                }
+                Input::Up if self.draft.is_empty() => {
+                    self.take_back(stdin);
                 }
                 Input::CtrlD | Input::Up | Input::Down => {}
             }
@@ -326,9 +425,16 @@ impl Host {
 
     fn draw(&mut self) {
         let (width, height) = crossterm::terminal::size().unwrap_or((100, 30));
+        let waiting: Vec<String> = self
+            .queue
+            .waiting()
+            .iter()
+            .map(|sent| queue::shown(sent))
+            .collect();
         let frame = screen::lines(
             &self.turn,
             &self.draft.shown(),
+            &waiting,
             usize::from(width),
             usize::from(height),
             now_ms(),
@@ -438,7 +544,8 @@ impl Live {
         Some(Self { file, written: 0 })
     }
 
-    fn write(&mut self, line: &str, turn_ended: bool) {
+    /// True when the file was started anew after this line.
+    fn write(&mut self, line: &str, turn_ended: bool) -> bool {
         let _ = self.file.write_all(line.as_bytes());
         let _ = self.file.write_all(b"\n");
         self.written += line.len() as u64 + 1;
@@ -446,8 +553,10 @@ impl Live {
             use std::io::Seek;
             if self.file.set_len(0).is_ok() && self.file.seek(io::SeekFrom::Start(0)).is_ok() {
                 self.written = 0;
+                return true;
             }
         }
+        false
     }
 }
 

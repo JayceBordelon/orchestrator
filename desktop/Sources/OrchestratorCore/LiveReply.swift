@@ -16,8 +16,30 @@ public struct LiveReply: Equatable, Sendable {
         }
     }
 
+    /// A message of the person that waits in Claude's queue while it works, as the
+    /// host says it. Claude takes it in after the running tool calls.
+    public struct Waiting: Equatable, Sendable, Identifiable {
+        public let id: String
+        public let text: String
+        public let files: [String]
+
+        public init(id: String, text: String, files: [String] = []) {
+            self.id = id
+            self.text = text
+            self.files = files
+        }
+
+        /// As the app keeps a message: the files, then the text.
+        public var encoded: String { Outgoing(files: files, text: text).encoded }
+    }
+
     /// Oldest first. Finished blocks stay until the transcript has them.
     public private(set) var blocks: [Block] = []
+    /// What waits in Claude's queue, oldest first.
+    public private(set) var waiting: [Waiting] = []
+    /// The orchestrator runs in the stream host, which keeps Claude Code's queue:
+    /// what is sent while it works goes in at once and waits there.
+    public private(set) var hosted = false
     /// The turn ended: the transcript has it now, or will soon.
     public private(set) var turnsEnded = 0
     private var message: String?
@@ -66,6 +88,21 @@ public struct LiveReply: Equatable, Sendable {
                 finished.insert(id)
             }
             return false
+        case "orchestrator_queue":
+            let now = (line["waiting"] as? [[String: Any]] ?? []).compactMap { item -> Waiting? in
+                guard let id = item["uuid"] as? String else { return nil }
+                return Waiting(id: id, text: item["text"] as? String ?? "", files: item["files"] as? [String] ?? [])
+            }
+            let changed = now != waiting || !hosted
+            waiting = now
+            hosted = true
+            return changed
+        case "orchestrator_host":
+            guard line["ended"] as? Bool == true else { return false }
+            let changed = hosted || !waiting.isEmpty
+            hosted = false
+            waiting = []
+            return changed
         case "result":
             // What was cut off goes, and what the transcript did not take in a whole turn.
             let ended = turnsEnded
@@ -122,6 +159,7 @@ public struct LiveReply: Equatable, Sendable {
     /// The file was started anew.
     public mutating func reset() {
         blocks = []
+        waiting = []
         finished = []
         message = nil
     }

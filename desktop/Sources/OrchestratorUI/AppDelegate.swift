@@ -471,7 +471,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         openWindow()
         model.focusEntry()
     }
-    @objc func stopOrchestrator(_ sender: Any?) { model.stopOrchestrator() }
+    @objc func stopOrchestrator(_ sender: Any?) { model.stopShown() }
     @objc func toggleFiles(_ sender: Any?) { model.workbench?.treeShown.toggle() }
     @objc func toggleFollow(_ sender: Any?) { model.workbench?.toggleFollow() }
     @objc func showChanges(_ sender: Any?) { model.workbench?.toggleCompare() }
@@ -561,7 +561,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         case #selector(closeProject(_:)), #selector(quickOpen(_:)), #selector(findInFiles(_:)): model.workbench != nil
         case #selector(saveFile(_:)): model.workbench?.active != nil
         case #selector(nextTab(_:)), #selector(previousTab(_:)): (model.workbench?.tabs.count ?? 0) > 1
-        case #selector(stopOrchestrator(_:)): store.masterState == .working
+        case #selector(stopOrchestrator(_:)): {
+            // On an agent's page it stops that agent.
+            if let row = model.shownWorkingAgent {
+                item.title = "Stop \(row.shownName)"
+                return true
+            }
+            item.title = "Stop the Orchestrator"
+            return store.masterState == .working
+        }()
         case #selector(clearRecent(_:)): !recentProjects.isEmpty
         // Only while master can not be talked to.
         case #selector(emergencyMenu(_:)): { item.isHidden = !model.masterIsOut; return model.masterIsOut }()

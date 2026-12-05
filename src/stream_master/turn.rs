@@ -110,6 +110,11 @@ impl Turn {
         self.start(now_ms);
     }
 
+    /// A message that waited was taken in by the running turn.
+    pub(crate) fn waited_went_in(&mut self, text: String) {
+        self.push(Said::Person(text));
+    }
+
     fn start(&mut self, now_ms: u64) {
         if !self.working {
             self.working = true;

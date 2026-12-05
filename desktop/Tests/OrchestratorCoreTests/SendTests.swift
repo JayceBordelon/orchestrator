@@ -27,9 +27,12 @@ final class SendTests: XCTestCase {
         XCTAssertEqual(
             found.sorted(),
             [
-                // Emergency only, while master is out, and checked to be
-                // working in a fresh snapshot.
+                // Stop on an agent's page, Command Period there, and the emergency
+                // menu. Checked to be working in a fresh snapshot.
                 "SessionStore.swift: await perform(\"Stop \\(row.name)\", \"pane.send_keys\", [\"pane_id\": row.id, \"keys\": [\"esc\"]])",
+                // Claude Code's Send now and the host's command that removes one waiting
+                // message, for the orchestrator only. Refused while it asks something.
+                "SessionStore.swift: return await perform(what, \"pane.send_text\", [\"pane_id\": master.paneID, \"text\": keys])",
                 // The message the person sends, with the files that go before it. The
                 // server refuses while the orchestrator asks something.
                 "SessionStore.swift: _ = try await api.call(\"agent.prompt\", params)",

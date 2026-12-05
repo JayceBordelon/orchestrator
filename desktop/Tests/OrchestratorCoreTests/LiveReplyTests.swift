@@ -120,3 +120,27 @@ final class Locked<T>: @unchecked Sendable {
     var value: T { lock.withLock { stored } }
     func with(_ change: (inout T) -> Void) { lock.withLock { change(&stored) } }
 }
+
+/// The stream host's own lines: what waits in Claude's queue, and its end.
+final class LiveQueueTests: XCTestCase {
+    func testTheHostsQueueIsRead() {
+        var reply = LiveReply()
+        XCTAssertFalse(reply.hosted)
+        XCTAssertTrue(reply.take(["type": "orchestrator_queue", "waiting": [] as [Any]]))
+        XCTAssertTrue(reply.hosted, "an empty queue says there is a host")
+        XCTAssertFalse(reply.take(["type": "orchestrator_queue", "waiting": [] as [Any]]), "nothing changed")
+        XCTAssertTrue(reply.take(["type": "orchestrator_queue", "waiting": [["uuid": "u1", "text": "also this", "files": ["/tmp/a.png"]]]]))
+        XCTAssertEqual(reply.waiting, [.init(id: "u1", text: "also this", files: ["/tmp/a.png"])])
+        XCTAssertEqual(reply.waiting[0].encoded, Outgoing(files: ["/tmp/a.png"], text: "also this").encoded)
+        XCTAssertTrue(reply.take(["type": "orchestrator_host", "ended": true]))
+        XCTAssertFalse(reply.hosted)
+        XCTAssertEqual(reply.waiting, [])
+    }
+
+    func testANewFileForgetsTheQueue() {
+        var reply = LiveReply()
+        reply.take(["type": "orchestrator_queue", "waiting": [["uuid": "u1", "text": "x"]]])
+        reply.reset()
+        XCTAssertEqual(reply.waiting, [])
+    }
+}

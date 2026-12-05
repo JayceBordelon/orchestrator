@@ -51,25 +51,44 @@ struct EntryBox: View {
                 }
                 .padding(.vertical, alone ? 16 : 12)
                 .padding(.leading, alone ? 20 : 16)
-                Button { model.sendMessage() } label: {
-                    Image(systemName: "arrow.up")
-                        .font(Crew.font(14, scale, .bold))
-                        .foregroundStyle(model.canSend ? Crew.onAccent : Theme.muted)
-                        .frame(width: 30 * scale, height: 30 * scale)
-                        .background(Circle().fill(model.canSend ? Theme.accent : Theme.text.opacity(0.08)))
-                        .contentShape(Circle())
+                Group {
+                    if stops {
+                        // While it works and nothing is written, the button stops the turn.
+                        Button { model.stopOrchestrator() } label: {
+                            Image(systemName: "stop.fill")
+                                .font(Crew.font(10, scale, .bold))
+                                .foregroundStyle(Theme.text)
+                                .frame(width: 30 * scale, height: 30 * scale)
+                                .background(Circle().fill(Theme.text.opacity(0.1)))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .probe("stop")
+                        .help("Stop the turn (esc)")
+                        .accessibilityLabel("Stop the orchestrator's turn")
+                    } else {
+                        Button { model.sendMessage() } label: {
+                            Image(systemName: "arrow.up")
+                                .font(Crew.font(14, scale, .bold))
+                                .foregroundStyle(model.canSend ? Crew.onAccent : Theme.muted)
+                                .frame(width: 30 * scale, height: 30 * scale)
+                                .background(Circle().fill(model.canSend ? Theme.accent : Theme.text.opacity(0.08)))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .probe("send")
+                        .allowsHitTesting(model.canSend)
+                        .accessibilityLabel(store.masterState == .working ? "Queue" : "Send")
+                        .accessibilityRespondsToUserInteraction(model.canSend)
+                    }
                 }
-                .buttonStyle(.plain)
-                .probe("send")
-                .allowsHitTesting(model.canSend)
-                .accessibilityLabel("Send")
-                .accessibilityRespondsToUserInteraction(model.canSend)
                 .padding(.trailing, alone ? 12 : 9)
                 .padding(.bottom, alone ? 11 : 8)
             }
             .background(RoundedRectangle(cornerRadius: alone ? Crew.Radius.alone : Crew.Radius.entry, style: .continuous).fill(Crew.card))
             .overlay(RoundedRectangle(cornerRadius: alone ? Crew.Radius.alone : Crew.Radius.entry, style: .continuous).strokeBorder(Theme.line, lineWidth: Crew.hair))
             .shadow(color: Theme.black.opacity(alone ? 0.06 : 0.04), radius: alone ? 14 : 8, y: alone ? 4 : 2)
+            if !alone { EntryHints(model: model, store: store, live: model.feed.live) }
         }
         // A chip, a word above the box: each fades in where the box makes room, and out.
         // What he types never starts it.
@@ -82,12 +101,53 @@ struct EntryBox: View {
 
     private var told: String? { store.answerProblem ?? model.notice }
 
+    /// The orchestrator works and nothing is written: the button is Stop.
+    private var stops: Bool {
+        store.masterState == .working && !model.canSend && !store.location.isWatched && store.master != nil
+    }
+
     private var placeholder: String {
         if store.location.isWatched { return "Only watching. Write to the orchestrator where it runs now." }
         guard store.master != nil, store.phase == .live else { return "Message" }
         if store.masterState == .blocked { return "Answer above, or write what it should do" }
         if alone { return "What should get done?" }
         // In the rail there is no room for the longer one, and the queue says it anyway.
-        return store.masterState == .working && gutter >= 28 ? "Message, it sends when the orchestrator is free" : "Message"
+        guard store.masterState == .working, gutter >= 28 else { return "Message" }
+        // The stream host queues it for Claude, which takes it in after the running step.
+        return model.feed.live.hosted ? "Message, it goes in after the running step" : "Message, it sends when the orchestrator is free"
+    }
+}
+
+/// Claude Code's keys under the box, in its own words, only while they do something:
+/// while the orchestrator works, and for the second Escape that clears.
+struct EntryHints: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var store: SessionStore
+    @ObservedObject var live: LiveFeed
+    @Environment(\.textScale) private var scale
+
+    var body: some View {
+        let line = EntryHints.line(working: store.masterState == .working && store.master != nil && !store.location.isWatched,
+            queued: !model.queued.isEmpty, escapeAgain: model.escapeAgain, inProject: model.workbench != nil)
+        Group {
+            if let line {
+                SwiftUI.Text(line).font(Crew.tiny(scale)).foregroundStyle(Theme.muted)
+                    .lineLimit(1).truncationMode(.tail)
+                    .padding(.horizontal, 16)
+                    .transition(.opacity)
+                    .probe("hints")
+            }
+        }
+        .eased(Stage.Motion.quick, value: line)
+    }
+
+    /// What the hint line says, nil for none.
+    static func line(working: Bool, queued: Bool, escapeAgain: Bool, inProject: Bool) -> String? {
+        if escapeAgain && !working { return "esc again to clear" }
+        guard working else { return nil }
+        // In a project Escape goes back to the editor, Command Period stops.
+        var parts = [inProject ? "⌘. to interrupt" : "esc to interrupt"]
+        if queued { parts += ["ctrl+enter to send now", "↑ to edit queued"] }
+        return parts.joined(separator: " · ")
     }
 }

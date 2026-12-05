@@ -48,13 +48,19 @@ struct MessageField: NSViewRepresentable {
     }
 }
 
-/// Enter sends, Shift Enter breaks the line, Up at the start is what was sent.
+/// The keys of Claude Code's prompt. Enter sends, and queues while the orchestrator
+/// works. Shift Enter, Option Enter, Ctrl J and a backslash before Enter break the
+/// line. Ctrl Enter and Ctrl X Ctrl S send now. Esc stops the turn, twice it clears
+/// what is written. Ctrl C stops, or clears. Up on the first line takes back what
+/// waits, else it is what was sent.
 final class MessageText: NSTextView {
     weak var model: AppModel?
     var onHeight: (CGFloat) -> Void = { _ in }
     var placeholder = "" { didSet { needsDisplay = true } }
     /// How far back in what was sent, 0 is what is being written.
     private var back = 0
+    /// Ctrl X was pressed: the next key ends the chord.
+    private var chord: Date?
 
     override func didChangeText() {
         super.didChangeText()
@@ -132,14 +138,60 @@ final class MessageText: NSTextView {
         // An input method has its own use for Enter and the arrows.
         guard !hasMarkedText(), let model else { return super.keyDown(with: event) }
         let flags = event.modifierFlags.intersection([.shift, .command, .option, .control])
+        if let armed = chord {
+            chord = nil
+            if Date().timeIntervalSince(armed) < Self.chordTime {
+                switch event.keyCode {
+                case Key.s where flags == .control: return model.sendNow()
+                case Key.returnKey where flags.isEmpty || flags == .control: return model.sendMessage()
+                default: break
+                }
+            }
+        }
         switch event.keyCode {
-        case 36 where flags.isEmpty, 76 where flags.isEmpty: model.sendMessage()
-        case 53 where flags.isEmpty: model.escape()
-        case 48 where flags == .shift: model.keyToOrchestrator("\u{1b}[Z")
-        case 126 where flags.isEmpty && selectedRange().location == 0: recall(1)
-        case 125 where flags.isEmpty && back > 0: recall(-1)
+        case Key.returnKey where flags.isEmpty, Key.enter where flags.isEmpty:
+            if endsInBackslash { return breakLine(droppingBackslash: true) }
+            model.sendMessage()
+        case Key.returnKey where flags == .control, Key.enter where flags == .control: model.sendNow()
+        case Key.x where flags == .control: chord = Date()
+        case Key.j where flags == .control: breakLine(droppingBackslash: false)
+        case Key.c where flags == .control: model.controlC()
+        case Key.escape where flags.isEmpty: model.escape()
+        case Key.tab where flags == .shift: model.keyToOrchestrator("\u{1b}[Z")
+        case Key.up where flags.isEmpty && onFirstLine && !model.queued.isEmpty: model.takeBackQueued()
+        case Key.up where flags.isEmpty && selectedRange().location == 0: recall(1)
+        case Key.down where flags.isEmpty && back > 0: recall(-1)
         default: super.keyDown(with: event)
         }
+    }
+
+    /// Long enough for the second key of Ctrl X Ctrl S.
+    static let chordTime: TimeInterval = 2
+
+    enum Key {
+        static let returnKey: UInt16 = 36, enter: UInt16 = 76, escape: UInt16 = 53, tab: UInt16 = 48
+        static let up: UInt16 = 126, down: UInt16 = 125
+        static let s: UInt16 = 1, x: UInt16 = 7, c: UInt16 = 8, j: UInt16 = 38
+    }
+
+    /// The insertion point is on the first line, with nothing selected.
+    private var onFirstLine: Bool {
+        let range = selectedRange()
+        guard range.length == 0 else { return false }
+        return !(string as NSString).substring(to: min(range.location, (string as NSString).length)).contains("\n")
+    }
+
+    /// A backslash right before the insertion point, Claude Code's way to break a line.
+    private var endsInBackslash: Bool {
+        let range = selectedRange()
+        guard range.length == 0, range.location > 0 else { return false }
+        return (string as NSString).substring(with: NSRange(location: range.location - 1, length: 1)) == "\\"
+    }
+
+    private func breakLine(droppingBackslash: Bool) {
+        let range = selectedRange()
+        let replaced = droppingBackslash ? NSRange(location: range.location - 1, length: 1) : range
+        insertText("\n", replacementRange: replaced)
     }
 
     private func recall(_ step: Int) {

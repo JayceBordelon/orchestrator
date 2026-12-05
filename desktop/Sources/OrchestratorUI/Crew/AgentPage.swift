@@ -35,6 +35,21 @@ struct AgentPage: View {
                     HStack(spacing: 7) {
                         StateDot(state: row.state)
                         SwiftUI.Text(stateLine).font(Crew.small(scale)).foregroundStyle(row.state == .needsYou ? Theme.color(.needsYou) : Theme.muted)
+                        if row.state == .working {
+                            Spacer(minLength: 12)
+                            // As Escape in its own Claude Code. Escape here goes back.
+                            Button { Task { await store.interrupt(row) } } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "stop.fill").font(Crew.font(8, scale, .bold))
+                                    SwiftUI.Text("Stop").font(Crew.small(scale))
+                                    SwiftUI.Text("⌘.").font(Crew.tiny(scale)).foregroundStyle(Theme.muted)
+                                }
+                            }
+                            .buttonStyle(ChoiceButton(primary: false, quiet: true))
+                            .help("Stop \(row.shownName)'s turn (⌘.)")
+                            .accessibilityLabel("Stop \(row.shownName)")
+                            .probe("agent-stop")
+                        }
                     }
                 }
 

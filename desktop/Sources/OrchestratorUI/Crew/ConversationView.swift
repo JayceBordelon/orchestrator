@@ -24,20 +24,11 @@ struct ConversationView: View {
                             .transition(.identity)
                     }
                     // What you sent shows at once, as on claude.ai, until the transcript has it.
-                    ForEach(echoes, id: \.self) { encoded in
-                        let message = Outgoing(encoded)
-                        YouPill(text: message.text, pictures: message.files)
-                    }
+                    EchoesView(model: model, store: store, live: feed.live, said: said)
                     // The reply while it is written, token by token.
                     LiveBlocksView(live: feed.live) { reader.scrollTo("end", anchor: .bottom) }
-                    ForEach(Array(model.outbox.enumerated()), id: \.offset) { index, encoded in
-                        let message = Outgoing(encoded)
-                        YouPill(text: message.text, pictures: message.files, queued: true, caption: index == model.outbox.count - 1 ? queueCaption : nil)
-                            .contextMenu {
-                                Button("Edit") { model.editQueued(index) }
-                                Button("Remove") { model.removeQueued(index) }
-                            }
-                    }
+                    // What waits to go in, each with Send now, Edit and Remove.
+                    QueuedView(model: model, store: store, live: feed.live)
                     if store.masterState == .working {
                         WorkingLine(work: conversation.work, since: store.masterWorkingSince ?? lastSaid, activity: store.masterActivity, now: now).id("working")
                     }
@@ -69,7 +60,7 @@ struct ConversationView: View {
             .onAppear { settle(reader) }
             .onChange(of: conversation.messages.isEmpty) { settle(reader) }
             .onChange(of: store.waiting.count) { reader.scrollTo("end", anchor: .bottom) }
-            .onChange(of: model.outbox.count) { reader.scrollTo("end", anchor: .bottom) }
+            .onChange(of: queueCount) { reader.scrollTo("end", anchor: .bottom) }
             .onChange(of: store.masterState) { reader.scrollTo("end", anchor: .bottom) }
         }
         .accessibilityElement(children: .contain)
@@ -82,28 +73,104 @@ struct ConversationView: View {
         }
     }
 
-    /// Said once, under the last queued message, with why it waits.
-    private var queueCaption: String {
-        let many = model.outbox.count > 1 ? "These send" : "Sends"
-        switch store.masterState {
-        case .blocked: return "\(many) once the question below is answered or dismissed"
-        default: return "\(many) when the orchestrator is free"
-        }
-    }
-
     private func reporter(_ message: Conversation.Message) -> String? {
         guard case let .reported(pane) = message.kind else { return nil }
         return store.rows.first { $0.id == pane }?.shownName ?? "An agent"
     }
 
-    /// Sent, or on its way, and not yet in the transcript.
-    private var echoes: [String] {
-        let said = Set(conversation.messages.suffix(30).compactMap { $0.kind == .you ? $0.text : nil })
-        return (model.echoes.map(\.text) + [model.sending].compactMap { $0 }).filter { !said.contains(Outgoing($0).text) }
+    /// How many wait, here and in Claude's queue: a new one scrolls into sight.
+    private var queueCount: Int { model.outbox.count + feed.live.waiting.count }
+
+    /// What the person said lately, as the transcript has it.
+    private var said: Set<String> {
+        Set(conversation.messages.suffix(30).compactMap { $0.kind == .you ? $0.text : nil })
     }
 
     /// When the last thing was said, where the work that follows began.
     private var lastSaid: Date? { conversation.messages.last?.date }
+}
+
+/// Sent, or on its way, and not yet in the transcript. One that waits in Claude's
+/// queue is shown with the queue instead.
+struct EchoesView: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var store: SessionStore
+    @ObservedObject var live: LiveFeed
+    let said: Set<String>
+
+    var body: some View {
+        ForEach(echoes, id: \.self) { encoded in
+            let message = Outgoing(encoded)
+            YouPill(text: message.text, pictures: message.files)
+        }
+    }
+
+    private var echoes: [String] {
+        let waits = Set(model.queued.map { Outgoing($0.encoded).text })
+        return (model.echoes.map(\.text) + [model.sending].compactMap { $0 })
+            .filter { !said.contains(Outgoing($0).text) && !waits.contains(Outgoing($0).text) }
+    }
+}
+
+/// The messages that wait to go in, as Claude Code shows its queue: dimmed under
+/// what was said, each with Send now, Edit and Remove, and why they wait under the last.
+struct QueuedView: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var store: SessionStore
+    @ObservedObject var live: LiveFeed
+    @Environment(\.textScale) private var scale
+
+    var body: some View {
+        let all = model.queued
+        ForEach(Array(all.enumerated()), id: \.element.id) { index, item in
+            let message = Outgoing(item.encoded)
+            VStack(alignment: .trailing, spacing: 4) {
+                YouPill(text: message.text, pictures: message.files, queued: true)
+                if item.place != .sending { actions(item, last: index == all.count - 1) }
+                if index == all.count - 1 {
+                    SwiftUI.Text(caption(many: all.count > 1)).font(Crew.tiny(scale)).foregroundStyle(Theme.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .contextMenu {
+                if item.place != .sending {
+                    if store.masterState == .working { Button("Send Now") { model.sendNow() } }
+                    Button("Edit") { model.edit(item) }
+                    Button("Remove") { model.remove(item) }
+                }
+            }
+            .transition(.opacity)
+            .probe("queued")
+        }
+        .eased(Stage.Motion.quick, value: all.map(\.id))
+    }
+
+    /// Send now sends all that waits, as in Claude Code, so it stands once, under the last.
+    private func actions(_ item: Queued, last: Bool) -> some View {
+        HStack(spacing: 12) {
+            if last && store.masterState == .working {
+                Button("Send now") { model.sendNow() }
+                    .help("Interrupt and send what waits (ctrl+enter)")
+                    .accessibilityLabel("Send now")
+            }
+            Button("Edit") { model.edit(item) }
+                .help("Back to the message to edit (↑ takes all back)")
+            Button("Remove") { model.remove(item) }
+                .accessibilityLabel("Remove from the queue")
+        }
+        .buttonStyle(.plain)
+        .font(Crew.tiny(scale))
+        .foregroundStyle(Theme.muted)
+    }
+
+    /// Why they wait, said once under the last.
+    private func caption(many: Bool) -> String {
+        switch store.masterState {
+        case .blocked: return "\(many ? "These send" : "Sends") once the question below is answered or dismissed"
+        case .working where model.masterHosted: return "Queued, \(many ? "they go" : "it goes") in after the running step"
+        default: return "\(many ? "These send" : "Sends") when the orchestrator is free"
+        }
+    }
 }
 
 /// The reply of the orchestrator as it is written. It looks as the finished reply
