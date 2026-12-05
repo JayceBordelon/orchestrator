@@ -131,13 +131,19 @@ public struct OpenVSX: Sendable {
 
     /// Whether the extension is above all an icon theme, and not a tool (a formatter, a
     /// language) that ships one beside its code: no code of its own to run, or icons in
-    /// its names.
+    /// its title or name. Not its description: a formatter "with custom icons" is a formatter.
     public static func isMainlyIcons(_ hit: Hit, manifest: Data) -> Bool {
         let object = (try? JSONSerialization.jsonObject(with: JSONC.plain(manifest))) as? [String: Any] ?? [:]
-        if object["main"] == nil && object["browser"] == nil { return true }
-        let names = [hit.name, hit.displayName ?? "", hit.description ?? ""].joined(separator: " ").lowercased()
-        return names.contains("icon")
+        if [hit.name, hit.displayName ?? ""].joined(separator: " ").lowercased().contains("icon") { return true }
+        let categories = Set((object["categories"] as? [String] ?? []).map { $0.lowercased() })
+        guard categories.isDisjoint(with: toolCategories) else { return false }
+        return object["main"] == nil && object["browser"] == nil
     }
+
+    /// What a tool is filed under, as VS Code names its categories.
+    static let toolCategories: Set<String> = ["formatters", "linters", "programming languages", "debuggers", "snippets",
+                                              "testing", "notebooks", "scm providers", "language packs", "keymaps", "azure",
+                                              "data science", "machine learning", "extension packs"]
 
     /// Search, keeping only extensions that are about the words and bring a file icon
     /// theme as what they are for. Each found one's package.json is read to know. One

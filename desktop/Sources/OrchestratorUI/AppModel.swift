@@ -394,7 +394,7 @@ public final class AppModel: ObservableObject {
         }
         guard let first = names.first else { return nil }
         // Shells say nothing, and every pane descends from the runtime itself.
-        let silent: Set<String> = ["sh", "bash", "zsh", "fish", "dash", "login", "tmux", "screen", "env", "sudo", "nohup", "orchestrator", "build"]
+        let silent: Set<String> = ["sh", "bash", "zsh", "fish", "dash", "login", "tmux", "screen", "env", "sudo", "nohup", "timeout", "gtimeout", "nice", "caffeinate", "xargs", "orchestrator", "build"]
         let starter = names.dropFirst()
             .first { !silent.contains(($0 as NSString).lastPathComponent.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "-"))) }
         let program = known(first)

@@ -111,6 +111,8 @@ final class PolishTests: XCTestCase {
         let chain = "OrchestratorDes 95838 < bash 13461 < zsh 13434 < claude.exe 71050 < zsh 70788 < orchestrator 35367"
         XCTAssertEqual(AppModel.program(chain), "another Orchestrator app, started by Claude Code")
         XCTAssertEqual(AppModel.program("vim 12 < zsh 11 < orchestrator 10"), "vim")
+        // Seen in the scenario K rerun, the app launched under a timeout.
+        XCTAssertEqual(AppModel.program("OrchestratorDes 9 < gtimeout 8 < bash 7 < claude 6 < orchestrator 5"), "another Orchestrator app, started by Claude Code")
         XCTAssertEqual(AppModel.program("node 5 < orchestrator 4"), "a Node program")
         XCTAssertEqual(AppModel.program("pid 77"), nil)
         XCTAssertNil(AppModel.program(""))

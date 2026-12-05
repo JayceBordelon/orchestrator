@@ -87,6 +87,13 @@ final class OpenVSXTests: XCTestCase {
         XCTAssertFalse(OpenVSX.isMainlyIcons(formatter, manifest: tool))
         XCTAssertTrue(OpenVSX.isMainlyIcons(formatter, manifest: pure))
         XCTAssertTrue(OpenVSX.isMainlyIcons(hit, manifest: tool), "an icon pack with code of its own is still an icon pack")
+        // Found on open-vsx.org for "prettier" (scenario K rerun): its description names icons.
+        let zab = OpenVSX.Hit(namespace: "Nawfs254", name: "vscode-zab-formatter", displayName: "ZAB ERP Formatter & Tools",
+                              description: "Prettier-like formatter, syntax highlighting, autocompletion snippets, diagnostics validation, and custom icons for ZAB ERP files")
+        XCTAssertFalse(OpenVSX.isMainlyIcons(zab, manifest: tool), "a formatter with custom icons is a formatter")
+        let filed = Data(#"{"categories": ["Formatters", "Themes"], "contributes": {"iconThemes": [{"id": "z", "path": "z.json"}]}}"#.utf8)
+        XCTAssertFalse(OpenVSX.isMainlyIcons(zab, manifest: filed), "filed as a formatter, even without code of its own")
+        XCTAssertTrue(OpenVSX.isMainlyIcons(hit, manifest: filed), "icons in its title win")
 
         let transport = recorded()
         let none = try await OpenVSX(transport: transport).search("icons").filter { OpenVSX.matches($0, "zzqqxx") }
