@@ -101,16 +101,16 @@ public enum TestPlanner {
     static func e2e(_ runner: TestRunner, changed: [String], kinds: [String: ChangeKind], facts: ProjectFacts) -> RunStep {
         let specs = TestFiles.e2eSpecs(runner, facts: facts)
         let changedSpecs = changed.filter { specs.contains($0) }
-        let routes = changed.filter { kinds[$0] != .test }.flatMap { Routes.of($0, root: facts.root) }
+        let routes = changed.filter { kinds[$0] != .test }.flatMap { ServerRoutes.of($0, root: facts.root) }
         var touching = Set(changedSpecs)
         if !routes.isEmpty {
             for spec in specs {
                 guard let text = try? String(contentsOfFile: (facts.root as NSString).appendingPathComponent(spec), encoding: .utf8) else { continue }
-                if routes.contains(where: { Routes.mentions(text, $0) }) { touching.insert(spec) }
+                if routes.contains(where: { ServerRoutes.mentions(text, $0) }) { touching.insert(spec) }
             }
         }
         // A change that is not a route (a model, the db) may reach any of them.
-        let onlyRoutes = changed.allSatisfy { kinds[$0] == .test || !Routes.of($0, root: facts.root).isEmpty }
+        let onlyRoutes = changed.allSatisfy { kinds[$0] == .test || !ServerRoutes.of($0, root: facts.root).isEmpty }
         if !touching.isEmpty, onlyRoutes {
             let list = touching.sorted()
             let said = routes.isEmpty ? "The changed end to end tests" : "End to end tests of " + Set(routes).sorted().prefix(3).joined(separator: ", ")

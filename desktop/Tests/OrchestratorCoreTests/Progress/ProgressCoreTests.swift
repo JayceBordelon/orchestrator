@@ -142,12 +142,12 @@ final class TestPlanTests: XCTestCase {
             "c.go": "mux.HandleFunc(\"GET /widgets/{id}\", h)",
             "app/api/todos/[id]/route.ts": "export async function GET() {}",
         ])
-        XCTAssertEqual(Routes.of("a.ts", root: scratch.root), ["/api/login", "/api/users"])
-        XCTAssertEqual(Routes.of("b.py", root: scratch.root), ["/items", "/orders"])
-        XCTAssertEqual(Routes.of("c.go", root: scratch.root), ["/widgets"])
-        XCTAssertEqual(Routes.of("app/api/todos/[id]/route.ts", root: scratch.root), ["/api/todos"])
-        XCTAssertTrue(Routes.mentions("request.get(`/api/todos/${id}`)", "/api/todos"))
-        XCTAssertFalse(Routes.mentions("request.get('/api/todosx')", "/api/todos"))
+        XCTAssertEqual(ServerRoutes.of("a.ts", root: scratch.root), ["/api/login", "/api/users"])
+        XCTAssertEqual(ServerRoutes.of("b.py", root: scratch.root), ["/items", "/orders"])
+        XCTAssertEqual(ServerRoutes.of("c.go", root: scratch.root), ["/widgets"])
+        XCTAssertEqual(ServerRoutes.of("app/api/todos/[id]/route.ts", root: scratch.root), ["/api/todos"])
+        XCTAssertTrue(ServerRoutes.mentions("request.get(`/api/todos/${id}`)", "/api/todos"))
+        XCTAssertFalse(ServerRoutes.mentions("request.get('/api/todosx')", "/api/todos"))
     }
 
     func testOtherRunnersChooseByTheirOwnUnits() {
