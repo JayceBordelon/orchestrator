@@ -4,6 +4,8 @@ import Foundation
 /// changed in a project, whoever changed it.
 public enum GitMark: String, Sendable, Equatable {
     case modified = "M", added = "A", deleted = "D", renamed = "R", untracked = "N"
+    /// Left out by `.gitignore`. It has no letter: its row is only fainter.
+    case ignored = ""
 
     public var words: String {
         switch self {
@@ -12,6 +14,7 @@ public enum GitMark: String, Sendable, Equatable {
         case .deleted: "Deleted since the last commit"
         case .renamed: "Renamed since the last commit"
         case .untracked: "New, not in any commit yet"
+        case .ignored: "Left out by .gitignore"
         }
     }
 }
@@ -44,6 +47,8 @@ public enum GitStatus {
                 if index < parts.count { from = root + "/" + parts[index] }
                 index += 1
                 mark = .renamed
+            } else if code[0] == "!" {
+                mark = .ignored
             } else if code[0] == "?" {
                 mark = .untracked
             } else if code[0] == "D" || code[1] == "D" {
@@ -63,7 +68,7 @@ public enum GitStatus {
         let environment = ["PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "HOME": NSHomeDirectory(), "GIT_OPTIONAL_LOCKS": "0"]
         guard let top = Shell.output("/usr/bin/git", ["-C", root, "rev-parse", "--show-toplevel"], environment: environment, timeout: 3),
             let folder = String(data: top, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !folder.isEmpty,
-            let data = Shell.output("/usr/bin/git", ["-C", root, "status", "--porcelain=v1", "-z"], environment: environment, timeout: 8)
+            let data = Shell.output("/usr/bin/git", ["-C", root, "status", "--porcelain=v1", "-z", "--ignored"], environment: environment, timeout: 8)
         else { return nil }
         return parse(data, root: PathKey.canonical(folder))
     }

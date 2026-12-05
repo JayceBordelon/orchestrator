@@ -95,7 +95,7 @@
       var model = monaco.editor.createModel(m.text, undefined, monaco.Uri.file(m.path));
       file = {
         id: m.id, model: model, view: null, saved: model.getAlternativeVersionId(), dirty: false,
-        washes: [], marks: [], seen: [], ours: false, timer: null
+        washes: [], marks: [], seen: [], ours: false, timer: null, readOnly: !!m.readOnly
       };
       model.onDidChangeContent(function () { contentChanged(file); });
       files.set(m.id, file);
@@ -119,6 +119,8 @@
       // stands at the same place in every file.
       editor.updateOptions({ folding: folds, lineDecorationsWidth: folds ? decorationsWidth : decorationsWidth + foldWidth });
       editor.setModel(file.model);
+      // Text in an encoding the app does not write is shown and can not be typed in.
+      editor.updateOptions({ readOnly: file.readOnly });
       if (file.view) { editor.restoreViewState(file.view); }
       placeFlag(true);
     }
@@ -268,7 +270,13 @@
       model.applyEdits(operations);
     }
     file.ours = false;
-    if (clean) { file.saved = model.getAlternativeVersionId(); }
+    // Forced over his text (he took theirs): what is here now is what is on disk.
+    if (clean || m.force) { file.saved = model.getAlternativeVersionId(); }
+    if (m.force && file.dirty) {
+      file.dirty = false;
+      if (file.timer) { clearTimeout(file.timer); file.timer = null; }
+      post('dirty', { id: file.id, dirty: false });
+    }
     if (isActive && above !== 0) {
       editor.setScrollTop(Math.max(0, top + above * editor.getOption(monaco.editor.EditorOption.lineHeight)), 1);
     }

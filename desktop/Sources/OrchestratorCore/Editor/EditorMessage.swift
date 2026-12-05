@@ -55,7 +55,7 @@ public struct EditorTheme: Equatable, Sendable {
 /// What the app tells the page.
 public enum EditorCommand: Equatable, Sendable {
     case theme(EditorTheme)
-    case open(id: String, path: String, text: String, show: Bool = true, line: Int? = nil, focus: Bool = false)
+    case open(id: String, path: String, text: String, show: Bool = true, line: Int? = nil, focus: Bool = false, readOnly: Bool = false)
     case show(id: String, line: Int? = nil, focus: Bool = false)
     case close(id: String)
     /// An agent's change. Refused with `dirty` over his unsaved text, and with `stale`
@@ -147,12 +147,13 @@ public enum EditorCommand: Equatable, Sendable {
             motion["reduced"] = theme.reduced
             out["motion"] = motion
             out["font"] = ["family": theme.fontFamily, "size": theme.fontSize, "line": theme.lineHeight] as [String: Any]
-        case let .open(id, path, text, show, line, focus):
+        case let .open(id, path, text, show, line, focus, readOnly):
             out["id"] = id
             out["path"] = path
             out["text"] = text
             out["show"] = show
             out["focus"] = focus
+            out["readOnly"] = readOnly
             if let line { out["line"] = line }
         case let .show(id, line, focus):
             out["id"] = id

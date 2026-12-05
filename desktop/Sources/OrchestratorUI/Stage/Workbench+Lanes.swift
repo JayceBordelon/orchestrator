@@ -6,7 +6,7 @@ import SwiftUI
 struct FileCopy: Equatable, Identifiable {
     /// The file's own path in that checkout.
     var id: String
-    /// "Your checkout", or the agents whose lane it is.
+    /// "Your copy", or the agents whose lane it is.
     var label: String
     var isMine: Bool
     /// The one that is shown now.
@@ -20,7 +20,7 @@ struct FileCopy: Equatable, Identifiable {
 /// and a lane's file is a tab by its own path: what is shown and what he types
 /// there is exactly the file the agent writes. Nothing is copied between checkouts.
 extension Workbench {
-    static let mine = "Your checkout"
+    static let mine = "Your copy"
 
     /// The lanes are other ones: other folders are watched, and what is marked and
     /// named by lane is told anew.
@@ -180,7 +180,7 @@ struct LaneChoice: View {
 
     private var hint: String {
         if copy.isShown { return copy.isMine ? "Your own file is shown" : "\(copy.label)'s copy is shown. What you type here is written to it" }
-        if !copy.isThere { return copy.isMine ? "Your checkout has no such file" : "\(copy.label)'s copy has no such file" }
+        if !copy.isThere { return copy.isMine ? "Your copy has no such file" : "\(copy.label)'s copy has no such file" }
         return copy.isMine ? "Show your own file" : "Show \(copy.label)'s copy of this file"
     }
 

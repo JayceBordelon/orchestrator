@@ -426,6 +426,62 @@ final class StageArrivalTests: XCTestCase {
         story.expect(isTab(rig, notesPath), "his own tab, notes.md, is still there")
     }
 
+    /// UX-2, UX-25, UX-28, UX-29: many tabs never hide the one in front, folders that
+    /// following opened close again, a picture is shown and Latin 1 text can be read.
+    func testManyTabsKeepTheShownOneWholeAndOddFilesAreShown() throws {
+        let story = Story()
+        var files: [String: String] = [:]
+        for index in 1...9 { files["lib/deep/part\(index).ts"] = "export const part\(index) = \(index);\n" }
+        let (rig, root) = try rig(story, files)
+        defer { rig.close() }
+        func path(_ name: String) -> String { root.appendingPathComponent(name).path }
+        rig.open("README.md")
+        story.given("README.md open by him, the folder lib closed in the tree")
+        story.expect(rig.bench.tree.open.contains(path("lib")), false, "lib is closed")
+        story.when("an agent writes lib/deep/part1.ts")
+        try agentWrites(rig, 1, "w1:p5", path("lib/deep/part1.ts"), "export const part1 = 10;\n")
+        story.wait(for: "it to be in front", seconds: 5) { rig.bench.active == path("lib/deep/part1.ts") }
+        story.expect(rig.bench.tree.open.contains(path("lib/deep")), true, "the tree opens lib and lib/deep to show where it is")
+        story.wait(for: "its tab to leave", seconds: Stage.Motion.linger + 3) { !self.isTab(rig, path("lib/deep/part1.ts")) }
+        story.expect(rig.bench.tree.open.contains(path("lib")), false, "and closes them again when the tab has gone: his own layout of the tree is back (UX-25)")
+
+        story.when("he opens nine files, more than the tab bar has room for")
+        for index in 1...9 { rig.open("lib/deep/part\(index).ts") }
+        rig.bench.select(path("lib/deep/part9.ts"), focus: false)
+        rig.turn(0.6)
+        story.expect(rig.frames("tabs-more").count, 1, "the row of tabs says that it goes on (its edges fade)")
+        let follow = try XCTUnwrap(rig.frames("follow").first), changes = try XCTUnwrap(rig.frames("changes").first)
+        let room = try XCTUnwrap(rig.frames("tabs-more").first)
+        story.expect(room.maxX <= changes.minX + 0.5 && changes.maxX <= follow.minX + 0.5, "the tabs end where the Changes and Following controls begin: nothing lies under them", actual: "tabs to \(room.maxX), changes \(changes.minX) to \(changes.maxX), following from \(follow.minX)")
+        // Where a tab stands inside a scrolled row is not told to a test window, so the
+        // shown tab is proven by pictures: one of the first, one of the last.
+        for name in ["part9.ts", "part1.ts"] {
+            rig.bench.select(path("lib/deep/" + name), focus: false)
+            rig.turn(0.6)
+            try rig.keep("tabs-many-" + name.replacingOccurrences(of: ".ts", with: ""))
+        }
+
+        story.when("he opens a picture and a text in Latin 1")
+        let png = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 24, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)?.representation(using: .png, properties: [:]))
+        try png.write(to: URL(fileURLWithPath: path("logo.png")))
+        try Data([0x63, 0x61, 0x66, 0xE9, 0x0A, 0x6E, 0x61, 0xEF, 0x76, 0x65, 0x0A]).write(to: URL(fileURLWithPath: path("latin1.txt")))
+        rig.bench.open(path("logo.png"), focus: false)
+        story.wait(for: "the picture to be shown", seconds: 5) { rig.turn(0.1); return rig.frames("picture").count == 1 }
+        story.expect(rig.bench.activeTab?.body, .image, "logo.png is shown as a picture (UX-28)")
+        rig.bench.open(path("latin1.txt"), focus: false)
+        story.wait(for: "the Latin 1 text to be in the page", seconds: 5) { rig.bench.activeTab?.encoding != nil && self.text(rig, self.pathOf(root, "latin1.txt")) == "caf\u{E9}\nna\u{EF}ve\n" }
+        story.expect(rig.bench.activeTab?.encoding, "Windows Latin 1", "latin1.txt is read as Latin 1 text (UX-29)")
+        rig.turn(0.4)
+        story.expect(rig.frames("said").count, 1, "a line says that it is shown read only")
+        _ = rig.ask(.focus)
+        _ = rig.ask(.type("x"))
+        rig.turn(0.3)
+        story.expect(text(rig, path("latin1.txt")), "caf\u{E9}\nna\u{EF}ve\n", "typing changes nothing in it")
+        story.expect(try Data(contentsOf: URL(fileURLWithPath: path("latin1.txt"))).count, 11, "and its bytes on disk are untouched")
+    }
+
+    private func pathOf(_ root: URL, _ name: String) -> String { root.appendingPathComponent(name).path }
+
     func testWithFollowingSwitchedOffNothingOpensByItself() throws {
         let story = Story()
         let (rig, root) = try rig(story)

@@ -171,26 +171,50 @@ commands of the menu act on the window in front.
 - Command L puts the selected lines into the entry box as a chip (`FileReference`,
   `path:first-last`), which goes with the message as files do. It sends nothing.
 - Following. The editor goes to where an agent writes (`Workbench.follow`), and the eye
-  is the one switch for all of it. Nothing he does in the editor switches it off: his
-  wheel or click stops a glide on its way and keeps the view his for `Stage.Motion.rest`,
-  and the next change that lands is gone to again. His cursor and selection are never
-  moved. The page never scrolls to a line that is in view already, and following stays
-  with one file for `Stage.Motion.stay` before it goes to another. It never leaves a file
-  he is at work in (unsaved text, or his key, click or wheel within `Stage.Motion.hands`,
-  which the page says with `hand`), because his next key would land in the other file.
+  is the one switch for all of it (Shift Command F, and its help says in words what the
+  editor does). Nothing he does in the editor switches it off: his wheel or click stops
+  a glide on its way and keeps the view his for `Stage.Motion.rest`, and the next change
+  that lands is gone to again. His cursor and selection are never moved. A change that
+  fits is brought into view whole, one larger than the view is shown from its start
+  (`glideSpan` in the page), and a way of more than two screens is not flown over: the
+  view starts two screens before its end and comes in from there.
+- The front, and the line for it. The editor never leaves a file he is at work in
+  (unsaved text, or his key, click or wheel within `Stage.Motion.hands`, which the page
+  says with `hand`), and it stays `Stage.Motion.stay` with a file it followed to
+  (`frontIsFree`). A file that can not come to the front now waits in line
+  (`Workbench.waiting`, at most `Stage.lineMost`, the oldest first) and comes when the
+  front is free (`advance`). It is never dropped: only a tab that has been in front
+  (`shown`) counts its moment and leaves.
 - Tabs the agents open. A file an agent writes that has no tab gets one by itself
-  (`Workbench.arrived`), in front where following may go there, else behind with its mark.
+  (`Workbench.arrived`), in front where the front is free, else behind with its mark.
   It opens on the text of before (what the watcher remembered, or the last commit for a
-  first write) and the change comes in as hunks, so the editor glides to the lines. The
-  tab leaves `Stage.Motion.linger` after the last write to it, each on its own, and the
-  editor goes back to where he was. A tab he opened, clicked, moved in or typed in is
-  his and never leaves by itself. The agents' tabs are not among those that open again
-  next time. Only a write that an agent's `edited` entry claims opens a tab: a checkout
-  or a build that writes a hundred files opens none. The reports of edits reach every
-  window whatever its scope (`SessionStore.onEdits`), so a project's editor also shows the
-  writes of an agent that works for another orchestrator. A file that had to wait behind
-  because the editor stays with one file for a moment comes to the front when that moment
-  is over (`comesNext`).
+  first write) and the change comes in as hunks. The tab leaves `Stage.Motion.linger`
+  after its last write, counted from when it was in front (`lingers`, `leaves`). Where it
+  is in front the editor goes straight to the file that waits in line, and back to where
+  he was only when the agent that wrote it works no more (`isWorking`, at most
+  `Stage.Motion.patience`), so his own file does not flash between two files of one
+  agent. A tab he opened, clicked, moved in or typed in is his and never leaves by
+  itself. The agents' tabs are not among those that open again next time, and the
+  folders the tree opened for them close again (`TreeModel.lent`). An agent's tab goes
+  quietly with a file that is removed and moves with one that is renamed (`renamed`).
+  The question about a deleted file is only for a tab of his own.
+- Who wrote. A change is an agent's when its `edited` entry claims it (`Attributor`).
+  Before that report is there, the only agent at work is taken to have written a change
+  of one or two files (`presumed`), and the report confirms it or names another. Many
+  files at once (a checkout, a formatter) are nobody's: they open no tab and get no dot.
+  The reports of edits reach every window whatever its scope (`SessionStore.onEdits`).
+- What stays after a turn. `GitStatus` is read a moment after each change and gives
+  every row of the tree its quiet letter (`StageMarks.git`), with ignored rows fainter.
+  `Workbench.record` keeps what each agent changed (`StageMarks.changed`), and
+  `ChangesList` beside the tabs lists it by agent and then by git. A click opens the
+  file beside what it was before that agent (`Workbench.show(_:of:)`).
+- Nothing of his is lost. Closing a tab, the window or the project, and quitting, write
+  unsaved text first (`Workbench.saveAll`, asked by `windowShouldClose` and
+  `applicationShouldTerminate`). A file where an agent's change waits for his choice
+  keeps the window open and its bar is pointed at.
+- What is no UTF-8 text. A picture is shown as one (`StageTab.Body.image`,
+  `PicturePreview`). Text in another encoding is read as that (`FileText.foreign`), shown
+  read only and never written.
 - What changes with every write (`StageMarks`: the counts of unseen changes, the file an
   agent is in) is an object of its own, watched by the dots and the agents' rows and
   published only when what is drawn changes. A write never draws the window again.

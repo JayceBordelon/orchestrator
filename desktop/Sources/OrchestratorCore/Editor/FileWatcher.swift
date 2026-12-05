@@ -322,7 +322,14 @@ public final class ProjectWatcher: @unchecked Sendable {
                 if let found { inLanes[ObjectIdentifier(found.rules), default: (found.rules, [])].files.append(path) }
                 continue
             }
-            if IgnoreRules.byName(relative) { continue }
+            if IgnoreRules.byName(relative) {
+                // The folder itself came or went: its row in the tree does. What is in
+                // it is not looked at.
+                if event.changesFolder, !IgnoreRules.byName((relative as NSString).deletingLastPathComponent) {
+                    batch.folders.insert((path as NSString).deletingLastPathComponent)
+                }
+                continue
+            }
             if (relative as NSString).lastPathComponent == ".gitignore" { rules.forget() }
             if event.changesFolder { batch.folders.insert((path as NSString).deletingLastPathComponent) }
             if event.isFolder { continue }

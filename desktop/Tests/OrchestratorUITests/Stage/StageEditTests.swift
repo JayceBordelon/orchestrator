@@ -145,6 +145,10 @@ final class StageEditTests: XCTestCase {
         story.expect(editor(rig, path), newer, "the editor has the newest text from disk")
         story.expect(disk(path), newer, "the disk is as the agent left it")
         story.expect(rig.ask(.state(id: path)).bool("comparing") ?? true, false, "the side by side view is closed")
+        story.expect(rig.bench.said?.contains("Command Z brings it back") ?? false, "a quiet line says that his text was replaced and how to get it back (UX-20)", actual: rig.bench.said ?? "nothing was said")
+        let marks = (rig.ask(.state(id: path)).values["marks"] as? [[String: Any]] ?? []).count
+        story.expect(marks >= 1, "and what came in is marked as a change", actual: "\(marks) marks")
+        story.expect(rig.bench.dirty.contains(path), false, "the file counts as saved")
         story.when("he undoes")
         _ = rig.ask(.undo)
         story.expect(editor(rig, path), mine, "his own text is back: taking theirs lost nothing of his")

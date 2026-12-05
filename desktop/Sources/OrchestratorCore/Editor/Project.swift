@@ -135,6 +135,25 @@ public enum FileText: Equatable, Sendable {
         return .text(text)
     }
 
+    /// Text that is not UTF-8: read as the encoding it most likely has, to be shown
+    /// and never written. Nil for a file that is no text at all.
+    public static func foreign(_ path: String) -> (text: String, encoding: String)? {
+        var info = stat()
+        guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= most,
+            let data = FileManager.default.contents(atPath: path), !data.isEmpty, !isBinary(data), String(data: data, encoding: .utf8) == nil
+        else { return nil }
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]), let text = String(data: data, encoding: .utf16) { return (text, "UTF-16") }
+        // Bytes that Windows Latin 1 has no letter for say it is the plain Latin 1.
+        if let text = String(data: data, encoding: .windowsCP1252) { return (text, "Windows Latin 1") }
+        if let text = String(data: data, encoding: .isoLatin1) { return (text, "Latin 1") }
+        return nil
+    }
+
+    /// Whether a file is a picture the app can show, by its name.
+    public static func isPicture(_ path: String) -> Bool {
+        ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "tif", "bmp", "ico", "icns"].contains((path as NSString).pathExtension.lowercased())
+    }
+
     /// A zero byte early on says it is no text.
     public static func isBinary(_ data: Data) -> Bool {
         data.prefix(8192).contains(0)

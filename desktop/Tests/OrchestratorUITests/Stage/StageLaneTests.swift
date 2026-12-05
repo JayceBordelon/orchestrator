@@ -63,6 +63,34 @@ final class StageLaneTests: XCTestCase {
         return rig
     }
 
+    /// UX-13: a new file an agent makes in its own worktree opens like any other.
+    func testANewFileAnAgentMakesInItsWorktreeOpensByItself() throws {
+        let story = Story()
+        let (root, lanes) = try repository(worktrees: ["scout"])
+        let lane = try XCTUnwrap(lanes["scout"])
+        let rig = rig(story, root, [agent("w1:p2", "scout", in: lane)], lanes: 1)
+        defer { rig.close() }
+        rig.bench.isWorking = { _ in false }
+        rig.bench.workers = { [] }
+        rig.open("README.md")
+        story.given("README.md open by him, scout in a worktree of its own")
+        story.when("scout makes src/newfile.ts there, and its report comes a moment after the write, as the hook's does")
+        let made = lane + "/src/newfile.ts"
+        try write(made, "export const lane = 1;\n")
+        rig.turn(0.3)
+        rig.bench.heard([StageLiveTests.edited(1, "w1:p2", made)])
+        story.wait(for: "the new file of the lane to open in front", seconds: 6) { rig.bench.active == made && rig.bench.tabs.first { $0.id == made }?.body == .text }
+        story.expect(text(rig, made), "export const lane = 1;\n", "the editor shows it")
+        story.expect(rig.bench.laneLabels[made], "scout's copy", "its tab says whose copy it is")
+        story.when("scout makes an empty file there too")
+        rig.turn(Stage.Motion.stay)
+        let empty = lane + "/src/empty.ts"
+        try write(empty, "")
+        rig.turn(0.3)
+        rig.bench.heard([StageLiveTests.edited(2, "w1:p2", empty)])
+        story.wait(for: "the empty file to open too", seconds: 6) { rig.bench.tabs.contains { $0.id == empty } }
+    }
+
     private func text(_ rig: StageRig, _ path: String) -> String { rig.ask(.state(id: path)).string("text") ?? "<the page does not have the file>" }
     private func write(_ path: String, _ text: String) throws { try Data(text.utf8).write(to: URL(fileURLWithPath: path)) }
 
@@ -78,7 +106,7 @@ final class StageLaneTests: XCTestCase {
         let mine = root.appendingPathComponent("src/cart.ts").path, theirs = lane + "/src/cart.ts"
         rig.open("src/cart.ts")
         let before = try String(contentsOfFile: mine, encoding: .utf8)
-        story.expect(rig.bench.copies.map { "\($0.label): \($0.isShown ? "shown" : $0.isThere ? "there" : "absent")" }, ["Your checkout: shown", "scout: there"], "under the tabs: his own copy is shown, scout's is a click away")
+        story.expect(rig.bench.copies.map { "\($0.label): \($0.isShown ? "shown" : $0.isThere ? "there" : "absent")" }, ["Your copy: shown", "scout: there"], "under the tabs: his own copy is shown, scout's is a click away")
         story.expect(rig.frames("lanes").count, 1, "the line that says whose copy is shown is there")
         story.expect(rig.frames("lane").count, 2, "with one choice per checkout")
 
@@ -94,7 +122,7 @@ final class StageLaneTests: XCTestCase {
         story.expect(text(rig, theirs), after, "the editor shows scout's copy, byte for byte what scout wrote")
         story.expect(rig.bench.laneLabels, [theirs: "scout's copy"], "the tab says whose copy it is, and his own tab says nothing")
         story.expect(rig.frames("lane-chip").count, 1, "one tab carries the chip")
-        story.expect(rig.bench.copies.map { "\($0.label): \($0.isShown ? "shown" : "there")" }, ["Your checkout: there", "scout: shown"], "under the tabs scout's copy is the one shown now")
+        story.expect(rig.bench.copies.map { "\($0.label): \($0.isShown ? "shown" : "there")" }, ["Your copy: there", "scout: shown"], "under the tabs scout's copy is the one shown now")
         story.expect(try String(contentsOfFile: mine, encoding: .utf8), before, "his own file on disk is untouched")
         story.expect(text(rig, mine), before, "and so is his own file in the editor")
         try rig.keep("lane-1-scouts-copy")
@@ -105,10 +133,10 @@ final class StageLaneTests: XCTestCase {
         story.wait(for: "the second change to be in the editor", seconds: 5) { self.text(rig, theirs) == again }
         story.expect(rig.bench.unseen[theirs], nil, "a change to the copy in front is seen, not marked")
 
-        story.when("he clicks Your checkout under the tabs")
+        story.when("he clicks Your copy under the tabs")
         rig.bench.show(try XCTUnwrap(rig.bench.copies.first))
         story.wait(for: "his own file to be in front", seconds: 5) { rig.bench.active == mine }
-        story.expect(rig.bench.copies.map { "\($0.label): \($0.isShown ? "shown" : "there")" }, ["Your checkout: shown", "scout: there"], "his own copy is shown again")
+        story.expect(rig.bench.copies.map { "\($0.label): \($0.isShown ? "shown" : "there")" }, ["Your copy: shown", "scout: there"], "his own copy is shown again")
         story.expect(text(rig, mine), before, "with his own text")
         story.expect(rig.bench.tabs.map(\.id), [mine, theirs], "both copies stay open as tabs of their own")
     }
@@ -145,7 +173,7 @@ final class StageLaneTests: XCTestCase {
         defer { rig.close() }
         rig.bench.toggleFollow()
         rig.open("src/format.ts")
-        story.expect(rig.bench.copies.map(\.label), ["Your checkout", "scout", "fixer"], "three copies, his own first and the lanes in the order of the agents")
+        story.expect(rig.bench.copies.map(\.label), ["Your copy", "scout", "fixer"], "three copies, his own first and the lanes in the order of the agents")
         story.when("fixer deletes its copy of the file, and scout makes a new file src/tax.ts")
         try FileManager.default.removeItem(atPath: fixer + "/src/format.ts")
         rig.bench.heard([StageLiveTests.edited(1, "w1:p2", scout + "/src/tax.ts")])
@@ -155,7 +183,7 @@ final class StageLaneTests: XCTestCase {
         let folder = FileRow(entry: FileEntry(path: root.path + "/src", name: "src", isFolder: true), depth: 0, isOpen: false)
         story.expect(FileTreeView.changes(folder, rig.bench.marks), 1, "so the closed folder src shows one change in the tree")
         story.wait(for: "fixer's copy to be known as gone", seconds: 5) { rig.bench.copies.last?.isThere == false }
-        story.expect(rig.bench.copies.map { "\($0.label): \($0.isShown ? "shown" : $0.isThere ? "there" : "absent")" }, ["Your checkout: shown", "scout: there", "fixer: absent"], "fixer's copy is absent and faint")
+        story.expect(rig.bench.copies.map { "\($0.label): \($0.isShown ? "shown" : $0.isThere ? "there" : "absent")" }, ["Your copy: shown", "scout: there", "fixer: absent"], "fixer's copy is absent and faint")
         story.when("he clicks the absent copy")
         rig.bench.show(try XCTUnwrap(rig.bench.copies.last))
         rig.turn(0.2)
@@ -211,9 +239,9 @@ final class StageLaneTests: XCTestCase {
             Workbench.copies(of: path, in: lanes) { there.contains($0) }.map { "\($0.label)|\($0.id)|\($0.isShown ? "shown" : $0.isThere ? "there" : "absent")" }
         }
         let all: Set<String> = ["/p/shop/a.ts", "/w/scout/a.ts", "/w/fixer/a.ts"]
-        story.expect(said("/p/shop/a.ts", there: all), ["Your checkout|/p/shop/a.ts|shown", "scout and reviewer|/w/scout/a.ts|there", "fixer|/w/fixer/a.ts|there"], "his own file in front: two agents that share a worktree are one copy")
-        story.expect(said("/w/fixer/a.ts", there: all), ["Your checkout|/p/shop/a.ts|there", "scout and reviewer|/w/scout/a.ts|there", "fixer|/w/fixer/a.ts|shown"], "fixer's copy in front")
-        story.expect(said("/w/scout/new.ts", there: ["/w/scout/new.ts"]), ["Your checkout|/p/shop/new.ts|absent", "scout and reviewer|/w/scout/new.ts|shown", "fixer|/w/fixer/new.ts|absent"], "a file only scout has: the others are absent")
+        story.expect(said("/p/shop/a.ts", there: all), ["Your copy|/p/shop/a.ts|shown", "scout and reviewer|/w/scout/a.ts|there", "fixer|/w/fixer/a.ts|there"], "his own file in front: two agents that share a worktree are one copy")
+        story.expect(said("/w/fixer/a.ts", there: all), ["Your copy|/p/shop/a.ts|there", "scout and reviewer|/w/scout/a.ts|there", "fixer|/w/fixer/a.ts|shown"], "fixer's copy in front")
+        story.expect(said("/w/scout/new.ts", there: ["/w/scout/new.ts"]), ["Your copy|/p/shop/new.ts|absent", "scout and reviewer|/w/scout/new.ts|shown", "fixer|/w/fixer/new.ts|absent"], "a file only scout has: the others are absent")
         story.expect(said("/elsewhere/x.ts", there: all), [], "a file outside every checkout has no copies")
         story.expect(said(nil, there: all), [], "no file in front, no copies")
         story.expect(Workbench.copies(of: "/p/shop/a.ts", in: .none), [], "without lanes there are no copies")

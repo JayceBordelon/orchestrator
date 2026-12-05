@@ -474,7 +474,7 @@ enum Stage {
     /// The share of the window the editor keeps before the sides keep their widths.
     static let editorShare: CGFloat = 0.45
     /// How far the row of tabs fades at an edge where it goes on.
-    static let tabFade: CGFloat = 18
+    static let tabFade: CGFloat = 12
     /// Under this the tree goes first, then the rail lies over the editor.
     static let narrow: CGFloat = 900
     static let tabs: CGFloat = 36

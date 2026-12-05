@@ -52,6 +52,9 @@ struct FileTreeView: View {
                                 changes: Self.changes(row, bench.lanes.lanes.isEmpty ? marks.shown : bench.marks),
                                 git: marks.gitMark(row.entry.path, folderClosed: row.entry.isFolder && !row.isOpen),
                                 writer: Self.writer(row, marks.files, bench),
+                                faint: marks.isIgnored(row.entry.path, root: bench.project.root.path),
+                                // Changed only in an agent's own copy: his file here is untouched.
+                                inLane: !bench.lanes.lanes.isEmpty && Self.changes(row, marks.shown) == 0,
                                 picture: Self.picture(row, icons.theme, variant)) {
                                 if row.entry.isFolder { tree.toggle(row.entry.path) } else { bench.open(row.entry.path) }
                             }
@@ -139,6 +142,10 @@ struct FileRowView: View, Equatable {
     var git: GitMark?
     /// The agent that wrote it last.
     var writer: String?
+    /// Left out by git, or kept by tools for themselves: there, and not what he works on.
+    var faint = false
+    /// The changes counted here are in an agent's copy of the file, not in his own.
+    var inLane = false
     /// The icon theme's picture, nil for our own icon.
     var picture: URL?
     let action: () -> Void
@@ -148,7 +155,7 @@ struct FileRowView: View, Equatable {
     @State private var litAt = Date.distantPast
     @Environment(\.mayEase) private var mayEase
 
-    static func == (a: FileRowView, b: FileRowView) -> Bool { a.row == b.row && a.isShown == b.isShown && a.scale == b.scale && a.changes == b.changes && a.picture == b.picture && a.git == b.git && a.writer == b.writer }
+    static func == (a: FileRowView, b: FileRowView) -> Bool { a.row == b.row && a.isShown == b.isShown && a.scale == b.scale && a.changes == b.changes && a.picture == b.picture && a.git == b.git && a.writer == b.writer && a.faint == b.faint && a.inLane == b.inLane }
 
     /// The quiet tone of git's letter.
     static func tone(_ mark: GitMark?) -> Color {
@@ -156,7 +163,7 @@ struct FileRowView: View, Equatable {
         case .added, .untracked: Theme.color(.done)
         case .deleted: Theme.color(.failed)
         case .modified, .renamed: Color(nsColor: Theme.goldNS)
-        case nil: Theme.clear
+        case .ignored, nil: Theme.clear
         }
     }
 
@@ -187,8 +194,12 @@ struct FileRowView: View, Equatable {
     private var hint: String {
         var parts = [row.entry.name]
         if let writer { parts.append("\(writer) wrote here last") }
-        if changes > 0 { parts.append("\(changes) change\(changes == 1 ? "" : "s") by agents that you have not looked at yet") }
+        if changes > 0 {
+            parts.append(inLane ? "\(changes) change\(changes == 1 ? "" : "s") in an agent's own copy of it that you have not looked at yet. Your file is as it was"
+                : "\(changes) change\(changes == 1 ? "" : "s") by agents that you have not looked at yet")
+        }
         if let git { parts.append(row.entry.isFolder && git == .modified ? "Something in it changed since the last commit" : git.words) }
+        if faint, git == nil { parts.append("Left out by .gitignore, or kept by tools for themselves") }
         return parts.joined(separator: ". ")
     }
 
@@ -206,14 +217,21 @@ struct FileRowView: View, Equatable {
                 }
                 SwiftUI.Text(row.entry.name).font(Stage.label(scale, isShown ? .medium : .regular))
                     .foregroundStyle(row.entry.isFolder || isShown ? Theme.text : Theme.text.opacity(0.82))
+                    .opacity(faint ? Stage.absent : 1)
                     .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
                 marksOfOthers
                 // The same views always: a count that shows from two on, and the dot.
                 SwiftUI.Text(changes > 99 ? "99+" : changes > 1 ? "\(changes)" : "").font(Stage.tiny(scale)).monospacedDigit().foregroundStyle(Theme.accent)
                     .lineLimit(1).fixedSize()
-                Circle().fill(Theme.accent).frame(width: 6, height: 6).opacity(changes > 0 ? 1 : 0)
-                    .eased(Stage.Motion.quick, value: changes > 0)
+                // A ring where the change is in an agent's copy and his own file is as it was.
+                ZStack {
+                    Circle().fill(Theme.accent).opacity(inLane ? 0 : 1)
+                    Circle().strokeBorder(Theme.accent, lineWidth: 1.5).opacity(inLane ? 1 : 0)
+                }
+                .frame(width: 6, height: 6).opacity(changes > 0 ? 1 : 0)
+                .eased(Stage.Motion.quick, value: changes > 0)
+                .probe(changes > 0 ? (inLane ? "tree-ring" : "tree-dot") : "tree-none")
             }
             .padding(.leading, Tree.lead * scale + CGFloat(row.depth) * indent).padding(.trailing, 8)
             .frame(height: Tree.row * max(scale, 1))

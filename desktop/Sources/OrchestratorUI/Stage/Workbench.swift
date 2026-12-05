@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import Combine
 import OrchestratorCore
 import SwiftUI
@@ -10,6 +11,8 @@ struct StageTab: Equatable, Identifiable {
         case text
         /// It can not be shown, and why.
         case refused(String)
+        /// A picture, shown as one.
+        case image
     }
 
     var id: String
@@ -17,6 +20,8 @@ struct StageTab: Equatable, Identifiable {
     var body: Body = .loading
     /// The file is not on disk any more.
     var gone = false
+    /// Text in another encoding than UTF-8, by its name: shown, never written.
+    var encoding: String?
 }
 
 /// The tree's rows, apart from the rest so that a change of a tab does not draw the
@@ -55,6 +60,8 @@ final class TreeModel: ObservableObject {
     }
 
     func toggle(_ folder: String) {
+        // He opened or closed it himself: it is his from now on.
+        lent.remove(folder)
         if open.contains(folder) {
             open.remove(folder)
             lay()
@@ -64,12 +71,36 @@ final class TreeModel: ObservableObject {
         }
     }
 
-    /// Opens every folder on the way to a file, so its row is there.
-    func show(_ path: String) {
-        for folder in FileTree.folders(to: path, root: root) where !open.contains(folder) {
+    /// Folders that were opened for an agent's file and not by him. They close again
+    /// when that file's tab has gone, so his own layout of the tree comes back.
+    private(set) var lent: Set<String> = []
+
+    /// Opens every folder on the way to a file, so its row is there. `his` is false
+    /// where the editor went there by itself, after an agent.
+    func show(_ path: String, his: Bool = true) {
+        for folder in FileTree.folders(to: path, root: root) {
+            if open.contains(folder) {
+                if his { lent.remove(folder) }
+                continue
+            }
             open.insert(folder)
+            if !his { lent.insert(folder) }
             if known[folder] == nil { load(folder) }
         }
+        lay()
+    }
+
+    /// Closes the folders that were only open for files that are gone from the tabs.
+    func release(keeping paths: [String]) {
+        guard !lent.isEmpty else { return }
+        var needed: Set<String> = []
+        for path in paths { needed.formUnion(FileTree.folders(to: path, root: root)) }
+        // A folder that holds an open one of his stays too.
+        for folder in open.subtracting(lent) { needed.formUnion(FileTree.folders(to: folder, root: root)) }
+        let closing = lent.subtracting(needed)
+        guard !closing.isEmpty else { return }
+        lent.subtract(closing)
+        open.subtract(closing)
         lay()
     }
 
@@ -112,12 +143,22 @@ final class StageMarks: ObservableObject {
     /// What each agent changed here since the window opened, the newest first.
     @Published fileprivate(set) var changed: [String: [Workbench.Changed]] = [:]
 
+    /// What `.gitignore` leaves out, as git names it: files, and folders as a whole.
+    @Published fileprivate(set) var ignored: Set<String> = []
+
     /// The mark of a row: its own, or for a closed folder that anything under it changed.
     func gitMark(_ path: String, folderClosed: Bool) -> GitMark? {
         if let own = git[path] { return own }
         guard folderClosed, !git.isEmpty || !gitGone.isEmpty else { return nil }
         let under = path + "/"
         return git.keys.contains { $0.hasPrefix(under) } || gitGone.contains { $0.hasPrefix(under) } ? .modified : nil
+    }
+
+    /// Whether a row is of what git leaves out, or of what tools keep for themselves.
+    func isIgnored(_ path: String, root: String) -> Bool {
+        if ignored.contains(path) { return true }
+        if let relative = PathKey.relative(path, to: root), IgnoreRules.byName(relative) { return true }
+        return !ignored.isEmpty && ignored.contains { path.hasPrefix($0 + "/") }
     }
 
     fileprivate func set(_ edits: [String: Workbench.Edit]) {
@@ -149,6 +190,17 @@ final class Workbench: ObservableObject {
     @Published private(set) var editor: EditorPhase = .loading
     /// Said under the tabs until it is dismissed.
     @Published var notice: String?
+    /// Said under the tabs for a moment, quietly: what just happened and how to take it
+    /// back. It goes by itself.
+    @Published var said: String? {
+        didSet {
+            guard let said else { return }
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Stage.Motion.hold))
+                if self?.said == said { self?.said = nil }
+            }
+        }
+    }
 
     /// The files of the project by their path from its root, for quick open.
     @Published private(set) var index: [String] = []
@@ -276,10 +328,11 @@ final class Workbench: ObservableObject {
             guard !Task.isCancelled else { return }
             let entries = await Task.detached(priority: .utility) { GitStatus.read(root) }.value
             guard let self, !Task.isCancelled, let entries else { return }
-            var marks: [String: GitMark] = [:], gone: [String] = []
+            var marks: [String: GitMark] = [:], gone: [String] = [], left: Set<String> = []
             for entry in entries {
-                if entry.mark == .deleted { gone.append(entry.path) } else { marks[entry.path] = entry.mark }
+                if entry.mark == .ignored { left.insert(entry.path) } else if entry.mark == .deleted { gone.append(entry.path) } else { marks[entry.path] = entry.mark }
             }
+            if left != self.live.ignored { self.live.ignored = left }
             if marks != self.live.git { self.live.git = marks }
             if gone != self.live.gitGone { self.live.gitGone = gone }
             // A file an agent wrote that git does not know yet is one it made.
@@ -496,7 +549,7 @@ final class Workbench: ObservableObject {
         // One name for one file, however it was asked for.
         let path = PathKey.canonical(path)
         if arrival == nil { quickOpenShown = false }
-        if front { tree.show(path) }
+        if front { tree.show(path, his: arrival == nil) }
         if let tab = tabs.first(where: { $0.id == path }) {
             if front { select(tab.id, line: line, focus: focus, his: arrival == nil) } else if arrival == nil { his(path) }
             return
@@ -521,15 +574,37 @@ final class Workbench: ObservableObject {
         let given = arrival?.before
         loads[path] = Task { [weak self] in
             let began = Date()
-            let (read, before) = await Task.detached(priority: .userInitiated) { () -> (FileText, String?) in
+            let (read, before, foreign, picture) = await Task.detached(priority: .userInitiated) { () -> (FileText, String?, (text: String, encoding: String)?, Bool) in
                 let read = FileText.read(path)
+                var foreign: (text: String, encoding: String)?
+                var picture = false
+                if case .refused = read {
+                    // A picture by its name and by what it holds, not by its name alone.
+                    if FileText.isPicture(path), let data = FileManager.default.contents(atPath: path),
+                        let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
+                        CGImageSourceCreateImageAtIndex(source, 0, nil) != nil {
+                        picture = true
+                    } else {
+                        foreign = FileText.foreign(path)
+                    }
+                }
                 // What the file held before an agent's first write here is not known: the
                 // last commit says what is new in it.
-                return (read, arrival == nil ? nil : given ?? FileIndex.committed(path))
+                return (read, arrival == nil ? nil : given ?? FileIndex.committed(path), foreign, picture)
             }.value
             guard let self, !Task.isCancelled, let at = self.tabs.firstIndex(where: { $0.id == path }) else { return }
             self.loads[path] = nil
             switch read {
+            case .refused where picture:
+                self.tabs[at].body = .image
+            case .refused where foreign != nil:
+                // Text in another encoding: shown as it reads, and never written.
+                guard let foreign else { return }
+                self.tabs[at].body = .text
+                self.tabs[at].encoding = foreign.encoding
+                self.pageText[path] = foreign.text
+                self.seenText[path] = foreign.text
+                self.bridge?.tell(.open(id: path, path: path, text: foreign.text, show: self.active == path, line: line, focus: false, readOnly: true))
             case let .refused(why):
                 self.tabs[at].body = .refused(why)
             case let .text(text):
@@ -569,6 +644,8 @@ final class Workbench: ObservableObject {
         active = id
         look(id)
         waiting.removeAll { $0 == id }
+        if changed, !his { tree.show(id, his: false) }
+        if changed, !his, arrived.contains(id) { explainFollowing() }
         if changed, arrived.contains(id) {
             // Its moment after the last write counts from when it is seen.
             shown.insert(id)
@@ -611,6 +688,7 @@ final class Workbench: ObservableObject {
             watcher?.untrack(id)
         }
         if wasText { bridge?.tell(.close(id: id)) }
+        tree.release(keeping: tabs.map(\.id))
         if active == id {
             active = nil
             let chosen = next.flatMap { want in tabs.first { $0.id == want } }
@@ -642,6 +720,17 @@ final class Workbench: ObservableObject {
     private var offText: [String: String] = [:]
     /// The text before a change that no agent has claimed yet, and when.
     private var beforeUnclaimed: [String: (text: String, at: Date)] = [:]
+
+    /// Said once, the first time the editor goes to an agent's file by itself: what
+    /// following is, where it is seen. Never in a test run.
+    var explains = !TestRun.isOn && NSClassFromString("XCTestCase") == nil
+    static let explainedKey = "stageFollowingExplained"
+
+    private func explainFollowing() {
+        guard explains, !UserDefaults.standard.bool(forKey: Self.explainedKey) else { return }
+        UserDefaults.standard.set(true, forKey: Self.explainedKey)
+        said = "The editor follows the agents: it opens the files they write, goes to the lines as they land, and comes back to your file after. Shift Command F, or the eye beside the tabs, stops that."
+    }
 
     /// The agents' tabs that have been in front. Only those leave by themselves: one
     /// that never came to the front waits for its turn.
@@ -886,8 +975,23 @@ final class Workbench: ObservableObject {
             bridge?.tell(.replace(id: path, text: text))
         case let .replaceEditor(text):
             pageText[path] = text
-            bridge?.tell(.replace(id: path, text: text, force: true))
             dirty.remove(path)
+            let agent = taking
+            taking = nil
+            guard let bridge else { return }
+            // Their text comes in over his as a change like any other: washed, marked and
+            // with their name, and as one step that Command Z takes back.
+            bridge.tell(.text(id: path)) { [weak self] reply in
+                let diff = reply.string("text").map { LineDiff.edits(from: $0, to: text) }
+                if let diff, !diff.whole, !diff.endsChanged {
+                    bridge.tell(.apply(id: path, edits: diff.edits, base: diff.base, agent: agent, follow: true, animate: true, force: true)) { applied in
+                        if !applied.ok { bridge.tell(.replace(id: path, text: text, force: true)) }
+                    }
+                } else {
+                    bridge.tell(.replace(id: path, text: text, force: true))
+                }
+                self?.said = "Your text in \((path as NSString).lastPathComponent) was replaced by \(agent.map { "\($0)'s" } ?? "the text on disk"). Command Z brings it back."
+            }
         case .write:
             guard let bridge else { return }
             bridge.tell(.text(id: path)) { [weak self] reply in
@@ -911,7 +1015,13 @@ final class Workbench: ObservableObject {
     }
 
     /// The bar's buttons, and their keys.
-    func takeTheirs(_ path: String? = nil) { if let path = path ?? active { send(path, .takeTheirs) } }
+    func takeTheirs(_ path: String? = nil) {
+        guard let path = path ?? active else { return }
+        taking = conflicts[path]?.incoming?.agent
+        send(path, .takeTheirs)
+    }
+    /// Whose text he is taking, for the moment between his choice and the editor's answer.
+    private var taking: String?
     func keepMine(_ path: String? = nil) { if let path = path ?? active { send(path, .keepMine) } }
 
     /// Command D. With a change that waits: his text beside theirs. Otherwise what
@@ -1085,13 +1195,10 @@ final class Workbench: ObservableObject {
         if !batch.folders.isEmpty {
             staleFolders.formUnion(batch.folders)
             if treeRefresh == nil {
-                // The first change is read at once, so a new file is in the tree as soon as
-                // the disk says so. What follows within a moment is read once, after it.
-                let first = staleFolders
-                staleFolders = []
-                tree.refresh(first)
+                // Read a moment after the first change, once for all that came in it. A
+                // file that is saved through a temporary one never shows that one.
                 treeRefresh = Task { [weak self] in
-                    try? await Task.sleep(for: .milliseconds(80))
+                    try? await Task.sleep(for: .milliseconds(Int(Stage.Motion.quick * 1000)))
                     guard let self else { return }
                     self.treeRefresh = nil
                     let folders = self.staleFolders
@@ -1185,7 +1292,8 @@ final class Workbench: ObservableObject {
             let found = who.changed(path, at: change.at)
             let edit = Edit(path: path, line: 1, at: change.at)
             remember(path, watcher?.knownText(path))
-            let pane = found.pane ?? presumed(few)
+            // A file that is gone again already was a temporary one of a save.
+            let pane = found.pane ?? (FileManager.default.fileExists(atPath: path) ? presumed(few) : nil)
             if found.pane == nil, let pane { presumedEdits[found.id] = (pane, edit) }
             if let pane {
                 if path != active { unseen[path, default: 0] += 1 }
@@ -1341,7 +1449,8 @@ final class Workbench: ObservableObject {
                 }
                 lastEdit[claim.pane] = edit
                 if follows, active != edit.path { select(edit.path, focus: false, his: false) }
-                bridge?.tell(.flag(id: edit.path, line: edit.line, name: called(claim.pane), follow: follows))
+                // A change that waits over his text is not in the editor: no flag points at a line of his.
+                if conflicts[edit.path]?.incoming == nil { bridge?.tell(.flag(id: edit.path, line: edit.line, name: called(claim.pane), follow: follows)) }
                 trace?.note("named", ["path": edit.path, "agent": called(claim.pane), "line": edit.line])
             } else {
                 wrote(claim.pane, edit)

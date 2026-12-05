@@ -48,12 +48,14 @@ struct StageView: View {
                         LaneSwitcher(bench: bench)
                         ChoiceBar(bench: bench)
                         NoticeBar(bench: bench)
+                        SaidBar(bench: bench)
                         EditorArea(bench: bench)
                     }
                     // A bar comes down over the editor and goes up again, and the editor
                     // moves with it. Nothing jumps.
                     .eased(Stage.Motion.panel, value: ChoiceBar.shows(bench))
                     .eased(Stage.Motion.panel, value: bench.notice != nil)
+                    .eased(Stage.Motion.panel, value: SaidBar.words(bench))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Stage.ground)
                     .probe("editor")
@@ -286,6 +288,7 @@ struct EditorArea: View {
 
     enum Shown: Equatable {
         case editor, empty, loading
+        case picture(String)
         case refused(String)
         case failed(String)
     }
@@ -296,6 +299,7 @@ struct EditorArea: View {
         switch tab.body {
         case let .refused(why): return .refused(why)
         case .loading: return .loading
+        case .image: return .picture(tab.id)
         case .text: return bench.editor == .ready ? .editor : .loading
         }
     }
@@ -306,6 +310,8 @@ struct EditorArea: View {
         switch state {
         case .editor, .loading:
             EmptyView()
+        case let .picture(path):
+            PicturePreview(path: path)
         case .empty:
             VStack(spacing: 2 * Theme.unit) {
                 MarkView(height: 44).opacity(0.3)
@@ -372,6 +378,69 @@ private struct TabsWidthKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
+/// A quiet line under the tabs: what just happened and how to take it back, or that
+/// the file in front is shown read only. It asks for nothing.
+struct SaidBar: View {
+    @ObservedObject var bench: Workbench
+    @Environment(\.textScale) private var scale
+
+    static func words(_ bench: Workbench) -> String? {
+        if let said = bench.said { return said }
+        if let tab = bench.activeTab, let encoding = tab.encoding {
+            return "\(tab.name) is \(encoding) text, not UTF-8. It is shown read only, so nothing in it is changed by mistake."
+        }
+        return nil
+    }
+
+    var body: some View {
+        if let words = Self.words(bench) {
+            SwiftUI.Text(words).font(Stage.label(scale)).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .background(Stage.ground)
+                .overlay(alignment: .bottom) { Hairline() }
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .probe("said")
+                .accessibilityLabel(words)
+        }
+    }
+}
+
+/// A picture of the project, shown as one: fitted to the room, never larger than it is.
+struct PicturePreview: View {
+    let path: String
+    @State private var image: NSImage?
+    @State private var words = ""
+    @Environment(\.textScale) private var scale
+
+    var body: some View {
+        VStack(spacing: 1.5 * Theme.unit) {
+            if let image {
+                Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: image.size.width, maxHeight: image.size.height)
+                    .background(Theme.hover)
+                    .probe("picture")
+                    .accessibilityLabel("Picture \((path as NSString).lastPathComponent)")
+            }
+            SwiftUI.Text(words).font(Stage.tiny(scale)).foregroundStyle(Theme.muted)
+        }
+        .padding(3 * Theme.unit)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: path) {
+            let data = await Task.detached(priority: .userInitiated) { FileManager.default.contents(atPath: path) }.value
+            guard let data, let made = NSImage(data: data) else {
+                image = nil
+                words = "This picture can not be shown."
+                return
+            }
+            let pixels = made.representations.first.map { "\($0.pixelsWide) by \($0.pixelsHigh) pixels, " } ?? ""
+            image = made
+            words = pixels + ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)
+        }
+    }
+}
+
 /// The open files, one tab each. The one that is shown has the editor's own ground.
 /// What stands beside the tabs has room of its own, so no tab is ever under it, and
 /// where the tabs are wider than their room both edges fade to say that there are more.
@@ -400,18 +469,15 @@ struct TabBar: View {
                         // A tab that opens comes in from the side, one that closes goes, and the
                         // others move to their places.
                         .eased(Stage.Motion.panel, value: bench.tabs.map(\.id))
-                        .background(GeometryReader { Theme.clear.preference(key: TabsWidthKey.self, value: $0.size.width) })
+                        // Room at both ends where the row goes on, so the tab at an edge is not in the fade.
+                        .padding(.horizontal, overflows ? Stage.tabFade : 0)
+                        .background(GeometryReader { Theme.clear.preference(key: TabsWidthKey.self, value: $0.size.width - (overflows ? 2 * Stage.tabFade : 0)) })
                     }
                     .onPreferenceChange(TabsWidthKey.self) { content = $0 }
-                    .onChange(of: bench.active) { _, id in
-                        guard let id else { return }
-                        // In the middle, so the shown tab is whole and its neighbours are seen.
-                        withAnimation(Stage.Motion.ease(Stage.Motion.panel, reduced: !mayEase)) { reader.scrollTo(id, anchor: .center) }
-                    }
-                    .onChange(of: bench.tabs.count) { _, _ in
-                        guard let id = bench.active else { return }
-                        withAnimation(Stage.Motion.ease(Stage.Motion.panel, reduced: !mayEase)) { reader.scrollTo(id, anchor: .center) }
-                    }
+                    // The shown tab is brought into the row whole. A tab that has just opened is
+                    // laid out a moment later, so it is asked for again then.
+                    .onChange(of: bench.active) { _, id in bring(id, reader) }
+                    .onChange(of: bench.tabs.count) { _, _ in bring(bench.active, reader) }
                 }
                 // More tabs than fit: the edges fade, so it shows that the row goes on.
                 .mask(HStack(spacing: 0) {
@@ -430,6 +496,23 @@ struct TabBar: View {
         .frame(height: Stage.tabs)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Stage.chrome)
+    }
+}
+
+extension TabBar {
+    fileprivate func bring(_ id: String?, _ reader: ScrollViewProxy) {
+        guard let id else { return }
+        let ease = Stage.Motion.ease(Stage.Motion.panel, reduced: !mayEase)
+        withAnimation(ease) { reader.scrollTo(id) }
+        Task { @MainActor in
+            // Once when it is laid out, and once when it has slid in.
+            for wait in [Stage.Motion.quick, Stage.Motion.panel + Stage.Motion.quick] {
+                try? await Task.sleep(for: .milliseconds(Int(wait * 1000)))
+                guard bench.active == id else { return }
+                withAnimation(ease) { reader.scrollTo(id, anchor: .trailing) }
+                reader.scrollTo(id)
+            }
+        }
     }
 }
 
