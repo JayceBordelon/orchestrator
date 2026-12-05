@@ -15,17 +15,38 @@ extension EnvironmentValues {
 /// The window on a project: its files in an editor in the middle, the tree on one
 /// side, and a rail with the agents and the conversation on the other.
 struct StageView: View {
-    @ObservedObject var model: AppModel
     @ObservedObject var bench: Workbench
-    var now: Date?
+    /// What stands beside the editor: the rail of a project, or the panes of an agent.
+    let side: AnyView
+    /// An agent's window: who it is of, and wider room beside the editor.
+    var agent: AgentPaneContext?
+
+    /// A project with the agents and the conversation in its rail.
+    init(model: AppModel, bench: Workbench, now: Date? = nil) {
+        self.bench = bench
+        side = AnyView(Rail(model: model, now: now))
+    }
+
+    /// One agent at work in its directory, with its panes beside the editor.
+    init(bench: Workbench, agent: AgentPaneContext) {
+        self.bench = bench
+        self.agent = agent
+        side = AnyView(AgentSide(context: agent))
+    }
+
     @Environment(\.textScale) private var scale
     @Environment(\.mayEase) private var mayEase
     @AppStorage("stageTreeWidth") private var treeWidth = Double(Stage.tree)
     @AppStorage("stageRailWidth") private var railWidth = Double(Stage.rail)
+    @AppStorage("stagePanesWidth") private var panesWidth = Double(Stage.panes)
+
+    /// How wide the side is asked to be, and its bounds.
+    private var sideWidth: Double { agent == nil ? railWidth : panesWidth }
+    private var sideMost: CGFloat { agent == nil ? Stage.railMost : Stage.panesMost }
 
     var body: some View {
         GeometryReader { proxy in
-            let widths = Self.widths(window: proxy.size.width, tree: treeWidth, rail: railWidth, treeShown: bench.treeShown, railShown: bench.railShown)
+            let widths = Self.widths(window: proxy.size.width, tree: treeWidth, rail: sideWidth, treeShown: bench.treeShown, railShown: bench.railShown, railMost: sideMost)
             VStack(spacing: 0) {
                 bar
                 Hairline()
@@ -59,7 +80,7 @@ struct StageView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Stage.ground)
                     .probe("editor")
-                    Rail(model: model, now: now)
+                    side
                         .frame(width: max(widths.rail, Stage.railLeast), alignment: .leading)
                         .frame(width: widths.rail, alignment: .leading)
                         .clipped()
@@ -67,7 +88,10 @@ struct StageView: View {
                         .accessibilityHidden(widths.rail == 0)
                         .overlay(alignment: .leading) {
                             Hairline(vertical: true).opacity(widths.rail > 0 ? 1 : 0)
-                                .overlay(handle { railWidth = min(max(railWidth - $0, Stage.railLeast), Stage.railMost) })
+                                .overlay(handle {
+                                    let wide = min(max(sideWidth - $0, Double(Stage.railLeast)), Double(sideMost))
+                                    if agent == nil { railWidth = wide } else { panesWidth = wide }
+                                })
                                 .allowsHitTesting(widths.rail > 0)
                         }
                 }
@@ -107,9 +131,9 @@ struct StageView: View {
 
     /// How wide the tree and the rail are. In a narrow window the tree goes first, and
     /// the editor always keeps its least.
-    static func widths(window: CGFloat, tree: Double, rail: Double, treeShown: Bool, railShown: Bool) -> (tree: CGFloat, rail: CGFloat) {
+    static func widths(window: CGFloat, tree: Double, rail: Double, treeShown: Bool, railShown: Bool, railMost: CGFloat = Stage.railMost) -> (tree: CGFloat, rail: CGFloat) {
         var treeWide = treeShown ? min(max(CGFloat(tree), Stage.treeLeast), Stage.treeMost) : 0
-        var railWide = railShown ? min(max(CGFloat(rail), Stage.railLeast), Stage.railMost) : 0
+        var railWide = railShown ? min(max(CGFloat(rail), Stage.railLeast), railMost) : 0
         // The editor is what the window is for: it keeps its share before the sides keep
         // theirs. The rail gives first down to its least, then the tree, then the tree
         // goes, and only then the rail gives more.
@@ -142,22 +166,31 @@ struct StageView: View {
         HStack(spacing: 10) {
             Theme.clear.frame(width: Crew.lights - 10, height: 1)
             MarkView(height: 18)
-            SwiftUI.Text(bench.project.name).font(Crew.font(13, scale, .semibold)).foregroundStyle(Theme.text)
-                .lineLimit(1).truncationMode(.middle).layoutPriority(1)
-                .help(bench.project.name)
-            SwiftUI.Text(bench.project.shownPath).font(Crew.font(12, scale)).foregroundStyle(Theme.muted)
-                .lineLimit(1).truncationMode(.head)
-                .help(bench.project.root.path)
+            if let agent {
+                AgentTitle(context: agent, folder: bench.project.name, path: bench.project.root.path)
+            } else {
+                SwiftUI.Text(bench.project.name).font(Crew.font(13, scale, .semibold)).foregroundStyle(Theme.text)
+                    .lineLimit(1).truncationMode(.middle).layoutPriority(1)
+                    .help(bench.project.name)
+                SwiftUI.Text(bench.project.shownPath).font(Crew.font(12, scale)).foregroundStyle(Theme.muted)
+                    .lineLimit(1).truncationMode(.head)
+                    .help(bench.project.root.path)
+            }
             if TestRun.isOn { SwiftUI.Text("TEST, not the app").font(Crew.tiny(scale)).foregroundStyle(Theme.color(.needsYou)) }
             Spacer(minLength: 0)
             barButton("magnifyingglass", "Open a file by its name") { bench.showQuickOpen() }
             barButton("sidebar.left", bench.treeShown ? "Hide the files" : "Show the files") { bench.treeShown.toggle() }
-            barButton("sidebar.right", bench.railShown ? "Hide the agents and the conversation" : "Show the agents and the conversation") { bench.railShown.toggle() }
+            barButton("sidebar.right", sideWords) { bench.railShown.toggle() }
         }
         .padding(.trailing, 12)
         .frame(height: Crew.bar)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Project \(bench.project.name)")
+        .accessibilityLabel(agent.map { "\($0.agent) in \(bench.project.name)" } ?? "Project \(bench.project.name)")
+    }
+
+    private var sideWords: String {
+        if agent != nil { return bench.railShown ? "Hide the preview, tests and progress" : "Show the preview, tests and progress" }
+        return bench.railShown ? "Hide the agents and the conversation" : "Show the agents and the conversation"
     }
 
     private func barButton(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {

@@ -60,15 +60,14 @@ public final class SessionStore: ObservableObject {
     @Published public private(set) var masterState: AgentState = .unknown
     /// Entries that arrived while the app was looking.
     public var onTraffic: ([JournalEntry]) -> Void = { _ in }
-    /// Every report of an agent that it wrote a file, whatever the scope: a project's
-    /// window shows who wrote its files also when that agent works for another
-    /// orchestrator. The same report may be told twice.
+    /// Every report of an agent that it wrote a file or asks for its window, whatever
+    /// the scope. The same report may be told twice.
     public var onEdits: ([JournalEntry]) -> Void = { _ in }
 
     /// The reports of edits among what the journal gave, of every workspace: the scope
     /// of a window says whose agents it lists, not whose writes its files show.
     public nonisolated static func edits(_ all: [JournalEntry], after: UInt64 = 0) -> [JournalEntry] {
-        all.filter { $0.kind == .edited && $0.atMs > after }
+        all.filter { ($0.kind == .edited || $0.kind == .ide) && $0.atMs > after }
     }
     private var wasRead = false
     private var seenUntil: UInt64?

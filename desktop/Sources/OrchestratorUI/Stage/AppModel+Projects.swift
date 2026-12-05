@@ -66,20 +66,17 @@ extension AppModel {
         }
     }
 
-    /// `orchestrator open <dir>` and anything else of this user that asks the app's
-    /// socket. The same as File, Open Folder.
+    /// What is said where a folder was to be opened by hand.
+    static let noProjects = "Orchestrator opens a window for each agent by itself, on the folder that agent works in. Ask the orchestrator for the work, and its agents' windows come with it."
+
+    /// `orchestrator open <dir>` over the app's socket: no window on a folder is opened
+    /// by hand any more, so the answer says what opens one.
     func openFromOutside(_ path: String) async -> AppSocket.Answer {
-        if let why = Project.refusal(path) { return .refused(code: "not_a_folder", message: why) }
-        // Where each project has a window of its own, the folder goes to its window.
-        if let windows = AppModel.windows { return windows.answer(path) }
-        let url = URL(fileURLWithPath: path)
-        onOpenFromOutside?(url)
-        guard openProject(url) else {
-            return .refused(code: "busy", message: notice ?? "The folder could not be opened.")
-        }
-        NSDocumentController.shared.noteNewRecentDocumentURL(url)
-        return .opened(path: workbench?.project.root.path ?? path)
+        .refused(code: "not_shown", message: Self.noProjects)
     }
+
+    /// The windows of the agents. Set once by the shell, for the agents' rows.
+    static weak var agentWindows: AgentWindows?
 }
 
 /// Lanes: the worktrees the project's agents write in.

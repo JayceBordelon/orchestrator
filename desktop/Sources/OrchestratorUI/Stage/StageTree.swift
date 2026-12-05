@@ -93,11 +93,7 @@ struct FileTreeView: View {
         var isFolder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) else { return }
         guard isFolder.boolValue else { return bench.open(url.path) }
-        if let windows = AppModel.windows {
-            if case let .refused(why) = windows.open(url.path) { bench.notice = why }
-        } else {
-            bench.notice = "This window can not open another folder."
-        }
+        bench.notice = "A window shows one folder: the one its agent works in."
     }
 
     private func word(_ text: String) -> some View {

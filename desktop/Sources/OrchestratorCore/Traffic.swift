@@ -76,7 +76,7 @@ public enum Traffic {
         // It told the orchestrator that it stands still.
         case .stands: return Pulse(id: entry.seq, from: agent, to: .master, kind: .question, length: 0.2)
         // A written file is seen in the editor, not as light between agents.
-        case .working, .started, .attached, .awake, .server, .edited, .other: return nil
+        case .working, .started, .attached, .awake, .server, .edited, .ide, .other: return nil
         }
     }
 

@@ -36,6 +36,17 @@ struct AgentList: View {
                     ForEach(AgentList.ordered(store.rows)) { row in
                         AgentRowView(row: row, selected: model.open.contains(row.id), now: now) { model.toggle(row.id) }
                             .onHover { model.hovered = $0 ? row.id : (model.hovered == row.id ? nil : model.hovered) }
+                            .overlay(alignment: .bottomTrailing) {
+                                if let windows = AppModel.agentWindows {
+                                    AgentWindowButton(windows: windows, row: row, hovered: model.hovered == row.id, scale: scale)
+                                }
+                            }
+                            .contextMenu {
+                                if let windows = AppModel.agentWindows, windows.canShow(row) {
+                                    Button("Show Its Window") { windows.show(row.id) }
+                                }
+                                Button("Show What It Says") { model.select(row.id) }
+                            }
                     }
                     if store.rows.isEmpty {
                         SwiftUI.Text("No agents yet. Ask the orchestrator for work and they show here.")
@@ -240,5 +251,34 @@ struct AgentChips: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Agents")
+    }
+}
+
+/// On an agent's row: brings the window of that agent forward, or opens it again after
+/// it was closed. Quiet until the row is under the pointer, and lit while the window is open.
+struct AgentWindowButton: View {
+    @ObservedObject var windows: AgentWindows
+    let row: AgentRow
+    let hovered: Bool
+    let scale: CGFloat
+
+    var body: some View {
+        let isOpen = windows.site(pane: row.id) != nil
+        let shows = windows.canShow(row) && (hovered || isOpen)
+        Button { windows.show(row.id) } label: {
+            Image(systemName: "macwindow").font(Crew.font(11, scale, .medium))
+                .foregroundStyle(isOpen ? Theme.accent : Theme.muted)
+                .frame(width: 22, height: 18)
+                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Theme.panel.opacity(hovered ? 0.9 : 0)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.trailing, 8).padding(.bottom, 6)
+        .opacity(shows ? 1 : 0)
+        .allowsHitTesting(shows)
+        .accessibilityHidden(!shows)
+        .eased(Stage.Motion.quick, value: shows)
+        .help(isOpen ? "Bring \(row.shownName)'s window forward" : "Open \(row.shownName)'s window")
+        .accessibilityLabel(isOpen ? "Bring \(row.shownName)'s window forward" : "Open \(row.shownName)'s window")
     }
 }

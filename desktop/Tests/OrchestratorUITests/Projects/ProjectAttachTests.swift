@@ -191,20 +191,14 @@ final class ProjectAttachTests: XCTestCase {
         story.expect(model.lanes, .none, "a window without a project has no lanes")
     }
 
-    func testAFolderAskedForFromOutsideIsCheckedAndAFileIsRefusedInPlainWords() async throws {
+    func testAFolderAskedForFromOutsideOpensNoWindowAndSaysWhatDoes() async throws {
         let story = Story()
         let runtime = Runtime(), model = model(runtime), root = try folder()
-        var front: [URL] = []
-        model.onOpenFromOutside = { front.append($0) }
-        story.when("orchestrator open names a file")
-        let file = root.appendingPathComponent("README.md").path
-        let refused = await model.openFromOutside(file)
-        story.expect(refused, .refused(code: "not_a_folder", message: "\(Project.shown(file)) is a file. A project is a folder."), "a file is refused, with the reason")
-        story.when("it names a folder that is not there")
-        let missing = await model.openFromOutside(root.path + "/missing")
-        story.expect(missing, .refused(code: "not_a_folder", message: "There is no folder at \(Project.shown(root.path + "/missing"))."), "a missing folder is refused, with the reason")
+        story.when("orchestrator open names a folder that is there")
+        let answer = await model.openFromOutside(root.path)
+        story.expect(answer, .refused(code: "not_shown", message: AppModel.noProjects), "no window on a folder is opened by hand, and the answer says what opens one")
+        story.expect(AppModel.noProjects.contains("each agent"), true, "the words name the agents' windows")
         story.expect(model.workbench == nil, true, "nothing was opened")
-        story.expect(front, [], "and the window was not brought forward for a refusal")
         story.expect(runtime.asked, [], "the runtime was not asked")
     }
 }

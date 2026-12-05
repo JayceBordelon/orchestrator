@@ -10,15 +10,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 {
     private let store: SessionStore
     private let pool: TerminalPool
-    /// The window on no project: the plain conversation with the home orchestrator.
+    /// The app's one window of its own: the conversation with the orchestrator.
     private let home: AppModel
     private var window: NSWindow?
-    /// One window for each folder that is open, each with a store and a model of its own.
-    private var windows: ProjectWindows!
+    /// One window for each agent that writes, on the directory it works in.
+    private(set) var agents: AgentWindows!
     private let resolve: @Sendable () -> RuntimeLocation
     private let state: URL
-    /// What a command of the menu acts on: the window in front, a project's or the home one.
-    private var model: AppModel { windows?.key?.model ?? home }
+    /// What a command of the menu about the conversation acts on.
+    private var model: AppModel { home }
+    /// What a command of the menu about files acts on: the agent's window in front.
+    private var bench: Workbench? { agents?.key?.bench ?? home.workbench }
     private var statusItem: NSStatusItem?
     private var bag: Set<AnyCancellable> = []
 
@@ -54,17 +56,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             NSApp.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua)
         }
         if TestRun.isOn, ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_UI_SHOTS"] != nil { Probes.on = true }
-        makeWindows()
-        // The folders that were open come back, each in its window. The home window is
-        // there where no project is, and with Command N.
-        var gone: [String] = []
-        if !TestRun.isOn { gone = windows.restore() }
-        if windows.sites.isEmpty || TestRun.isOn { openWindow() }
-        if !gone.isEmpty {
-            let names = gone.map { Project.shown($0) }.joined(separator: ", ")
-            home.notice = gone.count == 1 ? "The folder \(names) is not there any more, so it was not opened." : "These folders are not there any more, so they were not opened: \(names)."
-            openWindow()
-        }
+        makeAgentWindows()
+        openWindow()
         if !TestRun.isHidden { setUpStatusItem() }
         TestRun.leaveWhenTouched()
         home.onPulse = { [weak self] in self?.showPulse($0) }
@@ -76,6 +69,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         store.$rows.combineLatest(store.$phase)
             .receive(on: RunLoop.main)
             .sink { [weak self] _, _ in self?.refreshCounts() }
+            .store(in: &bag)
+        store.$rows.receive(on: RunLoop.main)
+            .sink { [weak self] rows in self?.agents.follow(rows) }
             .store(in: &bag)
         store.$master.compactMap { $0?.paneID }.removeDuplicates()
             .sink { [weak self] _ in self?.home.focusMessage() }
@@ -111,65 +107,68 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     public func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { false }
 
     public func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows {
-            if let site = windows.sites.first { site.window?.makeKeyAndOrderFront(nil) } else { openWindow() }
-        }
+        if !hasVisibleWindows { openWindow() }
         return true
     }
 
-    // MARK: Windows on projects
+    // MARK: Windows of the agents
 
-    private func makeWindows() {
-        let resolve = resolve, state = state
-        windows = ProjectWindows(parts: ProjectWindowParts(
-            // The same runtime, but never started or upgraded from a project's window.
-            makeStore: { SessionStore(location: resolve(), launcher: ServerLauncher(binary: nil), resolve: resolve) },
-            makePool: { TerminalPool(location: resolve(), metal: true) },
-            messages: { MessageFile(directory: ProjectWindows.messageFolder($0, in: state)) },
+    private func makeAgentWindows() {
+        agents = AgentWindows(parts: AgentWindowParts(
             makeBridge: { EditorBridge() },
-            makeWindow: { [weak self] site in self?.makeWindow(for: site) },
-            kept: KeptProjectsFile(url: state.appendingPathComponent("projects.json"))))
-        AppModel.windows = windows
-        windows.onSite = { [weak self] site in
-            guard let self else { return }
-            site.store.claudeHome = self.store.claudeHome ?? ClaudeHome.forThisRun(
-                environment: ProcessInfo.processInfo.environment, isTest: TestRun.isOn, home: FileManager.default.homeDirectoryForCurrentUser)
-            site.store.onNewQuestion = { [weak self] in self?.notify($0) }
-            site.model.onPulse = { [weak self] in self?.showPulse($0) }
-            site.store.$rows.receive(on: RunLoop.main).sink { [weak self] _ in self?.refreshCounts() }.store(in: &self.bag)
+            makeWindow: { [weak self] site, index in self?.makeWindow(for: site, index: index) },
+            rows: { [weak self] in self?.store.rows ?? [] },
+            onKey: { [weak self] _, key, reference in
+                // Lines he selected in an agent's window go to the conversation.
+                guard let self, key == .reference else { return }
+                if let reference { self.home.attach(FileReference.make(path: reference.id, from: reference.from, to: reference.to)) }
+                self.openWindow()
+                self.home.focusMessage()
+            }))
+        AppModel.agentWindows = agents
+        // What an agent writes or asks for reaches its window, and the conversation's model as before.
+        let before = store.onEdits
+        store.onEdits = { [weak self] entries in
+            before(entries)
+            self?.agents.heard(entries)
         }
-        windows.onClosed = { [weak self] _ in self?.refreshCounts() }
     }
 
-    /// The window of one project, made as the home window is.
-    private func makeWindow(for site: ProjectSite) -> NSWindow {
-        let window = makeMainWindow(model: site.model, name: "project-" + site.root)
-        fit(window, to: site.model.workbench?.project)
-        show(window, model: site.model)
+    /// The window of one agent, beside the conversation's and never over it where the
+    /// screen has room. It takes no keys from what he is typing.
+    private func makeWindow(for site: AgentSite, index: Int) -> NSWindow {
+        let window = makeMainWindow(name: "agent-" + site.pane, content: NSHostingView(rootView: AgentWindowView(site: site, isSeen: !TestRun.isHidden || StageTrace.folder != nil)))
+        window.title = TestRun.isOn ? "TEST, not the app" : site.title
+        window.representedURL = URL(fileURLWithPath: site.directory)
+        window.least = Stage.least
+        window.fitText(Preferences.textScale)
+        if TestRun.isHidden {
+            window.park()
+        } else if Self.quiet {
+            window.ignoresMouseEvents = true
+            window.orderBack(nil)
+        } else {
+            let screen = (self.window?.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 880)
+            window.setFrame(AgentWindows.frame(chat: self.window?.isVisible == true ? self.window?.frame : nil, screen: screen, index: index), display: false)
+            // In sight, and the keys stay where he is typing.
+            window.fadeIn(reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        }
         return window
     }
 
-    /// Opens a folder in its own window, or says why it can not be opened.
-    private func openProject(_ url: URL) {
-        if case let .refused(why) = windows.open(url.path) {
-            openWindow()
-            home.notice = why
-        }
-    }
-
-    /// The model of a window: its project's, or the home one.
-    private func model(of window: NSWindow?) -> AppModel { windows?.site(of: window)?.model ?? home }
+    /// The bench of a window: an agent's, or the conversation's own where it has one.
+    private func bench(of window: NSWindow?) -> Workbench? { agents?.site(of: window)?.bench ?? (window === self.window ? home.workbench : nil) }
 
     /// A window with text of his that is not on disk writes it first, then closes.
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard let bench = model(of: sender).workbench, bench.hasUnsaved else { return true }
+        guard let bench = bench(of: sender), bench.hasUnsaved else { return true }
         bench.saveAll { [weak sender] done in if done { sender?.close() } }
         return false
     }
 
     /// Every window's unsaved text, before the app ends.
     private var unsavedBenches: [Workbench] {
-        ([home.workbench] + (windows?.sites.map(\.model.workbench) ?? [])).compactMap { $0 }.filter(\.hasUnsaved)
+        ([home.workbench] + (agents?.sites.map(\.bench) ?? [])).compactMap { $0 }.filter(\.hasUnsaved)
     }
 
     /// Writes what is unsaved in every window, then lets the app end. A file that waits
@@ -190,8 +189,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     public func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
-        // A project's window ends what it held. Its sessions live on in the runtime.
-        windows.closed(window: window)
+        // An agent's window that he closes stays closed until he asks for it again.
+        agents?.closed(window: window)
     }
 
     public func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
@@ -232,7 +231,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     public func applicationWillTerminate(_ notification: Notification) {
         home.saveMessagesNow()
-        windows?.stopAll()
+        agents?.stopAll()
         if case .upgrading = store.phase { store.skipUpgrade() }
         store.stop()
         pool.closeAll()
@@ -241,10 +240,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         Log.shared.flush()
     }
 
-    /// A folder dropped on the Dock icon, or given by `open`, is opened as the project.
+    /// A folder dropped on the Dock icon opens nothing: the windows on folders are the
+    /// agents', and open with their work.
     public func application(_ application: NSApplication, open urls: [URL]) {
-        guard let folder = urls.first(where: { Project.refusal($0.path) == nil }) ?? urls.first else { return }
-        openProject(folder)
+        openWindow()
+        home.notice = AppModel.noProjects
     }
 
     /// A window is named after its project, and has room for the editor and the rail.
@@ -266,12 +266,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             if !TestRun.isHidden { NSApp.activate() }
             return
         }
-        let window = makeMainWindow(model: home, name: "main")
+        let window = makeMainWindow(name: "main", content: NSHostingView(rootView: MainView(model: home)))
         self.window = window
         show(window, model: home)
     }
 
-    private func makeMainWindow(model: AppModel, name: String) -> MainWindow {
+    private func makeMainWindow(name: String, content: NSView) -> MainWindow {
         let window = MainWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1440, height: 880),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -291,7 +291,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         window.isReleasedWhenClosed = false
         window.isRestorable = true
         window.identifier = NSUserInterfaceItemIdentifier(name)
-        window.contentView = NSHostingView(rootView: MainView(model: model))
+        window.contentView = content
         window.watchLook()
         window.delegate = self
         window.placeButtons()
@@ -323,7 +323,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     public func windowDidBecomeKey(_ notification: Notification) {
         let window = notification.object as? MainWindow
         window?.placeButtons()
-        model(of: window).focusMessage()
+        if window === self.window { home.focusMessage() }
     }
 
     public func windowDidResize(_ notification: Notification) { (notification.object as? MainWindow)?.placeButtons() }
@@ -333,8 +333,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     public func windowDidChangeOcclusionState(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
         let seen = window.occlusionState.contains(.visible) || (TestRun.isHidden && StageTrace.folder != nil)
-        let model = model(of: window)
-        if model.isSeen != seen { model.isSeen = seen }
+        // An agent's window draws for itself. The conversation's model is its own window's.
+        guard window === self.window else { return }
+        if home.isSeen != seen { home.isSeen = seen }
     }
 
 
@@ -405,8 +406,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var someWorked = false
 
     private func refreshCounts() {
-        // Over every window: the home orchestrator's agents and each project's.
-        let stores = [store] + (windows?.sites.map(\.store) ?? [])
+        let stores = [store]
         let waiting = stores.reduce(0) { $0 + $1.count(.needsYou) }
         let working = stores.reduce(0) { $0 + $1.count(.working) }
         // The first and the last that works change it.
@@ -466,51 +466,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     // MARK: The project
 
-    @objc func openFolder(_ sender: Any?) {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Open"
-        panel.message = "Choose the folder to work in."
-        let done: (NSApplication.ModalResponse) -> Void = { [weak self] answer in
-            guard answer == .OK, let url = panel.url else { return }
-            self?.openProject(url)
-        }
-        // On the window in front where there is one, else on its own.
-        if let front = NSApp.keyWindow as? MainWindow { panel.beginSheetModal(for: front, completionHandler: done) } else { panel.begin(completionHandler: done) }
-    }
-
-    @objc func openRecent(_ sender: NSMenuItem) {
-        guard let path = sender.representedObject as? String else { return }
-        openProject(URL(fileURLWithPath: path))
-    }
-
-    /// The folders that were opened, newest first, for the File menu.
-    var recentProjects: [String] { windows?.recent ?? [] }
-    @objc func clearRecent(_ sender: Any?) { windows?.clearRecent() }
-    /// A project's window closes. Its orchestrator and agents live on in the runtime.
-    @objc func closeProject(_ sender: Any?) {
-        if let site = windows.key { site.window?.performClose(sender) } else { home.closeProject() }
-    }
-    @objc func quickOpen(_ sender: Any?) { model.workbench?.showQuickOpen() }
-    @objc func findInFiles(_ sender: Any?) { model.workbench?.showSearch() }
+    @objc func quickOpen(_ sender: Any?) { bench?.showQuickOpen() }
+    @objc func findInFiles(_ sender: Any?) { bench?.showSearch() }
     @objc func focusEntry(_ sender: Any?) {
         openWindow()
+        window?.makeKeyAndOrderFront(nil)
         model.focusEntry()
     }
     @objc func stopOrchestrator(_ sender: Any?) { model.stopShown() }
-    @objc func toggleFiles(_ sender: Any?) { model.workbench?.treeShown.toggle() }
-    @objc func toggleFollow(_ sender: Any?) { model.workbench?.toggleFollow() }
-    @objc func showChanges(_ sender: Any?) { model.workbench?.toggleCompare() }
-    @objc func takeTheirs(_ sender: Any?) { model.workbench?.takeTheirs() }
-    @objc func keepMine(_ sender: Any?) { model.workbench?.keepMine() }
-    @objc func nextTab(_ sender: Any?) { model.workbench?.step(1) }
-    @objc func previousTab(_ sender: Any?) { model.workbench?.step(-1) }
-    @objc func saveFile(_ sender: Any?) { model.workbench?.bridge?.tell(.save(id: nil)) }
+    @objc func toggleFiles(_ sender: Any?) { bench?.treeShown.toggle() }
+    @objc func toggleFollow(_ sender: Any?) { bench?.toggleFollow() }
+    @objc func showChanges(_ sender: Any?) { bench?.toggleCompare() }
+    @objc func takeTheirs(_ sender: Any?) { bench?.takeTheirs() }
+    @objc func keepMine(_ sender: Any?) { bench?.keepMine() }
+    @objc func nextTab(_ sender: Any?) { bench?.step(1) }
+    @objc func previousTab(_ sender: Any?) { bench?.step(-1) }
+    @objc func saveFile(_ sender: Any?) { bench?.bridge?.tell(.save(id: nil)) }
     /// Command W closes the file that is shown, and the window where none is.
     @objc func closeTab(_ sender: Any?) {
-        if let bench = model.workbench, bench.active != nil, NSApp.keyWindow is MainWindow { return bench.closeActive() }
+        if let bench = bench, bench.active != nil, NSApp.keyWindow is MainWindow { return bench.closeActive() }
         NSApp.keyWindow?.performClose(sender)
     }
     @objc func showPalette(_ sender: Any?) {
@@ -541,7 +515,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc func smaller(_ sender: Any?) { model.changeFont(by: -1) }
     @objc func actualSize(_ sender: Any?) { model.changeFont(by: 0) }
     @objc func toggleAgents(_ sender: Any?) {
-        if let bench = model.workbench { return bench.railShown.toggle() }
+        if let bench = bench { return bench.railShown.toggle() }
         withAnimation(Stage.Motion.ease(Stage.Motion.panel, reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || !model.isSeen)) { model.sidebarShown.toggle() }
     }
     @objc func showSettings(_ sender: Any?) { SettingsWindow.show(model) }
@@ -554,7 +528,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     /// Cmd F searches the scrollback of the terminal that has the focus.
     @objc func find(_ sender: Any?) {
         // In the editor it is the editor's own find.
-        if model.editorHasKeys, let bridge = model.workbench?.bridge { return bridge.tell(.find) }
+        if let bridge = bench?.bridge, let responder = bridge.view.window?.firstResponder as? NSView,
+            responder === bridge.view || responder.isDescendant(of: bridge.view) { return bridge.tell(.find) }
         let host = (window?.firstResponder as? NSView)?.superview as? TerminalHost
         let pane = host?.paneID ?? store.master?.paneID
         guard let pane else { return }
@@ -567,28 +542,28 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         case #selector(nextWaiting(_:)): !store.waiting.isEmpty
         case #selector(keysToTerminal(_:)): { item.state = model.wantsTerminal ? .on : .off; return true }()
         case #selector(toggleAgents(_:)): {
-            item.title = (model.workbench?.railShown ?? model.sidebarShown) ? "Hide Agents" : "Show Agents"
+            item.title = (bench?.railShown ?? model.sidebarShown) ? "Hide Agents" : "Show Agents"
             return true
         }()
         case #selector(toggleFiles(_:)): {
-            item.title = model.workbench?.treeShown == false ? "Show Files" : "Hide Files"
-            return model.workbench != nil
+            item.title = bench?.treeShown == false ? "Show Files" : "Hide Files"
+            return bench != nil
         }()
         case #selector(toggleFollow(_:)): {
-            let bench = model.workbench
+            let bench = bench
             item.title = bench == nil || bench?.follow == .off || bench?.followPaused == true ? "Follow the Agents" : "Stop Following the Agents"
             return bench != nil
         }()
         case #selector(showChanges(_:)): {
-            let bench = model.workbench
+            let bench = bench
             item.title = bench?.comparing != nil ? "Hide Changes" : "Show Changes"
             return bench?.activeTab?.body == .text
         }()
-        case #selector(takeTheirs(_:)): model.workbench.flatMap { bench in bench.active.flatMap { bench.conflicts[$0]?.incoming } } != nil
-        case #selector(keepMine(_:)): model.workbench.flatMap { bench in bench.active.flatMap { bench.conflicts[$0]?.asks } } == true
-        case #selector(closeProject(_:)), #selector(quickOpen(_:)), #selector(findInFiles(_:)): model.workbench != nil
-        case #selector(saveFile(_:)): model.workbench?.active != nil
-        case #selector(nextTab(_:)), #selector(previousTab(_:)): (model.workbench?.tabs.count ?? 0) > 1
+        case #selector(takeTheirs(_:)): bench.flatMap { bench in bench.active.flatMap { bench.conflicts[$0]?.incoming } } != nil
+        case #selector(keepMine(_:)): bench.flatMap { bench in bench.active.flatMap { bench.conflicts[$0]?.asks } } == true
+        case #selector(quickOpen(_:)), #selector(findInFiles(_:)): bench != nil
+        case #selector(saveFile(_:)): bench?.active != nil
+        case #selector(nextTab(_:)), #selector(previousTab(_:)): (bench?.tabs.count ?? 0) > 1
         case #selector(stopOrchestrator(_:)): {
             // On an agent's page it stops that agent.
             if let row = model.shownWorkingAgent {
@@ -598,7 +573,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             item.title = "Stop the Orchestrator"
             return store.masterState == .working
         }()
-        case #selector(clearRecent(_:)): !recentProjects.isEmpty
         // Only while master can not be talked to.
         case #selector(emergencyMenu(_:)): { item.isHidden = !model.masterIsOut; return model.masterIsOut }()
         case #selector(emergencyStop(_:)): model.masterIsOut && model.openRows.last?.state == .working
@@ -713,15 +687,8 @@ enum MenuBuilder {
             .separator(),
             item("Quit \(Identity.productName)", #selector(NSApplication.terminate(_:)), "q", own: false),
         ])
-        let recent = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
-        let recentMenu = NSMenu(title: "Open Recent")
-        recentMenu.delegate = RecentMenu.shared
-        RecentMenu.shared.target = target
-        recent.submenu = recentMenu
         menu("File", [
             item("Open Window", #selector(AppDelegate.showMain(_:)), "n"),
-            item("Open Folder…", #selector(AppDelegate.openFolder(_:)), "o"),
-            recent,
             item("Open File by Name", #selector(AppDelegate.quickOpen(_:)), "p"),
             item("Find in Files", #selector(AppDelegate.findInFiles(_:)), "f", [.command, .option]),
             .separator(),
@@ -732,7 +699,6 @@ enum MenuBuilder {
             item("Keep Mine", #selector(AppDelegate.keepMine(_:)), "k", [.command, .option]),
             .separator(),
             item("Close", #selector(AppDelegate.closeTab(_:)), "w"),
-            item("Close Project", #selector(AppDelegate.closeProject(_:)), "w", [.command, .shift]),
         ])
         menu("Edit", [
             item("Copy", #selector(NSText.copy(_:)), "c", own: false),
@@ -781,33 +747,6 @@ enum MenuBuilder {
         ])
         menu("Help", [item("Show Logs", #selector(AppDelegate.showLogs(_:)))])
         return main
-    }
-}
-
-/// The folders that were opened, newest first, under File.
-@MainActor
-final class RecentMenu: NSObject, NSMenuDelegate {
-    static let shared = RecentMenu()
-    weak var target: AppDelegate?
-
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        for path in (target?.recentProjects ?? []).prefix(12) {
-            let item = NSMenuItem(title: Project.shown(path), action: #selector(AppDelegate.openRecent(_:)), keyEquivalent: "")
-            item.target = target
-            item.representedObject = path
-            menu.addItem(item)
-        }
-        if menu.items.isEmpty {
-            let none = NSMenuItem(title: "No Recent Folders", action: nil, keyEquivalent: "")
-            none.isEnabled = false
-            menu.addItem(none)
-        } else {
-            menu.addItem(.separator())
-            let clear = NSMenuItem(title: "Clear Menu", action: #selector(AppDelegate.clearRecent(_:)), keyEquivalent: "")
-            clear.target = target
-            menu.addItem(clear)
-        }
     }
 }
 

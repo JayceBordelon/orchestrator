@@ -134,9 +134,8 @@ extension AppModel {
         case .previousTab: workbench.step(-1)
         case .nextTab: workbench.step(1)
         case .palette: paletteShown.toggle()
-        case .openFolder: NSApp.sendAction(#selector(AppDelegate.openFolder(_:)), to: nil, from: nil)
         case .follow: workbench.toggleFollow()
-        case .compare, .escape: break
+        case .compare, .escape, .openFolder: break
         }
     }
 }

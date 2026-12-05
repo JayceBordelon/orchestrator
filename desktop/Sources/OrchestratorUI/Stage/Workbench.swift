@@ -271,7 +271,8 @@ final class Workbench: ObservableObject {
     private(set) var changedOrder: [String] = []
 
     /// Notes that an agent changed a file, for the list that stays after its turn.
-    private func record(_ pane: String, _ path: String, _ kind: Changed.Kind, before: String?, at: Date) {
+    private func record(_ pane: String, _ path: String, _ kind: Changed.Kind, before: String?, at: Date, from: String? = nil) {
+        defer { onChange(pane, path, kind, from, at) }
         var list = live.changed[pane] ?? []
         if let index = list.firstIndex(where: { $0.path == path }) {
             var entry = list.remove(at: index)
@@ -505,6 +506,9 @@ final class Workbench: ObservableObject {
     @Published var laneLabels: [String: String] = [:]
     var laneBag: Set<AnyCancellable> = []
 
+    /// An agent changed a file here: its pane, the path, how, the old path of a rename,
+    /// and when. For the panes of an agent's window.
+    var onChange: (String, String, Changed.Kind, String?, Date) -> Void = { _, _, _, _, _ in }
     /// Keys of the page that are the window's to act on.
     var onKey: (EditorKey, EditorReference?) -> Void = { _, _ in }
     /// The files that were open, so they open again.
@@ -1236,7 +1240,7 @@ final class Workbench: ObservableObject {
             trace?.note("renamed", ["path": old.path, "to": new.path])
             if let pane = writer[old.path] {
                 live.changed[pane]?.removeAll { $0.path == old.path }
-                record(pane, new.path, .renamed, before: nil, at: new.at)
+                record(pane, new.path, .renamed, before: nil, at: new.at, from: old.path)
             }
             close(old.path, next: wasFront ? nil : active)
             if agents, let pane {

@@ -19,6 +19,7 @@ extension JournalEntry.Kind {
         case .awake: "Staying awake"
         case .server: "The runtime itself"
         case .edited: "wrote a file"
+        case .ide: "asked for its window"
         case .other: "did something this app does not know"
         }
     }
@@ -28,7 +29,7 @@ extension JournalEntry.Kind {
         case .asked: Theme.color(.needsYou)
         case .finished: Theme.color(.done)
         case .working, .prompted: Theme.color(.working)
-        case .answered, .read, .spawned, .closed, .progress, .started, .attached, .stands, .awake, .server, .edited, .other: Theme.muted
+        case .answered, .read, .spawned, .closed, .progress, .started, .attached, .stands, .awake, .server, .edited, .ide, .other: Theme.muted
         }
     }
 }
@@ -123,7 +124,7 @@ struct HistoryView: View {
                     told.append(entry)
                 }
             // What an agent wrote is in the editor. There are far too many for a story.
-            case .working, .read, .started, .edited: continue
+            case .working, .read, .started, .edited, .ide: continue
             case .asked, .answered, .finished, .closed, .progress, .attached, .stands, .awake, .server, .other: told.append(entry)
             }
         }

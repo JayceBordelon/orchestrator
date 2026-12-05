@@ -179,6 +179,9 @@ public struct JournalEntry: Codable, Equatable, Sendable, Identifiable {
         case spawned, started, prompted, asked, answered, working, finished, closed, read, progress, attached, stands, awake, server
         /// An agent wrote a file. Its text is the file's path.
         case edited
+        /// An agent asks for its window on a directory, which is the text, or to close
+        /// it, with no text.
+        case ide
         /// Of a newer runtime, see `kindName`.
         case other
 

@@ -40,8 +40,6 @@ public final class AppModel: ObservableObject {
     var projectAttach: Task<Void, Never>?
     /// Other than the runtime's own only in tests.
     var projectOpener: ProjectOpener?
-    /// Brings the window forward for a folder that was asked for from outside.
-    var onOpenFromOutside: ((URL) -> Void)?
     /// The agents of this project that work in a worktree of their own, and the way
     /// between their files and the project's. Read when who works where changes.
     @Published var lanes: LaneSet = .none

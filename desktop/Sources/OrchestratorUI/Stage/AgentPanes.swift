@@ -82,15 +82,33 @@ final class AgentPaneContext: ObservableObject {
 
     /// Set by the window: brings a file and a line (1 based) into the editor.
     var onJump: (String, Int?) -> Void = { _, _ in }
-    /// Set by the window: a pane asks for the front. `because` is the change that made
-    /// it ask, so the window can hold back when the person is busy elsewhere.
+    /// A pane asks for the front. `because` is the change that made it ask. As it is
+    /// set here the pane comes forward, unless the person chose a pane himself a moment
+    /// ago (`Stage.Motion.hands`).
     var onBring: (AgentPaneKind, AgentChange?) -> Void = { _, _ in }
+    /// When the person chose a pane himself.
+    private(set) var chosen: Date?
 
     init(agent: String, pane: String, directory: URL, branch: String? = nil) {
         self.agent = agent
         self.pane = pane
-        self.directory = directory.standardizedFileURL
+        self.directory = directory
         self.branch = branch
+        onBring = { [weak self] kind, _ in
+            guard let self, self.mayBring() else { return }
+            self.show(kind)
+        }
+    }
+
+    /// False for the moment after the person chose a pane: nothing takes it from him.
+    func mayBring(now: Date = Date()) -> Bool {
+        chosen.map { now.timeIntervalSince($0) > Stage.Motion.hands } ?? true
+    }
+
+    /// The person chose a pane.
+    func choose(_ kind: AgentPaneKind, at: Date = Date()) {
+        chosen = at
+        show(kind)
     }
 
     // MARK: For panes
@@ -122,6 +140,9 @@ final class AgentPaneContext: ObservableObject {
         changes.append(change)
         if changes.count > Self.kept { changes.removeFirst(changes.count - Self.kept) }
         changed.send(change)
+        // The pane that the change belongs to comes forward: Preview for a frontend
+        // file, Tests for one that tests cover.
+        if let kind = AgentPanes.claimant(of: change, in: self) { bring(kind, because: change) }
     }
 
     func show(_ kind: AgentPaneKind?) {

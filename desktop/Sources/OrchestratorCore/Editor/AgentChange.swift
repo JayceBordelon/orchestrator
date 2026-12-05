@@ -37,8 +37,7 @@ public struct AgentChange: Equatable, Sendable {
 
     /// The path below a directory, or nil when the file is not in it.
     public func relative(to directory: URL) -> String? {
-        let root = directory.standardizedFileURL.path
-        let file = URL(fileURLWithPath: path).standardizedFileURL.path
+        let root = AgentPlace.clean(directory.path), file = AgentPlace.clean(path)
         guard file.hasPrefix(root + "/") else { return nil }
         return String(file.dropFirst(root.count + 1))
     }

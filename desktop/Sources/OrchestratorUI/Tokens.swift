@@ -469,6 +469,16 @@ enum Stage {
     static let rail: CGFloat = 344
     static let railLeast: CGFloat = 304
     static let railMost: CGFloat = 520
+    /// The panes beside the editor in an agent's window: Preview, Tests and Progress.
+    static let panes: CGFloat = 480
+    static let panesMost: CGFloat = 960
+    /// The row of the panes' names.
+    static let paneTabs: CGFloat = 36
+    /// An agent's window as it opens, and how far the next one stands from it.
+    static let agentWindow = CGSize(width: 1240, height: 820)
+    static let cascade: CGFloat = 28
+    /// The room an agent's window leaves between itself and the conversation's window.
+    static let beside: CGFloat = 12
     /// The least the editor keeps between them.
     static let editorLeast: CGFloat = 320
     /// The share of the window the editor keeps before the sides keep their widths.
