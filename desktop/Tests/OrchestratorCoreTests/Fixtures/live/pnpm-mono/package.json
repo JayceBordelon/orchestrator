@@ -1,0 +1,7 @@
+{
+  "name": "pnpm-mono",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm -r dev"
+  }
+}

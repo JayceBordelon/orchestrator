@@ -1,0 +1,14 @@
+{
+  "name": "vite-objects",
+  "private": true,
+  "scripts": {
+    "dev": "vite --open --port 3000"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-router": "^7.0.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}

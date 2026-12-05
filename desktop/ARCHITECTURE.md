@@ -366,3 +366,43 @@ name, and that his unsaved text was never touched.
 
 A picture drawn by a test is no window. What only a window can show is in the script that
 `scripts/captures` runs when the person says so.
+
+## The live preview of an agent's app
+
+The Preview pane of an agent's window (`OrchestratorUI/Live`, registered on the seam of
+`Stage/AgentPanes.swift` by `LivePane.register()`) shows the agent's frontend running, as
+its own dev server serves it. The engine is in `OrchestratorCore/Live` and knows no view.
+
+- `StackDetector` reads a folder: the framework from package.json (Next, Nuxt, SvelteKit,
+  Astro, React Router, Remix, Vite, else static HTML), the package manager from the lock
+  file, the dev script. In a monorepo it is the package that holds the file the agent
+  changed, else a web looking member. A workspace whose own `dev` script names `WEB_PORT`
+  is started there with `WEB_PORT` and `API_PORT`, so the frontend has its backend.
+- `DevCommand` runs a plain dev script straight from `node_modules/.bin` with the
+  framework's own port flags, bound to 127.0.0.1, no browser of its own. Anything else goes
+  through the package manager. Vite 8 gets `--bypass-lock`, so the preview's server never
+  refuses the agent's own. `NodeVersion` puts the Node of `.nvmrc` or `engines` first on
+  PATH (nvm, fnm, Homebrew), and says in words when that Node is not installed.
+- `DevServer` is a child of the app, not a pane of the runtime: the preview is what needs
+  it, the app chose its port, and its process group ends with the window, the agent
+  (`LiveSessions.end(agent:)`), quitting, and even a crash of the app (`ChildProcess`
+  keeps a pipe only the app holds, and a shell beside the server ends the group when it
+  closes). It installs first where node_modules is missing (never globally), waits until
+  the port takes a connection, keeps its log in a file (`LiveSessions.logFolder`), starts
+  again after a crash waiting 1, 2, 4, 8, 16 s, and says it keeps stopping after five. A
+  pid file lets the next start end a server an app that crashed left behind. A running
+  Vite server of the agent in the same checkout (its lock record) is shown instead of a
+  second one.
+- `ServerOutput` reads what the server prints into one problem in plain words ("Can't find
+  ./Buton, imported in src/App.tsx", "Syntax error in app/page.tsx, line 72"), which the next
+  good build clears. The page's own errors come from a script the pane puts into every page.
+- `RouteMap` says which route a changed file renders: Next app and pages routers,
+  SvelteKit, Astro, Nuxt, React Router's `routes.ts` and flat routes, the code routes of a
+  Vite app (`<Route path element>`, `{ path, Component }`, lazy imports), and through
+  `ImportGraph` the nearest route that imports a component. A route with parameters is gone
+  to only where the preview is on a page of its shape, a layout keeps the page.
+- `LiveSession` takes the agent's changes: a file the browser shows brings the pane
+  forward, goes to its route, or marks what changed. The mark is the page's own: after a
+  write, what the page changes for a moment (and the words the write put in, so a full
+  reload is marked too, `ChangeHints`) is outlined in a layer that takes no click, and
+  fades on the stage's curve.
