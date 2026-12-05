@@ -482,8 +482,13 @@ extension AppModel {
     /// while it asks something, then the terminal has the keys itself.
     func keyToOrchestrator(_ key: String) {
         guard ["\u{1b}", "\u{1b}[Z"].contains(key), store.masterState != .blocked,
-            let id = store.master?.paneID, let host = pool.existing(id)
+            let id = store.master?.paneID
         else { return }
+        // Without its terminal open in the app, the key goes through the runtime.
+        guard let host = pool.existing(id) else {
+            Task { await store.typeToMaster(key, what: key == "\u{1b}" ? "Stop" : "Mode") }
+            return
+        }
         host.send(key: key)
     }
 }
