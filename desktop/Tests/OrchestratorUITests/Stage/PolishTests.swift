@@ -120,4 +120,37 @@ final class PolishTests: XCTestCase {
         XCTAssertEqual(sentence, "Something unknown attached to the terminal of the orchestrator. It came from another Orchestrator app, started by Claude Code.")
         XCTAssertNil(sentence.range(of: "[0-9]", options: .regularExpression), "no pids")
     }
+
+    /// UX-44: two project windows both read the trace's command file, and whichever read
+    /// first took the command. Now one reader routes each line to its window.
+    func testTraceCommandsReachTheWindowTheyName() throws {
+        let base = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("polish-trace-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let fm = FileManager.default
+        func project(_ name: String) throws -> URL {
+            let root = base.appendingPathComponent(name)
+            try fm.createDirectory(at: root, withIntermediateDirectories: true)
+            for file in ["a.txt", "b.txt", "c.txt"] { try Data("\(file)\n".utf8).write(to: root.appendingPathComponent(file)) }
+            return root.resolvingSymlinksInPath()
+        }
+        let trace = base.appendingPathComponent("trace")
+        try fm.createDirectory(at: trace, withIntermediateDirectories: true)
+        let before = StageTrace.folder
+        StageTrace.folder = trace
+        defer { StageTrace.folder = before }
+        let shop = Workbench(project: Project(root: try project("shop")), bridge: nil, watches: false)
+        let blog = Workbench(project: Project(root: try project("blog")), bridge: nil, watches: false)
+        // A window without an editor page makes no trace of its own, so the test makes them.
+        let traces = [StageTrace(shop), StageTrace(blog)]
+        XCTAssertEqual(traces.compactMap { $0 }.count, 2)
+        try Data("open a.txt\n@blog open b.txt\n@nowhere open c.txt\n".utf8).write(to: trace.appendingPathComponent("do"))
+        try Data("open c.txt\n".utf8).write(to: trace.appendingPathComponent("do.blog"))
+        StageTrace.route(trace)
+        let names = { (bench: Workbench) in bench.tabs.map { ($0.id as NSString).lastPathComponent }.sorted() }
+        XCTAssertEqual(names(shop), ["a.txt"], "a plain line goes to the first window opened")
+        XCTAssertEqual(names(blog), ["b.txt", "c.txt"], "an addressed line and a window's own file go to that window")
+        XCTAssertFalse(fm.fileExists(atPath: trace.appendingPathComponent("do").path))
+        let said = (try? String(contentsOf: trace.appendingPathComponent("trace.jsonl"), encoding: .utf8)) ?? ""
+        XCTAssertTrue(said.contains("unaddressed"), "a line for no window is said, not lost silently")
+    }
 }
