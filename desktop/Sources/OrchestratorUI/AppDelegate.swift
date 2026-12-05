@@ -126,6 +126,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 self.home.focusMessage()
             }))
         AppModel.agentWindows = agents
+        // The panes beside an agent's editor, each registered once.
+        ProgressPanes.register(store: store)
         // What an agent writes or asks for reaches its window, and the conversation's model as before.
         let before = store.onEdits
         store.onEdits = { [weak self] entries in
