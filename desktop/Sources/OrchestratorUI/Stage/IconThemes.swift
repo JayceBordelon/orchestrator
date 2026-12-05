@@ -63,8 +63,7 @@ final class IconThemeStore: ObservableObject {
 
     init(defaults: UserDefaults = .standard, library: IconThemeLibrary? = nil, transport: OpenVSXTransport = OpenVSXNetwork()) {
         self.defaults = defaults
-        let testRun = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_TEST_RUN"]
-        self.library = library ?? IconThemeLibrary(folder: MessageFile.directory(testRun: testRun).appendingPathComponent("icon-themes"))
+        self.library = library ?? IconThemeLibrary(folder: MessageFile.directory(environment: ProcessInfo.processInfo.environment).appendingPathComponent("icon-themes"))
         registry = OpenVSX(transport: transport)
         choice = Choice(key: defaults.string(forKey: Self.defaultsKey) ?? "")
         installed = self.library.installed()
