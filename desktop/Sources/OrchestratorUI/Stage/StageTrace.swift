@@ -88,7 +88,8 @@ final class StageTrace {
         let alive = traces.compactMap(\.trace)
         guard let first = alive.first else { return }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        for file in names.sorted() where file == "do" || file.hasPrefix("do.") {
+        // A script writes `do.tmp` and moves it to its name, so a file still being written is left alone.
+        for file in names.sorted() where (file == "do" || file.hasPrefix("do.")) && !file.hasSuffix(".tmp") {
             let url = folder.appendingPathComponent(file)
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
             try? FileManager.default.removeItem(at: url)

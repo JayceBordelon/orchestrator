@@ -145,11 +145,13 @@ final class PolishTests: XCTestCase {
         XCTAssertEqual(traces.compactMap { $0 }.count, 2)
         try Data("open a.txt\n@blog open b.txt\n@nowhere open c.txt\n".utf8).write(to: trace.appendingPathComponent("do"))
         try Data("open c.txt\n".utf8).write(to: trace.appendingPathComponent("do.blog"))
+        try Data("open c.txt\n".utf8).write(to: trace.appendingPathComponent("do.tmp"))
         StageTrace.route(trace)
         let names = { (bench: Workbench) in bench.tabs.map { ($0.id as NSString).lastPathComponent }.sorted() }
         XCTAssertEqual(names(shop), ["a.txt"], "a plain line goes to the first window opened")
         XCTAssertEqual(names(blog), ["b.txt", "c.txt"], "an addressed line and a window's own file go to that window")
         XCTAssertFalse(fm.fileExists(atPath: trace.appendingPathComponent("do").path))
+        XCTAssertTrue(fm.fileExists(atPath: trace.appendingPathComponent("do.tmp").path), "a file still being written is left alone")
         let said = (try? String(contentsOf: trace.appendingPathComponent("trace.jsonl"), encoding: .utf8)) ?? ""
         XCTAssertTrue(said.contains("unaddressed"), "a line for no window is said, not lost silently")
     }
