@@ -201,3 +201,15 @@ final class LiveSessionTests: XCTestCase {
         XCTAssertNil(session.server)
     }
 }
+
+final class ChangeHintsTests: XCTestCase {
+    func testTheWordsAChangePutOnThePage() {
+        let old = "export default function Board() {\n  return (\n    <header className=\"page-head\">\n      <h1>Board</h1>\n    </header>\n  );\n}\n"
+        let new = old.replacingOccurrences(of: "<h1>Board</h1>", with: "<h1>Team board</h1>\n      <p className=\"sub\">Everything due this week</p>")
+        XCTAssertEqual(ChangeHints.words(old: old, new: new), ["Everything due this week", "Team board"])
+        XCTAssertEqual(ChangeHints.words(old: old, new: old), [])
+        // A label in a prop and a string, but no paths or class lists.
+        let props = "import x from \"./x\"\n<Button label=\"Add to cart\" className=\"btn btn-primary\" />\n"
+        XCTAssertEqual(ChangeHints.words(old: "", new: props), ["Add to cart"])
+    }
+}

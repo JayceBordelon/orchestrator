@@ -118,11 +118,15 @@ final class PreviewBridge: NSObject, ObservableObject, WKScriptMessageHandler, W
     func back() { view.goBack() }
 
     /// What changes in the page in the next moment is outlined.
-    func mark(dark: Bool) {
+    /// The mark asked for last, given again to a page that loads while it lasts.
+    private var marking: (dark: Bool, hints: [String], until: Date)?
+
+    func mark(dark: Bool, hints: [String] = [], again: Bool = false) {
+        if !again { marking = (dark, hints, Date().addingTimeInterval(Live.Mark.arm)) }
         let ink = Live.Mark.ink(dark: dark)
         let options: [String: Any] = [
             "ink": ["line": ink.line, "glow": ink.glow, "wash": ink.wash], "arm": Live.Mark.arm * 1000, "hold": Live.Mark.hold * 1000,
-            "fade": Live.Mark.fade * 1000, "most": Live.Mark.most, "stroke": Double(Live.Mark.stroke), "radius": Double(Live.Mark.radius),
+            "fade": Live.Mark.fade * 1000, "most": Live.Mark.most, "before": again ? 0 : Live.Mark.before * 1000, "hints": hints, "stroke": Double(Live.Mark.stroke), "radius": Double(Live.Mark.radius),
         ]
         view.callAsyncJavaScript(
             "return window.__orchestratorLive ? window.__orchestratorLive.arm(options) : false", arguments: ["options": options], in: nil, in: .page
@@ -152,6 +156,9 @@ final class PreviewBridge: NSObject, ObservableObject, WKScriptMessageHandler, W
             if let path = body["path"] as? String { onRoute(String(Text.clean(path).prefix(500))) }
         case "error", "console":
             guard let raw = body["message"] as? String else { return }
+            // What the dev tools say in the console repeats the build error, or is no error.
+            let noise = ["[vite]", "[hmr]", "[HMR]", "[Fast Refresh]", "Download the React DevTools", "[webpack-dev-server]", "[astro]"]
+            if kind == "console", noise.contains(where: { raw.hasPrefix($0) }) { return }
             onProblem(Self.problem(message: raw, file: body["file"] as? String, line: body["line"] as? Int, stack: body["stack"] as? String, base: base, console: kind == "console"))
         case "marked":
             onMarked((body["at"] as? Double ?? 0) / 1000, body["count"] as? Int ?? 0)
@@ -162,11 +169,17 @@ final class PreviewBridge: NSObject, ObservableObject, WKScriptMessageHandler, W
 
     /// The page's error in plain words: the message, and the file of the app it came from.
     static func problem(message raw: String, file: String?, line: Int?, stack: String?, base: URL?, console: Bool) -> LiveProblem {
-        let message = Text.clean(raw).trimmingCharacters(in: .whitespacesAndNewlines)
-        let firstLine = message.components(separatedBy: .newlines).first ?? message
+        // Line by line: cleaning takes out every control character, the line ends with them.
+        let messageLines = raw.components(separatedBy: .newlines).map { Text.clean($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let message = messageLines.joined(separator: "\n")
+        // "./app/page.tsx:72:1" then the message: the place is the file, the next line the words.
+        var firstLine = messageLines.first ?? message
+        if firstLine.range(of: #"^\.?/?[\w./\[\]()@-]+\.\w+(:\d+)*$"#, options: .regularExpression) != nil, messageLines.count > 1 {
+            firstLine = messageLines[1]
+        }
         // A file of the app named in the stack (its own, not node_modules or the dev server's).
         var place: (String, Int?)?
-        let lines = [file.map { "\($0):\(line ?? 0)" } ?? ""] + (stack ?? "").components(separatedBy: .newlines)
+        let lines = [file.map { "\($0):\(line ?? 0)" } ?? ""] + messageLines.prefix(1).map { "/" + $0.replacingOccurrences(of: "./", with: "") } + (stack ?? "").components(separatedBy: .newlines)
         let shape = try? NSRegularExpression(pattern: #"/((?:src|app|pages|components|routes|lib)/[^\s?:)]+)(?:\?[^\s:)]*)?:(\d+)"#)
         for entry in lines {
             guard let shape, let match = shape.firstMatch(in: entry, range: NSRange(entry.startIndex..., in: entry)),
@@ -181,7 +194,7 @@ final class PreviewBridge: NSObject, ObservableObject, WKScriptMessageHandler, W
         }
         var title = firstLine
         if title.hasPrefix("Uncaught ") { title = String(title.dropFirst("Uncaught ".count)) }
-        if let range = title.range(of: #"^(\w+Error): "#, options: .regularExpression), !title.contains("is not defined") {
+        if let range = title.range(of: #"^(\w*Error): "#, options: .regularExpression), !title.contains("is not defined") {
             let kind = title[range].dropLast(2)
             title = String(title[range.upperBound...]) + (kind == "Error" ? "" : " (\(kind))")
         } else if let range = title.range(of: #"^ReferenceError: "#, options: .regularExpression) {
@@ -189,8 +202,9 @@ final class PreviewBridge: NSObject, ObservableObject, WKScriptMessageHandler, W
         }
         if let place { title += " in \(place.0)" + (place.1.map { ", line \($0)" } ?? "") }
         if title.count > 160 { title = String(title.prefix(157)) + "…" }
-        if console && !title.lowercased().contains("error") && !title.lowercased().contains("warning") { title = "The page logged: " + title }
-        let detail = ([message] + (stack.map { [Text.clean($0)] } ?? [])).joined(separator: "\n").components(separatedBy: .newlines).prefix(10).joined(separator: "\n")
+        if console, place == nil, !title.lowercased().contains("error") && !title.lowercased().contains("warning") { title = "The page logged: " + title }
+        let stackLines = (stack ?? "").components(separatedBy: .newlines).map { Text.clean($0) }.filter { !$0.isEmpty }
+        let detail = (messageLines + stackLines).prefix(10).joined(separator: "\n")
         return LiveProblem(source: .page, title: title, detail: detail, file: place?.0, line: place?.1)
     }
 
@@ -226,6 +240,9 @@ final class PreviewBridge: NSObject, ObservableObject, WKScriptMessageHandler, W
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if !hasPage { hasPage = true }
+        // Hot reload that reloads the page (a module it can not swap): the new page marks
+        // what the write put in it.
+        if let marking, marking.until > Date(), !marking.hints.isEmpty { mark(dark: marking.dark, hints: marking.hints, again: true) }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

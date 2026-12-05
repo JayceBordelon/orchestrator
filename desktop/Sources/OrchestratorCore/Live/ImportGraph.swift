@@ -12,6 +12,8 @@ public final class ImportGraph {
     /// Each file's imports, resolved to files of the folder (canonical paths).
     private(set) var imports: [String: Set<String>] = [:]
     private var importers: [String: Set<String>] = [:]
+    /// The text of each file as it was last read, so a change can say what is new.
+    private var texts: [String: String] = [:]
     private var aliases: [(String, URL)] = []
     private var built = false
 
@@ -31,12 +33,22 @@ public final class ImportGraph {
         return imports[Self.key(file)] ?? []
     }
 
+    /// Reads the folder now, so the text of a file before its first change is known.
+    public func warm() { buildIfNeeded() }
+
+    /// The text of a file as it was last read, before a change that is not read yet.
+    public func text(of file: URL) -> String? {
+        buildIfNeeded()
+        return texts[Self.key(file)]
+    }
+
     /// Reads one file again after it changed.
     public func update(_ file: URL) {
         guard built else { return }
         let key = Self.key(file)
         for old in imports[key] ?? [] { importers[old]?.remove(key) }
         imports[key] = nil
+        texts[key] = nil
         if FileManager.default.fileExists(atPath: key) { read(key) }
     }
 
@@ -84,6 +96,7 @@ public final class ImportGraph {
         defer { try? handle.close() }
         let data = (try? handle.read(upToCount: Self.bytesMost)) ?? Data()
         let text = String(decoding: data, as: UTF8.self)
+        texts[path] = text
         let from = URL(fileURLWithPath: path)
         var found = Set<String>()
         for specifier in Self.specifiers(text) {

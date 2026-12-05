@@ -112,7 +112,7 @@ struct PreviewPane: View {
         switch request.kind {
         case let .go(path): bridge.go(path)
         case .reload: bridge.reload()
-        case .mark: bridge.mark(dark: scheme == .dark)
+        case .mark: bridge.mark(dark: scheme == .dark, hints: request.hints)
         }
     }
 

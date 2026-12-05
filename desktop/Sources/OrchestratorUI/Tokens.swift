@@ -752,6 +752,8 @@ enum Live {
     /// seconds are outlined, held for `hold` and faded over `fade`.
     enum Mark {
         static let arm = 2.5
+        /// Page changes this long before the write was heard count too: hot reload can be quicker.
+        static let before = 0.6
         static let hold = 1.1
         static let fade = 0.9
         static let most = 8

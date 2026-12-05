@@ -238,7 +238,8 @@ public enum StackDetector {
         if deps.contains("astro") { return .astro }
         if deps.contains("@react-router/dev") { return .reactRouter }
         if deps.contains(where: { $0.hasPrefix("@remix-run/") }) && (deps.contains("@remix-run/dev") || deps.contains("@remix-run/react")) { return .remix }
-        if deps.contains("vite") || scripts.values.contains(where: { $0.hasPrefix("vite") }) { return .vite }
+        // "vitest run" is no Vite app: the first word must be vite itself.
+        if deps.contains("vite") || scripts.values.contains(where: { $0.split(separator: " ").first == "vite" }) { return .vite }
         return nil
     }
 

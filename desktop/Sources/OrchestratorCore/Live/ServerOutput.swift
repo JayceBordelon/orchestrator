@@ -70,7 +70,8 @@ public struct ServerOutput {
         var lines = partial.components(separatedBy: "\n")
         partial = lines.removeLast()
         for raw in lines { line(Self.clean(raw)) }
-        if !block.isEmpty, partial.isEmpty { close() }
+        // The block may go on in the next chunk: what it says so far is the problem now.
+        if !block.isEmpty { problem = Self.problem(block, root: root) }
         return before != problem
     }
 
@@ -98,11 +99,12 @@ public struct ServerOutput {
             return
         }
         guard !block.isEmpty else { return }
-        if trimmed.isEmpty || Self.isLogLine(trimmed) {
+        // A blank line does not end it: tools put one between the header and the place.
+        if Self.isLogLine(trimmed) || block.count >= Self.blockMost {
             close()
             return
         }
-        if block.count < Self.blockMost { block.append(line) }
+        if !trimmed.isEmpty { block.append(line) }
     }
 
     private mutating func close() {
@@ -142,6 +144,8 @@ public struct ServerOutput {
             #"Internal server error"#, #"Pre-transform error"#, #"^⨯ "#, #"^x "#, #"^\[ERROR\]"#, #"^(\d\d:\d\d:\d\d )?\[ERROR\]"#,
             #"^error[ :]"#, #"^Error:"#, #"^ERROR "#, #"Failed to compile"#, #"Module not found"#, #"Transform failed"#, #"SyntaxError"#,
             #"error TS\d+"#, #"^\[plugin:"#, #"Failed to resolve import"#, #"^ ERROR "#, #"Build failed"#,
+            // Next 16 says the page's build error as the browser had it, its place first.
+            #"^\[browser\] \S+\.(tsx|ts|jsx|js|mdx|css)(:\d+)*$"#,
         ]
         return starts.contains { line.range(of: $0, options: .regularExpression) != nil }
     }
@@ -212,7 +216,7 @@ public struct ServerOutput {
             title = "\(name) is not defined\(at)\(atLine)"
         } else if let message = first(#"error TS\d+: (.+)"#) {
             title = "Type error\(at)\(atLine): \(message)"
-        } else if text.range(of: #"Unexpected token|Expected |SyntaxError|Parse error|Unterminated|Unexpected end|Transform failed|parse error"#, options: .regularExpression) != nil {
+        } else if text.range(of: #"Unexpected token|Expected |SyntaxError|Parse error|Unterminated|Unexpected end|Transform failed|parse error|Expression expected|Parsing ecmascript source code failed"#, options: .regularExpression) != nil {
             title = "Syntax error\(at)\(atLine)"
         } else if let message = first(#"(?:Error|error):\s+(.+)"#), !message.isEmpty {
             title = "\(message.trimmingCharacters(in: .whitespaces))\(file == nil ? "" : at)"

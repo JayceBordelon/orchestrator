@@ -32,6 +32,8 @@ public final class LiveSession: ObservableObject {
         public let id: Int
         public let kind: Kind
         public let change: AgentChange?
+        /// Words the change put into the page, so the mark finds them also after a reload.
+        public var hints: [String] = []
     }
 
     public let agent: String
@@ -113,6 +115,8 @@ public final class LiveSession: ObservableObject {
         }.store(in: &watches)
         server.$tail.sink { [weak self] in self?.tail = $0 }.store(in: &watches)
         server.start()
+        // While the server starts: the files as they are before the agent's next write.
+        map?.graph.warm()
     }
 
     /// Ends the dev server: the window closed or the agent ended.
@@ -181,7 +185,10 @@ public final class LiveSession: ObservableObject {
         guard let map else { return .none }
         let name = file.lastPathComponent
         if name.hasPrefix("routes.") || name.hasPrefix("router.") || name.hasPrefix("App.") { map.forget() }
+        let before = map.graph.text(of: file)
         let route = change.kind == .removed ? LiveRoute.none : map.route(for: file, current: current)
+        let after = map.graph.text(of: file)
+        let hints = before.flatMap { old in after.map { ChangeHints.words(old: old, new: $0) } } ?? []
         guard route.isFrontend else { return route }
         front += 1
         // A runtime error may be what this change fixed: the page says it again if not.
@@ -195,16 +202,16 @@ public final class LiveSession: ObservableObject {
         } else if stack?.framework == .staticHTML {
             ask(.reload, change: change)
         } else {
-            ask(.mark, change: change)
+            ask(.mark, change: change, hints: hints)
         }
         return route
     }
 
     private var isNothing: Bool { if case .nothing = phase { true } else { false } }
 
-    private func ask(_ kind: Request.Kind, change: AgentChange?) {
+    private func ask(_ kind: Request.Kind, change: AgentChange?, hints: [String] = []) {
         requests += 1
-        request = Request(id: requests, kind: kind, change: change)
+        request = Request(id: requests, kind: kind, change: change, hints: hints)
     }
 
     private func serverPhase(_ phase: DevServer.Phase) {
@@ -222,7 +229,12 @@ public final class LiveSession: ObservableObject {
     }
 
     private func publishProblems() {
-        let next = (buildProblem.map { [$0] } ?? []) + pageProblems
+        // The page often says the build error again (Next's overlay, Vite's client): once is enough.
+        let page = pageProblems.filter { problem in
+            guard let build = buildProblem else { return true }
+            return !(build.file.map { file in problem.detail.contains(file) || problem.file == file } ?? false)
+        }
+        let next = (buildProblem.map { [$0] } ?? []) + page
         if next != problems { problems = next }
     }
 
@@ -230,6 +242,37 @@ public final class LiveSession: ObservableObject {
     static func fileName(_ agent: String, _ root: URL) -> String {
         let safe = { (text: String) in String(text.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? $0 : "-" }) }
         return "\(safe(agent))-\(safe(root.lastPathComponent))"
+    }
+}
+
+/// The words a change of a component put on the page: the text of JSX and the strings
+/// of its new lines that were not there before. The page outlines what shows them.
+public enum ChangeHints {
+    public static let most = 6
+
+    public static func words(old: String, new: String) -> [String] {
+        let added = LineDiff.edits(from: old, to: new).edits.flatMap(\.lines).joined(separator: "\n")
+        guard !added.isEmpty else { return [] }
+        let patterns = [#">([^<>{}\n]+)<"#, #">\s*([^<>{}\n]+?)\s*$"#, #"^\s*([^<>{}=;()\n]+?)\s*<"#, #""([^"\n]{3,80})""#, #"'([^'\n]{3,80})'"#, #"`([^`$\n]{3,80})`"#]
+        var found: [String] = []
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines]) else { continue }
+            for match in regex.matches(in: added, range: NSRange(added.startIndex..., in: added)) {
+                guard let range = Range(match.range(at: 1), in: added) else { continue }
+                let phrase = added[range].trimmingCharacters(in: .whitespaces)
+                // Words a person reads: letters, a space or more than a few letters, not a
+                // path, a class list of one word each or code that was there before.
+                guard phrase.count >= 3, phrase.count <= 80, phrase.contains(where: \.isLetter), !phrase.contains("/"), !phrase.hasPrefix("."),
+                    !old.contains(phrase), !found.contains(phrase)
+                else { continue }
+                if !phrase.contains(" "), phrase.count < 4 || phrase.contains("-") || phrase.contains(":") { continue }
+                // A class list: lowercase words, one of them with a dash or colon.
+                let words = phrase.split(separator: " ")
+                if words.allSatisfy({ $0 == $0.lowercased() }), words.contains(where: { $0.contains("-") || $0.contains(":") }) { continue }
+                found.append(phrase)
+            }
+        }
+        return Array(found.sorted { $0.count > $1.count }.prefix(most))
     }
 }
 

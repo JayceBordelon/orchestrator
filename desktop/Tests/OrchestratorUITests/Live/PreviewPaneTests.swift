@@ -174,20 +174,12 @@ final class PreviewRig {
         """
     static let about = "<!doctype html><html><head><meta charset=\"utf-8\"><title>About</title></head><body><main><h1>Our story</h1></main></body></html>"
 
-    init(_ story: Story, folder: URL, size: NSSize = NSSize(width: 900, height: 640), dark: Bool = false) {
+    init(_ story: Story, folder: URL, size: NSSize = NSSize(width: 900, height: 640), dark: Bool = false, real: Bool = false) {
         self.story = story
         self.dark = dark
-        session = LiveSession(agent: "builder", folder: folder, logFolder: folder.appendingPathComponent(".logs")) { ProcessInfo.processInfo.environment }
+        session = LiveSession(agent: "builder", folder: folder, logFolder: FileManager.default.temporaryDirectory.appendingPathComponent("orch-live-logs")) { ServerLauncher.loginEnvironment(base: ProcessInfo.processInfo.environment) }
         // The app over HTTP, as a dev server serves it (a file page hides what its scripts throw).
-        let port = FreePort.pick() ?? 0
-        let command = DevCommand(
-            executable: "/usr/bin/env", arguments: ["python3", "-m", "http.server", "\(port)", "--bind", "127.0.0.1"],
-            environment: ProcessInfo.processInfo.environment, directory: folder, url: URL(string: "http://127.0.0.1:\(port)/")!)
-        server = try? ChildProcess.start(command, onOutput: { _ in }, onExit: { _ in }).get()
-        let began = Date()
-        while !FreePort.answers(port), Date().timeIntervalSince(began) < 10 { usleep(50_000) }
-        _ = session.prepare()
-        session.phase = .running(command.url)
+        // A real run starts the app's own dev server through the pane.
         window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -30_000, y: -30_000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -198,9 +190,23 @@ final class PreviewRig {
         window.contentView = host
         EditorBridge.takeAsSeen(bridge.view)
         window.ignoresMouseEvents = true
+        if !real { serveStatic(folder) }
         window.orderBack(nil)
         run(0.2)
     }
+
+    private func serveStatic(_ folder: URL) {
+        let port = FreePort.pick() ?? 0
+        let command = DevCommand(
+            executable: "/usr/bin/env", arguments: ["python3", "-m", "http.server", "\(port)", "--bind", "127.0.0.1"],
+            environment: ProcessInfo.processInfo.environment, directory: folder, url: URL(string: "http://127.0.0.1:\(port)/")!)
+        server = try? ChildProcess.start(command, onOutput: { _ in }, onExit: { _ in }).get()
+        let began = Date()
+        while !FreePort.answers(port), Date().timeIntervalSince(began) < 10 { usleep(50_000) }
+        _ = session.prepare()
+        session.phase = .running(command.url)
+    }
+
 
 
     func device(_ value: Live.Device) {
@@ -244,9 +250,18 @@ final class PreviewRig {
     /// The pane drawn in process: SwiftUI's drawing, with the page's own picture where
     /// the page shows through (the ground there), so what lies over the page stays over it.
     func picture(_ name: String) {
-        run(0.2)
+        run(0.1)
         host.layoutSubtreeIfNeeded()
-        guard let image = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        let size = host.bounds.size, scale = 2
+        let (wide, high) = (Int(size.width) * scale, Int(size.height) * scale)
+        func canvas() -> NSBitmapImageRep {
+            let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: wide, pixelsHigh: high, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: wide * 4, bitsPerPixel: 32)!
+            rep.size = size
+            return rep
+        }
+        let image = canvas()
         host.appearance = window.appearance
         window.appearance?.performAsCurrentDrawingAppearance { host.cacheDisplay(in: host.bounds, to: image) }
         let web = bridge.view
@@ -258,27 +273,26 @@ final class PreviewRig {
                 done = true
             }
             story.wait(for: "the page's picture", seconds: 10) { done }
-            if let snap, let tiff = snap.tiffRepresentation, let folder = Story.runFolder?.appendingPathComponent("pictures/raw") {
-                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                try? NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("\(name).png"))
-                story.note("web frame \(web.frame) in \(web.superview?.frame ?? .zero) alpha \(web.alphaValue) hidden \(web.isHiddenOrHasHiddenAncestor)")
-            }
-            if let snap, let page = snap.cgImage(forProposedRect: nil, context: nil, hints: nil).map({ NSBitmapImageRep(cgImage: $0) }) {
+            if let snap {
+                let page = canvas()
                 let frame = web.convert(web.bounds, to: host)
-                let scaleX = CGFloat(image.pixelsWide) / host.bounds.width, scaleY = CGFloat(image.pixelsHigh) / host.bounds.height
-                let left = Int(frame.minX * scaleX), top = Int((host.isFlipped ? frame.minY : host.bounds.height - frame.maxY) * scaleY)
-                let width = Int(frame.width * scaleX), height = Int(frame.height * scaleY)
+                let rect = host.isFlipped ? NSRect(x: frame.minX, y: size.height - frame.maxY, width: frame.width, height: frame.height) : frame
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: page)
+                snap.draw(in: rect)
+                NSGraphicsContext.restoreGraphicsState()
+                // Rows from the top in the bytes.
+                let left = Int(rect.minX) * scale, right = Int(rect.maxX) * scale
+                let top = Int(size.height - rect.maxY) * scale, bottom = Int(size.height - rect.minY) * scale
+                let under = image.bitmapData!, over = page.bitmapData!
                 // The ground as this drawing has it, read where nothing lies over the page.
-                let corner = image.colorAt(x: left + 6, y: top + 12)?.usingColorSpace(.sRGB)
-                let ground = corner.map { (Int($0.redComponent * 255), Int($0.greenComponent * 255), Int($0.blueComponent * 255)) } ?? Self.groundRGB(dark: dark)
-                for y in 0..<height {
-                    for x in 0..<width {
-                        let px = left + x, py = top + y
-                        guard px < image.pixelsWide, py < image.pixelsHigh, let under = image.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) else { continue }
-                        let r = Int(under.redComponent * 255), g = Int(under.greenComponent * 255), b = Int(under.blueComponent * 255)
-                        guard abs(r - ground.0) <= 3, abs(g - ground.1) <= 3, abs(b - ground.2) <= 3 else { continue }
-                        let sx = x * page.pixelsWide / max(width, 1), sy = y * page.pixelsHigh / max(height, 1)
-                        if let color = page.colorAt(x: sx, y: sy) { image.setColor(color, atX: px, y: py) }
+                let corner = ((top + 12) * wide + left + 6) * 4
+                let ground = (Int(under[corner]), Int(under[corner + 1]), Int(under[corner + 2]))
+                for y in max(top, 0)..<min(bottom, high) {
+                    for x in max(left, 0)..<min(right, wide) {
+                        let i = (y * wide + x) * 4
+                        guard abs(Int(under[i]) - ground.0) <= 3, abs(Int(under[i + 1]) - ground.1) <= 3, abs(Int(under[i + 2]) - ground.2) <= 3 else { continue }
+                        for c in 0..<4 { under[i + c] = over[i + c] }
                     }
                 }
             }

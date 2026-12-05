@@ -100,3 +100,27 @@ final class ServerOutputTests: XCTestCase {
         XCTAssertEqual(ServerOutput.clean("50%\r100% done\u{1B}[0m"), "100% done")
     }
 }
+
+extension ServerOutputTests {
+    /// Vite 8 (oxc) as it printed it in the real run on Dec 5, the place after a blank line.
+    func testVite8ParseErrorNamesTheFileAcrossABlankLineAndChunks() {
+        var output = ServerOutput(root: URL(fileURLWithPath: "/tmp/orch-live-apps/vite-app"))
+        output.take("8:08:49 AM [vite] Internal server error: Transform failed with 1 error:\n\n")
+        output.take("[PARSE_ERROR] Unexpected token\n     ╭─[ src/App.tsx:124:25 ]\n     │\n 124 │ export const broken = (\n")
+        output.take("  Plugin: vite:oxc\n  File: /private/tmp/orch-live-apps/vite-app/src/App.tsx\n")
+        XCTAssertEqual(output.problem?.title, "Syntax error in src/App.tsx, line 124")
+        output.take("8:08:59 AM [vite] (client) hmr update /src/App.tsx\n")
+        XCTAssertNil(output.problem)
+    }
+}
+
+extension ServerOutputTests {
+    /// Next 16 as it printed it in the real run on Dec 5: the browser's build error.
+    func testNext16BrowserForwardedBuildError() {
+        var output = ServerOutput(root: URL(fileURLWithPath: "/tmp/orch-live-apps/next-app"))
+        output.take(" GET / 200 in 20ms (next.js: 0.7ms, application-code: 19ms)\n[browser] ./app/page.tsx:72:1\nError: Expression expected\n  70 |\n  71 | export const broken = (\n> 72 |\n     | ^\n\nParsing ecmascript source code failed \n")
+        XCTAssertEqual(output.problem?.title, "Syntax error in app/page.tsx, line 72")
+        output.take("✓ Compiled in 2ms\n")
+        XCTAssertNil(output.problem)
+    }
+}

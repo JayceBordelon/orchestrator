@@ -51,7 +51,8 @@ public struct DevCommand: Equatable, Sendable {
         var environment = base
         environment["PORT"] = "\(port)"
         environment["BROWSER"] = "none"
-        environment["NO_COLOR"] = "1"
+        // Colors are taken out when the output is read. NO_COLOR beside a FORCE_COLOR a
+        // script sets makes Node warn on every start.
         environment["FORCE_COLOR"] = "0"
         environment["NEXT_TELEMETRY_DISABLED"] = "1"
         environment["ASTRO_TELEMETRY_DISABLED"] = "1"

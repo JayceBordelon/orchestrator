@@ -48,6 +48,8 @@ enum PreviewScript {
       // The mark: after arm(), what the page changes is outlined for a moment.
       let armedUntil = 0, ink = null, layer = null, frame = 0, firstAt = 0, holdMs = 1100, fadeMs = 900, most = 8, stroke = 1.5, radius = 6;
       const pending = new Set();
+      // What is outlined now, so a hint found again is not outlined twice.
+      const drawn = new WeakSet();
       const ensureLayer = () => {
         if (layer && layer.isConnected) return layer;
         layer = document.createElement('div');
@@ -57,9 +59,23 @@ enum PreviewScript {
         return layer;
       };
       const isOurs = (node) => layer && (node === layer || layer.contains(node));
+      // What changed a moment ago: hot reload can land before the app hears of the write.
+      const recent = [];
+      const remember = (node) => {
+        const now = performance.now();
+        recent.push([now, node]);
+        while (recent.length && (recent.length > 300 || now - recent[0][0] > 1500)) recent.shift();
+      };
       const observer = new MutationObserver((list) => {
-        if (performance.now() > armedUntil) return;
+        const armed = performance.now() <= armedUntil;
         for (const record of list) {
+          if (!armed) {
+            let node = record.target;
+            if (node && node.nodeType !== 1) node = node.parentElement;
+            if (node && !isOurs(node)) remember(node);
+            if (record.type === 'childList') for (const added of record.addedNodes) if (added.nodeType === 1 && !isOurs(added)) remember(added);
+            continue;
+          }
           let node = record.target;
           if (node && node.nodeType !== 1) node = node.parentElement;
           if (!node || isOurs(node)) continue;
@@ -92,16 +108,18 @@ enum PreviewScript {
       };
       function draw() {
         frame = 0;
-        const nodes = [...pending].filter((node) => node.isConnected);
-        pending.clear();
-        // Only the outermost of the changed elements.
-        const tops = nodes.filter((node) => !nodes.some((other) => other !== node && other.contains(node)));
-        const boxes = [];
-        for (const node of tops) {
+        // Only elements that can be outlined (seen, not the whole page), then the outermost
+        // of those: a change of <body> (a portal of the dev tools) must not hide the real one.
+        const shown = [];
+        for (const node of pending) {
+          if (!node.isConnected) continue;
           const box = visible(node);
-          if (box) boxes.push(box);
-          if (boxes.length >= most) break;
+          if (box) shown.push([node, box]);
         }
+        pending.clear();
+        const outer = shown.filter(([node]) => !shown.some(([other]) => other !== node && other.contains(node))).slice(0, most);
+        for (const [node] of outer) { drawn.add(node); setTimeout(() => drawn.delete(node), holdMs + fadeMs); }
+        const boxes = outer.map(([, box]) => box);
         if (!boxes.length || !ink) return;
         if (!firstAt) firstAt = performance.timeOrigin + performance.now();
         const host = ensureLayer();
@@ -117,14 +135,41 @@ enum PreviewScript {
         }
         post({ kind: 'marked', count: boxes.length, at: firstAt });
       }
-      const start = () => observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'src', 'href', 'value', 'hidden', 'open'] });
+      const start = () => observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'src', 'href', 'value', 'hidden', 'open'] });
       start();
 
       window.__orchestratorLive = {
         arm(options) {
           ink = options.ink; holdMs = options.hold; fadeMs = options.fade; most = options.most; stroke = options.stroke; radius = options.radius;
-          armedUntil = performance.now() + options.arm;
+          const now = performance.now();
+          armedUntil = now + options.arm;
           firstAt = 0;
+          // Where the page shows the words the write put in, now and as it renders.
+          const hints = (options.hints || []).filter((h) => h && h.length >= 3);
+          const find = () => {
+            if (!hints.length || performance.now() > armedUntil || !document.body) return;
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            let node, found = 0;
+            while ((node = walker.nextNode()) && found < most) {
+              const text = node.textContent.replace(/\s+/g, ' ');
+              if (hints.some((hint) => text.includes(hint)) && node.parentElement && !isOurs(node.parentElement) && !drawn.has(node.parentElement)) {
+                pending.add(node.parentElement);
+                found += 1;
+              }
+            }
+            if (pending.size && !frame) {
+              frame = requestAnimationFrame(draw);
+              setTimeout(() => { if (frame) { cancelAnimationFrame(frame); draw(); } }, 120);
+            }
+          };
+          for (const wait of [0, 250, 800]) setTimeout(find, wait);
+          // What changed in the moment before counts as this write's.
+          for (const [at, node] of recent) if (now - at < options.before && node.isConnected) pending.add(node);
+          recent.length = 0;
+          if (pending.size && !frame) {
+            frame = requestAnimationFrame(draw);
+            setTimeout(() => { if (frame) { cancelAnimationFrame(frame); draw(); } }, 120);
+          }
           return true;
         },
         // For tests: what the page is and whether marks are up.
