@@ -77,7 +77,7 @@ struct AgentPaneTab: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 26)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.text.opacity(isFront ? 0.07 : hovered ? 0.04 : 0)))
+            .background(RoundedRectangle(cornerRadius: Stage.Radius.row, style: .continuous).fill(Theme.text.opacity(isFront ? 0.07 : hovered ? 0.04 : 0)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

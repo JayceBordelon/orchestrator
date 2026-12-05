@@ -292,13 +292,16 @@ final class StageEditTests: XCTestCase {
         }
         story.given("the app's menu")
         let wanted = [
-            ("Open Folder…", "command o"), ("Open File by Name", "command p"), ("Find in Files", "option command f"), ("Save", "command s"), ("Close", "command w"),
-            ("Close Project", "shift command w"), ("Show Changes", "command d"), ("Take Theirs", "option command t"), ("Keep Mine", "option command k"),
+            ("Open File by Name", "command p"), ("Find in Files", "option command f"), ("Save", "command s"), ("Close", "command w"),
+            ("Show Changes", "command d"), ("Take Theirs", "option command t"), ("Keep Mine", "option command k"),
             ("Next File", "shift command ]"), ("Previous File", "shift command ["), ("Show Files", "command b"), ("Show Agents", "command 0"),
             ("Write to the Orchestrator", "command l"), ("Stop the Orchestrator", "command ."), ("Follow the Agents", "shift command f"),
         ]
         for (title, expected) in wanted {
             story.expect(keys(title), expected, "\"\(title)\" is in the menu with its key, so the keyboard alone does it")
+        }
+        for gone in ["Open Folder…", "Open Recent", "Close Project"] {
+            story.expect(keys(gone), "not in the menu", "\"\(gone)\" is gone: no window on a folder is opened by hand")
         }
         let used = all.filter { !$0.keyEquivalent.isEmpty }.map { keys($0.title) }
         story.expect(used.count, Set(used).count, "no two commands share a key")

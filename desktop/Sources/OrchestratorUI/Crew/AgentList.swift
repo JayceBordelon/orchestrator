@@ -269,7 +269,7 @@ struct AgentWindowButton: View {
             Image(systemName: "macwindow").font(Crew.font(11, scale, .medium))
                 .foregroundStyle(isOpen ? Theme.accent : Theme.muted)
                 .frame(width: 22, height: 18)
-                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Theme.panel.opacity(hovered ? 0.9 : 0)))
+                .background(RoundedRectangle(cornerRadius: Stage.Radius.tag, style: .continuous).fill(Theme.panel.opacity(hovered ? 0.9 : 0)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
