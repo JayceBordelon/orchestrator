@@ -89,7 +89,9 @@ final class ConversationTests: XCTestCase {
 
     func testTheProgramsOwnLinesAreNeverShown() {
         var said = Conversation()
-        said.take(line("user", "<command-name>/clear</command-name>"))
+        // A command the person ran is shown, as one quiet item (SlashCommandsTests). Its
+        // caveat and anything else in tags is not.
+        said.take(line("user", "<local-command-caveat>The command below was run</local-command-caveat>"))
         said.take(line("user", "<system-reminder>be nice</system-reminder>"))
         said.take(line("user", "Caveat: the messages below were generated"))
         said.take(line("user", "[Request interrupted by user]"))

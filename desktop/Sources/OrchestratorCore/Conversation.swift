@@ -12,6 +12,9 @@ public struct Conversation: Equatable, Sendable {
         case reply
         /// What an agent told the orchestrator, by its pane.
         case reported(from: String)
+        /// A skill or slash command the person ran: the text is the line as typed
+        /// ("/name args"), the output what a command of Claude Code's own printed.
+        case command
     }
 
     public struct Message: Equatable, Sendable, Identifiable {
@@ -22,13 +25,21 @@ public struct Conversation: Equatable, Sendable {
         /// The pictures that came with it, oldest first: each the file it was read
         /// from, or empty while the program has not said which file.
         public var pictures: [String]
+        /// What a command printed, for `.command`. Nil while it has printed nothing.
+        public var output: String?
 
-        public init(id: String, kind: Kind, text: String, date: Date? = nil, pictures: [String] = []) {
+        public init(id: String, kind: Kind, text: String, date: Date? = nil, pictures: [String] = [], output: String? = nil) {
             self.id = id
             self.kind = kind
             self.text = text
             self.date = date
             self.pictures = pictures
+            self.output = output
+        }
+
+        /// The name and the arguments of a `.command`.
+        public var command: (name: String, args: String)? {
+            kind == .command ? SlashCommands.invocation(text) : nil
         }
     }
 
@@ -147,6 +158,11 @@ public struct Conversation: Equatable, Sendable {
             if messages.count > Self.most { messages.removeFirst(messages.count - Self.most) }
             return
         }
+        // What a command of Claude Code's own printed (/context, /model ...).
+        if line["type"] as? String == "system", line["subtype"] as? String == "local_command", line["isSidechain"] as? Bool != true {
+            if let content = line["content"] as? String { takeCommandOutput(content) }
+            return
+        }
         guard line["isSidechain"] as? Bool != true,
             line["isCompactSummary"] as? Bool != true, line["isVisibleInTranscriptOnly"] as? Bool != true,
             let type = line["type"] as? String, type == "user" || type == "assistant",
@@ -189,6 +205,15 @@ public struct Conversation: Equatable, Sendable {
                 work = now
             }
         }
+        if images == 0, let ran = Self.commandRun(text) {
+            messages.append(Message(id: id, kind: .command, text: ran, date: date))
+            if !withinTurn {
+                work = Work(began: date, last: date)
+                asked = nil
+            }
+            return
+        }
+        if images == 0, takeCommandOutput(text) { return }
         // The orchestrator's stream host names each picture's file in a line of the
         // message itself, as "[Image: source: /path]".
         var sources: [String] = []
@@ -207,6 +232,39 @@ public struct Conversation: Equatable, Sendable {
         // What was said starts the next work.
         work = Work(began: date, last: date)
         asked = nil
+    }
+
+    /// The line a command was run with, from the tags Claude Code writes for it:
+    /// `<command-name>/greet</command-name>` and `<command-args>Ada</command-args>`.
+    static func commandRun(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("<command-"), let name = tag("command-name", in: trimmed) else { return nil }
+        let bare = name.hasPrefix("/") ? String(name.dropFirst()) : name
+        guard SlashCommands.valid(bare) else { return nil }
+        let args = cleanLines(tag("command-args", in: trimmed) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return args.isEmpty ? "/\(bare)" : "/\(bare) \(args)"
+    }
+
+    /// The text between `<name>` and `</name>`.
+    static func tag(_ name: String, in text: String) -> String? {
+        guard let open = text.range(of: "<\(name)>"), let close = text.range(of: "</\(name)>", range: open.upperBound..<text.endIndex) else { return nil }
+        return String(text[open.upperBound..<close.lowerBound])
+    }
+
+    /// `<local-command-stdout>` (or stderr) goes to the last command that has no output.
+    /// True when the text was one.
+    @discardableResult
+    private mutating func takeCommandOutput(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("<local-command-std") else { return false }
+        let printed = Self.tag("local-command-stdout", in: trimmed) ?? Self.tag("local-command-stderr", in: trimmed) ?? ""
+        let output = Self.cleanLines(printed).trimmingCharacters(in: .whitespacesAndNewlines)
+        if let last = messages.indices.last, messages[last].kind == .command, messages[last].output == nil {
+            messages[last].output = output
+            // A command of Claude Code's own is done when it printed.
+            work = nil
+        }
+        return true
     }
 
     /// "[Image: source: /path]", which fills in the first picture of the last message
@@ -338,6 +396,9 @@ public struct Conversation: Equatable, Sendable {
         case "WebFetch", "WebSearch": return "Read the web"
         case "Task", "Agent": return "Asked a helper"
         case "AskUserQuestion": return "Asked you"
+        case "Skill":
+            let skill = (input["skill"] as? String).map(Text.clean) ?? ""
+            return skill.isEmpty ? "Used a skill" : "Used the \(skill) skill"
         case "TodoWrite": return "Updated its list"
         default: return name.hasPrefix("mcp__") ? "Used a connector" : "Used \(Text.clean(name))"
         }

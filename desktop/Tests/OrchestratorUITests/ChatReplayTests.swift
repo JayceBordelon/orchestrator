@@ -51,6 +51,7 @@ final class ChatReplayTests: XCTestCase {
             case .you: "you"
             case .reply: "reply"
             case let .reported(from): "reported \(from)"
+            case .command: "command"
             }
             let first = message.text.split(separator: "\n").first.map(String.init) ?? ""
             list += String(format: "m%03d %@ %@ lines %d: %@\n", index, kind, message.date.map { ISO8601DateFormatter().string(from: $0) } ?? "-",

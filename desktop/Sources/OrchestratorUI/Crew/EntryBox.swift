@@ -43,6 +43,9 @@ struct EntryBox: View {
                 .padding(.horizontal, 6)
                 .transition(.opacity)
             }
+            if model.slash.open {
+                SlashMenuView(model: model).transition(.opacity.combined(with: .offset(y: 4)))
+            }
             HStack(alignment: .bottom, spacing: 10) {
                 VStack(alignment: .leading, spacing: 8) {
                     if !model.attachments.isEmpty { AttachmentChips(model: model).transition(.opacity) }
@@ -94,6 +97,7 @@ struct EntryBox: View {
         // What he types never starts it.
         .eased(Stage.Motion.panel, value: model.attachments)
         .eased(Stage.Motion.panel, value: told)
+        .eased(Stage.Motion.quick, value: model.slash.open)
         .eased(Stage.Motion.panel, value: model.passed.prefix(2).map(\.id))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Message to the orchestrator")

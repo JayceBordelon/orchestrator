@@ -83,7 +83,7 @@ struct ConversationView: View {
 
     /// What the person said lately, as the transcript has it.
     private var said: Set<String> {
-        Set(conversation.messages.suffix(30).compactMap { $0.kind == .you ? $0.text : nil })
+        Set(conversation.messages.suffix(30).compactMap { $0.kind == .you || $0.kind == .command ? $0.text : nil })
     }
 
     /// When the last thing was said, where the work that follows began.
@@ -101,7 +101,12 @@ struct EchoesView: View {
     var body: some View {
         ForEach(echoes, id: \.self) { encoded in
             let message = Outgoing(encoded)
-            YouPill(text: message.text, pictures: message.files)
+            // A command it knows shows as the transcript will show it, so nothing jumps.
+            if message.files.isEmpty, let run = SlashCommands.invocation(message.text), SlashCommands.find(run.name, in: model.catalog.commands) != nil {
+                CommandRunView(text: message.text, pending: true)
+            } else {
+                YouPill(text: message.text, pictures: message.files)
+            }
         }
     }
 
@@ -231,12 +236,14 @@ struct MessageView: View, Equatable {
     @Environment(\.mayEase) private var mayEase
 
     static func == (a: MessageView, b: MessageView) -> Bool {
-        a.message.id == b.message.id && a.message.text == b.message.text && a.message.pictures == b.message.pictures && a.from == b.from
+        a.message.id == b.message.id && a.message.text == b.message.text && a.message.pictures == b.message.pictures
+            && a.message.output == b.message.output && a.from == b.from
     }
 
     var body: some View {
         switch message.kind {
         case .you: YouPill(text: message.text, pictures: message.pictures)
+        case .command: CommandRunView(text: message.text, output: message.output)
         case .reply: MarkdownText(text: message.text).equatable().frame(maxWidth: .infinity, alignment: .leading)
         case .reported:
             VStack(alignment: .leading, spacing: 6) {

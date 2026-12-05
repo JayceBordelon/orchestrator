@@ -10,6 +10,7 @@
 //! work as before. Every line of the stream goes to `master-live.jsonl`, which
 //! the app reads to show the reply as it is written.
 
+mod commands;
 mod keys;
 mod message;
 mod queue;
@@ -105,8 +106,11 @@ pub(crate) fn run(args: &[String]) -> io::Result<i32> {
     })?;
 
     let terminal = Terminal::open();
+    let project = project_of_this_pane();
     let mut host = Host {
-        live: Live::open(&dir.join(live_file(project_of_this_pane().as_deref()))),
+        live: Live::open(&dir.join(live_file(project.as_deref()))),
+        commands: commands::Commands::default(),
+        commands_path: dir.join(commands::commands_file(project.as_deref())),
         turn: Turn::default(),
         queue: Queue::default(),
         draft: Draft::default(),
@@ -115,6 +119,7 @@ pub(crate) fn run(args: &[String]) -> io::Result<i32> {
         title: String::new(),
         next_request: 0,
         reported: None,
+        reset: None,
         args: args.to_vec(),
         stdin_open: true,
     };
@@ -143,6 +148,8 @@ pub(crate) fn run(args: &[String]) -> io::Result<i32> {
             false,
         );
     }
+    // The app offers what this file lists only while a host is there to run it.
+    let _ = std::fs::remove_file(&host.commands_path);
     let status = child.wait()?;
     log(&format!("claude ended: {status}"));
     drop(terminal);
@@ -236,6 +243,9 @@ fn now_ms() -> u64 {
 
 struct Host {
     live: Option<Live>,
+    /// The skills and commands this Claude offers, for the app's `/` menu.
+    commands: commands::Commands,
+    commands_path: PathBuf,
     turn: Turn,
     queue: Queue,
     draft: Draft,
@@ -244,6 +254,9 @@ struct Host {
     title: String,
     next_request: u64,
     reported: Option<String>,
+    /// Why the next session starts: Claude Code's `conversation_reset` trigger, as
+    /// "clear" after /clear. The runtime takes a new session for the pane only so.
+    reset: Option<String>,
     args: Vec<String>,
     stdin_open: bool,
 }
@@ -261,6 +274,13 @@ impl Host {
             send(stdin, &response);
         }
         self.queue.init(&value);
+        if self.commands.take(&value) {
+            if let Some(document) = self.commands.to_write() {
+                if let Err(err) = commands::write(&self.commands_path, &document) {
+                    log(&format!("the commands could not be written: {err}"));
+                }
+            }
+        }
         match self.queue.lifecycle(&value) {
             Change::Started(text) => self.turn.waited_went_in(text),
             Change::SendNow => self.interrupt_now(stdin, true),
@@ -269,10 +289,14 @@ impl Host {
         // Again at the end of each turn, so an app that opened on the end of a long
         // file learns that this master has a host and what waits.
         self.publish(started_anew || value["type"] == "result");
+        if value["type"] == "conversation_reset" {
+            self.reset = Some(value["trigger"].as_str().unwrap_or("clear").to_string());
+        }
         if let Some(session) = self.turn.session_id.clone() {
             if self.reported.as_deref() != Some(session.as_str()) {
+                let start = if self.reported.is_none() { None } else { self.reset.take() };
                 self.reported = Some(session.clone());
-                report_session(&session, resume_argv(&self.args, &session));
+                report_session(&session, resume_argv(&self.args, &session), start);
             }
         }
     }
@@ -490,7 +514,7 @@ fn project_of_this_pane() -> Option<String> {
 }
 
 /// Tells the runtime this pane holds the session, and how to start it again.
-fn report_session(session: &str, resume: Vec<String>) {
+fn report_session(session: &str, resume: Vec<String>, start: Option<String>) {
     let (Some(pane), Some(socket)) = (
         std::env::var("ORCHESTRATOR_RT_PANE_ID").ok(),
         std::env::var_os("ORCHESTRATOR_RT_SOCKET_PATH").map(PathBuf::from),
@@ -513,6 +537,7 @@ fn report_session(session: &str, resume: Vec<String>) {
                 "seq": seq,
                 "agent_session_id": session,
                 "resume_argv": resume,
+                "session_start_source": start,
             });
             match crate::runtime_teardown::request(&socket, "pane.report_agent_session", params) {
                 Ok(_) => return log(&format!("session {session} reported")),

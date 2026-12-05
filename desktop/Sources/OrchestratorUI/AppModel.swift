@@ -64,7 +64,7 @@ public final class AppModel: ObservableObject {
     /// The text view of the message bar, while there is one.
     weak var messageText: MessageText?
     /// What is being written. Kept on disk, so a crash loses nothing.
-    var draft = "" { didSet { saveMessages(); draftChanged() } }
+    var draft = "" { didSet { saveMessages(); draftChanged(); updateSlash() } }
     /// Files and pictures that go with the message, shown as chips in the entry box.
     @Published public internal(set) var attachments: [String] = [] { didSet { saveMessages(); draftChanged() } }
     /// Written while the orchestrator worked, sent in order when it is done.
@@ -107,6 +107,10 @@ public final class AppModel: ObservableObject {
     var escapedAt: Date?
     /// "Esc again to clear" shows, for the time of a second press.
     @Published var escapeAgain = false
+    /// The `/` menu of skills and commands while a command's name is written.
+    @Published var slash = SlashMenuState()
+    /// The skills and commands the orchestrator offers, for the menu.
+    let catalog = SlashCatalog()
     /// Sent and shown at once, until the transcript has it.
     @Published var echoes: [Echo] = []
     struct Echo: Equatable { let text: String; let at: Date }
