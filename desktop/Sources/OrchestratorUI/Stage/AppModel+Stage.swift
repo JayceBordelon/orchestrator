@@ -55,7 +55,11 @@ extension AppModel {
     }
 
     public func closeProject() {
-        guard workbench != nil else { return }
+        guard let bench = workbench else { return }
+        if bench.hasUnsaved {
+            // His text is written first. A file that waits for his choice keeps the project open.
+            return bench.saveAll { [weak self] done in if done, self?.workbench === bench { self?.closeProject() } }
+        }
         workbench = nil
         defaults.removeObject(forKey: Self.projectKey)
         // The project lives on in the runtime. The window is the home orchestrator's again.

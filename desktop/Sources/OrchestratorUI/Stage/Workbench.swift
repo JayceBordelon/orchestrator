@@ -562,7 +562,57 @@ final class Workbench: ObservableObject {
         offText = offText.filter { watcher?.knownText($0.key) != nil }
     }
 
-    func closeActive() { if let active { close(active) } }
+    func closeActive() { if let active { shut(active) } }
+
+    // MARK: Nothing of his is lost
+
+    /// He closes a tab himself. Text he has not saved is written first, without the
+    /// wait for a quiet second. Where an agent's change waits for his choice the tab
+    /// stays and the bar is pointed at, since writing would decide for him.
+    func shut(_ id: String) {
+        guard dirty.contains(id) else { return close(id) }
+        saveAll(only: [id]) { [weak self] done in if done { self?.close(id) } }
+    }
+
+    /// True while text of his is not on disk.
+    var hasUnsaved: Bool { !dirty.isEmpty }
+
+    /// Writes every unsaved text now: the window closes, the project closes or the app
+    /// ends. `then(true)` once all of it is on disk. False when a file waits for his
+    /// choice between his text and an agent's: that file comes to the front.
+    func saveAll(only: Set<String>? = nil, then: @escaping (Bool) -> Void) {
+        let wanted = dirty.filter { only?.contains($0) ?? true }
+        if let held = wanted.sorted().first(where: { conflicts[$0]?.asks == true }) {
+            if active != held { select(held) }
+            run(.nudge, held)
+            return then(false)
+        }
+        guard let bridge, !wanted.isEmpty else { return then(true) }
+        var left = wanted.count
+        var answered = false
+        let failed = writeFailures.count
+        let finish = { (ok: Bool) in
+            guard !answered else { return }
+            answered = true
+            then(ok)
+        }
+        for path in wanted {
+            bridge.tell(.text(id: path)) { [weak self] reply in
+                if let self, let text = reply.string("text") {
+                    self.save(path, text: text, version: reply.int("version") ?? 0, byKey: false)
+                    self.trace?.note("flushed", ["path": path])
+                }
+                left -= 1
+                if left == 0 { finish((self?.writeFailures.count ?? failed) == failed) }
+            }
+        }
+        // A page that is gone has no text to give. Nothing waits on it for long.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Stage.Motion.rest))
+            if !answered { Log.shared.error("the editor did not give its unsaved text in time: \(wanted.sorted())") }
+            finish(true)
+        }
+    }
 
     func step(_ by: Int) {
         guard let active, let at = tabs.firstIndex(where: { $0.id == active }), tabs.count > 1 else { return }

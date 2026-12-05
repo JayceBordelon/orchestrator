@@ -60,6 +60,48 @@ final class StageEditTests: XCTestCase {
         story.expect(rig.ask(.state(id: path)).values["flag"] is NSNull || rig.ask(.state(id: path)).values["flag"] == nil, "and has no flag", actual: "a flag")
     }
 
+    /// UX-1: the window closed within a second of his last key lost the text.
+    func testClosingRightAfterTypingWritesHisTextFirstAndLosesNothing() throws {
+        let story = Story()
+        let (rig, root, path) = try rig(story)
+        defer { rig.close() }
+        story.given("he types in types.ts and closes the window at once, before the editor saves by itself")
+        type(rig, path, "// mine\n")
+        story.expect(disk(path), Self.original, "the disk still has the old text")
+        story.expect(rig.bench.hasUnsaved, true, "the window knows that text of his is not saved")
+        story.when("the window is asked to close")
+        var closed: Bool?
+        let asked = Date()
+        rig.bench.saveAll { closed = $0 }
+        story.wait(for: "the answer that the window may close", seconds: 3) { closed != nil }
+        story.note("his text was on disk \(Int(Date().timeIntervalSince(asked) * 1000)) ms after the close was asked")
+        story.expect(closed, true, "it may close")
+        story.expect(disk(path), "// mine\n" + Self.original, "his text is on disk before it does")
+        story.when("he types in a second file and closes its tab at once")
+        let other = root.appendingPathComponent("src/format.ts").path
+        rig.open("src/format.ts")
+        _ = rig.ask(.focus)
+        type(rig, other, "// his\n")
+        rig.bench.shut(other)
+        story.wait(for: "the tab to close", seconds: 3) { !rig.bench.tabs.contains { $0.id == other } }
+        story.expect(disk(other).hasPrefix("// his\n"), "his text of the closed tab is on disk", actual: disk(other))
+        story.when("he types again, an agent writes the same file, and the window is asked to close")
+        rig.bench.select(path)
+        _ = rig.ask(.focus)
+        type(rig, path, "// more ")
+        let theirs = "export type Item = { name: string };\n"
+        rig.model.workbench?.heard([StageLiveTests.edited(1, "w1:p2", path)])
+        try write(path, theirs)
+        story.wait(for: "the bar to come up", seconds: 5) { rig.bench.conflicts[path]?.asks == true }
+        closed = nil
+        rig.bench.saveAll { closed = $0 }
+        story.wait(for: "the answer", seconds: 3) { closed != nil }
+        story.expect(closed, false, "the window stays: writing would decide between his text and the agent's for him")
+        story.expect(rig.bench.nudged, path, "and the bar is pointed at")
+        story.expect(disk(path), theirs, "the agent's text was not written over")
+        story.expect(editor(rig, path).contains("// more "), "his text is still in the editor", actual: editor(rig, path))
+    }
+
     func testAnAgentWritesAFileHeHasUnsavedTextInAndTheBarLetsHimSeeTakeOrKeep() throws {
         let story = Story()
         let (rig, _, path) = try rig(story)

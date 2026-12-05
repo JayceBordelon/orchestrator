@@ -354,7 +354,7 @@ struct TabBar: View {
                         TabView(
                             id: tab.id, name: tab.name, path: bench.project.relative(tab.id), isShown: tab.id == bench.active,
                             isDirty: bench.dirty.contains(tab.id), marks: bench.live, lane: bench.laneLabels[tab.id],
-                            select: { bench.select(tab.id) }, close: { bench.close(tab.id) })
+                            select: { bench.select(tab.id) }, close: { bench.shut(tab.id) })
                             .id(tab.id)
                             .transition(.move(edge: .trailing).combined(with: .opacity))
                     }

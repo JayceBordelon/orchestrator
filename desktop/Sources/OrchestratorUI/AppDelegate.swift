@@ -160,6 +160,34 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     /// The model of a window: its project's, or the home one.
     private func model(of window: NSWindow?) -> AppModel { windows?.site(of: window)?.model ?? home }
 
+    /// A window with text of his that is not on disk writes it first, then closes.
+    public func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard let bench = model(of: sender).workbench, bench.hasUnsaved else { return true }
+        bench.saveAll { [weak sender] done in if done { sender?.close() } }
+        return false
+    }
+
+    /// Every window's unsaved text, before the app ends.
+    private var unsavedBenches: [Workbench] {
+        ([home.workbench] + (windows?.sites.map(\.model.workbench) ?? [])).compactMap { $0 }.filter(\.hasUnsaved)
+    }
+
+    /// Writes what is unsaved in every window, then lets the app end. A file that waits
+    /// for his choice keeps the app open, with that file in front.
+    private func endAfterSaving(_ benches: [Workbench]) -> NSApplication.TerminateReply {
+        guard !benches.isEmpty else { return .terminateNow }
+        var left = benches.count
+        var all = true
+        for bench in benches {
+            bench.saveAll { done in
+                all = all && done
+                left -= 1
+                if left == 0 { NSApp.reply(toApplicationShouldTerminate: all) }
+            }
+        }
+        return .terminateLater
+    }
+
     public func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
         // A project's window ends what it held. Its sessions live on in the runtime.
@@ -171,10 +199,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     public func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
         // Logging out or shutting down must not be held up by a question.
         let event = NSAppleEventManager.shared().currentAppleEvent
-        if event?.attributeDescriptor(forKeyword: kAEQuitReason) != nil { return .terminateNow }
+        if event?.attributeDescriptor(forKeyword: kAEQuitReason) != nil { return endAfterSaving(unsavedBenches) }
         let defaults = UserDefaults.standard
         guard !defaults.bool(forKey: "quitWithoutAsking"), store.phase == .live, !TestRun.isOn else {
-            return .terminateNow
+            return endAfterSaving(unsavedBenches)
         }
         let alert = NSAlert()
         alert.messageText = "Quit \(Identity.productName)?"
@@ -188,7 +216,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if answer == .alertFirstButtonReturn, alert.suppressionButton?.state == .on {
             defaults.set(true, forKey: "quitWithoutAsking")
         }
-        return answer == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+        return answer == .alertFirstButtonReturn ? endAfterSaving(unsavedBenches) : .terminateCancel
     }
 
     static func quitText(working: Int, waiting: Int, all: Int) -> String {
