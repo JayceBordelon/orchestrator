@@ -169,3 +169,77 @@ final class LiveStackTests: XCTestCase {
         XCTAssertFalse(FreePort.answers(port ?? 1))
     }
 }
+
+/// A full stack workspace like the demo app: Node from .nvmrc, the root's dev script with
+/// WEB_PORT and API_PORT, Vite 8's lock.
+final class LiveFullStackTests: XCTestCase {
+    let folder = LiveStackTests.fixtures.appendingPathComponent("fullstack")
+
+    func stack() throws -> LiveStack { try StackDetector.detect(folder).get() }
+
+    func testTheWorkspacesOwnDevScriptStartsWebAndAPIOnTheirPorts() throws {
+        let stack = try stack()
+        XCTAssertEqual(stack.root.lastPathComponent, "web")
+        XCTAssertEqual(stack.framework, .vite)
+        XCTAssertEqual(stack.workspaceDev?.lastPathComponent, "fullstack", "scripts/dev.mjs names WEB_PORT")
+        let tools = FileManager.default.temporaryDirectory.appendingPathComponent("live-tools-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tools) }
+        try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
+        try "#!/bin/sh\n".write(to: tools.appendingPathComponent("npm"), atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tools.appendingPathComponent("npm").path)
+        let command = try DevCommand.make(stack, port: 41000, apiPort: 41001, environment: ["PATH": tools.path, "PORT": "3000"]).get()
+        XCTAssertEqual(command.arguments, ["run", "dev"])
+        XCTAssertEqual(command.directory.lastPathComponent, "fullstack")
+        XCTAssertEqual(command.environment["WEB_PORT"], "41000")
+        XCTAssertEqual(command.environment["API_PORT"], "41001")
+        XCTAssertNil(command.environment["PORT"], "a PORT of the shell would reach the API")
+        XCTAssertEqual(command.url.absoluteString, "http://127.0.0.1:41000/")
+        // A package that is not in such a workspace runs its own script.
+        XCTAssertNil(try StackDetector.detect(LiveStackTests.fixtures.appendingPathComponent("monorepo")).get().workspaceDev, "turbo dev names no port")
+    }
+
+    func testTheNodeOfNvmrcIsPutFirstOnThePath() throws {
+        let stack = try stack()
+        let need = try XCTUnwrap(NodeVersion.need(stack.root, top: folder))
+        XCTAssertEqual(need.major, 24)
+        XCTAssertEqual(need.least, NodeVersion.Version(22, 22))
+        let installed: [(NodeVersion.Version, String)] = [
+            (.init(20, 19, 3), "/n/20/bin"), (.init(24, 6, 0), "/n/24.6/bin"), (.init(24, 14, 0), "/n/24.14/bin"), (.init(22, 13, 0), "/n/22/bin"),
+        ]
+        let env = try NodeVersion.environment(for: stack, ["PATH": "/usr/bin"], installed: installed).get()
+        XCTAssertEqual(env["PATH"], "/n/24.14/bin:/usr/bin", "the newest 24")
+        let none = NodeVersion.environment(for: stack, ["PATH": "/nowhere"], installed: [(.init(20, 19, 3), "/n/20/bin")])
+        XCTAssertEqual(none.map { _ in "" }, .failure(.notInstalled(need)))
+        XCTAssertEqual(
+            NodeVersion.Miss.notInstalled(need).words,
+            "This app needs Node 24 (22.22 or newer), from .nvmrc, and that is not installed on this Mac. nvm install 24 would install it.")
+        // An app that asks for nothing keeps the PATH it has.
+        let plain = try StackDetector.detect(LiveStackTests.fixtures.appendingPathComponent("vite-react")).get()
+        XCTAssertEqual(try NodeVersion.environment(for: plain, ["PATH": "/x"], installed: installed).get()["PATH"], "/x")
+    }
+
+    func testRoutesOfARouteObjectTreeWithLayouts() throws {
+        let map = RouteMap(stack: try stack())
+        let routes = map.root.appendingPathComponent("src/routes")
+        XCTAssertEqual(map.route(for: routes.appendingPathComponent("root.tsx"), current: "/standup"), .anywhere, "the root layout is on every page")
+        XCTAssertEqual(map.route(for: routes.appendingPathComponent("standup.tsx"), current: "/"), .path("/standup"))
+        XCTAssertEqual(map.route(for: routes.appendingPathComponent("task.tsx")), .pattern("/tasks/:id"))
+        XCTAssertEqual(map.route(for: routes.appendingPathComponent("board.tsx"), current: "/"), .anywhere)
+    }
+
+    func testAViteServerOfTheAgentIsFoundByItsLock() throws {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("live-lock-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let lock = scratch.appendingPathComponent("node_modules/.vite/lock")
+        try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
+        let record: [String: Any] = ["command": "dev", "pid": Int(getpid()), "urls": ["local": ["http://127.0.0.1:5174/"], "network": []]]
+        try JSONSerialization.data(withJSONObject: record).write(to: lock.appendingPathComponent("abc.json"))
+        XCTAssertEqual(ViteLock.running(in: [scratch])?.absoluteString, "http://127.0.0.1:5174/")
+        let dead: [String: Any] = ["command": "dev", "pid": 999_999, "urls": ["local": ["http://127.0.0.1:1/"]]]
+        try JSONSerialization.data(withJSONObject: dead).write(to: lock.appendingPathComponent("abc.json"))
+        XCTAssertNil(ViteLock.running(in: [scratch]), "a record of a process that ended is no server")
+        var output = ServerOutput(root: scratch)
+        output.take("error when starting dev server:\nError: Found another Vite dev process for this project at http://localhost:5173/ (PID 4242).\n")
+        XCTAssertEqual(output.otherServer?.absoluteString, "http://localhost:5173/")
+    }
+}

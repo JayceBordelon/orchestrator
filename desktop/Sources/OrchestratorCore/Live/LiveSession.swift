@@ -1,24 +1,6 @@
 import Combine
 import Foundation
 
-/// A file an agent changed, as the agent's window hands it to its panes. The window's
-/// seam (`Stage/AgentPanes.swift`) gives these, and a test can too.
-public struct LiveChange: Equatable, Sendable {
-    public enum Kind: String, Equatable, Sendable { case created, modified, deleted, renamed }
-
-    public let path: URL
-    public let kind: Kind
-    public let agent: String?
-    public let time: Date
-
-    public init(path: URL, kind: Kind = .modified, agent: String? = nil, time: Date = Date()) {
-        self.path = path
-        self.kind = kind
-        self.agent = agent
-        self.time = time
-    }
-}
-
 /// The live preview of one agent's folder: its stack, its dev server, where the preview
 /// should be, and what it should mark. The Preview pane draws it and tells it where the
 /// page is, and nothing in here knows a view.
@@ -49,12 +31,12 @@ public final class LiveSession: ObservableObject {
 
         public let id: Int
         public let kind: Kind
-        public let change: LiveChange?
+        public let change: AgentChange?
     }
 
     public let agent: String
     public let folder: URL
-    @Published public private(set) var phase: Phase = .reading
+    @Published public internal(set) var phase: Phase = .reading
     @Published public private(set) var stack: LiveStack?
     /// The newest step for the page.
     @Published public private(set) var request: Request?
@@ -64,7 +46,7 @@ public final class LiveSession: ObservableObject {
     @Published public private(set) var problems: [LiveProblem] = []
     /// Where the page is (path, query and fragment), as the page says.
     @Published public private(set) var current: String?
-    @Published public private(set) var tail: [String] = []
+    @Published public internal(set) var tail: [String] = []
 
     public private(set) var server: DevServer?
     private var map: RouteMap?
@@ -93,30 +75,44 @@ public final class LiveSession: ObservableObject {
 
     public var logFile: URL? { server?.logFile }
 
-    /// Reads the folder and starts its dev server. `near` is a file the agent changed,
-    /// which picks the package in a monorepo.
-    public func start(near: URL? = nil) {
-        guard server == nil, stack == nil || phase == .stopped else { return }
+    /// Reads the folder: its stack and routes, and starts nothing. Nil where there is
+    /// nothing to preview.
+    @discardableResult
+    public func prepare(near: URL? = nil) -> LiveStack? {
+        if let stack { return stack }
         switch StackDetector.detect(folder, near: near) {
         case let .failure(miss):
             phase = .nothing(miss.words)
+            return nil
         case let .success(stack):
             self.stack = stack
             map = RouteMap(stack: stack)
-            if stack.framework == .staticHTML {
-                phase = .running(stack.root.appendingPathComponent("index.html"))
-                return
-            }
-            let server = DevServer(stack: stack, logFile: logFolder.appendingPathComponent("\(Self.fileName(agent, stack.root)).log"), environment: environment)
-            self.server = server
-            server.$phase.sink { [weak self] in self?.serverPhase($0) }.store(in: &watches)
-            server.$problem.sink { [weak self] in
-                self?.buildProblem = $0
-                self?.publishProblems()
-            }.store(in: &watches)
-            server.$tail.sink { [weak self] in self?.tail = $0 }.store(in: &watches)
-            server.start()
+            return stack
         }
+    }
+
+    /// Reads the folder and starts its dev server. `near` is a file the agent changed,
+    /// which picks the package in a monorepo.
+    public func start(near: URL? = nil) {
+        guard server == nil else { return }
+        if phase == .stopped {
+            stack = nil
+            map = nil
+        }
+        guard let stack = prepare(near: near) else { return }
+        if stack.framework == .staticHTML {
+            phase = .running(stack.root.appendingPathComponent("index.html"))
+            return
+        }
+        let server = DevServer(stack: stack, logFile: logFolder.appendingPathComponent("\(Self.fileName(agent, stack.root)).log"), environment: environment)
+        self.server = server
+        server.$phase.sink { [weak self] in self?.serverPhase($0) }.store(in: &watches)
+        server.$problem.sink { [weak self] in
+            self?.buildProblem = $0
+            self?.publishProblems()
+        }.store(in: &watches)
+        server.$tail.sink { [weak self] in self?.tail = $0 }.store(in: &watches)
+        server.start()
     }
 
     /// Ends the dev server: the window closed or the agent ended.
@@ -168,15 +164,24 @@ public final class LiveSession: ObservableObject {
 
     public func go(_ path: String) { ask(.go(path), change: nil) }
 
+    /// Whether a change is the preview's to show: a file of the app the browser shows.
+    /// Asks nothing of the page and starts nothing.
+    public func claims(_ change: AgentChange) -> Bool {
+        prepare()
+        guard change.kind != .removed, let map else { return false }
+        return map.route(for: URL(fileURLWithPath: change.path), current: current).isFrontend
+    }
+
     /// An agent changed a file. A file the browser shows brings the preview forward,
     /// goes to its route where that can be told, and marks what changes in the page.
     @discardableResult
-    public func take(_ change: LiveChange) -> LiveRoute {
-        if stack == nil, server == nil, phase == .reading || isNothing { start(near: change.path) }
+    public func take(_ change: AgentChange) -> LiveRoute {
+        let file = URL(fileURLWithPath: change.path)
+        if server == nil, phase == .reading || isNothing { start(near: file) }
         guard let map else { return .none }
-        let name = change.path.lastPathComponent
+        let name = file.lastPathComponent
         if name.hasPrefix("routes.") || name.hasPrefix("router.") || name.hasPrefix("App.") { map.forget() }
-        let route = change.kind == .deleted ? LiveRoute.none : map.route(for: change.path, current: current)
+        let route = change.kind == .removed ? LiveRoute.none : map.route(for: file, current: current)
         guard route.isFrontend else { return route }
         front += 1
         // A runtime error may be what this change fixed: the page says it again if not.
@@ -197,7 +202,7 @@ public final class LiveSession: ObservableObject {
 
     private var isNothing: Bool { if case .nothing = phase { true } else { false } }
 
-    private func ask(_ kind: Request.Kind, change: LiveChange?) {
+    private func ask(_ kind: Request.Kind, change: AgentChange?) {
         requests += 1
         request = Request(id: requests, kind: kind, change: change)
     }

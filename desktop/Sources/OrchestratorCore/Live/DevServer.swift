@@ -96,8 +96,21 @@ public final class DevServer: ObservableObject {
 
     // MARK: Steps
 
+    /// Shows a server that is not ours (the agent's own). It is not ended by us.
+    private func borrow(_ url: URL) {
+        write("[orchestrator] the agent's own dev server runs at \(url.absoluteString), the preview shows it\n")
+        borrowed = url
+        phase = .running(url)
+    }
+
+    /// The address of the agent's own server where the preview shows that one.
+    public private(set) var borrowed: URL?
+
     private func install() {
-        let env = environment()
+        guard case let .success(env) = NodeVersion.environment(for: stack, environment()) else {
+            if case let .failure(miss) = NodeVersion.environment(for: stack, environment()) { phase = .failed(miss.words) }
+            return
+        }
         switch DevCommand.install(stack, environment: env) {
         case let .failure(miss):
             phase = .failed(miss.words)
@@ -123,7 +136,19 @@ public final class DevServer: ObservableObject {
             return
         }
         self.port = port
-        switch DevCommand.make(stack, port: port, environment: environment()) {
+        // The agent's own Vite server of this checkout is shown rather than a second one.
+        if let url = ViteLock.running(in: [stack.root, stack.installRoot]) {
+            borrow(url)
+            return
+        }
+        let env: [String: String]
+        switch NodeVersion.environment(for: stack, environment()) {
+        case let .failure(miss):
+            phase = .failed(miss.words)
+            return
+        case let .success(found): env = found
+        }
+        switch DevCommand.make(stack, port: port, environment: env) {
         case let .failure(miss):
             phase = .failed(miss.words)
         case let .success(command):
@@ -189,6 +214,11 @@ public final class DevServer: ObservableObject {
         waiting?.cancel()
         try? FileManager.default.removeItem(at: pidFile)
         write("[orchestrator] ended with \(code)\n")
+        // Vite said another server of this checkout runs: that one is shown.
+        if let other = output.otherServer {
+            borrow(other)
+            return
+        }
         // A port taken between choosing and binding: a new port at once, no crash counted.
         if output.portTaken, Date().timeIntervalSince(startedAt) < 15 {
             launch()

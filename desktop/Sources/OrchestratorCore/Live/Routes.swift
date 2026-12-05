@@ -465,7 +465,15 @@ public final class RouteMap {
             for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 guard let a = Range(match.range(at: 1), in: text), let b = Range(match.range(at: 2), in: text) else { continue }
                 let (path, name) = index % 2 == 0 ? (String(text[a]), String(text[b])) : (String(text[b]), String(text[a]))
-                if let target = named[name] { out.append((target, route(path))) }
+                guard let target = named[name] else { continue }
+                // An object route with children is a layout of what is under it.
+                let after = text[Range(match.range, in: text)!.upperBound...].prefix(400)
+                if index >= 2, after.range(of: #"^[^{}]*children\s*:"#, options: .regularExpression) != nil {
+                    let clean = LiveRoute.normalize(path)
+                    out.append((target, clean == "/" ? .anywhere : .section(clean)))
+                } else {
+                    out.append((target, route(path)))
+                }
             }
         }
         // { path: "/about", lazy: () => import("./routes/about") }

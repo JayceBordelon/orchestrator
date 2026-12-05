@@ -73,7 +73,11 @@ enum PreviewScript {
             pending.add(node);
           }
         }
-        if (pending.size && !frame) frame = requestAnimationFrame(draw);
+        if (pending.size && !frame) {
+          frame = requestAnimationFrame(draw);
+          // A page the system holds back (its window covered) gets no frame: a timer draws then.
+          setTimeout(() => { if (frame) { cancelAnimationFrame(frame); draw(); } }, 120);
+        }
       });
       const visible = (element) => {
         if (!element.getBoundingClientRect) return null;

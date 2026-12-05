@@ -61,10 +61,16 @@ public struct LiveStack: Equatable, Sendable {
     public let isInstalled: Bool
     /// The folder the lock file and install belong to (a workspace root in a monorepo).
     public let installRoot: URL
+    /// A workspace root whose own `dev` script starts the whole app (web and API) on the
+    /// ports it is given in `WEB_PORT` and `API_PORT`. It is run there instead of the
+    /// frontend's script, so the frontend has its backend.
+    public internal(set) var workspaceDev: URL?
 
     public init(
-        root: URL, framework: Framework, packageManager: PackageManager?, script: String?, scriptText: String?, isInstalled: Bool, installRoot: URL
+        root: URL, framework: Framework, packageManager: PackageManager?, script: String?, scriptText: String?, isInstalled: Bool, installRoot: URL,
+        workspaceDev: URL? = nil
     ) {
+        self.workspaceDev = workspaceDev
         self.root = root
         self.framework = framework
         self.packageManager = packageManager
@@ -100,6 +106,28 @@ public enum StackDetector {
     /// the one holding `near` (a file it changed) if that is a frontend, else the one
     /// folder of `apps/` or `packages/` that is a frontend, the web looking ones first.
     public static func detect(_ folder: URL, near: URL? = nil) -> Result<LiveStack, LiveStackMiss> {
+        let found = member(folder, near: near)
+        guard case var .success(stack) = found else { return found }
+        let top = folder.resolvingSymlinksInPath()
+        if stack.root.path != top.path, startsWholeApp(top) { stack.workspaceDev = top }
+        return .success(stack)
+    }
+
+    /// Whether a workspace root's `dev` script starts the app on the ports it is given:
+    /// the script, or the file of node it runs, names WEB_PORT.
+    static func startsWholeApp(_ root: URL) -> Bool {
+        guard let json = readJSON(root.appendingPathComponent("package.json")), let scripts = json["scripts"] as? [String: String],
+            let dev = scripts["dev"]
+        else { return false }
+        if dev.contains("WEB_PORT") { return true }
+        let words = dev.split(separator: " ").map(String.init)
+        guard words.first == "node", let file = words.dropFirst().first(where: { !$0.hasPrefix("-") }),
+            let text = try? String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)
+        else { return false }
+        return text.contains("WEB_PORT")
+    }
+
+    static func member(_ folder: URL, near: URL? = nil) -> Result<LiveStack, LiveStackMiss> {
         let fm = FileManager.default
         var isFolder: ObjCBool = false
         guard fm.fileExists(atPath: folder.path, isDirectory: &isFolder), isFolder.boolValue else { return .failure(.noFolder) }

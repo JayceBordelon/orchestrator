@@ -1,0 +1,7 @@
+{
+  "name": "fullstack",
+  "private": true,
+  "engines": { "node": ">=22.22" },
+  "workspaces": ["apps/api", "apps/web"],
+  "scripts": { "dev": "node scripts/dev.mjs" }
+}

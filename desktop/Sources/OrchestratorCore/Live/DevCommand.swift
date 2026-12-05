@@ -46,7 +46,7 @@ public struct DevCommand: Equatable, Sendable {
     }
 
     /// What starts `stack` on `port`. `environment` is the login shell's, so PATH has node.
-    public static func make(_ stack: LiveStack, port: Int, environment base: [String: String]) -> Result<DevCommand, Miss> {
+    public static func make(_ stack: LiveStack, port: Int, apiPort: Int? = nil, environment base: [String: String]) -> Result<DevCommand, Miss> {
         guard let script = stack.script, let text = stack.scriptText else { return .failure(.noScript) }
         var environment = base
         environment["PORT"] = "\(port)"
@@ -60,7 +60,19 @@ public struct DevCommand: Equatable, Sendable {
         let bins = [stack.root, stack.installRoot].map { $0.appendingPathComponent("node_modules/.bin").path }
         environment["PATH"] = (bins + [base["PATH"] ?? "/usr/bin:/bin"]).joined(separator: ":")
         let url = URL(string: "http://127.0.0.1:\(port)/")!
-        let ports = portArguments(stack.framework, port: port)
+        // The workspace starts web and API together, each on the port it is given.
+        if let workspace = stack.workspaceDev {
+            let manager = stack.packageManager ?? .npm
+            guard let tool = find(manager.rawValue, path: environment["PATH"] ?? "") else { return .failure(.missingTool(manager.rawValue)) }
+            environment["WEB_PORT"] = "\(port)"
+            environment["API_PORT"] = "\(apiPort ?? FreePort.pick() ?? port + 1)"
+            environment.removeValue(forKey: "PORT")
+            return .success(DevCommand(executable: tool, arguments: manager.run("dev", []), environment: environment, directory: workspace, url: url))
+        }
+        var ports = portArguments(stack.framework, port: port)
+        // Vite 8 refuses a second server in one checkout, and its lock would refuse the
+        // agent's own after ours: the preview's server takes no lock.
+        if [.vite, .svelteKit, .reactRouter, .remix].contains(stack.framework), (viteMajor(stack) ?? 0) >= 8 { ports.append("--bypass-lock") }
         // A plain script ("vite", "next dev --turbopack") is run straight from .bin.
         if let words = plainWords(text), let first = words.first, binaries[first]?.contains(stack.framework) == true,
             let binary = bins.map({ "\($0)/\(first)" }).first(where: { FileManager.default.isExecutableFile(atPath: $0) })
@@ -70,7 +82,7 @@ public struct DevCommand: Equatable, Sendable {
         }
         // Anything else runs through the package manager, with the port after the script.
         let manager = stack.packageManager ?? .npm
-        guard let tool = find(manager.rawValue, path: base["PATH"] ?? "") else { return .failure(.missingTool(manager.rawValue)) }
+        guard let tool = find(manager.rawValue, path: environment["PATH"] ?? "") else { return .failure(.missingTool(manager.rawValue)) }
         return .success(
             DevCommand(executable: tool, arguments: manager.run(script, ports), environment: environment, directory: stack.root, url: url))
     }
@@ -110,6 +122,18 @@ public struct DevCommand: Equatable, Sendable {
             index += 1
         }
         return kept
+    }
+
+    /// The major version of the Vite the app has installed.
+    static func viteMajor(_ stack: LiveStack) -> Int? {
+        for folder in [stack.root, stack.installRoot] {
+            if let json = StackDetector.readJSON(folder.appendingPathComponent("node_modules/vite/package.json")),
+                let version = json["version"] as? String, let major = version.split(separator: ".").first.flatMap({ Int($0) })
+            {
+                return major
+            }
+        }
+        return nil
     }
 
     static func find(_ tool: String, path: String) -> String? {

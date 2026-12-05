@@ -36,6 +36,8 @@ public struct ServerOutput {
     public private(set) var tail: [String] = []
     /// What the server said it listens on, if it said so.
     public private(set) var said: URL?
+    /// Vite 8 said another dev server of this checkout runs, at this address.
+    public private(set) var otherServer: URL?
     /// The server said its port is taken.
     public private(set) var portTaken = false
     private var partial = ""
@@ -49,6 +51,7 @@ public struct ServerOutput {
     public mutating func restart() {
         problem = nil
         portTaken = false
+        otherServer = nil
         said = nil
         block = []
         partial = ""
@@ -76,6 +79,9 @@ public struct ServerOutput {
         if tail.count > Self.tailMost { tail.removeFirst(tail.count - Self.tailMost) }
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         if said == nil, let url = Self.listening(trimmed) { said = url }
+        if trimmed.contains("Found another Vite dev process"), let range = trimmed.range(of: #"https?://[^\s)]+"#, options: .regularExpression) {
+            otherServer = URL(string: String(trimmed[range]))
+        }
         if trimmed.contains("EADDRINUSE") || trimmed.range(of: #"Port \d+ is (in use|already in use)"#, options: .regularExpression) != nil {
             portTaken = true
         }

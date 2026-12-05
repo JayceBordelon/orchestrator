@@ -148,3 +148,56 @@ final class LiveRouteTests: XCTestCase {
         XCTAssertEqual(routes["app/layouts/main.tsx"], .anywhere)
     }
 }
+
+/// What the session asks of the page for each change, without a dev server.
+@MainActor
+final class LiveSessionTests: XCTestCase {
+    func session(_ name: String) throws -> LiveSession {
+        let folder = LiveStackTests.fixtures.appendingPathComponent(name)
+        let session = LiveSession(agent: "p1", folder: folder, logFolder: FileManager.default.temporaryDirectory) { [:] }
+        XCTAssertNotNil(session.prepare())
+        session.phase = .running(URL(string: "http://127.0.0.1:1/")!)
+        return session
+    }
+
+    func change(_ session: LiveSession, _ rel: String, _ kind: AgentChange.Kind = .wrote) -> AgentChange {
+        AgentChange(path: session.folder.appendingPathComponent(rel).path, kind: kind, agent: "builder", pane: "p1")
+    }
+
+    func testAChangeGoesToItsRouteOrMarksWhereThePreviewAlreadyIs() throws {
+        let session = try session("vite-react")
+        session.pageIsAt("/")
+        session.take(change(session, "src/pages/About.tsx"))
+        XCTAssertEqual(session.request?.kind, .go("/about"))
+        XCTAssertEqual(session.front, 1)
+        session.pageIsAt("/about")
+        session.take(change(session, "src/components/Button.tsx"))
+        XCTAssertEqual(session.request?.kind, .mark, "already on /about: the change is marked, not gone to")
+        session.take(change(session, "src/components/Nav.tsx"))
+        XCTAssertEqual(session.request?.kind, .mark, "on every page: marked where it is")
+        let before = session.request?.id
+        session.take(change(session, "package.json"))
+        XCTAssertEqual(session.request?.id, before, "a file no page shows asks nothing")
+        XCTAssertEqual(session.front, 3)
+        XCTAssertFalse(session.claims(change(session, "src/pages/About.tsx", .removed)))
+        XCTAssertTrue(session.claims(change(session, "src/pages/About.tsx")))
+    }
+
+    func testAPageErrorIsKeptUntilTheNextChangeAndTheBuildErrorComesFirst() throws {
+        let session = try session("next-app")
+        let thrown = LiveProblem(source: .page, title: "x is not defined", detail: "")
+        session.pageSaid(thrown)
+        session.pageSaid(thrown)
+        XCTAssertEqual(session.problems, [thrown], "the same error twice is said once")
+        session.take(change(session, "app/page.tsx"))
+        XCTAssertEqual(session.problems, [], "the change may have fixed it, the page says it again if not")
+        XCTAssertFalse(session.claims(change(session, "app/api/users/route.ts")), "a backend route is not the preview's")
+    }
+
+    func testAFolderWithNothingToPreviewSaysSo() {
+        let session = LiveSession(agent: "p1", folder: LiveStackTests.fixtures.appendingPathComponent("library"), logFolder: FileManager.default.temporaryDirectory) { [:] }
+        session.start()
+        XCTAssertEqual(session.phase, .nothing("library has no frontend to preview."))
+        XCTAssertNil(session.server)
+    }
+}

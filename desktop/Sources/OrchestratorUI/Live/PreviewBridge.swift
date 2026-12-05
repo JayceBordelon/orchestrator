@@ -15,6 +15,8 @@ final class PreviewBridge: NSObject, ObservableObject, WKScriptMessageHandler, W
     @Published private(set) var failure: String?
     /// The page was drawn at least once.
     @Published private(set) var hasPage = false
+    /// The width the app is looked at in.
+    @Published var device: Live.Device = .full
 
     var onRoute: (String) -> Void = { _ in }
     var onProblem: (LiveProblem) -> Void = { _ in }
@@ -23,6 +25,10 @@ final class PreviewBridge: NSObject, ObservableObject, WKScriptMessageHandler, W
     var onMarked: (Double, Int) -> Void = { _, _ in }
 
     private var base: URL?
+    /// The app's address the page was opened on, so a pane drawn again does not load it again.
+    private(set) var opened: URL?
+
+    func forget() { opened = nil }
     private var watches: Set<AnyCancellable> = []
 
     /// Holds the bridge weakly, as the web view keeps its handler for good.
@@ -68,6 +74,7 @@ final class PreviewBridge: NSObject, ObservableObject, WKScriptMessageHandler, W
     /// Shows the app at `url`. A file URL is a static page, read from its folder only.
     func open(_ url: URL, path: String? = nil) {
         failure = nil
+        opened = url
         if url.isFileURL {
             base = url.deletingLastPathComponent()
             let target = path.flatMap { $0 == "/" ? nil : base?.appendingPathComponent(String($0.dropFirst())) } ?? url
@@ -160,13 +167,17 @@ final class PreviewBridge: NSObject, ObservableObject, WKScriptMessageHandler, W
         // A file of the app named in the stack (its own, not node_modules or the dev server's).
         var place: (String, Int?)?
         let lines = [file.map { "\($0):\(line ?? 0)" } ?? ""] + (stack ?? "").components(separatedBy: .newlines)
+        let shape = try? NSRegularExpression(pattern: #"/((?:src|app|pages|components|routes|lib)/[^\s?:)]+)(?:\?[^\s:)]*)?:(\d+)"#)
         for entry in lines {
-            guard let range = entry.range(of: #"(/(?:src|app|pages|components|routes|lib)/[^\s?:)]+)(?:\?[^\s:)]*)?:(\d+)"#, options: .regularExpression) else { continue }
-            let found = String(entry[range])
-            let path = found.split(separator: "?").first.map(String.init) ?? found
-            let parts = path.split(separator: ":")
-            place = (String(parts[0].dropFirst()), parts.count > 1 ? Int(parts[1]) : nil)
+            guard let shape, let match = shape.firstMatch(in: entry, range: NSRange(entry.startIndex..., in: entry)),
+                let path = Range(match.range(at: 1), in: entry), let number = Range(match.range(at: 2), in: entry)
+            else { continue }
+            place = (String(entry[path]), Int(entry[number]))
             break
+        }
+        // A script of another origin only says "Script error.": say that in words.
+        if message == "Script error." {
+            return LiveProblem(source: .page, title: "A script of another origin threw an error it does not show", detail: message)
         }
         var title = firstLine
         if title.hasPrefix("Uncaught ") { title = String(title.dropFirst("Uncaught ".count)) }

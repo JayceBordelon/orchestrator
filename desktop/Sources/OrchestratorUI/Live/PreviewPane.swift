@@ -9,19 +9,25 @@ import SwiftUI
 /// nothing else of the window.
 struct PreviewPane: View {
     @ObservedObject var session: LiveSession
-    @StateObject private var bridge = PreviewBridge()
-    @State private var device: Live.Device = .full
+    @StateObject private var bridge: PreviewBridge
     @State private var showsLog = false
     @State private var route = ""
     @State private var dismissed: [LiveProblem] = []
-    @State private var shownURL: URL?
     @State private var handled = 0
+
+    /// `bridge` is the page's, made here where none is given.
+    init(session: LiveSession, bridge: PreviewBridge? = nil) {
+        self.session = session
+        _bridge = StateObject(wrappedValue: bridge ?? PreviewBridge())
+    }
+
+    private var device: Live.Device { bridge.device }
     @Environment(\.textScale) private var scale
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(spacing: 0) {
-            PreviewHeader(session: session, bridge: bridge, device: $device, showsLog: $showsLog, route: $route)
+            PreviewHeader(session: session, bridge: bridge, showsLog: $showsLog, route: $route)
             Hairline()
             GeometryReader { space in
                 ZStack(alignment: .bottom) {
@@ -94,8 +100,7 @@ struct PreviewPane: View {
     }
 
     private func show(_ url: URL?) {
-        guard let url, url != shownURL else { return }
-        shownURL = url
+        guard let url, url != bridge.opened else { return }
         // The page comes back where it was after the dev server started again.
         bridge.open(url, path: session.current)
     }
@@ -115,7 +120,7 @@ struct PreviewPane: View {
         if bridge.failure != nil, session.url != nil {
             bridge.reload()
         } else {
-            shownURL = nil
+            bridge.forget()
             session.restart()
         }
     }
@@ -125,7 +130,6 @@ struct PreviewPane: View {
 struct PreviewHeader: View {
     @ObservedObject var session: LiveSession
     @ObservedObject var bridge: PreviewBridge
-    @Binding var device: Live.Device
     @Binding var showsLog: Bool
     @Binding var route: String
     @FocusState private var editing: Bool
@@ -148,11 +152,15 @@ struct PreviewHeader: View {
                 .disabled(session.url == nil)
                 .accessibilityLabel("Route")
                 .frame(maxWidth: .infinity)
+            if let stack = session.stack, session.url != nil {
+                SwiftUI.Text(stack.framework.title).font(Stage.tiny(scale)).foregroundStyle(Stage.faint).lineLimit(1).fixedSize()
+                    .padding(.trailing, 4)
+            }
             HeaderButton(symbol: "arrow.clockwise", words: "Reload") { session.reload() }
                 .disabled(session.url == nil)
             Hairline(vertical: true).frame(height: Stage.row * 0.6)
             ForEach(Live.Device.allCases) { item in
-                HeaderButton(symbol: item.symbol, words: item.words, on: device == item) { device = item }
+                HeaderButton(symbol: item.symbol, words: item.words, on: bridge.device == item) { bridge.device = item }
             }
             Hairline(vertical: true).frame(height: Stage.row * 0.6)
             HeaderButton(symbol: "text.alignleft", words: showsLog ? "Hide the server's log" : "Show the server's log", on: showsLog) { showsLog.toggle() }
