@@ -140,10 +140,14 @@ public struct RunReader: Sendable {
             return .begin(TestCase(runner: runner, file: file, title: title, line: line, state: .running))
         case "end":
             let state = TestCase.State(rawValue: object["state"] as? String ?? "") ?? .failed
-            let exchanges = (object["http"] as? [[String: Any]] ?? []).compactMap { item -> HTTPExchange? in
+            var exchanges = (object["http"] as? [[String: Any]] ?? []).compactMap { item -> HTTPExchange? in
                 guard let method = item["method"] as? String, let url = item["url"] as? String else { return nil }
                 return HTTPExchange(method: method, url: url, status: (item["status"] as? NSNumber)?.intValue, statusText: (item["statusText"] as? String).flatMap { $0.isEmpty ? nil : $0 },
                     request: item["request"] as? String, response: item["response"] as? String)
+            }
+            // Playwright's toBeOK says what the server answered.
+            if let message = error?["message"] as? String, let body = Self.responseText(RunnerText.text(message)), let last = exchanges.indices.last {
+                exchanges[last].response = exchanges[last].response ?? body
             }
             var test = TestCase(runner: runner, file: file, title: title, line: line, state: state, seconds: (object["ms"] as? NSNumber).map { $0.doubleValue / 1000 }, exchanges: exchanges)
             if state == .failed { test.failure = failure(error, testFile: file, exchanges: exchanges) }
@@ -153,6 +157,15 @@ public struct RunReader: Sendable {
         default:
             return nil
         }
+    }
+
+    /// The body after "Response text:" in a failure of Playwright's toBeOK.
+    static func responseText(_ message: String) -> String? {
+        guard let start = message.range(of: "Response text:") else { return nil }
+        let rest = message[start.upperBound...]
+        let body = rest.components(separatedBy: "\n\n").first ?? String(rest)
+        let clean = body.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.isEmpty ? nil : clean
     }
 
     func failure(_ error: [String: Any]?, testFile: String, exchanges: [HTTPExchange]) -> TestFailure {

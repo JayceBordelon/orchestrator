@@ -145,7 +145,7 @@ public enum Reporters {
           let m = http.exec(line);
           if (m) { list.push({ method: m[1], url: m[2] }); continue; }
           m = back.exec(line);
-          if (m && list.length && list[list.length - 1].status === undefined) { list[list.length - 1].status = Number(m[1]); list[list.length - 1].statusText = m[2]; }
+          if (m && list.length && list[list.length - 1].status === undefined) { list[list.length - 1].status = Number(m[1]); list[list.length - 1].statusText = m[2].replace(/\s*\+\d+(?:\.\d+)?(?:ms|s|m|h)$/, ''); }
         }
         this.logs.set(test.id, list);
       }

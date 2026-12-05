@@ -27,7 +27,7 @@ enum FailureWords {
             first = String(first.dropFirst(prefix.count))
         }
         // Matcher calls say nothing to a person: say what came instead.
-        if first.hasPrefix("expect(") || first.hasPrefix("assert ") || first.contains("Object.is equality") || first.hasPrefix("expected ") {
+        if first.hasPrefix("expect(") || first.hasPrefix("Expected values to be") || first.hasPrefix("assert ") || first.contains("Object.is equality") || first.hasPrefix("expected ") {
             if first.contains(".toBeOK()"), let status = exchanges.last(where: { $0.status != nil })?.status ?? status(in: message) {
                 return "The request answered \(status) instead of a success."
             }
