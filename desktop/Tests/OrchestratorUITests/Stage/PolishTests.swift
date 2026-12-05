@@ -104,4 +104,20 @@ final class PolishTests: XCTestCase {
         XCTAssertEqual(IconThemeStore.words(SafeZip.Failure.unsafeName("x"), "B"),
                        "The package could not be unpacked safely, so nothing was installed. Choose another theme.")
     }
+
+    /// UX-33: the rail said "It came from OrchestratorDes 95838 < bash 13461 < zsh 13434 <
+    /// claude.exe 71050 < zsh 70788 < orchestrator 35367." Words for a person instead.
+    func testTheRailNamesAProgramNotAProcessChain() {
+        let chain = "OrchestratorDes 95838 < bash 13461 < zsh 13434 < claude.exe 71050 < zsh 70788 < orchestrator 35367"
+        XCTAssertEqual(AppModel.program(chain), "another Orchestrator app, started by Claude Code")
+        XCTAssertEqual(AppModel.program("vim 12 < zsh 11 < orchestrator 10"), "vim")
+        XCTAssertEqual(AppModel.program("node 5 < orchestrator 4"), "a Node program")
+        XCTAssertEqual(AppModel.program("pid 77"), nil)
+        XCTAssertNil(AppModel.program(""))
+        var entry = JournalEntry(seq: 1, atMs: 1, kind: .attached, paneID: "w1:p1")
+        entry.by = chain
+        let sentence = AppModel.told(entry, name: "the orchestrator").sentence
+        XCTAssertEqual(sentence, "Something unknown attached to the terminal of the orchestrator. It came from another Orchestrator app, started by Claude Code.")
+        XCTAssertNil(sentence.range(of: "[0-9]", options: .regularExpression), "no pids")
+    }
 }

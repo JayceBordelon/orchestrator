@@ -244,7 +244,8 @@ public final class AppModel: ObservableObject {
             let failed = Set(self.store.rows.filter { $0.state == .failed }.map(\.id))
             // What the person did themselves is in History only.
             for entry in entries where Self.isShown(entry) {
-                let name = self.store.rows.first { $0.id == entry.paneID }?.name ?? entry.paneID
+                let name = self.store.rows.first { $0.id == entry.paneID }?.name
+                    ?? (entry.paneID == self.store.master?.paneID ? "the orchestrator" : "an agent")
                 self.passed.insert(Self.told(entry, name: name), at: 0)
             }
             // Only two are shown and History keeps them all: the rest is not held for days,
@@ -379,7 +380,38 @@ public final class AppModel: ObservableObject {
 
     private static func by(_ entry: JournalEntry) -> String {
         let by = Text.clean(entry.by ?? "")
-        return by.isEmpty ? " The runtime does not know who." : " It came from \(by)."
+        guard let said = program(by) else { return " The runtime does not know who." }
+        return " It came from \(said)."
+    }
+
+    /// The runtime names a process with what it descends from ("OrchestratorDes 95838 <
+    /// bash 13461 < claude.exe 71050 < orchestrator 35367"). A person reads the program,
+    /// and what started it where that says more, never pids or shells (UX-33).
+    static func program(_ line: String) -> String? {
+        let names = line.components(separatedBy: " < ").compactMap { part -> String? in
+            let words = part.split(separator: " ").filter { !$0.allSatisfy(\.isNumber) && $0 != "pid" }
+            return words.isEmpty ? nil : words.joined(separator: " ")
+        }
+        guard let first = names.first else { return nil }
+        // Shells say nothing, and every pane descends from the runtime itself.
+        let silent: Set<String> = ["sh", "bash", "zsh", "fish", "dash", "login", "tmux", "screen", "env", "sudo", "nohup", "orchestrator", "build"]
+        let starter = names.dropFirst()
+            .first { !silent.contains(($0 as NSString).lastPathComponent.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "-"))) }
+        let program = known(first)
+        guard let starter, known(starter) != program else { return program }
+        return "\(program), started by \(known(starter))"
+    }
+
+    /// A process's name as a person knows the program. The kernel cuts names at 15 letters.
+    static func known(_ name: String) -> String {
+        let plain = (name as NSString).lastPathComponent
+        let lower = plain.lowercased()
+        if lower.hasPrefix("orchestratordes") { return "another \(Identity.productName) app" }
+        if lower == "orchestrator" || lower == "build" { return "the \(Identity.productName.lowercased()) command" }
+        if lower.hasPrefix("claude") { return "Claude Code" }
+        if lower.hasPrefix("node") { return "a Node program" }
+        if lower.hasPrefix("python") { return "a Python program" }
+        return plain
     }
 
     static func passedAnswer(_ entry: JournalEntry, name: String) -> PassedAnswer {
