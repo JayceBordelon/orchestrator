@@ -144,7 +144,9 @@ public final class TestEngine: @unchecked Sendable {
         self.settle = settle
         self.patience = patience
         let safe = agent.map { $0.isLetter || $0.isNumber || $0 == "-" ? $0 : "-" }
-        self.place = place ?? FileManager.default.temporaryDirectory.appendingPathComponent("orch-tests-\(String(safe))-\(UUID().uuidString.prefix(6))")
+        // A short path: a run's TMPDIR holds Unix sockets (tsx makes one), whose paths
+        // may not be longer than 104 bytes, and the user's own temporary folder is deep.
+        self.place = place ?? URL(fileURLWithPath: "/tmp").appendingPathComponent("orch-tests-\(String(safe.prefix(16)))-\(UUID().uuidString.prefix(6))")
         self.queue = DispatchQueue(label: "orchestrator.tests.\(agent)", qos: .utility)
         self.work = DispatchQueue(label: "orchestrator.tests.\(agent).run", qos: .utility)
         self.onState = onState

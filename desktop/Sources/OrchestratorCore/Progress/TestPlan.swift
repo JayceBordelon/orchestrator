@@ -11,6 +11,8 @@ public struct RunStep: Equatable, Sendable {
         case files([String])
         /// These packages of Go, or crates of Rust, by folder or name.
         case packages([String])
+        /// One project of the runner's config, whole (Vitest's `--project`).
+        case project(String)
     }
 
     public var runner: TestRunner
@@ -40,6 +42,11 @@ public enum TestPlanner {
             }.filter { language(of: $0) == language(of: runner.kind) }
             guard !mine.isEmpty else { continue }
             steps.append(unit(runner, mine, facts: facts))
+            // Tests that ask a running server import none of its files: a server change runs them whole.
+            let serves = mine.contains { kinds[$0] == .backend || kinds[$0] == .shared }
+            for project in runner.projects where serves && apiProjects.contains(project.lowercased()) {
+                steps.append(RunStep(runner: runner, scope: .project(project), reason: "The \(project) tests, against a running server"))
+            }
         }
         for runner in runners where runner.role == .e2e {
             let inside = relevant.filter { runner.path.isEmpty || $0.hasPrefix(runner.path + "/") || facts.packages.count > 1 }
@@ -48,6 +55,9 @@ public enum TestPlanner {
         }
         return steps
     }
+
+    /// Names of Vitest projects that test a server over HTTP.
+    static let apiProjects: Set<String> = ["api", "http", "server", "integration", "int", "backend"]
 
     enum Language { case script, python, go, rust, other }
 

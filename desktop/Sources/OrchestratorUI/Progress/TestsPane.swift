@@ -59,7 +59,7 @@ struct TestsPane: View {
                         ForEach(Array(run.problems.enumerated()), id: \.offset) { _, problem in
                             ProblemView(problem: problem, jump: jump).padding(.horizontal, 18).padding(.top, 14)
                         }
-                        ForEach(run.files, id: \.file) { group in
+                        ForEach(Self.failingFirst(run.files), id: \.file) { group in
                             FileGroup(file: group.file, tests: group.tests, opened: $opened, closed: $closed, jump: jump)
                         }
                         ForEach(Array(run.steps.enumerated()), id: \.offset) { _, step in
@@ -80,6 +80,13 @@ struct TestsPane: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Stage.ground)
+    }
+}
+
+extension TestsPane {
+    /// Files with a failure come first, each group keeps its order.
+    static func failingFirst(_ files: [(file: String, tests: [TestCase])]) -> [(file: String, tests: [TestCase])] {
+        files.filter { $0.tests.contains { $0.state == .failed } } + files.filter { !$0.tests.contains { $0.state == .failed } }
     }
 }
 

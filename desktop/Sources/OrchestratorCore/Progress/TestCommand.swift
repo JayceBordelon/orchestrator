@@ -11,6 +11,8 @@ public struct TestCommand: Equatable, Sendable {
     public var directory: String
     public var environment: [String: String]
     public var reading: Reading
+    /// Folders put before the PATH it gets, as the bin of the Node that `.nvmrc` names.
+    public var pathFirst: [String] = []
 
     /// As a person would type it, for the log and the pane.
     public var line: String {
@@ -50,6 +52,7 @@ public struct TestCommand: Equatable, Sendable {
             switch step.scope {
             case .related(let files): arguments += ["related", "--run"] + local(files)
             case .files(let files): arguments += ["run"] + local(files)
+            case .project(let name): arguments += ["run", "--project", name]
             default: arguments += ["run"]
             }
             arguments += ["--reporter=\(reporter ?? "")", "--passWithNoTests", "--watch=false"]
@@ -63,7 +66,9 @@ public struct TestCommand: Equatable, Sendable {
             }
             command.arguments = arguments
         case .playwright:
-            var arguments = node("playwright") + ["test", "--reporter=\(reporter ?? "")"]
+            // The project's own script when it has one: it may set ports and a database first.
+            var arguments = runner.script.map { ["npm", "run", "--silent", $0, "--"] } ?? (node("playwright") + ["test"])
+            arguments += ["--reporter=\(reporter ?? "")"]
             if case .files(let files) = step.scope { arguments += local(files) }
             command.arguments = arguments
             // Playwright writes each API request to the test's output with this on.
@@ -87,7 +92,59 @@ public struct TestCommand: Equatable, Sendable {
             command.reading = .cargoLines
             command.environment["CARGO_TARGET_DIR"] = nil
         }
+        command.pathFirst = NodeVersion.bin(from: directory, root: root).map { [$0] } ?? []
         return command
+    }
+}
+
+/// The Node a project asks for in `.nvmrc` or `.node-version`, among those nvm, fnm or
+/// Homebrew installed. Nil where it names none or that one is not there.
+public enum NodeVersion {
+    public static func wanted(from directory: String, root: String) -> String? {
+        var place = directory
+        while true {
+            for name in [".nvmrc", ".node-version"] {
+                if let text = try? String(contentsOfFile: (place as NSString).appendingPathComponent(name), encoding: .utf8) {
+                    let word = text.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+                    if !word.isEmpty { return word }
+                }
+            }
+            if place == root || place == "/" || !place.hasPrefix(root) { return nil }
+            place = (place as NSString).deletingLastPathComponent
+        }
+    }
+
+    /// Installed Nodes: their version and bin folder.
+    static func installed(home: String = NSHomeDirectory()) -> [(version: [Int], bin: String)] {
+        var found: [(version: [Int], bin: String)] = []
+        let manager = FileManager.default
+        let places: [(String, String)] = [("\(home)/.nvm/versions/node", "bin"), ("\(home)/.local/share/fnm/node-versions", "installation/bin"), ("\(home)/Library/Application Support/fnm/node-versions", "installation/bin")]
+        for (folder, inside) in places {
+            for name in (try? manager.contentsOfDirectory(atPath: folder)) ?? [] {
+                let bin = "\(folder)/\(name)/\(inside)"
+                if manager.isExecutableFile(atPath: bin + "/node") { found.append((numbers(name), bin)) }
+            }
+        }
+        for prefix in ["/opt/homebrew/opt", "/usr/local/opt"] {
+            for name in (try? manager.contentsOfDirectory(atPath: prefix)) ?? [] where name.hasPrefix("node@") {
+                let bin = "\(prefix)/\(name)/bin"
+                if manager.isExecutableFile(atPath: bin + "/node") { found.append((numbers(String(name.dropFirst(5))), bin)) }
+            }
+        }
+        return found
+    }
+
+    static func numbers(_ text: String) -> [Int] {
+        text.trimmingCharacters(in: CharacterSet(charactersIn: "vV")).split(separator: ".").compactMap { Int($0) }
+    }
+
+    /// The newest installed Node that fits what the project names: "24", "v24.6", "22.22.0".
+    public static func bin(from directory: String, root: String, installed: [(version: [Int], bin: String)]? = nil) -> String? {
+        guard let wanted = wanted(from: directory, root: root) else { return nil }
+        let asked = numbers(wanted)
+        guard !asked.isEmpty else { return nil }
+        let fitting = (installed ?? Self.installed()).filter { Array($0.version.prefix(asked.count)) == asked }
+        return fitting.max { $0.version.lexicographicallyPrecedes($1.version) }?.bin
     }
 }
 

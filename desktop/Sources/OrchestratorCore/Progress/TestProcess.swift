@@ -43,7 +43,10 @@ final class TestProcess: @unchecked Sendable {
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
         posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
-        let environment = base.merging(command.environment) { _, new in new }
+        var environment = base.merging(command.environment) { _, new in new }
+        if !command.pathFirst.isEmpty {
+            environment["PATH"] = (command.pathFirst + [environment["PATH"] ?? "/usr/bin:/bin"]).joined(separator: ":")
+        }
         var words: [UnsafeMutablePointer<CChar>?] = ([command.executable] + command.arguments).map { strdup($0) } + [nil]
         var values: [UnsafeMutablePointer<CChar>?] = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer { (words + values).forEach { free($0) } }

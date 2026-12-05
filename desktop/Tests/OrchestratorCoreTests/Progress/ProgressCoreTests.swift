@@ -287,4 +287,34 @@ final class RunReaderTests: XCTestCase {
         XCTAssertEqual(record.tests.map(\.name), ["adds"])
         XCTAssertEqual(record.passed, 1)
     }
+
+    func testAWorkspaceLikeCadenceRunsItsApiProjectAndItsE2eScriptOnItsOwnNode() throws {
+        let scratch = Scratch([
+            ".nvmrc": "24\n",
+            "package.json": #"{"workspaces":["apps/api","apps/web"],"scripts":{"test:unit":"vitest run --project unit","test:e2e":"node scripts/e2e.mjs","test:e2e:json":"node scripts/e2e.mjs --reporter=json"},"devDependencies":{"vitest":"5","@playwright/test":"1"}}"#,
+            "vitest.config.ts": "export default defineConfig({ test: { projects: [ { test: { name: \"unit\" } }, { test: { name: \"api\" } } ] } })",
+            "playwright.config.ts": "export default defineConfig({ testDir: \"e2e\" })",
+            "apps/api/package.json": #"{"name":"@cadence/api","dependencies":{"hono":"4"}}"#,
+            "apps/api/src/routes/tasks.ts": "", "apps/web/package.json": #"{"dependencies":{"react":"19","vite":"8"}}"#, "e2e/board.spec.ts": "",
+        ])
+        let facts = ProjectFacts.read(scratch.root)
+        let runners = TestRunner.detect(facts)
+        XCTAssertEqual(runners.first?.projects, ["unit", "api"])
+        XCTAssertEqual(runners.last?.script, "test:e2e")
+        let steps = TestPlanner.plan(changed: ["apps/api/src/routes/tasks.ts"], facts: facts, runners: runners)
+        XCTAssertEqual(steps.map(\.scope), [.related(["apps/api/src/routes/tasks.ts"]), .project("api"), .all])
+        XCTAssertEqual(TestPlanner.plan(changed: ["apps/web/src/App.tsx"], facts: facts, runners: runners), [])
+        let folder = URL(fileURLWithPath: scratch.root).appendingPathComponent(".run")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let e2e = try TestCommand.make(steps[2], root: scratch.root, folder: folder, events: folder.appendingPathComponent("e"), port: 1)
+        XCTAssertEqual(e2e.arguments.prefix(5), ["npm", "run", "--silent", "test:e2e", "--"])
+        let api = try TestCommand.make(steps[1], root: scratch.root, folder: folder, events: folder.appendingPathComponent("e"), port: 1)
+        XCTAssertTrue(api.arguments.contains("--project"))
+        let installed: [(version: [Int], bin: String)] = [([20, 19, 3], "/n/20"), ([24, 6, 0], "/n/24.6"), ([24, 14, 0], "/n/24.14"), ([22, 22, 0], "/n/22")]
+        XCTAssertEqual(NodeVersion.bin(from: scratch.root + "/apps/api", root: scratch.root, installed: installed), "/n/24.14")
+        scratch.write(".nvmrc", "v22.22\n")
+        XCTAssertEqual(NodeVersion.bin(from: scratch.root, root: scratch.root, installed: installed), "/n/22")
+        scratch.write(".nvmrc", "lts/*\n")
+        XCTAssertNil(NodeVersion.bin(from: scratch.root, root: scratch.root, installed: installed))
+    }
 }

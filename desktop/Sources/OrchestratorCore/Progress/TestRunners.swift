@@ -30,6 +30,9 @@ public struct TestRunner: Equatable, Sendable, Hashable {
     /// The package script that runs it, when there is one.
     public var script: String?
 
+    /// The names of the projects its config declares (Vitest's `projects`).
+    public var projects: [String] = []
+
     public init(kind: Kind, role: Role, path: String, config: String? = nil, script: String? = nil) {
         self.kind = kind
         self.role = role
@@ -69,7 +72,9 @@ public struct TestRunner: Equatable, Sendable, Hashable {
         let vitestConfig = package.file(startingWith: "vitest.config.") ?? package.file(startingWith: "vitest.workspace.")
         let vitestScript = script("(^|[ ;&])vitest\\b")
         if package.has("vitest") || vitestConfig != nil || vitestScript != nil {
-            found.append(TestRunner(kind: .vitest, role: .unit, path: package.path, config: vitestConfig ?? package.file(startingWith: "vite.config."), script: vitestScript))
+            var runner = TestRunner(kind: .vitest, role: .unit, path: package.path, config: vitestConfig ?? package.file(startingWith: "vite.config."), script: vitestScript)
+            runner.projects = vitestProjects(package, config: runner.config)
+            found.append(runner)
         }
         let jestConfig = package.file(startingWith: "jest.config.")
         let jestScript = script("(^|[ ;&])jest\\b")
@@ -77,7 +82,14 @@ public struct TestRunner: Equatable, Sendable, Hashable {
             found.append(TestRunner(kind: .jest, role: .unit, path: package.path, config: jestConfig, script: jestScript))
         }
         let playwrightConfig = package.file(startingWith: "playwright.config.")
-        let playwrightScript = script("playwright +test")
+        // A wrapper the project runs its end to end tests with (ports, a database) is
+        // how they are run here too.
+        let playwrightScript = script("playwright +test") ?? package.scripts.keys.filter { name in
+            let lower = name.lowercased()
+            let body = package.scripts[name] ?? ""
+            return (lower.contains("e2e") || lower.contains("playwright")) && !lower.contains("json") && !lower.contains("ui") && !lower.contains("debug")
+                && !body.contains("--reporter") && !body.contains("vitest")
+        }.sorted { ($0.count, $0) < ($1.count, $1) }.first
         if package.has("@playwright/test") || playwrightConfig != nil || playwrightScript != nil {
             found.append(TestRunner(kind: .playwright, role: .e2e, path: package.path, config: playwrightConfig, script: playwrightScript))
         }
@@ -86,6 +98,20 @@ public struct TestRunner: Equatable, Sendable, Hashable {
             found.append(TestRunner(kind: .nodeTest, role: .unit, path: package.path, script: nodeScript))
         }
         return found
+    }
+
+    /// The names in a Vitest config's projects, read from its text.
+    static func vitestProjects(_ package: ProjectFacts.Package, config: String?) -> [String] {
+        guard let config, let root = package.root,
+            let text = try? String(contentsOfFile: (root as NSString).appendingPathComponent(config), encoding: .utf8),
+            text.contains("projects") || text.contains("workspace")
+        else { return [] }
+        let regex = try! NSRegularExpression(pattern: "\\bname\\s*:\\s*['\"`]([\\w:.-]+)['\"`]")
+        var names: [String] = []
+        for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            if let range = Range(match.range(at: 1), in: text), !names.contains(String(text[range])) { names.append(String(text[range])) }
+        }
+        return names
     }
 
     static func hasPythonTests(_ root: String, _ path: String) -> Bool {

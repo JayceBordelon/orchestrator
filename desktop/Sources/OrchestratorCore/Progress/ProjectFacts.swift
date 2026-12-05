@@ -15,6 +15,8 @@ public struct ProjectFacts: Equatable, Sendable {
         public var scripts: [String: String] = [:]
         /// The files directly in the package's folder.
         public var files: Set<String> = []
+        /// The package's folder, whole.
+        public var root: String?
 
         public init(language: Language, path: String, name: String, dependencies: Set<String> = [], scripts: [String: String] = [:], files: Set<String> = []) {
             self.language = language
@@ -79,7 +81,9 @@ public struct ProjectFacts: Equatable, Sendable {
                 dependencies.formUnion((object[key] as? [String: Any])?.keys ?? [String: Any]().keys)
             }
             let scripts = (object["scripts"] as? [String: String]) ?? [:]
-            found.append(Package(language: .node, path: relative, name: object["name"] as? String ?? base, dependencies: dependencies, scripts: scripts, files: files))
+            var package = Package(language: .node, path: relative, name: object["name"] as? String ?? base, dependencies: dependencies, scripts: scripts, files: files)
+            package.root = folder
+            found.append(package)
         }
         let python = [text("pyproject.toml"), text("requirements.txt"), text("requirements-dev.txt"), text("setup.cfg"), text("Pipfile")].compactMap { $0 }
         if !python.isEmpty || files.contains("pytest.ini") || files.contains("conftest.py") {
