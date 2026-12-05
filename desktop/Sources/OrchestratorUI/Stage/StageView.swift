@@ -108,10 +108,30 @@ struct StageView: View {
     static func widths(window: CGFloat, tree: Double, rail: Double, treeShown: Bool, railShown: Bool) -> (tree: CGFloat, rail: CGFloat) {
         var treeWide = treeShown ? min(max(CGFloat(tree), Stage.treeLeast), Stage.treeMost) : 0
         var railWide = railShown ? min(max(CGFloat(rail), Stage.railLeast), Stage.railMost) : 0
-        if window < Stage.narrow { treeWide = 0 }
-        let over = treeWide + railWide + Stage.editorLeast - window
-        if over > 0, railWide > 0 { railWide = max(railWide - over, min(Stage.railLeast, max(window - Stage.editorLeast, 0))) }
-        if treeWide + railWide + Stage.editorLeast > window { treeWide = 0 }
+        // The editor is what the window is for: it keeps its share before the sides keep
+        // theirs. The rail gives first down to its least, then the tree, then the tree
+        // goes, and only then the rail gives more.
+        let least = max(Stage.editorLeast, (window * Stage.editorShare).rounded())
+        // A narrow window has no tree, and its rail is as narrow as a rail can be.
+        if window < Stage.narrow {
+            treeWide = 0
+            railWide = min(railWide, Stage.railLeast)
+        }
+        var over = treeWide + railWide + least - window
+        if over > 0, railWide > Stage.railLeast {
+            let given = min(over, railWide - Stage.railLeast)
+            railWide -= given
+            over -= given
+        }
+        if over > 0, treeWide > Stage.treeLeast {
+            let given = min(over, treeWide - Stage.treeLeast)
+            treeWide -= given
+            over -= given
+        }
+        if over > 0, treeWide > 0 {
+            over -= treeWide
+            treeWide = 0
+        }
         if railWide + Stage.editorLeast > window { railWide = max(window - Stage.editorLeast, 0) }
         return (treeWide, railWide)
     }
@@ -346,40 +366,199 @@ struct EditorHost: NSViewRepresentable {
     }
 }
 
+/// How wide the tabs are together, against the room they have.
+private struct TabsWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
 /// The open files, one tab each. The one that is shown has the editor's own ground.
+/// What stands beside the tabs has room of its own, so no tab is ever under it, and
+/// where the tabs are wider than their room both edges fade to say that there are more.
 struct TabBar: View {
     @ObservedObject var bench: Workbench
     @Environment(\.textScale) private var scale
     @Environment(\.mayEase) private var mayEase
+    @State private var content: CGFloat = 0
 
     var body: some View {
-        ScrollViewReader { reader in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) {
-                    ForEach(bench.tabs) { tab in
-                        TabView(
-                            id: tab.id, name: tab.name, path: bench.project.relative(tab.id), isShown: tab.id == bench.active,
-                            isDirty: bench.dirty.contains(tab.id), marks: bench.live, lane: bench.laneLabels[tab.id],
-                            select: { bench.select(tab.id) }, close: { bench.shut(tab.id) })
-                            .id(tab.id)
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
+        HStack(spacing: 0) {
+            GeometryReader { room in
+                let overflows = content > room.size.width + 1
+                ScrollViewReader { reader in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 0) {
+                            ForEach(bench.tabs) { tab in
+                                TabView(
+                                    id: tab.id, name: tab.name, path: bench.project.relative(tab.id), isShown: tab.id == bench.active,
+                                    isDirty: bench.dirty.contains(tab.id), marks: bench.live, lane: bench.laneLabels[tab.id], isGone: tab.gone,
+                                    select: { bench.select(tab.id) }, close: { bench.shut(tab.id) })
+                                    .id(tab.id)
+                                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                            }
+                        }
+                        // A tab that opens comes in from the side, one that closes goes, and the
+                        // others move to their places.
+                        .eased(Stage.Motion.panel, value: bench.tabs.map(\.id))
+                        .background(GeometryReader { Theme.clear.preference(key: TabsWidthKey.self, value: $0.size.width) })
+                    }
+                    .onPreferenceChange(TabsWidthKey.self) { content = $0 }
+                    .onChange(of: bench.active) { _, id in
+                        guard let id else { return }
+                        // In the middle, so the shown tab is whole and its neighbours are seen.
+                        withAnimation(Stage.Motion.ease(Stage.Motion.panel, reduced: !mayEase)) { reader.scrollTo(id, anchor: .center) }
+                    }
+                    .onChange(of: bench.tabs.count) { _, _ in
+                        guard let id = bench.active else { return }
+                        withAnimation(Stage.Motion.ease(Stage.Motion.panel, reduced: !mayEase)) { reader.scrollTo(id, anchor: .center) }
                     }
                 }
-                // A tab that opens comes in from the side, one that closes goes, and the
-                // others move to their places.
-                .eased(Stage.Motion.panel, value: bench.tabs.map(\.id))
+                // More tabs than fit: the edges fade, so it shows that the row goes on.
+                .mask(HStack(spacing: 0) {
+                    LinearGradient(colors: [Theme.black.opacity(overflows ? 0 : 1), Theme.black], startPoint: .leading, endPoint: .trailing).frame(width: Stage.tabFade)
+                    Theme.black
+                    LinearGradient(colors: [Theme.black, Theme.black.opacity(overflows ? 0 : 1)], startPoint: .leading, endPoint: .trailing).frame(width: Stage.tabFade)
+                })
+                .probe(overflows ? "tabs-more" : "tabs-fit")
             }
-            .onChange(of: bench.active) { _, id in
-                guard let id else { return }
-                withAnimation(Stage.Motion.ease(Stage.Motion.panel, reduced: !mayEase)) { reader.scrollTo(id) }
-            }
+            .frame(height: Stage.tabs)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Open files")
+            ChangesControl(bench: bench, marks: bench.live).padding(.leading, 4)
+            FollowControl(bench: bench).padding(.trailing, 6)
         }
         .frame(height: Stage.tabs)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Open files")
-        .overlay(alignment: .trailing) { FollowControl(bench: bench).padding(.trailing, 6) }
         .background(Stage.chrome)
+    }
+}
+
+/// What the agents changed here, and what git says changed since the last commit. It
+/// stays after their tabs have gone: the lasting record of a turn.
+struct ChangesControl: View {
+    @ObservedObject var bench: Workbench
+    @ObservedObject var marks: StageMarks
+    @Environment(\.textScale) private var scale
+    @State private var shown = false
+
+    var body: some View {
+        let count = Set(marks.changed.values.flatMap { $0.map(\.path) }).union(marks.git.keys).union(marks.gitGone).count
+        Button { shown.toggle() } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "list.bullet.rectangle").font(Stage.icon(scale))
+                SwiftUI.Text(count == 0 ? "Changes" : "Changes \(count)").font(Stage.tiny(scale)).monospacedDigit().lineLimit(1).fixedSize()
+            }
+            .foregroundStyle(count > 0 ? Theme.text : Theme.muted)
+            .padding(.horizontal, 8).frame(height: Stage.row)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .probe("changes")
+        .help("What the agents changed here, and what changed since the last commit")
+        .accessibilityLabel(count == 0 ? "Changes, none" : "Changes, \(count) files")
+        .popover(isPresented: $shown, arrowEdge: .bottom) {
+            ChangesList(bench: bench, marks: marks) { shown = false }
+                .environment(\.textScale, scale)
+        }
+    }
+}
+
+/// The list itself: each agent with the files it changed, newest first, then what git
+/// says of the project. A click opens the file with what the agent changed marked.
+struct ChangesList: View {
+    @ObservedObject var bench: Workbench
+    @ObservedObject var marks: StageMarks
+    var done: () -> Void = {}
+    @Environment(\.textScale) private var scale
+
+    struct Row: Identifiable, Equatable {
+        var id: String
+        var letter: String
+        var name: String
+        var folder: String
+        var detail: String
+        var tone: GitMark?
+    }
+
+    static func rows(_ changes: [Workbench.Changed], _ bench: Workbench) -> [Row] {
+        changes.map { change in
+            let relative = bench.project.relative(change.path)
+            let tone: GitMark = switch change.kind { case .wrote: .modified; case .made: .untracked; case .removed: .deleted; case .renamed: .renamed }
+            let word = switch change.kind { case .wrote: "changed"; case .made: "new"; case .removed: "removed"; case .renamed: "renamed" }
+            return Row(id: change.path, letter: change.kind.rawValue, name: (relative as NSString).lastPathComponent, folder: (relative as NSString).deletingLastPathComponent,
+                detail: change.writes > 1 ? "\(word), \(change.writes) writes" : word, tone: tone)
+        }
+    }
+
+    static func rows(git: [String: GitMark], gone: [String], _ bench: Workbench) -> [Row] {
+        let all = git.map { ($0.key, $0.value) } + gone.map { ($0, GitMark.deleted) }
+        return all.sorted { $0.0 < $1.0 }.map { path, mark in
+            let relative = bench.project.relative(path)
+            return Row(id: path, letter: mark.rawValue, name: (relative as NSString).lastPathComponent, folder: (relative as NSString).deletingLastPathComponent, detail: "", tone: mark)
+        }
+    }
+
+    var body: some View {
+        let agents = bench.changedOrder.filter { !(marks.changed[$0] ?? []).isEmpty }
+        let git = Self.rows(git: marks.git, gone: marks.gitGone, bench)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                if agents.isEmpty && git.isEmpty {
+                    SwiftUI.Text("Nothing changed yet. What agents write here is listed, and stays after their tabs have gone.")
+                        .font(Stage.label(scale)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true).padding(10)
+                }
+                ForEach(agents, id: \.self) { pane in
+                    let changes = marks.changed[pane] ?? []
+                    head("\(bench.called(pane)) changed \(changes.count) file\(changes.count == 1 ? "" : "s")")
+                    ForEach(Array(zip(Self.rows(changes, bench), changes)), id: \.0.id) { row, change in
+                        line(row, hint: change.kind == .removed ? "It is gone" : change.before == nil ? "Opens the file" : "Opens the file beside what it was before \(bench.called(pane))") {
+                            done()
+                            bench.show(change, of: pane)
+                        }
+                    }
+                }
+                if !git.isEmpty {
+                    head("Since the last commit")
+                    ForEach(git) { row in
+                        line(row, hint: row.tone?.words ?? "") {
+                            done()
+                            if row.tone != .deleted { bench.open(row.id) }
+                        }
+                    }
+                }
+            }
+            .padding(8)
+        }
+        .frame(width: 340 * scale)
+        .frame(maxHeight: 420 * scale)
+        .probe("changes-list")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Changes")
+    }
+
+    private func head(_ text: String) -> some View {
+        SwiftUI.Text(text).font(Stage.tiny(scale, .semibold)).foregroundStyle(Theme.muted)
+            .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func line(_ row: Row, hint: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                SwiftUI.Text(row.letter).font(Stage.tiny(scale, .medium)).foregroundStyle(FileRowView.tone(row.tone)).frame(width: 12 * scale)
+                SwiftUI.Text(row.name).font(Stage.label(scale)).foregroundStyle(Theme.text).strikethrough(row.tone == .deleted).lineLimit(1).truncationMode(.middle)
+                SwiftUI.Text(row.folder).font(Stage.tiny(scale)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.head)
+                Spacer(minLength: 4)
+                SwiftUI.Text(row.detail).font(Stage.tiny(scale)).foregroundStyle(Theme.muted).lineLimit(1).fixedSize()
+            }
+            .padding(.horizontal, 8).frame(height: Stage.row * max(scale, 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(hint)
+        .probe("change")
+        .accessibilityLabel("\(row.name), \(row.detail.isEmpty ? (row.tone?.words ?? "") : row.detail)")
+        .accessibilityHint(hint)
     }
 }
 
@@ -389,11 +568,13 @@ struct FollowControl: View {
     @Environment(\.textScale) private var scale
 
     var words: String {
-        if bench.follow == .off { return "Not following" }
-        if bench.followPaused { return "Following paused" }
+        if bench.follow == .off || bench.followPaused { return "Not following agents" }
         if case let .agent(pane) = bench.follow { return "Following \(bench.nameOf(pane) ?? "one agent")" }
-        return "Following"
+        return "Following agents"
     }
+
+    static let onWords = "The editor opens the files agents write, goes to the lines as they land, and comes back to your file after. It never leaves a file you are typing in. Press here or Shift Command F to stay where you are."
+    static let offWords = "The editor stays where you are. Files that agents write are only marked in the tree and listed under Changes. Press here or Shift Command F to follow them again."
 
     var body: some View {
         let on = bench.follow != .off && !bench.followPaused
@@ -410,8 +591,8 @@ struct FollowControl: View {
         .buttonStyle(.plain)
         .probe("follow")
         .accessibilityLabel(words)
-        .accessibilityHint(on ? "The editor goes to where agents write. Press to stop that." : "Press and the editor goes to where agents write.")
-        .help(on ? "The editor opens what agents write and goes to the lines as they land. Press to stop that." : bench.followPaused ? "Paused because you moved in the editor. Press to go on following." : "Press and the editor goes to where agents write.")
+        .accessibilityHint(on ? Self.onWords : Self.offWords)
+        .help(on ? Self.onWords : Self.offWords)
     }
 }
 
@@ -424,6 +605,8 @@ struct TabView: View {
     @ObservedObject var marks: StageMarks
     /// Whose copy it is, where it is not his own: "scout's copy".
     var lane: String?
+    /// Its file is not on disk any more.
+    var isGone = false
     let select: () -> Void
     let close: () -> Void
     @Environment(\.textScale) private var scale
@@ -438,7 +621,8 @@ struct TabView: View {
                 .eased(Stage.Motion.quick, value: changes > 0)
                 .accessibilityHidden(true)
             SwiftUI.Text(name).font(Stage.label(scale, isShown ? .medium : .regular))
-                .foregroundStyle(isShown ? Theme.text : Theme.muted)
+                .foregroundStyle(isShown && !isGone ? Theme.text : Theme.muted)
+                .strikethrough(isGone)
                 .lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: Stage.tabMost * scale, alignment: .leading)
                 .fixedSize(horizontal: true, vertical: false)
@@ -467,10 +651,10 @@ struct TabView: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         .onHover { hover = $0 }
-        .help(lane.map { "\($0): \(path)" } ?? path)
-        .probe("tab")
+        .help((lane.map { "\($0): \(path)" } ?? path) + (isGone ? ". The file was deleted on disk" : "") + (changes > 0 ? ". An agent wrote in it and you have not looked yet" : ""))
+        .probe(isGone ? "tab-gone" : "tab")
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(name)\(lane.map { ", \($0)" } ?? "")\(isDirty ? ", not saved" : "")\(changes > 0 ? ", \(changes) change\(changes == 1 ? "" : "s") you have not seen" : "")")
+        .accessibilityLabel("\(name)\(lane.map { ", \($0)" } ?? "")\(isGone ? ", deleted on disk" : "")\(isDirty ? ", not saved" : "")\(changes > 0 ? ", \(changes) change\(changes == 1 ? "" : "s") you have not seen" : "")")
         .accessibilityHint(path)
         .accessibilityAddTraits(isShown ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction { select() }
@@ -592,6 +776,7 @@ struct AgentInStage: View {
             CompactAgentRow(
                 row: row, selected: model.open.contains(row.id), scale: scale,
                 file: marks.files[row.id].map { bench.project.relative($0) },
+                changed: marks.changed[row.id]?.count ?? 0,
                 followed: bench.follow == .agent(row.id) && !bench.followPaused,
                 follow: { bench.followOnly(row.id) }
             ) {
@@ -612,6 +797,8 @@ struct CompactAgentRow: View {
     let scale: CGFloat
     /// The file it wrote last, from the project's root.
     var file: String?
+    /// How many files it changed here.
+    var changed = 0
     var followed = false
     var follow: (() -> Void)?
     let action: () -> Void
@@ -621,8 +808,13 @@ struct CompactAgentRow: View {
     /// What it is at: the file it writes while it works, else its own sentence.
     private var line: String {
         if let file, row.state == .working { return "Writing \((file as NSString).lastPathComponent)" }
-        let sentence = Gist.of(row)
-        return sentence.isEmpty ? row.state.word : sentence
+        // What it did here, once it has done something: never the words it was given.
+        if changed > 0, let file { return "Changed \(changed) file\(changed == 1 ? "" : "s"), last \((file as NSString).lastPathComponent)" }
+        // The words it was given are not what it does: its own sentence, or its state.
+        var own = row
+        own.task = ""
+        let sentence = Gist.of(own)
+        return sentence.isEmpty ? row.state.word.prefix(1).uppercased() + row.state.word.dropFirst() : sentence
     }
 
     var body: some View {

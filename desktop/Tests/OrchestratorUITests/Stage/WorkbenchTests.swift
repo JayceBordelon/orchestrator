@@ -163,6 +163,65 @@ final class WorkbenchTests: XCTestCase {
         story.expect(bench.railShown, true, "Command L brings the rail back, for the entry box in it")
     }
 
+    /// UX-5, UX-6, UX-31: what agents changed stays listed after their tabs are gone, git's
+    /// marks are in the tree, and a change nobody claimed has only git's mark.
+    func testWhatAgentsChangedStaysListedAndTheTreeShowsWhatGitSays() throws {
+        let story = Story()
+        let root = try StageFixture.make()
+        let environment = ["PATH": "/usr/bin:/bin", "HOME": NSTemporaryDirectory(), "GIT_CONFIG_NOSYSTEM": "1"]
+        for arguments in [["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit", "-q", "-m", "first"]] {
+            _ = Shell.output("/usr/bin/git", ["-C", root.path] + arguments, environment: environment, timeout: 20)
+        }
+        let model = model()
+        model.openProject(root, bridge: nil)
+        let bench = try XCTUnwrap(model.workbench)
+        func path(_ name: String) -> String { PathKey.canonical(root.appendingPathComponent(name).path) }
+        func write(_ name: String, _ text: String) throws { try Data(text.utf8).write(to: URL(fileURLWithPath: path(name))) }
+        func hears(_ pane: String, _ name: String, seq: UInt64, kind: DiskChange.Kind = .touched) {
+            let now = Date()
+            bench.heard([StageLiveTests.edited(seq, pane, path(name), at: now)])
+            bench.take(DiskBatch(changes: [DiskChange(path: path(name), kind: kind, at: now)], folders: [], skipped: [], heard: now))
+        }
+        story.given("a project in a git repository with one commit, and following switched off so no tab opens")
+        bench.toggleFollow()
+        story.when("scout changes cart.ts twice, makes src/tax.ts, and removes src/format.ts")
+        try write("src/cart.ts", "// changed\n")
+        hears("scout", "src/cart.ts", seq: 1)
+        hears("scout", "src/cart.ts", seq: 2)
+        try write("src/tax.ts", "export const rate = 0.08;\n")
+        hears("scout", "src/tax.ts", seq: 3)
+        try FileManager.default.removeItem(atPath: path("src/format.ts"))
+        bench.take(DiskBatch(changes: [DiskChange(path: path("src/format.ts"), kind: .gone, at: Date())], folders: [], skipped: [], heard: Date()))
+        story.when("and README.md is changed by nobody that says so, as a formatter does")
+        try write("README.md", "# other\n")
+        let now = Date()
+        bench.take(DiskBatch(changes: [DiskChange(path: path("README.md"), kind: .touched, at: now)], folders: [], skipped: [], heard: now))
+        bench.refreshGit(soon: true)
+        story.wait(for: "git's status to be read", seconds: 10) { bench.live.git[path("README.md")] != nil && bench.live.gitGone.contains(path("src/format.ts")) }
+        let list = ChangesList.rows(bench.changes(of: "scout"), bench).map { "\($0.letter) \($0.folder)/\($0.name) \($0.detail)" }
+        story.expect(list, ["N src/tax.ts new", "M src/cart.ts changed, 2 writes"], "scout's list has what it wrote, the newest first, with the new file as new")
+        story.expect(bench.unseen[path("README.md")], nil, "the change nobody claimed is not counted as an agent's: no dot and no number (UX-6)")
+        story.expect(bench.live.git[path("README.md")], .modified, "it has git's quiet mark instead")
+        story.expect(bench.live.git[path("src/cart.ts")], .modified, "cart.ts is marked as changed since the last commit")
+        story.expect(bench.live.git[path("src/tax.ts")], .untracked, "tax.ts as new")
+        story.expect(bench.live.gitMark(path("src"), folderClosed: true), .modified, "the closed folder src says that something in it changed")
+        let since = ChangesList.rows(git: bench.live.git, gone: bench.live.gitGone, bench).map { "\($0.letter) \($0.folder.isEmpty ? "" : $0.folder + "/")\($0.name)" }
+        story.expect(since, ["M README.md", "M src/cart.ts", "D src/format.ts", "N src/tax.ts"], "the list since the last commit has all four, the deleted file too, which has no row in the tree")
+        story.when("he asks for what scout changed in cart.ts")
+        bench.show(bench.changes(of: "scout")[1], of: "scout")
+        story.expect(bench.active, path("src/cart.ts"), "the file opens")
+        let row = CompactAgentRow(row: CrewShotsTests.rows()[0], selected: false, scale: 1, file: "src/tax.ts", changed: 2) {}
+        _ = row
+    }
+
+    /// The words git's answer is read from.
+    func testGitsStatusIsReadWithRenamesAndFoldersThatAreNew() {
+        let story = Story()
+        let raw = " M src/cart.ts\0?? docs/\0R  src/money.ts\0src/format.ts\0D  old.md\0A  new.md\0"
+        let found = GitStatus.parse(Data(raw.utf8), root: "/p").map { "\($0.mark.rawValue) \($0.path)\($0.from.map { " from " + $0 } ?? "")" }
+        story.expect(found, ["M /p/src/cart.ts", "N /p/docs", "R /p/src/money.ts from /p/src/format.ts", "D /p/old.md", "A /p/new.md"], "each entry with its mark, a rename with its old name, a new folder as one entry")
+    }
+
     func testTheTreeAndTheRailGiveWayToTheEditorInANarrowWindow() {
         let story = Story()
         func widths(_ window: CGFloat, tree: Bool = true, rail: Bool = true) -> String {
@@ -172,8 +231,10 @@ final class WorkbenchTests: XCTestCase {
         story.expect(widths(1440), "tree 232, rail 344, editor 864", "a wide window has the tree, the rail and the editor between them")
         story.expect(widths(1440, tree: false), "tree 0, rail 344, editor 1096", "hidden files give their room to the editor")
         story.expect(widths(1440, rail: false), "tree 232, rail 0, editor 1208", "a hidden rail gives its room to the editor")
-        story.expect(widths(899), "tree 0, rail 344, editor 555", "under \(Int(Stage.narrow)) points the tree goes first")
-        story.expect(widths(640), "tree 0, rail 320, editor 320", "at the least window the rail narrows so the editor keeps its least")
+        story.expect(widths(900), "tree 191, rail 304, editor 405", "at 900 points the rail and the tree narrow so the editor keeps \(Int(Stage.editorShare * 100)) parts in a hundred of the window (UX-15: it had 324)")
+        story.expect(widths(899), "tree 0, rail 304, editor 595", "under \(Int(Stage.narrow)) points the tree goes and the rail is at its least")
+        story.expect(widths(700), "tree 0, rail 304, editor 396", "a window of 700 points gives the editor all the rail can spare (UX-15: it had 355)")
+        story.expect(widths(640), "tree 0, rail 304, editor 336", "at the least window the editor still has more than its least")
         for window in stride(from: CGFloat(640), through: 3000, by: 37) {
             let found = StageView.widths(window: window, tree: 400, rail: 520, treeShown: true, railShown: true)
             if window - found.tree - found.rail < Stage.editorLeast - 0.5 {

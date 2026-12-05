@@ -105,6 +105,20 @@ final class StageMarks: ObservableObject {
     /// time change with every write and nothing that is drawn shows them.
     @Published fileprivate(set) var files: [String: String] = [:]
     fileprivate(set) var lastEdit: [String: Workbench.Edit] = [:]
+    /// What git says of each file against the last commit. A folder that is new as a whole has its own entry.
+    @Published fileprivate(set) var git: [String: GitMark] = [:]
+    /// Files git knows as deleted: they have no row in the tree.
+    @Published fileprivate(set) var gitGone: [String] = []
+    /// What each agent changed here since the window opened, the newest first.
+    @Published fileprivate(set) var changed: [String: [Workbench.Changed]] = [:]
+
+    /// The mark of a row: its own, or for a closed folder that anything under it changed.
+    func gitMark(_ path: String, folderClosed: Bool) -> GitMark? {
+        if let own = git[path] { return own }
+        guard folderClosed, !git.isEmpty || !gitGone.isEmpty else { return nil }
+        let under = path + "/"
+        return git.keys.contains { $0.hasPrefix(under) } || gitGone.contains { $0.hasPrefix(under) } ? .modified : nil
+    }
 
     fileprivate func set(_ edits: [String: Workbench.Edit]) {
         lastEdit = edits
@@ -189,6 +203,98 @@ final class Workbench: ObservableObject {
         var at: Date
     }
 
+    /// One file an agent changed: how, how often, and the text it had before the
+    /// agent's first change, where that is known.
+    struct Changed: Equatable, Identifiable {
+        enum Kind: String { case wrote = "M", made = "N", removed = "D", renamed = "R" }
+        var path: String
+        var kind: Kind
+        var writes = 1
+        var at: Date
+        var before: String?
+        var id: String { path }
+    }
+
+    /// The agents that changed something here, by pane, in the order they came.
+    private(set) var changedOrder: [String] = []
+
+    /// Notes that an agent changed a file, for the list that stays after its turn.
+    private func record(_ pane: String, _ path: String, _ kind: Changed.Kind, before: String?, at: Date) {
+        var list = live.changed[pane] ?? []
+        if let index = list.firstIndex(where: { $0.path == path }) {
+            var entry = list.remove(at: index)
+            entry.writes += 1
+            entry.at = at
+            // A file it made and writes again is still one it made.
+            if !(entry.kind == .made && kind == .wrote) { entry.kind = kind }
+            if entry.before == nil { entry.before = before }
+            list.insert(entry, at: 0)
+        } else {
+            list.insert(Changed(path: path, kind: kind, at: at, before: before), at: 0)
+        }
+        if list.count > 200 { list.removeLast(list.count - 200) }
+        if !changedOrder.contains(pane) { changedOrder.append(pane) }
+        live.changed[pane] = list
+    }
+
+    /// What an agent changed here, newest first.
+    func changes(of pane: String) -> [Changed] { live.changed[pane] ?? [] }
+
+    /// Opens a file from the list of an agent's changes, with what the agent changed
+    /// in it beside what it was before. A file that is gone opens nothing.
+    func show(_ change: Changed, of pane: String) {
+        guard FileManager.default.fileExists(atPath: change.path) else {
+            notice = "\((change.path as NSString).lastPathComponent) was removed by \(called(pane))."
+            return
+        }
+        open(change.path)
+        guard let before = change.before else { return }
+        let path = PathKey.canonical(change.path)
+        Task { [weak self] in
+            // Once the page has the file.
+            for _ in 0..<40 {
+                guard let self else { return }
+                if self.tabs.first(where: { $0.id == path })?.body == .text { break }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard let self, self.active == path, self.tabs.first(where: { $0.id == path })?.body == .text else { return }
+            self.comparing = path
+            self.bridge?.tell(.compare(id: path, original: before, left: "Before \(self.called(pane))", right: "Now"))
+        }
+    }
+
+    // MARK: What git says
+
+    private var gitRefresh: Task<Void, Never>?
+
+    /// Reads git's status a moment after the last change, off the main thread.
+    func refreshGit(soon: Bool = false) {
+        gitRefresh?.cancel()
+        let root = project.root.path
+        gitRefresh = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(soon ? 10 : 400))
+            guard !Task.isCancelled else { return }
+            let entries = await Task.detached(priority: .utility) { GitStatus.read(root) }.value
+            guard let self, !Task.isCancelled, let entries else { return }
+            var marks: [String: GitMark] = [:], gone: [String] = []
+            for entry in entries {
+                if entry.mark == .deleted { gone.append(entry.path) } else { marks[entry.path] = entry.mark }
+            }
+            if marks != self.live.git { self.live.git = marks }
+            if gone != self.live.gitGone { self.live.gitGone = gone }
+            // A file an agent wrote that git does not know yet is one it made.
+            var lists = self.live.changed
+            for (pane, list) in lists {
+                lists[pane] = list.map { entry in
+                    var entry = entry
+                    if entry.kind == .wrote, let mark = marks[entry.path], mark == .untracked || mark == .added { entry.kind = .made }
+                    return entry
+                }
+            }
+            if lists != self.live.changed { self.live.changed = lists }
+        }
+    }
+
     /// The change that waits for him in a file, where one does.
     func held(_ path: String) -> FileConflict.Incoming? { conflicts[path]?.incoming }
 
@@ -197,7 +303,7 @@ final class Workbench: ObservableObject {
     /// The names the journal gave with the reports of edits, for agents this window has no row of.
     private var names: [String: String] = [:]
     /// What an agent is called in the editor.
-    private func called(_ pane: String) -> String { nameOf(pane) ?? names[pane] ?? "an agent" }
+    func called(_ pane: String) -> String { nameOf(pane) ?? names[pane] ?? "an agent" }
     private(set) var watcher: ProjectWatcher?
     private var who = Attributor()
     /// Changes that no agent has claimed yet: where they were, for the flag that comes later.
@@ -363,6 +469,7 @@ final class Workbench: ObservableObject {
             }
             watcher = made
             made.start()
+            refreshGit(soon: true)
         }
         guard let bridge else {
             editor = .ready
@@ -994,6 +1101,7 @@ final class Workbench: ObservableObject {
             }
         }
         let moved = renamed(in: batch)
+        if !batch.changes.isEmpty || !batch.folders.isEmpty { refreshGit() }
         // One or two files at once are an agent's write. Many at once are a checkout
         // or a formatter, which nobody is presumed to have written.
         let few = batch.changes.count <= 2
@@ -1019,6 +1127,10 @@ final class Workbench: ObservableObject {
             let wasFront = active == old.path, agents = arrived.contains(old.path), pane = writer[old.path]
             let at = tabs.firstIndex { $0.id == old.path }
             trace?.note("renamed", ["path": old.path, "to": new.path])
+            if let pane = writer[old.path] {
+                live.changed[pane]?.removeAll { $0.path == old.path }
+                record(pane, new.path, .renamed, before: nil, at: new.at)
+            }
             close(old.path, next: wasFront ? nil : active)
             if agents, let pane {
                 _ = who.changed(new.path, at: new.at)
@@ -1053,6 +1165,8 @@ final class Workbench: ObservableObject {
         switch change.kind {
         case .gone:
             if unseen[path] != nil { unseen[path] = nil }
+            // The agent that wrote it, or the only one at work, is taken to have removed it.
+            if let pane = writer[path] ?? presumed(few) { record(pane, path, .removed, before: pageText[path] ?? offText[path], at: change.at) }
             if let at = tabs.firstIndex(where: { $0.id == path }) {
                 // A tab the agents opened goes quietly with its file. The question is
                 // only for a tab of his own, or one with his text in it.
@@ -1106,7 +1220,10 @@ final class Workbench: ObservableObject {
             if follows, active != path { select(path, focus: false, his: false) }
             if follows { trace?.note("followed", ["path": path, "agent": name ?? "", "line": edit.line, "ms": Date().timeIntervalSince(change.at) * 1000]) }
             if path != active, found.pane != nil { unseen[path, default: 0] += 1 }
-            if let pane = found.pane { lastEdit[pane] = edit }
+            if let pane = found.pane {
+                lastEdit[pane] = edit
+                record(pane, path, .wrote, before: pageText[path], at: change.at)
+            }
             // Over his unsaved text nothing is written: the change waits, and the bar is up.
             var state = conflicts[path] ?? FileConflict()
             let effects = state.take(.diskChanged(text: new, agent: name))
@@ -1178,6 +1295,8 @@ final class Workbench: ObservableObject {
     private func wrote(_ pane: String, _ edit: Edit, before: String? = nil) {
         lastEdit[pane] = edit
         writer[edit.path] = pane
+        let isNew = live.git[edit.path] == .untracked || live.git[edit.path] == .added
+        record(pane, edit.path, isNew ? .made : .wrote, before: before ?? beforeUnclaimed[edit.path]?.text, at: edit.at)
         let name = called(pane)
         trace?.note("wrote", ["path": edit.path, "agent": name])
         let waited = beforeUnclaimed.removeValue(forKey: edit.path)
@@ -1209,6 +1328,7 @@ final class Workbench: ObservableObject {
             }
             guard let edit = unclaimed.removeValue(forKey: claim.change) else { continue }
             writer[edit.path] = claim.pane
+            if isOpenText(edit.path) { record(claim.pane, edit.path, .wrote, before: nil, at: edit.at) }
             // It is an agent's change now, and counts as one he has not looked at.
             if edit.path != active { unseen[edit.path, default: 0] += 1 }
             let isOpen = tabs.contains { $0.id == edit.path && $0.body == .text }
@@ -1228,6 +1348,8 @@ final class Workbench: ObservableObject {
             }
         }
     }
+
+    private func isOpenText(_ path: String) -> Bool { tabs.contains { $0.id == path && $0.body == .text } }
 
     private func reopen(_ path: String, show: Bool) {
         Task { [weak self] in

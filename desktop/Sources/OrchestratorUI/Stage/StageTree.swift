@@ -50,6 +50,8 @@ struct FileTreeView: View {
                             // With lanes a change in a lane's copy counts on the project's own file.
                             FileRowView(row: row, isShown: row.entry.path == bench.frontInProject, scale: scale,
                                 changes: Self.changes(row, bench.lanes.lanes.isEmpty ? marks.shown : bench.marks),
+                                git: marks.gitMark(row.entry.path, folderClosed: row.entry.isFolder && !row.isOpen),
+                                writer: Self.writer(row, marks.files, bench),
                                 picture: Self.picture(row, icons.theme, variant)) {
                                 if row.entry.isFolder { tree.toggle(row.entry.path) } else { bench.open(row.entry.path) }
                             }
@@ -110,6 +112,14 @@ struct FileTreeView: View {
         return theme.file(row.entry.name, parent: (parent as NSString).lastPathComponent, variant: variant)
     }
 
+    /// The agent that wrote this file last, by its name, so the tree says who is where.
+    static func writer(_ row: FileRow, _ files: [String: String], _ bench: Workbench) -> String? {
+        guard !row.entry.isFolder, !files.isEmpty else { return nil }
+        let panes = files.filter { $0.value == row.entry.path }.keys.sorted()
+        guard let pane = panes.first else { return nil }
+        return bench.called(pane)
+    }
+
     /// The changes he has not seen in a file, or in everything under a closed folder.
     static func changes(_ row: FileRow, _ unseen: [String: Int]) -> Int {
         guard !unseen.isEmpty else { return 0 }
@@ -125,6 +135,10 @@ struct FileRowView: View, Equatable {
     let isShown: Bool
     let scale: CGFloat
     var changes = 0
+    /// What git says of it against the last commit.
+    var git: GitMark?
+    /// The agent that wrote it last.
+    var writer: String?
     /// The icon theme's picture, nil for our own icon.
     var picture: URL?
     let action: () -> Void
@@ -134,7 +148,49 @@ struct FileRowView: View, Equatable {
     @State private var litAt = Date.distantPast
     @Environment(\.mayEase) private var mayEase
 
-    static func == (a: FileRowView, b: FileRowView) -> Bool { a.row == b.row && a.isShown == b.isShown && a.scale == b.scale && a.changes == b.changes && a.picture == b.picture }
+    static func == (a: FileRowView, b: FileRowView) -> Bool { a.row == b.row && a.isShown == b.isShown && a.scale == b.scale && a.changes == b.changes && a.picture == b.picture && a.git == b.git && a.writer == b.writer }
+
+    /// The quiet tone of git's letter.
+    static func tone(_ mark: GitMark?) -> Color {
+        switch mark {
+        case .added, .untracked: Theme.color(.done)
+        case .deleted: Theme.color(.failed)
+        case .modified, .renamed: Color(nsColor: Theme.goldNS)
+        case nil: Theme.clear
+        }
+    }
+
+    /// Who wrote here last and what git says, at the trailing side of the row.
+    @ViewBuilder private var marksOfOthers: some View {
+        // Who wrote here last, quietly, so a glance at the tree says who is where.
+        if let writer {
+            SwiftUI.Text(writer).font(Stage.tiny(scale)).foregroundStyle(Theme.accent).lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth: 64 * scale, alignment: .trailing).fixedSize(horizontal: true, vertical: false)
+                .probe("tree-writer")
+        }
+        // What git says: one quiet letter. It stays when the agents' marks are gone.
+        SwiftUI.Text(git?.rawValue ?? "").font(Stage.tiny(scale, .medium)).foregroundStyle(Self.tone(git))
+            .lineLimit(1).fixedSize().opacity(git == nil ? 0 : 0.85)
+            .probe(git == nil ? "tree-clean" : "tree-git")
+    }
+
+    /// The row as it is read out.
+    private var spoken: String {
+        var text = row.entry.isFolder ? "Folder \(row.entry.name), \(row.isOpen ? "open" : "closed")" : row.entry.name
+        if changes > 0 { text += ", \(changes) change\(changes == 1 ? "" : "s") by agents that you have not looked at yet" }
+        if let git { text += ", " + git.words }
+        if let writer { text += ", \(writer) wrote here last" }
+        return text
+    }
+
+    /// What the marks of the row mean, in words, where the pointer rests.
+    private var hint: String {
+        var parts = [row.entry.name]
+        if let writer { parts.append("\(writer) wrote here last") }
+        if changes > 0 { parts.append("\(changes) change\(changes == 1 ? "" : "s") by agents that you have not looked at yet") }
+        if let git { parts.append(row.entry.isFolder && git == .modified ? "Something in it changed since the last commit" : git.words) }
+        return parts.joined(separator: ". ")
+    }
 
     var body: some View {
         let indent = Tree.indent * scale
@@ -152,6 +208,7 @@ struct FileRowView: View, Equatable {
                     .foregroundStyle(row.entry.isFolder || isShown ? Theme.text : Theme.text.opacity(0.82))
                     .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
+                marksOfOthers
                 // The same views always: a count that shows from two on, and the dot.
                 SwiftUI.Text(changes > 99 ? "99+" : changes > 1 ? "\(changes)" : "").font(Stage.tiny(scale)).monospacedDigit().foregroundStyle(Theme.accent)
                     .lineLimit(1).fixedSize()
@@ -191,10 +248,9 @@ struct FileRowView: View, Equatable {
         }
         .probe("file")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel((row.entry.isFolder ? "Folder \(row.entry.name), \(row.isOpen ? "open" : "closed")" : row.entry.name)
-            + (changes > 0 ? ", \(changes) change\(changes == 1 ? "" : "s") you have not seen" : ""))
+        .accessibilityLabel(spoken)
         .accessibilityAddTraits(isShown ? [.isSelected, .isButton] : .isButton)
-        // A name that is cut in its row is whole where the pointer rests.
-        .help(row.entry.name)
+        // A name that is cut in its row is whole where the pointer rests, and the marks say what they mean.
+        .help(hint)
     }
 }

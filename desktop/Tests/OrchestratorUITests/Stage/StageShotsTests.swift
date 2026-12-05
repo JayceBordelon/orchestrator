@@ -65,7 +65,7 @@ final class StageShotsTests: XCTestCase {
             _ = rig.ask(.follow(false))
             rig.bench.toggleFollow()
             story.when("desktop writes cart.ts, which is in front, and docs writes checkout.ts and README.md")
-            rig.model.workbench?.heard([StageLiveTests.edited(1, "w1:p2", cart), StageLiveTests.edited(2, "w1:p5", checkout)])
+            rig.model.workbench?.heard([StageLiveTests.edited(1, "w1:p2", cart), StageLiveTests.edited(2, "w1:p5", checkout), StageLiveTests.edited(3, "w1:p5", root.appendingPathComponent("README.md").path)])
             let before = try String(contentsOfFile: cart, encoding: .utf8)
             try Data(before.replacingOccurrences(of: "  return subtotal(items);\n", with: "  const sub = subtotal(items);\n  return sub + tax(sub);\n").utf8).write(to: URL(fileURLWithPath: cart))
             try Data((try String(contentsOfFile: checkout, encoding: .utf8) + "// guarded\n").utf8).write(to: URL(fileURLWithPath: checkout))
