@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 @testable import OrchestratorCore
 import XCTest
 
@@ -39,5 +40,37 @@ final class PolishTests: XCTestCase {
         XCTAssertFalse(left.contains(key("/here/old-without-time")))
         XCTAssertTrue(left.contains(key("/here/49")))
         XCTAssertFalse(left.contains(key("/here/10")))
+    }
+
+    /// UX-14: at large text a short name in a deep row ("View1.tsx" at 1.6) was cut while
+    /// the row kept an empty space for a count and dot it did not show.
+    func testATreeNameIsWholeWhereTheRowHasRoomAtEveryTextSize() {
+        Probes.on = true
+        defer { Probes.on = false }
+        for scale in [1.0, 1.3, 1.6, 2.0] as [CGFloat] {
+            for depth in [0, 1, 2] {
+                for changes in [0, 1, 12] {
+                    let name = "View1.tsx"
+                    let row = FileRow(entry: FileEntry(path: "/p/src/ui/\(name)", name: name, isFolder: false), depth: depth, isOpen: false)
+                    var frames: [ProbeFrame] = []
+                    let view = FileRowView(row: row, isShown: false, scale: scale, changes: changes, action: {})
+                        .environment(\.textScale, scale)
+                        .onPreferenceChange(ProbeKey.self) { frames = $0 }
+                    let host = NSHostingView(rootView: view)
+                    let ideal = NSHostingView(rootView: SwiftUI.Text(name).font(Stage.label(scale)).fixedSize()).fittingSize.width
+                    // Just the room the row needs: its lead, indent, icon, gap, the name,
+                    // the marks it shows and its end.
+                    let needed = (Tree.lead + CGFloat(depth) * Tree.indent + Tree.icon + Tree.gap) * scale + ideal
+                        + FileRowView.marksWidth(changes, scale) + 8
+                    host.frame = NSRect(x: 0, y: 0, width: ceil(needed) + 1, height: 60)
+                    for _ in 0..<4 {
+                        host.layoutSubtreeIfNeeded()
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                    }
+                    let shown = frames.first { $0.name == "file-name" }?.frame.width ?? 0
+                    XCTAssertGreaterThanOrEqual(shown + 0.5, ideal, "\(name) whole at text \(scale), depth \(depth), \(changes) changes")
+                }
+            }
+        }
     }
 }

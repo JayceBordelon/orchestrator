@@ -134,6 +134,20 @@ struct FileRowView: View, Equatable {
     @State private var litAt = Date.distantPast
     @Environment(\.mayEase) private var mayEase
 
+    static let dot: CGFloat = 6
+    static let markGap: CGFloat = 4
+
+    static func count(_ changes: Int) -> String { changes > 99 ? "99+" : changes > 1 ? "\(changes)" : "" }
+
+    /// The room the count and the dot take at the end of a row, nothing without changes.
+    static func marksWidth(_ changes: Int, _ scale: CGFloat) -> CGFloat {
+        guard changes > 0 else { return 0 }
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 11 * scale, weight: .medium)
+        let digits = count(changes)
+        let number = digits.isEmpty ? 0 : ceil((digits as NSString).size(withAttributes: [.font: font]).width) + markGap * scale
+        return Tree.gap * scale + number + dot
+    }
+
     static func == (a: FileRowView, b: FileRowView) -> Bool { a.row == b.row && a.isShown == b.isShown && a.scale == b.scale && a.changes == b.changes && a.picture == b.picture }
 
     var body: some View {
@@ -151,12 +165,24 @@ struct FileRowView: View, Equatable {
                 SwiftUI.Text(row.entry.name).font(Stage.label(scale, isShown ? .medium : .regular))
                     .foregroundStyle(row.entry.isFolder || isShown ? Theme.text : Theme.text.opacity(0.82))
                     .lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 0)
+                    .layoutPriority(1)
+                    .probe("file-name")
+            }
+            // No Spacer: it would take a gap of its own after the name.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // The marks take room only while there are any: a row without changes gives
+            // its whole width to the name, so at large text short names are not cut
+            // beside an empty space kept for a dot that is not there (UX-14).
+            .padding(.trailing, Self.marksWidth(changes, scale))
+            .overlay(alignment: .trailing) {
                 // The same views always: a count that shows from two on, and the dot.
-                SwiftUI.Text(changes > 99 ? "99+" : changes > 1 ? "\(changes)" : "").font(Stage.tiny(scale)).monospacedDigit().foregroundStyle(Theme.accent)
-                    .lineLimit(1).fixedSize()
-                Circle().fill(Theme.accent).frame(width: 6, height: 6).opacity(changes > 0 ? 1 : 0)
-                    .eased(Stage.Motion.quick, value: changes > 0)
+                HStack(spacing: Self.markGap * scale) {
+                    SwiftUI.Text(Self.count(changes)).font(Stage.tiny(scale)).monospacedDigit().foregroundStyle(Theme.accent)
+                        .lineLimit(1).fixedSize()
+                    Circle().fill(Theme.accent).frame(width: Self.dot, height: Self.dot).opacity(changes > 0 ? 1 : 0)
+                        .eased(Stage.Motion.quick, value: changes > 0)
+                }
+                .accessibilityHidden(true)
             }
             .padding(.leading, Tree.lead * scale + CGFloat(row.depth) * indent).padding(.trailing, 8)
             .frame(height: Tree.row * max(scale, 1))
