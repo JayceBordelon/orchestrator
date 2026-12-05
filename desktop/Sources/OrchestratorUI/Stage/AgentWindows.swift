@@ -295,6 +295,7 @@ final class AgentWindows: ObservableObject {
         for site in sites {
             site.closing = true
             site.window = nil
+            onEnd(site.pane)
         }
         sites = []
     }

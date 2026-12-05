@@ -133,7 +133,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         // its log lies beside the app's own files.
         LiveSessions.shared.logFolder = state.appendingPathComponent("live")
         LiveSessions.shared.environment = { ServerLauncher.loginEnvironment(base: ProcessInfo.processInfo.environment) }
-        agents.onEnd = { pane in LivePane.ended(pane: pane) }
+        agents.onEnd = { pane in
+            LivePane.ended(pane: pane)
+            ProgressPanes.ended(pane: pane)
+        }
         // What an agent writes or asks for reaches its window, and the conversation's model as before.
         let before = store.onEdits
         store.onEdits = { [weak self] entries in
@@ -240,6 +243,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     public func applicationWillTerminate(_ notification: Notification) {
         home.saveMessagesNow()
         agents?.stopAll()
+        ProgressPanes.endAll()
         if case .upgrading = store.phase { store.skipUpgrade() }
         store.stop()
         pool.closeAll()

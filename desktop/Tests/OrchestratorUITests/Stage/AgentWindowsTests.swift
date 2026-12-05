@@ -138,6 +138,28 @@ final class AgentWindowsTests: XCTestCase {
         story.expect(agents.sites.count, 1, "as it does")
     }
 
+    func testWhatRanForAWindowIsToldToEndHoweverTheWindowGoes() throws {
+        let story = Story()
+        let shop = try checkout(), lane = try checkout()
+        let world = World(), agents = windows(world)
+        var ended: [String] = []
+        agents.onEnd = { ended.append($0) }
+        world.rows = [row("w1:p2", "scout", lane), row("w1:p3", "fixer", shop), row("w1:p4", "docs", shop + "/src")]
+        agents.heard([edited(1, "w1:p2", lane + "/src/cart.ts"), edited(2, "w1:p3", shop + "/README.md"), ide(3, "w1:p4", shop + "/src")])
+        story.given("three agents with a window each")
+        story.expect(agents.sites.count, 3, "three windows are open")
+        story.when("scout's pane is gone")
+        world.rows.removeFirst()
+        agents.follow(world.rows)
+        story.expect(ended, ["w1:p2"], "what ran for its window (its dev server, its tests) is told to end")
+        story.when("fixer asks to close its window")
+        agents.heard([ide(4, "w1:p3", nil)])
+        story.expect(ended, ["w1:p2", "w1:p3"], "the same for a window its agent closes")
+        story.when("the app ends")
+        agents.stopAll()
+        story.expect(ended, ["w1:p2", "w1:p3", "w1:p4"], "and for every window that is still open then")
+    }
+
     func testAnOldReportOpensAWindowOnlyForAnAgentStillAtWork() throws {
         let story = Story()
         let shop = try checkout(), lane = try checkout()

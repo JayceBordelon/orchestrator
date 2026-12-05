@@ -54,6 +54,13 @@ final class ProgressSession: ObservableObject {
         engine?.removeFiles()
     }
 
+    /// The window is gone: the run ends and its folders go, now and not when the last
+    /// view lets go of the session.
+    func end() {
+        engine?.stop()
+        engine?.removeFiles()
+    }
+
     /// Whether a change is one the tests take: code that serves, code both sides use, or a test.
     static func claims(_ change: AgentChange, in context: AgentPaneContext) -> Bool {
         guard let relative = change.relative(to: context.directory) else { return false }
@@ -177,6 +184,20 @@ enum ProgressPanes {
     }
 
     private static var lastRows: [AgentRow] = []
+
+    /// An agent's window is gone, by its pane: its tests end and their folders go.
+    static func ended(pane: String) {
+        for (key, entry) in sessions where entry.context.value == nil || entry.context.value?.pane == pane {
+            entry.session.end()
+            sessions[key] = nil
+        }
+    }
+
+    /// The app ends: every run ends with it.
+    static func endAll() {
+        for entry in sessions.values { entry.session.end() }
+        sessions = [:]
+    }
 
     /// Registers both panes, and has the store's rows give each session its agent's progress.
     static func register(store: SessionStore?) {
