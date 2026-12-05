@@ -71,6 +71,48 @@ final class OpenVSXTests: XCTestCase {
         XCTAssertEqual(transport.askedHosts, ["open-vsx.org"])
     }
 
+    /// UX-38: fuzzy hits for a typo, and tools that ship an icon theme beside their code.
+    func testOnlyHitsAboutTheWordsAndMainlyIconsAreShown() async throws {
+        let hit = OpenVSX.Hit(namespace: "no-pixie", name: "no-pixie-icons", displayName: "No Pixie Icon Theme", description: "A minimal icon theme for VS Code")
+        XCTAssertTrue(OpenVSX.matches(hit, "pixie"))
+        XCTAssertTrue(OpenVSX.matches(hit, "No Pixie"))
+        XCTAssertTrue(OpenVSX.matches(hit, "nopixie"), "words written together still find it")
+        XCTAssertTrue(OpenVSX.matches(hit, "minimal icons"))
+        XCTAssertFalse(OpenVSX.matches(hit, "zzqqxx-no-such-theme"), "a typo finds nothing")
+        XCTAssertFalse(OpenVSX.matches(hit, "   "))
+
+        let formatter = OpenVSX.Hit(namespace: "esbenp", name: "prettier-vscode", displayName: "Prettier - Code formatter", description: "Code formatter using prettier")
+        let tool = Data(#"{"main": "./dist/extension.js", "contributes": {"iconThemes": [{"id": "p", "path": "p.json"}]}}"#.utf8)
+        let pure = Data(#"{"contributes": {"iconThemes": [{"id": "p", "path": "p.json"}]}}"#.utf8)
+        XCTAssertFalse(OpenVSX.isMainlyIcons(formatter, manifest: tool))
+        XCTAssertTrue(OpenVSX.isMainlyIcons(formatter, manifest: pure))
+        XCTAssertTrue(OpenVSX.isMainlyIcons(hit, manifest: tool), "an icon pack with code of its own is still an icon pack")
+        // Found on open-vsx.org for "prettier" (scenario K rerun): its description names icons.
+        let zab = OpenVSX.Hit(namespace: "Nawfs254", name: "vscode-zab-formatter", displayName: "ZAB ERP Formatter & Tools",
+                              description: "Prettier-like formatter, syntax highlighting, autocompletion snippets, diagnostics validation, and custom icons for ZAB ERP files")
+        XCTAssertFalse(OpenVSX.isMainlyIcons(zab, manifest: tool), "a formatter with custom icons is a formatter")
+        let filed = Data(#"{"categories": ["Formatters", "Themes"], "contributes": {"iconThemes": [{"id": "z", "path": "z.json"}]}}"#.utf8)
+        XCTAssertFalse(OpenVSX.isMainlyIcons(zab, manifest: filed), "filed as a formatter, even without code of its own")
+        XCTAssertTrue(OpenVSX.isMainlyIcons(hit, manifest: filed), "icons in its title win")
+
+        let transport = recorded()
+        let none = try await OpenVSX(transport: transport).search("icons").filter { OpenVSX.matches($0, "zzqqxx") }
+        XCTAssertEqual(none, [])
+    }
+
+    func testAnExtensionsPictureComesOnlyFromOpenVSX() async {
+        let transport = recorded()
+        let logo = "https://open-vsx.org/api/vscode-icons-team/vscode-icons/13.0.0/file/logo.png"
+        transport.pages[logo] = Data([0x89, 0x50])
+        var hit = OpenVSX.Hit(namespace: "a", name: "b", files: .init(icon: URL(string: logo)))
+        let found = await OpenVSX(transport: transport).picture(hit)
+        XCTAssertEqual(found, Data([0x89, 0x50]))
+        hit.files?.icon = URL(string: "https://example.invalid/logo.png")
+        let refused = await OpenVSX(transport: transport).picture(hit)
+        XCTAssertNil(refused)
+        XCTAssertEqual(transport.askedHosts, ["open-vsx.org"])
+    }
+
     func testIconThemesOfAManifest() {
         XCTAssertEqual(OpenVSX.iconThemes(Recorded.fixture("manifest-vscode-icons.json")),
                        [OpenVSX.Contribution(id: "vscode-icons", label: "VSCode Icons", path: "dist/src/vsicons-icon-theme.json")])

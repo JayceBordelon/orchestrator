@@ -155,6 +155,31 @@ struct FileRowView: View, Equatable {
     @State private var litAt = Date.distantPast
     @Environment(\.mayEase) private var mayEase
 
+    static let dot: CGFloat = 6
+    static let markGap: CGFloat = 4
+
+    static func count(_ changes: Int) -> String { changes > 99 ? "99+" : changes > 1 ? "\(changes)" : "" }
+
+    /// The most room the name of the agent that wrote last may take.
+    static let writerMost: CGFloat = 64
+
+    /// The room the marks take at the end of a row: the writer's name, git's letter,
+    /// the count and the dot. Nothing where there is none of them.
+    static func marksWidth(_ changes: Int, _ scale: CGFloat, git: GitMark? = nil, writer: String? = nil) -> CGFloat {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 11 * scale, weight: .medium)
+        func wide(_ text: String) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: font]).width) }
+        var parts: [CGFloat] = []
+        if let writer { parts.append(min(wide(writer) + 2, writerMost * scale)) }
+        if let git, !git.rawValue.isEmpty { parts.append(wide(git.rawValue) + 1) }
+        if changes > 0 {
+            let digits = count(changes)
+            if !digits.isEmpty { parts.append(wide(digits)) }
+            parts.append(dot)
+        }
+        guard !parts.isEmpty else { return 0 }
+        return Tree.gap * scale + parts.reduce(0, +) + CGFloat(parts.count - 1) * markGap * scale
+    }
+
     static func == (a: FileRowView, b: FileRowView) -> Bool { a.row == b.row && a.isShown == b.isShown && a.scale == b.scale && a.changes == b.changes && a.picture == b.picture && a.git == b.git && a.writer == b.writer && a.faint == b.faint && a.inLane == b.inLane }
 
     /// The quiet tone of git's letter.
@@ -172,13 +197,15 @@ struct FileRowView: View, Equatable {
         // Who wrote here last, quietly, so a glance at the tree says who is where.
         if let writer {
             SwiftUI.Text(writer).font(Stage.tiny(scale)).foregroundStyle(Theme.accent).lineLimit(1).truncationMode(.tail)
-                .frame(maxWidth: 64 * scale, alignment: .trailing).fixedSize(horizontal: true, vertical: false)
+                .frame(maxWidth: Self.writerMost * scale, alignment: .trailing).fixedSize(horizontal: true, vertical: false)
                 .probe("tree-writer")
         }
         // What git says: one quiet letter. It stays when the agents' marks are gone.
-        SwiftUI.Text(git?.rawValue ?? "").font(Stage.tiny(scale, .medium)).foregroundStyle(Self.tone(git))
-            .lineLimit(1).fixedSize().opacity(git == nil ? 0 : 0.85)
-            .probe(git == nil ? "tree-clean" : "tree-git")
+        if let git, !git.rawValue.isEmpty {
+            SwiftUI.Text(git.rawValue).font(Stage.tiny(scale, .medium)).foregroundStyle(Self.tone(git))
+                .lineLimit(1).fixedSize().opacity(0.85)
+                .probe("tree-git")
+        }
     }
 
     /// The row as it is read out.
@@ -219,19 +246,36 @@ struct FileRowView: View, Equatable {
                     .foregroundStyle(row.entry.isFolder || isShown ? Theme.text : Theme.text.opacity(0.82))
                     .opacity(faint ? Stage.absent : 1)
                     .lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 0)
-                marksOfOthers
+                    .layoutPriority(1)
+                    .probe("file-name")
+            }
+            // No Spacer: it would take a gap of its own after the name.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // The marks take room only while there are any: a row without changes gives
+            // its whole width to the name, so at large text short names are not cut
+            // beside an empty space kept for a dot that is not there (UX-14).
+            .padding(.trailing, Self.marksWidth(changes, scale, git: git, writer: writer))
+            .overlay(alignment: .trailing) {
                 // The same views always: a count that shows from two on, and the dot.
-                SwiftUI.Text(changes > 99 ? "99+" : changes > 1 ? "\(changes)" : "").font(Stage.tiny(scale)).monospacedDigit().foregroundStyle(Theme.accent)
-                    .lineLimit(1).fixedSize()
-                // A ring where the change is in an agent's copy and his own file is as it was.
-                ZStack {
-                    Circle().fill(Theme.accent).opacity(inLane ? 0 : 1)
-                    Circle().strokeBorder(Theme.accent, lineWidth: 1.5).opacity(inLane ? 1 : 0)
+                HStack(spacing: Self.markGap * scale) {
+                    marksOfOthers
+                    if changes > 0 {
+                        if !Self.count(changes).isEmpty {
+                            SwiftUI.Text(Self.count(changes)).font(Stage.tiny(scale)).monospacedDigit().foregroundStyle(Theme.accent)
+                                .lineLimit(1).fixedSize()
+                        }
+                        // A ring where the change is in an agent's copy and his own file is as it was.
+                        ZStack {
+                            Circle().fill(Theme.accent).opacity(inLane ? 0 : 1)
+                            Circle().strokeBorder(Theme.accent, lineWidth: 1.5).opacity(inLane ? 1 : 0)
+                        }
+                        .frame(width: Self.dot, height: Self.dot)
+                        .transition(.opacity)
+                        .probe(inLane ? "tree-ring" : "tree-dot")
+                    }
                 }
-                .frame(width: 6, height: 6).opacity(changes > 0 ? 1 : 0)
                 .eased(Stage.Motion.quick, value: changes > 0)
-                .probe(changes > 0 ? (inLane ? "tree-ring" : "tree-dot") : "tree-none")
+                .accessibilityHidden(true)
             }
             .padding(.leading, Tree.lead * scale + CGFloat(row.depth) * indent).padding(.trailing, 8)
             .frame(height: Tree.row * max(scale, 1))

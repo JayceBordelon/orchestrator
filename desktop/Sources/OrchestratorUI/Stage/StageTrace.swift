@@ -1,5 +1,6 @@
 import Combine
 import CryptoKit
+import AppKit
 import Foundation
 import OrchestratorCore
 
@@ -10,20 +11,22 @@ import OrchestratorCore
 /// saving, `stop` ends that, `say <file> <words>` types the words once and leaves the
 /// saving to the editor, `follow on` and `follow off` are the eye, `dump` writes the text of every open file as the editor
 /// holds it. It also writes down what the tree, the agents' rows and the reply that
-/// is being written show, each time they change. Nothing of this exists in the app a
-/// person runs.
+/// is being written show, each time they change. With two windows a line `@<project> <command>`
+/// or a file `do.<project>` speaks to one of them, a plain line to the first opened. Nothing of
+/// this exists in the app a person runs.
 @MainActor
 final class StageTrace {
-    static let folder: URL? = {
+    /// Set by a unit test of the commands, else from the environment of a test run.
+    static var folder: URL? = {
         guard TestRun.isOn, let path = ProcessInfo.processInfo.environment["ORCHESTRATOR_RT_STAGE_TRACE"] else { return nil }
         return URL(fileURLWithPath: path)
     }()
 
     private let folder: URL
     private weak var bench: Workbench?
-    private var source: DispatchSourceFileSystemObject?
     private var typist: Task<Void, Never>?
     private var dumps = 0
+    private var saidVisibility = false
     private let began = Date()
     private var bag: Set<AnyCancellable> = []
     private var rows: [String: String] = [:]
@@ -51,13 +54,91 @@ final class StageTrace {
             dots = now
         }.store(in: &bag)
         bench.$active.removeDuplicates().sink { [weak self] path in self?.note("front", ["path": path ?? ""]) }.store(in: &bag)
+        Self.traces.append(Weak(self))
+        Self.listen(folder)
+        keepAwake()
+    }
+
+    // MARK: Commands, one reader for every window
+
+    private struct Weak { weak var trace: StageTrace?; init(_ trace: StageTrace) { self.trace = trace } }
+    /// Every window's trace, the first opened first.
+    private static var traces: [Weak] = []
+    private static var source: DispatchSourceFileSystemObject?
+
+    /// The project's own name in commands: its folder's name.
+    var name: String { bench?.project.root.lastPathComponent ?? "" }
+
+    /// One reader of the folder for all windows, so two windows never race for a command
+    /// (UX-44). A line `@<project> <command>` goes to that project's window, and so does
+    /// every line of a file `do.<project>`. Any other line goes to the first window opened.
+    private static func listen(_ folder: URL) {
+        guard source == nil else { return }
         let descriptor = open(folder.path, O_EVTONLY)
         guard descriptor >= 0 else { return }
-        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
-        source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.readCommands() } }
-        source.setCancelHandler { close(descriptor) }
-        source.resume()
-        self.source = source
+        let watch = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
+        watch.setEventHandler { MainActor.assumeIsolated { route(folder) } }
+        watch.setCancelHandler { close(descriptor) }
+        watch.resume()
+        source = watch
+    }
+
+    static func route(_ folder: URL) {
+        traces.removeAll { $0.trace?.bench == nil }
+        let alive = traces.compactMap(\.trace)
+        guard let first = alive.first else { return }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        // A script writes `do.tmp` and moves it to its name, so a file still being written is left alone.
+        for file in names.sorted() where (file == "do" || file.hasPrefix("do.")) && !file.hasSuffix(".tmp") {
+            let url = folder.appendingPathComponent(file)
+            guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            try? FileManager.default.removeItem(at: url)
+            let addressed = file == "do" ? nil : String(file.dropFirst(3))
+            for line in text.split(separator: "\n").map(String.init) {
+                var target = addressed.flatMap { name in alive.first { $0.name == name } } ?? (addressed == nil ? first : nil)
+                var command = line
+                if line.hasPrefix("@") {
+                    let parts = line.dropFirst().split(separator: " ", maxSplits: 1).map(String.init)
+                    target = alive.first { $0.name == parts.first }
+                    command = parts.count > 1 ? parts[1] : ""
+                }
+                guard let target else {
+                    first.note("unaddressed", ["line": line])
+                    continue
+                }
+                target.keepAwake()
+                target.run(command)
+            }
+        }
+    }
+
+    /// The parked window's editor page draws as in a window someone sees (UX-41).
+    private func keepAwake(tries: Int = 20) {
+        guard MainWindow.drawsParked else { return }
+        if let window = bench?.bridge?.view.window, let web = bench?.bridge?.view {
+            if !window.isVisible, let main = window as? MainWindow { main.orderInNowhere() }
+            // WebKit takes a window outside every display as covered, and holds the page back.
+            let off = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
+            if web.responds(to: off) {
+                typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+                unsafeBitCast(web.method(for: off), to: Setter.self)(web, off, false)
+            }
+            // Written down once, so a run shows that its timings come from a page that draws.
+            if !saidVisibility {
+                saidVisibility = true
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(1))
+                    let state = (try? await web.evaluateJavaScript("document.visibilityState")) as? String
+                    self?.note("page", ["visibility": state ?? "unknown", "windowVisible": window.isVisible, "onScreen": window.screen != nil])
+                }
+            }
+            return
+        }
+        guard tries > 0 else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            self?.keepAwake(tries: tries - 1)
+        }
     }
 
     /// The agents' rows and the reply that is being written, each time they change.
@@ -101,11 +182,8 @@ final class StageTrace {
         try? handle.close()
     }
 
-    private func readCommands() {
-        let file = folder.appendingPathComponent("do")
-        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return }
-        try? FileManager.default.removeItem(at: file)
-        for line in text.split(separator: "\n") {
+    private func run(_ line: String) {
+        do {
             let words = line.split(separator: " ", maxSplits: 1).map(String.init)
             switch words.first {
             case "type": if words.count > 1 { type(words[1]) }

@@ -78,22 +78,63 @@ struct FileIconsSettings: View {
     private func found(_ hit: OpenVSX.Hit) -> some View {
         let isInstalled = store.installed.contains { $0.id == hit.id && $0.version == (hit.version ?? $0.version) }
         let isInstalling = store.installing.contains(hit.id)
+        let failure = store.failed[hit.id]
         return HStack(alignment: .top, spacing: 1.5 * Theme.unit) {
+            // The extension's own picture, as Open VSX shows it, so a theme is seen before it is installed.
+            ResultPicture(image: store.picture(hit), scale: scale)
             VStack(alignment: .leading, spacing: 2) {
                 Fit(hit.title)
-                Fit([hit.namespace, hit.version, hit.downloadCount.map { "\($0.formatted()) downloads" }].compactMap { $0 }.joined(separator: " · "),
-                    .small, color: Theme.muted)
+                Fit(Self.facts(hit), .small, color: Theme.muted)
                 if let words = hit.description { Fit(words, .small, color: Theme.muted) }
+                if let failure {
+                    // Said where he pressed, with the way on.
+                    HStack(alignment: .firstTextBaseline, spacing: Theme.unit) {
+                        Fit(failure, .small, color: Color(nsColor: Theme.warmNS))
+                        Button("Try again") { store.install(hit) }
+                            .buttonStyle(.link)
+                            .font(TextStyle.small.font(scale))
+                            .accessibilityLabel("Try to install \(hit.title) again")
+                    }
+                    .padding(.top, 2)
+                    .probe("icons-failed")
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button(isInstalled ? "Installed" : isInstalling ? "Installing" : "Install") { store.install(hit) }
-                .disabled(isInstalled || isInstalling)
-                .accessibilityLabel(isInstalled ? "\(hit.title) is installed" : "Install \(hit.title)")
+            if isInstalled {
+                // A plain mark in the accent, not a button that can not be pressed.
+                Label("Installed", systemImage: "checkmark")
+                    .font(TextStyle.small.font(scale).weight(.medium))
+                    .foregroundStyle(Theme.accent)
+                    .labelStyle(.titleAndIcon)
+                    .fixedSize()
+                    .accessibilityLabel("\(hit.title) is installed")
+                    .probe("icons-installed")
+            } else if isInstalling {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Fit("Installing", .small, color: Theme.muted, whole: true)
+                }
+                .fixedSize()
+            } else {
+                Button("Install") { store.install(hit) }
+                    .accessibilityLabel("Install \(hit.title)")
+            }
         }
         .padding(1.5 * Theme.unit)
         .modifier(Card())
         .accessibilityElement(children: .contain)
         .probe("icons-hit")
+    }
+
+    /// Who made it, its version and how many took it, each kept whole on its line: a
+    /// count never breaks inside its number (UX-35), and a large one is said short.
+    static func facts(_ hit: OpenVSX.Hit) -> String {
+        let count = hit.downloadCount.map { n in
+            (n >= 10_000 ? n.formatted(.number.notation(.compactName).precision(.significantDigits(2))) : n.formatted()) + " downloads"
+        }
+        return [hit.namespace, hit.version, count].compactMap { $0 }
+            .map { $0.replacingOccurrences(of: " ", with: "\u{00A0}").replacingOccurrences(of: ",", with: ",\u{2060}") }
+            .joined(separator: "\u{00A0}· ")
     }
 
     private func choice(_ choice: IconThemeStore.Choice, title: String, note: String, removes: String? = nil) -> some View {
@@ -149,5 +190,26 @@ struct IconPreview: View {
     static func pictures(_ theme: IconTheme, _ variant: IconTheme.Variant) -> [URL] {
         [theme.folder("src", open: false, variant: variant), theme.folder("src", open: true, variant: variant)].compactMap { $0 }
             + FileIconsSettings.samples.compactMap { theme.file($0, variant: variant) }
+    }
+}
+
+/// A found extension's picture, or a quiet tile while it comes or where it has none.
+struct ResultPicture: View {
+    let image: NSImage?
+    let scale: CGFloat
+
+    var body: some View {
+        let side = 28 * min(max(scale, 1), 1.4)
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().interpolation(.high).transition(.opacity)
+            } else {
+                RoundedRectangle(cornerRadius: side * 0.24, style: .continuous).fill(Theme.button)
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(RoundedRectangle(cornerRadius: side * 0.24, style: .continuous))
+        .eased(Stage.Motion.quick, value: image != nil)
+        .accessibilityHidden(true)
     }
 }

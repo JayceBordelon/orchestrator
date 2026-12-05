@@ -125,13 +125,17 @@ public enum SafeZip {
         let fm = FileManager.default
         try fm.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.createDirectory(at: folder, withIntermediateDirectories: false)
-        let root = folder.standardizedFileURL.path + "/"
+        // Both sides are compared as they are on disk, with every link resolved, so a
+        // folder under /private/tmp or /var (which name themselves /tmp and /var once
+        // they exist) is compared with itself.
+        let root = folder.resolvingSymlinksInPath().path + "/"
         var written: [String] = []
         for entry in entries where !entry.isFolder && keep(entry.name) {
-            let url = folder.appendingPathComponent(entry.name).standardizedFileURL
-            guard url.path.hasPrefix(root) else { throw Failure.unsafeName(entry.name) }
+            let url = folder.appendingPathComponent(entry.name)
             let bytes = try read(entry, in: data)
-            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let parent = url.deletingLastPathComponent()
+            try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+            guard (parent.resolvingSymlinksInPath().path + "/").hasPrefix(root) else { throw Failure.unsafeName(entry.name) }
             // Plain files only, never one that could be run.
             guard fm.createFile(atPath: url.path, contents: bytes, attributes: [.posixPermissions: 0o644]) else { throw Failure.corrupt(entry.name) }
             written.append(entry.name)

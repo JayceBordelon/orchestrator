@@ -49,9 +49,10 @@ extension AppModel {
         }
         let key = Self.tabsKey + ":" + project.root.path
         bench.onTabs = { [weak self] tabs, active in
-            self?.defaults.set(["tabs": tabs, "active": active ?? ""], forKey: key)
+            self?.defaults.set(["tabs": tabs, "active": active ?? "", "at": Date().timeIntervalSince1970], forKey: key)
         }
         let kept = defaults.dictionary(forKey: key)
+        Self.pruneTabs(in: defaults, keeping: key)
         bench.traces(self)
         workbench = bench
         defaults.set(project.root.path, forKey: Self.projectKey)
@@ -63,6 +64,26 @@ extension AppModel {
         Log.shared.info("opened the project \(project.root.path)")
         attachProject()
         return true
+    }
+
+    /// The most projects whose tabs are kept.
+    static let keptProjects = 40
+
+    /// Forgets the tabs of projects whose folder is gone, and of all but the newest
+    /// `keptProjects`, so one key per project ever opened does not pile up (UX-43).
+    static func pruneTabs(in defaults: UserDefaults, keeping current: String, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) {
+        let prefix = tabsKey + ":"
+        var alive: [(key: String, at: Double)] = []
+        for (key, value) in defaults.dictionaryRepresentation() where key.hasPrefix(prefix) && key != current {
+            if exists(String(key.dropFirst(prefix.count))) {
+                alive.append((key, (value as? [String: Any])?["at"] as? Double ?? 0))
+            } else {
+                defaults.removeObject(forKey: key)
+            }
+        }
+        for old in alive.sorted(by: { $0.at > $1.at }).dropFirst(keptProjects - 1) {
+            defaults.removeObject(forKey: old.key)
+        }
     }
 
     public func closeProject() {

@@ -28,13 +28,18 @@ final class StageTreeShotsTests: XCTestCase {
         "src/schema.sql": "select 1;\n",
         "config/ci.yml": "on: push\n",
         "tests/cart.test.ts": "test(\"total\", () => {});\n",
+        "src/ui/View1.tsx": "export {}\n",
+        "src/ui/View2.tsx": "export {}\n",
+        "src/ui/View8.tsx": "export {}\n",
+        "src/ui/cart.css": "a {}\n",
     ]
 
     func testTheTreeOfAProjectWithFilesOfManyKinds() throws {
         let story = Story()
-        for dark in [false, true] {
+        // The last at large text in a narrow tree, as UX-14 found it (names cut with room to spare).
+        for (dark, scale, width) in [(false, 1.0, 280.0), (true, 1.0, 280.0), (false, 1.6, 240.0)] as [(Bool, CGFloat, CGFloat)] {
             let root = try StageFixture.make(Self.files)
-            story.given("the project \(root.lastPathComponent) with files of many kinds, \(dark ? "dark" : "light")")
+            story.given("the project \(root.lastPathComponent) with files of many kinds, \(dark ? "dark" : "light"), text \(scale)")
             let rig = StageRig(story, project: root, size: NSSize(width: 1300, height: 800), rows: CrewShotsTests.rows(), state: .working)
             defer { rig.close() }
             rig.ready()
@@ -44,6 +49,8 @@ final class StageTreeShotsTests: XCTestCase {
             story.wait(for: "src to be open", seconds: 5) { rig.bench.tree.rows.contains { $0.entry.path == path("src/cart.ts") } }
             rig.bench.tree.toggle(path("tests"))
             story.wait(for: "tests to be open", seconds: 5) { rig.bench.tree.rows.contains { $0.entry.path == path("tests/cart.test.ts") } }
+            rig.bench.tree.toggle(path("src/ui"))
+            story.wait(for: "src/ui to be open", seconds: 5) { rig.bench.tree.rows.contains { $0.entry.path == path("src/ui/View1.tsx") } }
             rig.open("src/cart.ts")
             rig.bench.select(path("src/cart.ts"), focus: false)
             _ = rig.ask(.follow(false))
@@ -55,9 +62,9 @@ final class StageTreeShotsTests: XCTestCase {
 
             story.wait(for: "the built in icon theme to be read", seconds: 10) { IconThemeStore.shared.theme != nil }
             let host = NSHostingView(rootView: FileTreeView(bench: rig.bench, tree: rig.bench.tree, marks: rig.bench.live)
-                .environment(\.textScale, 1))
-            host.frame = NSRect(x: 0, y: 0, width: 280, height: 720)
-            let window = NSWindow(contentRect: NSRect(x: -30_000, y: -30_000, width: 280, height: 720), styleMask: [.borderless], backing: .buffered, defer: false)
+                .environment(\.textScale, scale))
+            host.frame = NSRect(x: 0, y: 0, width: width, height: 720 * scale)
+            let window = NSWindow(contentRect: NSRect(x: -30_000, y: -30_000, width: width, height: 720 * scale), styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             host.appearance = window.appearance
@@ -75,7 +82,7 @@ final class StageTreeShotsTests: XCTestCase {
                 stride(from: 0, to: image.pixelsWide, by: 5).map { image.colorAt(x: $0, y: y)?.description ?? "" }
             })
             story.expect(colors.count > 8, "the tree shows more than a ground", actual: "\(colors.count) colors")
-            try Self.keep(image, "tree-\(dark ? "dark" : "light")", story)
+            try Self.keep(image, "tree-\(dark ? "dark" : "light")\(scale > 1 ? "-large-text" : "")", story)
         }
     }
 
@@ -89,8 +96,23 @@ final class StageTreeShotsTests: XCTestCase {
                          "\(api)/vscode-icons-team/vscode-icons/13.0.0/file/package.json": "manifest-vscode-icons.json",
                          "\(api)/miguelsolorio/fluent-icons/0.0.19/file/package.json": "manifest-fluent-icons.json",
                          "\(api)/BeardedBear/beardedicons/1.22.0/file/package.json": "manifest-beardedicons.json"]
+            // The logos were not recorded (Open VSX sends them on to another host): stand ins of one tint each.
+            if url.lastPathComponent.hasSuffix(".png") { return Self.logo(url.path.contains("Bearded") ? .systemOrange : .systemBlue) }
             guard let name = pages[url.absoluteString] else { throw URLError(.fileDoesNotExist) }
             return try Data(contentsOf: Self.folder.appendingPathComponent(name))
+        }
+
+        static func logo(_ tint: NSColor) -> Data {
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 64, pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                       isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            tint.setFill()
+            NSBezierPath(roundedRect: NSRect(x: 4, y: 4, width: 56, height: 56), xRadius: 12, yRadius: 12).fill()
+            NSColor.white.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 20, y: 20, width: 24, height: 24)).fill()
+            NSGraphicsContext.restoreGraphicsState()
+            return rep.representation(using: .png, properties: [:]) ?? Data()
         }
     }
 
@@ -108,6 +130,10 @@ final class StageTreeShotsTests: XCTestCase {
                 story.expect(hits.map(\.id), ["vscode-icons-team.vscode-icons", "BeardedBear.beardedicons"], "only extensions with file icon themes are shown")
             }
             _ = store.preview(.material)
+            if case let .found(hits) = store.search {
+                for hit in hits { _ = store.picture(hit) }
+                story.wait(for: "the results' pictures", seconds: 10) { hits.allSatisfy { store.pictures[$0.id] != nil } }
+            }
             let host = NSHostingView(rootView: FileIconsSettings(store: store).padding(24).frame(width: 640, alignment: .topLeading)
                 .background(Stage.chrome).environment(\.textScale, 1))
             let size = host.fittingSize

@@ -171,14 +171,32 @@ class MainWindow: NSWindow {
         placeButtons()
     }
 
-    /// Outside every display and not ordered in, in no list of windows.
+    /// Outside every display, in no list of windows, and not ordered in, except in a run
+    /// that proves from outside what the window shows (a stage trace).
     func park() {
         collectionBehavior = [.transient, .ignoresCycle, .fullScreenNone]
         isExcludedFromWindowsMenu = true
         ignoresMouseEvents = true
         setFrameOrigin(Self.farAway)
-        // Not even ordered in: what no one sees is not drawn anyway.
-        orderOut(nil)
+        if Self.drawsParked {
+            orderInNowhere()
+        } else {
+            // Not even ordered in: what no one sees is not drawn anyway.
+            orderOut(nil)
+        }
+    }
+
+    /// A window ordered out makes its editor page hidden to itself: WebKit stops its
+    /// frames, and glides and their timings come from a page that does not draw (UX-41,
+    /// UX-46). A traced run orders it in where no display is, so it draws as for a person.
+    static var drawsParked: Bool { TestRun.isHidden && StageTrace.folder != nil }
+
+    /// Ordered in far outside every display, never where one is.
+    func orderInNowhere() {
+        guard TestRun.isHidden else { return }
+        setFrameOrigin(Self.farAway)
+        super.orderFrontRegardless()
+        if frame.minX > -10_000 || screen != nil { orderOut(nil) }
     }
 }
 

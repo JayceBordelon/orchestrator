@@ -27,6 +27,18 @@ public struct MessageFile: Sendable {
 
     public init(directory: URL) { url = directory.appendingPathComponent("message.json") }
 
+    /// The folder of a test run, from its bundle or its environment, nil for the person's
+    /// own app. Every store of the app asks this one, so none writes into the real
+    /// Library in a run another store keeps out of it (UX-42).
+    public static func testRun(environment: [String: String], bundled: String? = bundledTestDirectory) -> String? {
+        bundled ?? environment["ORCHESTRATOR_RT_DESKTOP_DIR"] ?? environment["ORCHESTRATOR_RT_TEST_RUN"]
+    }
+
+    /// Where the app keeps its state in this process.
+    public static func directory(environment: [String: String]) -> URL {
+        directory(testRun: testRun(environment: environment))
+    }
+
     /// Beside its runtime in a test run, else in the app's support folder.
     public static func directory(testRun: String?) -> URL {
         if let testRun { return URL(fileURLWithPath: testRun).appendingPathComponent("desktop-state") }
