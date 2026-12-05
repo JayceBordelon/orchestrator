@@ -66,7 +66,10 @@ public enum EditorCommand: Equatable, Sendable {
     case seen(id: String)
     case follow(Bool)
     case reveal(id: String, line: Int, select: Bool = false)
-    case compare(id: String, original: String)
+    /// Two texts beside each other, the file's own on the right. `left` and `right`
+    /// say in words whose each is. `theirs` when the left is an agent's change that
+    /// waits beside his text: then neither side reads as removed.
+    case compare(id: String, original: String, left: String = "", right: String = "", theirs: Bool = false)
     case endCompare
     case clearFlag
     /// Who wrote last, at the line it wrote, where that is known after the change.
@@ -178,9 +181,12 @@ public enum EditorCommand: Equatable, Sendable {
             out["id"] = id
             out["line"] = line
             out["select"] = select
-        case let .compare(id, original):
+        case let .compare(id, original, left, right, theirs):
             out["id"] = id
             out["original"] = original
+            out["left"] = left
+            out["right"] = right
+            out["theirs"] = theirs
         case let .save(id), let .state(id):
             if let id { out["id"] = id }
         case let .type(text):

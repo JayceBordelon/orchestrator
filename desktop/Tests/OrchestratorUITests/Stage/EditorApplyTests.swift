@@ -34,7 +34,7 @@ final class EditorApplyTests: XCTestCase {
 
     private func washed(_ state: EditorReply, _ name: String = "oc-wash") -> [String] {
         (state.values["decorations"] as? [[String: Any]] ?? [])
-            .filter { (($0["line"] as? String) ?? "").contains(name) || (name == "oc-seen" && (($0["margin"] as? String) ?? "") == "oc-seen") }
+            .filter { (($0["line"] as? String) ?? "").contains(name) || (name == "oc-seen" && (($0["margin"] as? String) ?? "").hasPrefix("oc-seen")) }
             .map { "\($0["from"] ?? 0)-\($0["to"] ?? 0)" }.sorted()
     }
 
@@ -173,6 +173,108 @@ final class EditorApplyTests: XCTestCase {
         story.when("the app says he has seen the file")
         rig.send(.seen(id: Self.id))
         story.expect(washed(rig.state(), "oc-seen"), [], "the marks are gone too")
+    }
+
+    /// UX-10: a rewrite of many lines is shown from its start, not from its end.
+    func testALargeChangeIsShownFromItsStartAndASmallOneWhole() {
+        let story = Story()
+        let rig = page(story)
+        defer { rig.close() }
+        story.given("the view at the top of the 200 line file")
+        story.when("an agent rewrites lines 101 to 180, far more than fits in view, and the editor follows")
+        var lines = Self.lines
+        lines.replaceSubrange(100..<180, with: (1...80).map { "// rewritten \($0)" })
+        let big = lines.joined(separator: "\n") + "\n"
+        let reply = apply(rig, from: Self.text, to: big, agent: "scout", follow: true)
+        story.expect(reply.int("first"), 101, "the page says where the change starts")
+        rig.run(0.6)
+        let after = rig.state()
+        let first = after.int("firstLine") ?? 0, last = after.int("lastLine") ?? 0
+        story.note("lines \(first) to \(last) are in view")
+        story.expect(first <= 101 && first >= 97, "the first changed line 101 is in view near the top, with at most a few lines before it", actual: "first line in view \(first)")
+        story.expect(last < 180, "its end is below the view, since it does not fit", actual: "\(last)")
+        story.when("it then changes lines 5 to 7, which fit")
+        lines.replaceSubrange(4..<7, with: ["// a", "// b", "// c"])
+        let small = lines.joined(separator: "\n") + "\n"
+        _ = apply(rig, from: big, to: small, agent: "scout", follow: true)
+        rig.run(0.6)
+        let then = rig.state()
+        story.expect((then.int("firstLine") ?? 99) <= 5 && (then.int("lastLine") ?? 0) >= 7, "all three lines are in view", actual: "\(then.int("firstLine") ?? 0) to \(then.int("lastLine") ?? 0)")
+    }
+
+    /// UX-8, UX-19, UX-23, UX-30, UX-32: the line that fades is in the code's font, the
+    /// flag stands on a line with text, a removal leaves its own mark, marks say who
+    /// wrote and do not pile up.
+    func testMarksSayWhoWroteAreOnePerChangeAndARemovalLeavesANotch() {
+        let story = Story()
+        let rig = page(story, hold: 4000, wash: 400)
+        defer { rig.close() }
+        story.when("scout takes lines 20 to 22 away")
+        var lines = Self.lines
+        lines.removeSubrange(19..<22)
+        var now = lines.joined(separator: "\n") + "\n"
+        _ = apply(rig, from: Self.text, to: now, agent: "scout")
+        let font = rig.script("(function(){var n=document.querySelector('.oc-gone');if(!n){return 'no line fades';}var a=getComputedStyle(n),b=getComputedStyle(document.querySelector('.view-lines'));return b.fontFamily.indexOf(a.fontFamily)===0&&a.fontSize===b.fontSize&&a.lineHeight===b.lineHeight?'same':a.fontFamily+' '+a.fontSize+' against '+b.fontFamily+' '+b.fontSize;})()") as? String
+        story.expect(font, "same", "the lines that fade out are drawn in the font and size of the code")
+        func marks() -> [String] {
+            (rig.state().values["marks"] as? [[String: Any]] ?? []).map { "\($0["from"] ?? 0)-\($0["to"] ?? 0) \(($0["cut"] as? Bool) == true ? "cut" : "changed") \($0["who"] as? String ?? "nobody")" }
+        }
+        story.expect(marks(), ["20-20 cut scout"], "where the lines went there is a notch of its own, with scout's name")
+        story.when("fixer then writes line 50 ten times, and lines 51 and 52 after it")
+        for round in 1...10 {
+            let before = now
+            lines[49] = "// fixer \(round)"
+            now = lines.joined(separator: "\n") + "\n"
+            _ = apply(rig, from: before, to: now, agent: "fixer")
+        }
+        let before = now
+        lines.insert(contentsOf: ["// more", "// and more"], at: 50)
+        now = lines.joined(separator: "\n") + "\n"
+        _ = apply(rig, from: before, to: now, agent: "fixer")
+        story.expect(marks(), ["20-20 cut scout", "50-52 changed fixer"], "eleven changes side by side are one mark, and each mark says who wrote it")
+        story.when("a change of nobody yet comes at line 100 and ends in an empty line, and is named a moment later")
+        let unnamed = now
+        lines.insert(contentsOf: ["// late", ""], at: 99)
+        now = lines.joined(separator: "\n") + "\n"
+        let reply = apply(rig, from: unnamed, to: now)
+        story.expect(reply.int("last"), 100, "the change's last line with text is 100, not the empty line 101")
+        rig.send(.flag(id: Self.id, line: 101, name: "scout"))
+        let flag = rig.state().values["flag"] as? [String: Any]
+        story.expect(flag?["line"] as? Int, 100, "the flag stands at the line with text")
+        story.expect(marks().contains("100-101 changed scout"), "and the mark of that change has its name now", actual: "\(marks())")
+    }
+
+    /// UX-21: the text stands at the same place in a file too large to fold.
+    func testTheTextStartsAtTheSamePlaceInAFileTooLargeToFold() {
+        let story = Story()
+        let rig = page(story)
+        defer { rig.close() }
+        let small = rig.state().double("contentLeft") ?? -1
+        story.when("a file of 6000 lines is shown, where folding is left out")
+        let large = (1...6000).map { "line \($0)" }.joined(separator: "\n")
+        rig.send(.open(id: "/p/large.ts", path: "/p/large.ts", text: large))
+        rig.run(0.3)
+        let wide = rig.state().double("contentLeft") ?? -2
+        story.note("the text starts at \(small) pt in the small file and \(wide) pt in the large one")
+        story.expect(wide, small, "the text column does not move between the two")
+    }
+
+    /// UX-11: both sides of a comparison are named, and it is side by side.
+    func testAComparisonNamesItsSidesAndStandsSideBySide() {
+        let story = Story()
+        let rig = page(story)
+        defer { rig.close() }
+        story.when("his text is compared with scout's change")
+        rig.send(.compare(id: Self.id, original: changed(10, with: ["// scout"]), left: "scout's change", right: "Your text, not saved", theirs: true))
+        rig.run(0.5)
+        let state = rig.state()
+        story.expect(state.values["sides"] as? [String], ["scout's change", "Your text, not saved"], "each side says whose text it is")
+        story.expect(state.bool("sideBySide"), true, "the two stand side by side in an editor 900 pt wide")
+        let seen = rig.script("(function(){var s=getComputedStyle(document.getElementById('sides'));var c=document.body.classList;return s.display+' '+c.contains('comparing')+' '+c.contains('theirs')+' '+c.contains('labeled')+' '+document.querySelectorAll('#compare .codicon-arrow-right, #compare .codicon-diff-insert, #compare .codicon-diff-remove').length;})()") as? String
+        story.expect(seen, "block true true true 0", "the names are shown, the colors are those of two texts side by side, and no arrow or sign stands in the gutter")
+        rig.picture("compare-sides")
+        rig.send(.endCompare)
+        story.expect(rig.script("var c=document.body.classList;c.contains('comparing')||c.contains('theirs')||c.contains('labeled')") as? Bool, false, "all of it goes with the comparison")
     }
 
     func testTheFlagIsOnTheLastLineTheAgentWroteAndGlidesToTheNext() {

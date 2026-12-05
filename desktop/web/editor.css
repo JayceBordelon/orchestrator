@@ -11,7 +11,32 @@ body.comparing #stage { visibility: hidden; }
 .oc-wash { background: var(--oc-wash); opacity: var(--oc-step, 1); }
 .oc-changed { background: var(--oc-marker); width: 3px !important; margin-left: 4px; border-radius: 1.5px; opacity: var(--oc-step, 1); }
 .oc-seen { background: var(--oc-marker); width: 3px !important; margin-left: 4px; border-radius: 1.5px; opacity: 0.45; }
+/* Where lines went: a notch at the seam, not a bar beside a line that stayed. */
+.oc-seen.oc-cut { width: 9px !important; height: 3px !important; margin-left: 1px; opacity: 0.7; }
 .oc-untyped { opacity: 0; }
+
+/* The view after a long way: it comes up while it arrives. */
+#stage.oc-arrive { animation: oc-arrive var(--oc-panel) var(--oc-ease); }
+@keyframes oc-arrive { from { opacity: 0.35; } to { opacity: 1; } }
+body.reduced #stage.oc-arrive { animation: none; }
+
+/* Whose text each side of a comparison is. */
+#sides { display: none; position: absolute; left: 0; right: 0; top: 0; height: 24px; box-sizing: border-box;
+  font: 500 11px -apple-system, system-ui, sans-serif; color: var(--oc-muted); background: var(--oc-ground); border-bottom: 1px solid var(--oc-rule); }
+#sides span { display: inline-block; width: 50%; box-sizing: border-box; padding: 5px 12px 0 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#sides span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+#side-left::before { background: var(--oc-side-left); }
+#side-right::before { background: var(--oc-side-right); }
+body.comparing.labeled #sides { display: block; }
+body.comparing.labeled #compare { top: 24px; }
+/* His text against an agent's: neither side was removed. Theirs has the agents'
+   tint, his own the tint of what is his. */
+body.theirs { --oc-side-left: var(--oc-marker); --oc-side-right: var(--oc-mine); }
+body:not(.theirs) { --oc-side-left: var(--oc-removed); --oc-side-right: var(--oc-added); }
+body.theirs .monaco-diff-editor .line-delete, body.theirs .monaco-diff-editor .gutter-delete { background: var(--oc-wash) !important; }
+body.theirs .monaco-diff-editor .char-delete { background: var(--oc-theirs-text) !important; }
+body.theirs .monaco-diff-editor .line-insert, body.theirs .monaco-diff-editor .gutter-insert { background: var(--oc-mine-line) !important; }
+body.theirs .monaco-diff-editor .char-insert { background: var(--oc-mine-text) !important; }
 
 /* Lines that went, shown over where they were while they fade. */
 .oc-gone {

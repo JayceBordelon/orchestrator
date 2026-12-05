@@ -252,7 +252,7 @@ struct EditorArea: View {
         ZStack {
             Stage.ground
             if let bridge = bench.bridge {
-                EditorHost(bridge: bridge)
+                EditorHost(bridge: bridge, scale: scale)
                     .opacity(showsEditor ? 1 : 0)
                     .allowsHitTesting(showsEditor)
                     .accessibilityHidden(!showsEditor)
@@ -313,6 +313,8 @@ struct EditorArea: View {
 /// The one web view of the stage, as it is.
 struct EditorHost: NSViewRepresentable {
     let bridge: EditorBridge
+    /// The app's text size. The code follows it as every other text does.
+    var scale: CGFloat = 1
 
     func makeNSView(context: Context) -> NSView {
         let holder = NSView()
@@ -323,6 +325,10 @@ struct EditorHost: NSViewRepresentable {
     }
 
     func updateNSView(_ holder: NSView, context: Context) {
+        if bridge.scale != scale {
+            bridge.scale = scale
+            bridge.sendTheme()
+        }
         guard bridge.view.superview !== holder else { return }
         // A renewed page takes the place of the old one at once, with nothing between.
         let old = holder.subviews

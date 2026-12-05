@@ -114,7 +114,10 @@
       active = file;
       // Folding is found anew from every line after each change, which in a very
       // large file takes longer than a frame. There it is left out.
-      editor.updateOptions({ folding: file.model.getLineCount() <= foldingMost });
+      var folds = file.model.getLineCount() <= foldingMost;
+      // Without folding the gutter keeps the width that folding has, so the text
+      // stands at the same place in every file.
+      editor.updateOptions({ folding: folds, lineDecorationsWidth: folds ? decorationsWidth : decorationsWidth + foldWidth });
       editor.setModel(file.model);
       if (file.view) { editor.restoreViewState(file.view); }
       placeFlag(true);
@@ -270,7 +273,7 @@
       editor.setScrollTop(Math.max(0, top + above * editor.getOption(monaco.editor.EditorOption.lineHeight)), 1);
     }
     // Where the new lines are now.
-    var delta = 0, washed = [], hunks = [], last = 1;
+    var delta = 0, washed = [], hunks = [], last = 1, begins = 0;
     for (var h = 0; h < edits.length; h++) {
       var added = (edits[h].lines || []).length, from = edits[h].start + delta + 1;
       if (added > 0) {
@@ -279,9 +282,13 @@
       } else {
         last = clampLine(file, from);
       }
-      hunks.push({ from: from, added: added, removed: removedText[h] || null });
+      if (!begins) { begins = clampLine(file, from); }
+      hunks.push({ from: from, added: added, removed: removedText[h] || null, who: m.agent ? String(m.agent) : null });
       delta += added - edits[h].remove;
     }
+    // The flag stands at the last line of the change that has text.
+    last = settle(file, last, hunks.length ? clampLine(file, hunks[hunks.length - 1].from) : last);
+    file.span = { from: begins || last, to: last };
     var off = window.__ocOff || {};
     if (!off.wash) { wash(file, washed, hunks); }
     if (off.flag) { m.agent = null; }
@@ -293,12 +300,19 @@
       if (isActive) { placeFlag(false); }
     }
     if (isActive) {
-      if (m.follow && mayFollow()) { glideTo(last); }
+      if (m.follow && mayFollow()) { glideSpan(file.span.from, last); }
       if (m.animate && !config.reduced) { animate(file, hunks); }
     }
     var took = performance.now() - began;
     if (measure) { measure.applies.push(took); }
-    return { ok: true, ms: took, last: last, lines: model.getLineCount() };
+    return { ok: true, ms: took, first: file.span.from, last: last, lines: model.getLineCount() };
+  }
+
+  // A change that ends with an empty line has its flag at the line before it.
+  function settle(file, line, floor) {
+    line = clampLine(file, line);
+    while (line > floor && file.model.getLineLength(line) === 0) { line -= 1; }
+    return line;
   }
 
   // The whole text at once, where hunks do not fit what is here.
@@ -335,18 +349,68 @@
     if (fresh.length) {
       file.washes.push({ ids: model.deltaDecorations([], fresh), born: performance.now(), step: 0 });
     }
-    // What changed since he looked stays marked beside the line, quietly.
-    var marks = hunks.map(function (hunk) {
-      var to = hunk.added > 0 ? hunk.from + hunk.added - 1 : clampLine(file, hunk.from);
-      return { range: new monaco.Range(clampLine(file, hunk.from), 1, to, 1), options: { isWholeLine: true, linesDecorationsClassName: 'oc-seen', zIndex: -1 } };
-    });
-    file.marks = file.marks.concat(model.deltaDecorations([], marks));
-    // The newest marks are kept. An agent that writes for an hour leaves no pile of them.
-    if (file.marks.length > marksMost) {
-      model.deltaDecorations(file.marks.slice(0, file.marks.length - marksMost), []);
-      file.marks = file.marks.slice(file.marks.length - marksMost);
-    }
+    mark(file, hunks);
     if (!washTimer && file.washes.length) { washTimer = setTimeout(tick, config.wash / STEPS); }
+  }
+
+  // What changed since he looked stays marked beside the line, quietly: a bar beside
+  // lines that came or changed, a notch where lines went. Marks that touch are one,
+  // so a file an agent writes for an hour has few of them, and each says who wrote.
+  function markOptions(entry) {
+    var words = entry.cut ? (entry.who ? entry.who + ' removed lines here' : 'Lines were removed here') : (entry.who ? entry.who + ' changed this' : 'Changed since you looked');
+    return { isWholeLine: true, linesDecorationsClassName: entry.cut ? 'oc-seen oc-cut' : 'oc-seen', linesDecorationsTooltip: words, zIndex: -1 };
+  }
+
+  function markEntries(file) {
+    var out = [];
+    file.marks.forEach(function (held) {
+      var range = file.model.getDecorationRange(held.id);
+      if (range) { out.push({ from: range.startLineNumber, to: range.endLineNumber, cut: held.cut, who: held.who }); }
+    });
+    return out;
+  }
+
+  function setMarks(file, entries) {
+    entries.sort(function (a, b) { return a.from - b.from; });
+    var merged = [];
+    entries.forEach(function (entry) {
+      var before = merged[merged.length - 1];
+      if (before && entry.from <= before.to + 1 && before.who === entry.who && !before.cut && !entry.cut) {
+        before.to = Math.max(before.to, entry.to);
+      } else if (before && before.cut && !entry.cut && entry.from <= before.from) {
+        // Lines went and others came in their place: one mark of a change.
+        merged[merged.length - 1] = entry;
+      } else if (before && entry.cut && entry.from >= before.from && entry.from <= before.to) {
+        // A notch inside a marked change says nothing more.
+      } else {
+        merged.push({ from: entry.from, to: entry.to, cut: entry.cut, who: entry.who });
+      }
+    });
+    if (merged.length > marksMost) { merged = merged.slice(merged.length - marksMost); }
+    var ids = file.model.deltaDecorations(file.marks.map(function (held) { return held.id; }), merged.map(function (entry) {
+      return { range: new monaco.Range(entry.from, 1, entry.to, 1), options: markOptions(entry) };
+    }));
+    file.marks = merged.map(function (entry, index) { return { id: ids[index], cut: entry.cut, who: entry.who }; });
+  }
+
+  function mark(file, hunks) {
+    var entries = markEntries(file);
+    hunks.forEach(function (hunk) {
+      var from = clampLine(file, hunk.from);
+      var to = hunk.added > 0 ? hunk.from + hunk.added - 1 : from;
+      // What is written over what was marked takes its place.
+      entries = entries.filter(function (entry) { return entry.to < from || entry.from > to || (entry.cut !== (hunk.added === 0) && entry.from !== from); });
+      entries.push({ from: from, to: to, cut: hunk.added === 0, who: hunk.who || null });
+    });
+    setMarks(file, entries);
+  }
+
+  function nameMarks(file, span, name) {
+    var entries = markEntries(file), changed = false;
+    entries.forEach(function (entry) {
+      if (!entry.who && entry.to >= span.from && entry.from <= span.to + 1) { entry.who = name; changed = true; }
+    });
+    if (changed) { setMarks(file, entries); }
   }
 
   function tick() {
@@ -379,7 +443,8 @@
   function seen(m) {
     var file = files.get(m.id);
     if (!file) { return { ok: false, reason: 'closed' }; }
-    file.marks = file.model.deltaDecorations(file.marks, []);
+    file.model.deltaDecorations(file.marks.map(function (held) { return held.id; }), []);
+    file.marks = [];
     return { ok: true };
   }
 
@@ -444,7 +509,11 @@
     node.style.top = place.top + 'px';
     node.style.left = layout.contentLeft + 'px';
     node.style.width = layout.contentWidth + 'px';
-    node.style.font = fontOptions.size ? fontOptions.size + 'px/' + fontOptions.line + 'px ' + fontOptions.family : '';
+    if (fontOptions.fontSize) {
+      node.style.fontFamily = fontOptions.fontFamily;
+      node.style.fontSize = fontOptions.fontSize + 'px';
+      node.style.lineHeight = fontOptions.lineHeight + 'px';
+    }
     document.getElementById('over').appendChild(node);
     node.addEventListener('animationend', function () { node.remove(); });
     setTimeout(function () { node.remove(); }, config.panel + 100);
@@ -480,11 +549,14 @@
     var file = files.get(m.id);
     if (!file) { return { ok: false, reason: 'closed' }; }
     flag.id = file.id;
-    flag.line = clampLine(file, m.line);
+    var span = file.span && m.line >= file.span.from && m.line <= file.span.to + 1 ? file.span : null;
+    flag.line = span ? settle(file, m.line, span.from) : clampLine(file, m.line);
     flag.name = String(m.name);
+    // The marks of the change that had no name yet are this one's.
+    if (span) { nameMarks(file, span, flag.name); }
     if (active === file && !comparing) {
       placeFlag(false);
-      if (m.follow && mayFollow()) { glideTo(flag.line); }
+      if (m.follow && mayFollow()) { if (span) { glideSpan(span.from, flag.line); } else { glideTo(flag.line); } }
     }
     return { ok: true };
   }
@@ -540,18 +612,50 @@
     if (inside) { return false; }
     var layout = editor.getLayoutInfo();
     var height = editor.getOption(monaco.editor.EditorOption.lineHeight);
+    return glideTop(editor.getTopForLineNumber(line) - layout.height / 2 + height / 2, line);
+  }
+
+  // To a change of several lines. One that fits is brought into view whole, in the
+  // middle. One larger than the view is shown from its start, with two lines before.
+  function glideSpan(first, last) {
+    if (!active) { return false; }
+    first = clampLine(active, first);
+    last = clampLine(active, Math.max(first, last));
+    if (first === last) { return glideTo(last); }
+    var layout = editor.getLayoutInfo();
+    var height = editor.getOption(monaco.editor.EditorOption.lineHeight);
+    var top = editor.getTopForLineNumber(first), bottom = editor.getTopForLineNumber(last) + height;
+    var at = glide ? glide.to : editor.getScrollTop();
+    if (top >= at && bottom <= at + layout.height) { return false; }
+    var fits = bottom - top <= layout.height - 4 * height;
+    // Its start is in the upper half already: as much of it as fits is in view.
+    if (!fits && top >= at && top <= at + layout.height / 2) { return false; }
+    return glideTop(fits ? top - (layout.height - (bottom - top)) / 2 : top - 2 * height, first);
+  }
+
+  function glideTop(wanted, line) {
+    var layout = editor.getLayoutInfo();
     var most = Math.max(0, editor.getScrollHeight() - layout.height);
-    var to = Math.round(Math.min(most, Math.max(0, editor.getTopForLineNumber(line) - layout.height / 2 + height / 2)));
+    var to = Math.round(Math.min(most, Math.max(0, wanted)));
     var from = glide ? glide.at : editor.getScrollTop();
     stopGlide();
-    lastGlide = { line: line, from: from, to: to, duration: config.reduced ? 0 : config.panel, ease: config.ease.slice(), frames: [] };
+    // A way of many screens is not flown over: the view starts two screens before
+    // its end and comes in from there, so the eye sees it arrive and no blur.
+    var far = layout.height * 2, leapt = false;
+    if (!config.reduced && Math.abs(to - from) > far) {
+      from = to - (to > from ? far : -far);
+      editor.setScrollTop(from, 1);
+      leapt = true;
+    }
+    lastGlide = { line: line, from: from, to: to, duration: config.reduced ? 0 : config.panel, ease: config.ease.slice(), frames: [], leapt: leapt };
     if (config.reduced || Math.abs(to - from) < 1) {
       editor.setScrollTop(to, 1);
       lastGlide.frames.push(to);
       return true;
     }
+    if (leapt) { arrive(); }
     var began = null, record = lastGlide;
-    glide = { at: from, frame: 0 };
+    glide = { at: from, to: to, frame: 0 };
     function step(now) {
       if (began === null) { began = now; }
       // Tests hold it at a share of its time to look at the frame in the middle.
@@ -564,6 +668,14 @@
     }
     glide.frame = requestAnimationFrame(step);
     return true;
+  }
+
+  // The text comes up from a little less than full strength while it arrives.
+  function arrive() {
+    var node = document.getElementById('stage');
+    node.classList.remove('oc-arrive');
+    void node.offsetWidth;
+    node.classList.add('oc-arrive');
   }
 
   function reveal(m) {
@@ -585,6 +697,9 @@
     if (!compare) {
       compare = monaco.editor.createDiffEditor(document.getElementById('compare'), Object.assign({
         automaticLayout: true, readOnly: false, originalEditable: false, renderSideBySide: true, minimap: { enabled: false },
+        // Side by side down to a narrow editor, and nothing in the gutter that asks to be pressed.
+        useInlineViewWhenSpaceIsLimited: true, renderSideBySideInlineBreakpoint: 520, renderMarginRevertIcon: false, renderIndicators: false, renderGutterMenu: false,
+        lineNumbersMinChars: 5, lineDecorationsWidth: decorationsWidth,
         scrollBeyondLastLine: false, renderOverviewRuler: false, contextmenu: false
       }, fontOptions));
     }
@@ -593,6 +708,11 @@
     compareModels = original;
     compare.setModel({ original: original, modified: file.model });
     comparing = true;
+    // Whose text each side is, in words over it.
+    document.getElementById('side-left').textContent = String(m.left || '');
+    document.getElementById('side-right').textContent = String(m.right || '');
+    document.body.classList.toggle('theirs', !!m.theirs);
+    document.body.classList.toggle('labeled', !!(m.left || m.right));
     document.body.classList.add('comparing');
     placeFlag(true);
     compare.getModifiedEditor().focus();
@@ -603,6 +723,8 @@
     if (!comparing) { return { ok: true }; }
     comparing = false;
     document.body.classList.remove('comparing');
+    document.body.classList.remove('theirs');
+    document.body.classList.remove('labeled');
     compare.setModel(null);
     if (compareModels) { compareModels.dispose(); compareModels = null; }
     if (active) { editor.focus(); }
@@ -636,6 +758,10 @@
       firstLine: visible.length ? visible[0].startLineNumber : null, lastLine: visible.length ? visible[visible.length - 1].endLineNumber : null,
       selection: selection ? [selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn] : null,
       decorations: decorations, follow: follow.on, comparing: comparing, glide: lastGlide, gliding: !!glide, original: comparing && compareModels ? compareModels.getValue() : null,
+      sides: comparing ? [document.getElementById('side-left').textContent, document.getElementById('side-right').textContent] : null,
+      sideBySide: comparing ? document.querySelector('#compare .monaco-diff-editor.side-by-side') !== null : null,
+      contentLeft: isActive ? editor.getLayoutInfo().contentLeft : null, span: file.span || null,
+      marks: file.marks.map(function (held) { var r = model.getDecorationRange(held.id); return r ? { from: r.startLineNumber, to: r.endLineNumber, cut: held.cut, who: held.who } : null; }),
       flag: flag.id === file.id ? { line: flag.line, name: flag.name, shown: node.classList.contains('shown'), text: node.textContent } : null,
       focused: isActive ? editor.hasTextFocus() : false, open: Array.from(files.keys())
     };
@@ -815,6 +941,7 @@
   var idleQuiet = 48;
   var busy = 0;
   var foldingMost = 5000;
+  var decorationsWidth = 12, foldWidth = 0;
   var marksMost = 200;
 
   function installIdle() {
@@ -890,7 +1017,7 @@
       editor = monaco.editor.create(document.getElementById('stage'), {
         model: null, automaticLayout: true, minimap: { enabled: false }, smoothScrolling: true, scrollBeyondLastLine: false,
         renderLineHighlight: 'none', cursorSmoothCaretAnimation: 'on', cursorBlinking: 'solid',
-        contextmenu: false, links: false, padding: { top: 8, bottom: 8 }, lineNumbersMinChars: 4, lineDecorationsWidth: 12,
+        contextmenu: false, links: false, padding: { top: 8, bottom: 8 }, lineNumbersMinChars: 5, lineDecorationsWidth: decorationsWidth,
         glyphMargin: false, folding: true, showFoldingControls: 'mouseover', overviewRulerBorder: false, hideCursorInOverviewRuler: true,
         guides: { indentation: true }, stickyScroll: { enabled: false }, occurrencesHighlight: 'off', unicodeHighlight: { ambiguousCharacters: false },
         scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10, useShadows: false }, wordWrap: 'off', tabSize: 4,
@@ -901,6 +1028,11 @@
         bracketPairColorization: { enabled: false }, codeLens: false, colorDecorators: false, inlayHints: { enabled: 'off' },
         selectionHighlight: false, matchBrackets: 'near', lightbulb: { enabled: 'off' }, dropIntoEditor: { enabled: false }
       });
+      // What folding adds to the gutter, measured once.
+      var withFolds = editor.getLayoutInfo().contentLeft;
+      editor.updateOptions({ folding: false });
+      foldWidth = Math.max(0, withFolds - editor.getLayoutInfo().contentLeft);
+      editor.updateOptions({ folding: true });
       var node = document.getElementById('stage');
       // Only what he does himself stops the editor from following an agent.
       node.addEventListener('wheel', function () { busy = performance.now(); pause('scroll'); }, { passive: true, capture: true });

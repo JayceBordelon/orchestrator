@@ -740,7 +740,8 @@ final class Workbench: ObservableObject {
             }
         case let .compare(theirs):
             comparing = path
-            bridge?.tell(.compare(id: path, original: theirs))
+            let who = conflicts[path]?.incoming?.agent.map { "\($0)'s change" } ?? "The change on disk"
+            bridge?.tell(.compare(id: path, original: theirs, left: who, right: "Your text, not saved", theirs: true))
         case .endCompare:
             if comparing == path { comparing = nil }
             bridge?.tell(.endCompare)
@@ -759,7 +760,7 @@ final class Workbench: ObservableObject {
         if conflicts[path]?.incoming != nil { return send(path, .showDiff) }
         guard let now = watcher?.knownText(path) else { return }
         comparing = path
-        bridge?.tell(.compare(id: path, original: seenText[path] ?? now))
+        bridge?.tell(.compare(id: path, original: seenText[path] ?? now, left: "When you last looked", right: "Now"))
     }
 
     func endCompare() {

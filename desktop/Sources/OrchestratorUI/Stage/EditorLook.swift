@@ -19,6 +19,10 @@ enum EditorLook {
             marks: [
                 "wash": hex(ink.accent, Stage.Share.wash), "gone": hex(ink.bad, Stage.Share.gone), "marker": hex(ink.accent),
                 "flag": hex(ink.accent), "flag-text": hex(ink.ground), "ground": hex(ink.ground), "muted": hex(ink.muted),
+                "rule": hex(ink.text, Stage.Share.line), "removed": hex(ink.bad), "added": hex(ink.ok),
+                // His own text beside an agent's, in a comparison.
+                "mine": hex(ink.function), "mine-line": hex(ink.function, Stage.Share.quiet), "mine-text": hex(ink.function, Stage.Share.wash),
+                "theirs-text": hex(ink.accent, Stage.Share.selection),
             ],
             motion: [
                 "quick": Stage.Motion.quick * 1000, "panel": Stage.Motion.panel * 1000, "hunk": Stage.Motion.hunk * 1000,
