@@ -73,4 +73,35 @@ final class PolishTests: XCTestCase {
             }
         }
     }
+
+    /// UX-35: a count never breaks inside its number, a large one is said short.
+    func testAResultsFactsKeepTheirNumbersWhole() {
+        let hit = OpenVSX.Hit(namespace: "vscode-icons-team", name: "vscode-icons", version: "13.0.0", downloadCount: 1_651_496)
+        let facts = FileIconsSettings.facts(hit)
+        XCTAssertEqual(facts.replacingOccurrences(of: "\u{00A0}", with: " "), "vscode-icons-team · 13.0.0 · 1.7M downloads")
+        let small = FileIconsSettings.facts(OpenVSX.Hit(namespace: "a", name: "b", downloadCount: 1980))
+        XCTAssertFalse(small.contains(", "), "no place to break inside 1,980")
+        XCTAssertEqual(facts.split(separator: " ").count, 3, "a break only after the dot between two facts")
+    }
+
+    final class Failing: OpenVSXTransport, @unchecked Sendable {
+        func get(_ url: URL, most: Int) async throws -> Data { throw URLError(.notConnectedToInternet) }
+    }
+
+    /// UX-36: a failed install is said in the row he pressed, with what to do, and goes
+    /// when he tries again.
+    func testAFailedInstallIsSaidInItsOwnRow() async throws {
+        let library = IconThemeLibrary(folder: FileManager.default.temporaryDirectory.appendingPathComponent("polish-\(UUID().uuidString)"))
+        let store = IconThemeStore(defaults: UserDefaults(suiteName: "polish-\(UUID().uuidString)")!, library: library, transport: Failing())
+        let hit = OpenVSX.Hit(namespace: "a", name: "b", version: "1", displayName: "B Icons",
+                              files: .init(download: URL(string: "https://open-vsx.org/api/a/b/1/file/b.vsix")))
+        store.install(hit)
+        for _ in 0..<100 where store.failed[hit.id] == nil { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(store.failed[hit.id], "Open VSX could not be reached, so nothing was installed. Try again.")
+        XCTAssertNil(store.notice, "not far away between the built in choices")
+        store.install(hit)
+        XCTAssertNil(store.failed[hit.id], "trying again clears the words")
+        XCTAssertEqual(IconThemeStore.words(SafeZip.Failure.unsafeName("x"), "B"),
+                       "The package could not be unpacked safely, so nothing was installed. Choose another theme.")
+    }
 }

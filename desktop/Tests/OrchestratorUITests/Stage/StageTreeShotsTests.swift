@@ -96,8 +96,23 @@ final class StageTreeShotsTests: XCTestCase {
                          "\(api)/vscode-icons-team/vscode-icons/13.0.0/file/package.json": "manifest-vscode-icons.json",
                          "\(api)/miguelsolorio/fluent-icons/0.0.19/file/package.json": "manifest-fluent-icons.json",
                          "\(api)/BeardedBear/beardedicons/1.22.0/file/package.json": "manifest-beardedicons.json"]
+            // The logos were not recorded (Open VSX sends them on to another host): stand ins of one tint each.
+            if url.lastPathComponent.hasSuffix(".png") { return Self.logo(url.path.contains("Bearded") ? .systemOrange : .systemBlue) }
             guard let name = pages[url.absoluteString] else { throw URLError(.fileDoesNotExist) }
             return try Data(contentsOf: Self.folder.appendingPathComponent(name))
+        }
+
+        static func logo(_ tint: NSColor) -> Data {
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 64, pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                       isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            tint.setFill()
+            NSBezierPath(roundedRect: NSRect(x: 4, y: 4, width: 56, height: 56), xRadius: 12, yRadius: 12).fill()
+            NSColor.white.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 20, y: 20, width: 24, height: 24)).fill()
+            NSGraphicsContext.restoreGraphicsState()
+            return rep.representation(using: .png, properties: [:]) ?? Data()
         }
     }
 
@@ -115,6 +130,10 @@ final class StageTreeShotsTests: XCTestCase {
                 story.expect(hits.map(\.id), ["vscode-icons-team.vscode-icons", "BeardedBear.beardedicons"], "only extensions with file icon themes are shown")
             }
             _ = store.preview(.material)
+            if case let .found(hits) = store.search {
+                for hit in hits { _ = store.picture(hit) }
+                story.wait(for: "the results' pictures", seconds: 10) { hits.allSatisfy { store.pictures[$0.id] != nil } }
+            }
             let host = NSHostingView(rootView: FileIconsSettings(store: store).padding(24).frame(width: 640, alignment: .topLeading)
                 .background(Stage.chrome).environment(\.textScale, 1))
             let size = host.fittingSize

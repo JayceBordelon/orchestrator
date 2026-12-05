@@ -113,15 +113,42 @@ public struct OpenVSX: Sendable {
         }
     }
 
-    /// Search, keeping only extensions that bring a file icon theme. Each found one's
-    /// package.json is read to know. One that can not be read is left out.
+    /// The words of a query, as a search compares them: lower case letters and digits.
+    static func words(_ text: String) -> [String] {
+        text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    }
+
+    /// Whether every word he typed is in the hit's names or description. Open VSX also
+    /// gives fuzzy hits for words that are in none of them (a typo found five themes),
+    /// and those are left out, so a typo says that no theme has these words (UX-38).
+    public static func matches(_ hit: Hit, _ query: String) -> Bool {
+        let said = words(query)
+        guard !said.isEmpty else { return false }
+        let text = [hit.namespace, hit.name, hit.displayName ?? "", hit.description ?? ""].joined(separator: " ").lowercased()
+        let squeezed = words(text).joined()
+        return said.allSatisfy { text.contains($0) || squeezed.contains($0) }
+    }
+
+    /// Whether the extension is above all an icon theme, and not a tool (a formatter, a
+    /// language) that ships one beside its code: no code of its own to run, or icons in
+    /// its names.
+    public static func isMainlyIcons(_ hit: Hit, manifest: Data) -> Bool {
+        let object = (try? JSONSerialization.jsonObject(with: JSONC.plain(manifest))) as? [String: Any] ?? [:]
+        if object["main"] == nil && object["browser"] == nil { return true }
+        let names = [hit.name, hit.displayName ?? "", hit.description ?? ""].joined(separator: " ").lowercased()
+        return names.contains("icon")
+    }
+
+    /// Search, keeping only extensions that are about the words and bring a file icon
+    /// theme as what they are for. Each found one's package.json is read to know. One
+    /// that can not be read is left out.
     public func searchIconThemes(_ query: String, most: Int = 24) async throws -> [Hit] {
-        let hits = try await search(query).prefix(most)
+        let hits = try await search(query).filter { Self.matches($0, query) }.prefix(most)
         let kept = await withTaskGroup(of: (Int, Bool).self) { group in
             for (index, hit) in hits.enumerated() {
                 group.addTask {
                     guard let url = Self.manifestURL(hit), let manifest = try? await fetch(url) else { return (index, false) }
-                    return (index, !Self.iconThemes(manifest).isEmpty)
+                    return (index, !Self.iconThemes(manifest).isEmpty && Self.isMainlyIcons(hit, manifest: manifest))
                 }
             }
             var kept = Set<Int>()
@@ -129,6 +156,16 @@ public struct OpenVSX: Sendable {
             return kept
         }
         return hits.enumerated().filter { kept.contains($0.offset) }.map(\.element)
+    }
+
+    /// The most an extension's own picture may weigh.
+    public static let mostPicture = 512 << 10
+
+    /// The extension's own picture (its logo), for its row in the results. Nil where it
+    /// names none or it is not on Open VSX.
+    public func picture(_ hit: Hit) async -> Data? {
+        guard let url = hit.files?.icon, Self.allowed(url) else { return nil }
+        return try? await fetch(url, most: Self.mostPicture)
     }
 
     /// The .vsix of a found extension, checked against the checksum Open VSX publishes.

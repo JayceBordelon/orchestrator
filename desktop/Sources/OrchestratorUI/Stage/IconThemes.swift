@@ -54,6 +54,11 @@ final class IconThemeStore: ObservableObject {
     @Published private(set) var notice: String?
     @Published private(set) var search: Search = .idle
     @Published private(set) var installing: Set<String> = []
+    /// Why an install failed, by the extension's id, said in its own row (UX-36).
+    @Published private(set) var failed: [String: String] = [:]
+    /// The extensions' own pictures, for their rows in the results (UX-37).
+    @Published private(set) var pictures: [String: NSImage] = [:]
+    private var picturing = Set<String>()
 
     let defaults: UserDefaults
     let library: IconThemeLibrary
@@ -198,6 +203,7 @@ final class IconThemeStore: ObservableObject {
     func install(_ hit: OpenVSX.Hit) {
         guard !installing.contains(hit.id) else { return }
         installing.insert(hit.id)
+        failed[hit.id] = nil
         let registry = registry, library = library
         Task { [weak self] in
             do {
@@ -208,7 +214,7 @@ final class IconThemeStore: ObservableObject {
                 if let first = record.themes.first { self?.choose(.installed(record.id, theme: first.id)) }
             } catch {
                 self?.installing.remove(hit.id)
-                self?.notice = Self.words(error, hit.title)
+                self?.failed[hit.id] = Self.words(error, hit.title)
             }
         }
     }
@@ -227,13 +233,28 @@ final class IconThemeStore: ObservableObject {
         if case let .installed(chosen, _) = choice, chosen == id { choose(.material) }
     }
 
+    /// What went wrong and what he can do, said in the row he pressed.
     static func words(_ error: Error, _ title: String) -> String {
         switch error {
-        case OpenVSX.Failure.noIconTheme: "\(title) brings no file icon theme that can be read."
-        case OpenVSX.Failure.checksum: "\(title) did not match the checksum Open VSX gives, so it was not installed."
-        case is SafeZip.Failure: "\(title) is not a package that can be installed safely."
-        default: "\(title) could not be installed. Try again in a moment."
+        case OpenVSX.Failure.noIconTheme: "\(title) brings no file icon theme that can be read. Choose another theme."
+        case OpenVSX.Failure.checksum: "The download did not match the checksum Open VSX gives, so nothing was installed. Try again."
+        case is SafeZip.Failure: "The package could not be unpacked safely, so nothing was installed. Choose another theme."
+        default: "Open VSX could not be reached, so nothing was installed. Try again."
         }
+    }
+
+    /// Fetches a result's own picture once, small and away from the main thread.
+    func picture(_ hit: OpenVSX.Hit) -> NSImage? {
+        if let found = pictures[hit.id] { return found }
+        guard hit.files?.icon != nil, picturing.insert(hit.id).inserted else { return nil }
+        let registry = registry
+        Task { [weak self] in
+            guard let data = await registry.picture(hit),
+                  let image = NSImage(data: data),
+                  let drawn = ThemeIconCache.rasterize(image, side: 28, pixels: 2) else { return }
+            self?.pictures[hit.id] = drawn
+        }
+        return nil
     }
 
     // MARK: Lookup
