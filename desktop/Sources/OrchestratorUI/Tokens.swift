@@ -704,3 +704,66 @@ extension Tree {
     static func glyph(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold) }
     static func letters(_ size: CGFloat) -> Font { .system(size: size, weight: .heavy, design: .rounded) }
 }
+
+/// The Preview pane of an agent's window: the running app, a quiet header over it.
+enum Live {
+    static let header: CGFloat = 38
+    /// The widest a card over the page (a problem, a state) is.
+    static let cardMost: CGFloat = 560
+    /// The corners of a page narrower than the pane, as a device shows it.
+    static let frameRadius: CGFloat = 10
+    /// The line that says the page is loading.
+    static let progress: CGFloat = 2
+    /// The log under the page, at most this share of the pane.
+    static let logShare: CGFloat = 0.42
+    static let logLine: CGFloat = 17
+
+    /// The widths a person can look at the app in. Full fills the pane.
+    enum Device: String, CaseIterable, Identifiable {
+        case full, laptop, tablet, phone
+        var id: String { rawValue }
+        var width: CGFloat? {
+            switch self {
+            case .full: nil
+            case .laptop: 1280
+            case .tablet: 834
+            case .phone: 390
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .full: "rectangle.expand.vertical"
+            case .laptop: "laptopcomputer"
+            case .tablet: "ipad"
+            case .phone: "iphone"
+            }
+        }
+        var words: String {
+            switch self {
+            case .full: "Fill the pane"
+            case .laptop: "Laptop, 1280 points wide"
+            case .tablet: "Tablet, 834 points wide"
+            case .phone: "Phone, 390 points wide"
+            }
+        }
+    }
+
+    /// The mark on what changed in the page: after a write, page changes within `arm`
+    /// seconds are outlined, held for `hold` and faded over `fade`.
+    enum Mark {
+        static let arm = 2.5
+        static let hold = 1.1
+        static let fade = 0.9
+        static let most = 8
+        static let stroke: CGFloat = 1.5
+        static let radius: CGFloat = 6
+        /// The ink of the mark as the page writes it: the stage's accent, its glow and its wash.
+        static func ink(dark: Bool) -> (line: String, glow: String, wash: String) {
+            let accent = Stage.ink(dark: dark).accent
+            return (Stage.hex(accent), Stage.hex(accent, Stage.Share.selection), Stage.hex(accent, Stage.Share.hover))
+        }
+    }
+
+    static func code(_ scale: CGFloat) -> Font { .system(size: 11.5 * scale, design: .monospaced) }
+    static func title(_ scale: CGFloat) -> Font { .system(size: 15 * scale, weight: .semibold) }
+}

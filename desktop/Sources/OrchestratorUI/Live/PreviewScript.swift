@@ -1,0 +1,142 @@
+import Foundation
+
+/// The small script the Preview pane puts into every page of the app it shows. It tells
+/// the pane where the page is and what it threw, and after an agent's write it outlines
+/// what changed in the page, softly, in a layer of its own that takes no click. It never
+/// changes the page's own elements and never blocks it.
+enum PreviewScript {
+    static let handler = "orchestratorLive"
+
+    /// Runs at the start of every page, in the main frame.
+    static let source = #"""
+    (() => {
+      if (window.__orchestratorLive) return;
+      const post = (message) => { try { window.webkit.messageHandlers.orchestratorLive.postMessage(message); } catch (_) {} };
+      const text = (value) => {
+        try {
+          if (value instanceof Error) return value.name + ': ' + value.message;
+          if (typeof value === 'string') return value;
+          return JSON.stringify(value);
+        } catch (_) { return String(value); }
+      };
+      const stackOf = (value) => (value && value.stack ? String(value.stack).slice(0, 4000) : '');
+
+      // What the page throws, and what it writes to its console as an error.
+      window.addEventListener('error', (event) => {
+        if (!event.error && !event.message) return;
+        post({ kind: 'error', message: text(event.error || event.message).slice(0, 2000), file: event.filename || '', line: event.lineno || 0, stack: stackOf(event.error) });
+      }, true);
+      window.addEventListener('unhandledrejection', (event) => {
+        post({ kind: 'error', message: 'Unhandled promise rejection: ' + text(event.reason).slice(0, 2000), stack: stackOf(event.reason) });
+      });
+      const consoleError = console.error.bind(console);
+      console.error = (...values) => {
+        post({ kind: 'console', message: values.map(text).join(' ').slice(0, 2000), stack: stackOf(values.find((v) => v instanceof Error)) });
+        consoleError(...values);
+      };
+
+      // Where the page is, also when a router moves without loading.
+      const say = () => post({ kind: 'route', path: location.pathname + location.search + location.hash, title: document.title || '' });
+      for (const name of ['pushState', 'replaceState']) {
+        const original = history[name];
+        history[name] = function (...args) { const result = original.apply(this, args); setTimeout(say, 0); return result; };
+      }
+      addEventListener('popstate', say);
+      addEventListener('hashchange', say);
+      addEventListener('DOMContentLoaded', say);
+
+      // The mark: after arm(), what the page changes is outlined for a moment.
+      let armedUntil = 0, ink = null, layer = null, frame = 0, firstAt = 0, holdMs = 1100, fadeMs = 900, most = 8, stroke = 1.5, radius = 6;
+      const pending = new Set();
+      const ensureLayer = () => {
+        if (layer && layer.isConnected) return layer;
+        layer = document.createElement('div');
+        layer.setAttribute('data-orchestrator-live', '');
+        layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;contain:strict;';
+        (document.body || document.documentElement).appendChild(layer);
+        return layer;
+      };
+      const isOurs = (node) => layer && (node === layer || layer.contains(node));
+      const observer = new MutationObserver((list) => {
+        if (performance.now() > armedUntil) return;
+        for (const record of list) {
+          let node = record.target;
+          if (node && node.nodeType !== 1) node = node.parentElement;
+          if (!node || isOurs(node)) continue;
+          if (record.type === 'childList') {
+            for (const added of record.addedNodes) {
+              if (added.nodeType === 1 && !isOurs(added)) pending.add(added);
+              else if (added.nodeType === 3 && added.parentElement) pending.add(added.parentElement);
+            }
+            if (record.removedNodes.length) pending.add(node);
+          } else {
+            pending.add(node);
+          }
+        }
+        if (pending.size && !frame) frame = requestAnimationFrame(draw);
+      });
+      const visible = (element) => {
+        if (!element.getBoundingClientRect) return null;
+        const tag = element.tagName;
+        if (tag === 'HTML' || tag === 'BODY' || tag === 'HEAD' || tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'META') return null;
+        const box = element.getBoundingClientRect();
+        if (box.width < 2 || box.height < 2) return null;
+        if (box.bottom < 0 || box.right < 0 || box.top > innerHeight || box.left > innerWidth) return null;
+        // A change as large as the whole page says nothing about where: it is not outlined.
+        if (box.width * box.height > innerWidth * innerHeight * 0.85) return null;
+        return box;
+      };
+      function draw() {
+        frame = 0;
+        const nodes = [...pending].filter((node) => node.isConnected);
+        pending.clear();
+        // Only the outermost of the changed elements.
+        const tops = nodes.filter((node) => !nodes.some((other) => other !== node && other.contains(node)));
+        const boxes = [];
+        for (const node of tops) {
+          const box = visible(node);
+          if (box) boxes.push(box);
+          if (boxes.length >= most) break;
+        }
+        if (!boxes.length || !ink) return;
+        if (!firstAt) firstAt = performance.timeOrigin + performance.now();
+        const host = ensureLayer();
+        for (const box of boxes) {
+          const mark = document.createElement('div');
+          const pad = 3;
+          mark.style.cssText = `position:fixed;left:${box.left - pad}px;top:${box.top - pad}px;width:${box.width + pad * 2}px;height:${box.height + pad * 2}px;` +
+            `border-radius:${radius}px;box-shadow:0 0 0 ${stroke}px ${ink.line},0 0 14px 2px ${ink.glow};background:${ink.wash};` +
+            `opacity:1;transition:opacity ${fadeMs}ms cubic-bezier(0.2,0.7,0.2,1);will-change:opacity;`;
+          host.appendChild(mark);
+          setTimeout(() => { mark.style.opacity = '0'; }, holdMs);
+          setTimeout(() => mark.remove(), holdMs + fadeMs + 50);
+        }
+        post({ kind: 'marked', count: boxes.length, at: firstAt });
+      }
+      const start = () => observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'src', 'href', 'value', 'hidden', 'open'] });
+      start();
+
+      window.__orchestratorLive = {
+        arm(options) {
+          ink = options.ink; holdMs = options.hold; fadeMs = options.fade; most = options.most; stroke = options.stroke; radius = options.radius;
+          armedUntil = performance.now() + options.arm;
+          firstAt = 0;
+          return true;
+        },
+        // For tests: what the page is and whether marks are up.
+        state() {
+          return { path: location.pathname, marks: layer ? layer.childElementCount : 0, title: document.title, text: (document.body && document.body.innerText || '').slice(0, 500) };
+        },
+      };
+    })();
+    """#
+
+    /// The frameworks' own error screens give way to the pane's, which says it in plain words.
+    static let quiet = #"""
+    (() => {
+      const style = document.createElement('style');
+      style.textContent = 'vite-error-overlay, nextjs-portal, astro-dev-overlay, #webpack-dev-server-client-overlay { display: none !important; }';
+      (document.head || document.documentElement).appendChild(style);
+    })();
+    """#
+}
