@@ -10,6 +10,7 @@
 //! work as before. Every line of the stream goes to `master-live.jsonl`, which
 //! the app reads to show the reply as it is written.
 
+mod commands;
 mod keys;
 mod message;
 mod queue;
@@ -105,8 +106,11 @@ pub(crate) fn run(args: &[String]) -> io::Result<i32> {
     })?;
 
     let terminal = Terminal::open();
+    let project = project_of_this_pane();
     let mut host = Host {
-        live: Live::open(&dir.join(live_file(project_of_this_pane().as_deref()))),
+        live: Live::open(&dir.join(live_file(project.as_deref()))),
+        commands: commands::Commands::default(),
+        commands_path: dir.join(commands::commands_file(project.as_deref())),
         turn: Turn::default(),
         queue: Queue::default(),
         draft: Draft::default(),
@@ -236,6 +240,9 @@ fn now_ms() -> u64 {
 
 struct Host {
     live: Option<Live>,
+    /// The skills and commands this Claude offers, for the app's `/` menu.
+    commands: commands::Commands,
+    commands_path: PathBuf,
     turn: Turn,
     queue: Queue,
     draft: Draft,
@@ -261,6 +268,13 @@ impl Host {
             send(stdin, &response);
         }
         self.queue.init(&value);
+        if self.commands.take(&value) {
+            if let Some(document) = self.commands.to_write() {
+                if let Err(err) = commands::write(&self.commands_path, &document) {
+                    log(&format!("the commands could not be written: {err}"));
+                }
+            }
+        }
         match self.queue.lifecycle(&value) {
             Change::Started(text) => self.turn.waited_went_in(text),
             Change::SendNow => self.interrupt_now(stdin, true),
