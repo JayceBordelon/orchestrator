@@ -3,7 +3,7 @@
 use clap::{Arg, ArgAction, Command};
 
 use crate::api::schema::{
-    AgentProgressParams, AgentRoleParams, AgentStatus, Assignment, AssignmentState, EmptyParams,
+    AgentIdeParams, AgentProgressParams, AgentRoleParams, AgentStatus, Assignment, AssignmentState, EmptyParams,
     Method, Request, TaskChange, TaskCloseParams, TaskInfo, TaskOpenParams, TaskUpdateParams,
 };
 use crate::fork_identity::COMMAND_NAME;
@@ -78,6 +78,14 @@ pub(super) fn task_command() -> Command {
                     "AGENT",
                     "Who it reports to, without it the caller",
                 ))
+                .arg(
+                    option(
+                        "ide",
+                        "DIR",
+                        "Open the agent's window in the app at once, on DIR or where the agent stands",
+                    )
+                    .num_args(0..=1),
+                )
                 // Was needed by the script of before, what an agent said stays now.
                 .arg(
                     Arg::new("adopt")
@@ -263,6 +271,77 @@ pub(super) fn run_progress_command(args: &[String]) -> std::io::Result<i32> {
     }))
 }
 
+/// A directory as the caller names it, from where the caller stands.
+fn absolute(dir: String) -> String {
+    let path = std::path::Path::new(&dir);
+    if path.is_absolute() {
+        return dir;
+    }
+    std::env::current_dir().map_or(dir.clone(), |cwd| cwd.join(path).display().to_string())
+}
+
+pub(super) fn ide_command() -> Command {
+    let agent = || {
+        option(
+            "agent",
+            "AGENT",
+            "The agent whose window it is, without it the caller",
+        )
+    };
+    Command::new("ide")
+        .about("Show your work in a window of the app: the files of your directory, live")
+        .subcommand_required(true)
+        .subcommand(
+            Command::new("open")
+                .about("Open your window on a directory, or move it there")
+                .arg(option(
+                    "dir",
+                    "DIR",
+                    "The directory to show, without it the current one",
+                ))
+                .arg(agent()),
+        )
+        .subcommand(
+            Command::new("close")
+                .about("Close your window")
+                .arg(agent()),
+        )
+}
+
+pub(super) fn run_ide_command(args: &[String]) -> std::io::Result<i32> {
+    let found = ide_command()
+        .bin_name(format!("{COMMAND_NAME} ide"))
+        .no_binary_name(true)
+        .try_get_matches_from(args);
+    let found = match found {
+        Ok(found) => found,
+        Err(error) => return super::print_clap_error(&error),
+    };
+    let Some((name, found)) = found.subcommand() else {
+        return Ok(2);
+    };
+    let agent = found.get_one::<String>("agent").cloned();
+    let close = name == "close";
+    let dir = if close {
+        None
+    } else {
+        match found.try_get_one::<String>("dir").ok().flatten().cloned() {
+            Some(dir) => Some(absolute(dir)),
+            // For another agent it is where that agent stands, for the caller where it stands.
+            None if agent.is_some() => None,
+            None => std::env::current_dir()
+                .ok()
+                .map(|cwd| cwd.display().to_string()),
+        }
+    };
+    send(Method::AgentIde(AgentIdeParams {
+        dir,
+        close,
+        agent,
+        caller_pid: None,
+    }))
+}
+
 fn assignment(said: &str) -> Option<Assignment> {
     let (state, text) = said.split_once(':')?;
     let state = match state {
@@ -319,6 +398,9 @@ pub(super) fn run_task_command(args: &[String]) -> std::io::Result<i32> {
                 done_when: value("done-when"),
                 brief: value("brief"),
                 parent: value("parent"),
+                ide: found
+                    .contains_id("ide")
+                    .then(|| value("ide").map_or_else(|| ".".to_string(), absolute)),
                 caller_pid: None,
             }));
         }

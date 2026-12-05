@@ -345,6 +345,27 @@ impl Journal {
         }
     }
 
+    /// An agent asks for its window on `dir`, or with none to close it. Kept in memory
+    /// only, beside the edits: it is about what the app shows now, not a step of the work.
+    pub(crate) fn record_ide(&mut self, pane_id: &str, dir: Option<&str>) {
+        self.next_seq += 1;
+        self.edits.push_back(OrchestrationEntry {
+            seq: self.next_seq,
+            at_ms: now_ms(),
+            kind: OrchestrationKind::Ide,
+            pane_id: pane_id.to_owned(),
+            parent_pane_id: None,
+            source: None,
+            by: None,
+            name: None,
+            from_pane_id: None,
+            text: dir.map(str::to_owned),
+        });
+        while self.edits.len() > MAX_EDITS {
+            self.edits.pop_front();
+        }
+    }
+
     /// Records a status only when it is a step of the work.
     pub(crate) fn record_status(
         &mut self,
@@ -644,6 +665,35 @@ mod tests {
         );
         let file = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap();
         assert_eq!(file.lines().count(), 1, "only the prompt reached the file");
+    }
+
+    #[test]
+    fn a_window_asked_for_is_kept_in_memory_with_its_directory_and_closing_has_none() {
+        let dir = temp_dir("ide");
+        let mut journal = Journal::open(&dir);
+        journal.record_ide("w1:p2", Some("/code/shop-lane"));
+        journal.record_ide("w1:p2", None);
+        let entries = journal.after(0, 100);
+        let asked: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.kind == OrchestrationKind::Ide)
+            .collect();
+        assert_eq!(asked.len(), 2);
+        assert_eq!(asked[0].pane_id, "w1:p2");
+        assert_eq!(asked[0].text.as_deref(), Some("/code/shop-lane"));
+        assert_eq!(asked[1].text, None, "closing names no directory");
+        assert!(asked[0].seq < asked[1].seq);
+        assert_eq!(
+            serde_json::to_string(&OrchestrationKind::Ide).unwrap(),
+            "\"ide\""
+        );
+        assert!(
+            !dir.join(FILE_NAME).exists()
+                || std::fs::read_to_string(dir.join(FILE_NAME))
+                    .unwrap()
+                    .is_empty(),
+            "nothing of it reaches the file"
+        );
     }
 
     #[test]

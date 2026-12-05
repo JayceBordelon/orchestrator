@@ -115,16 +115,45 @@ entry box is there.
 connection as a dead one does. Its third answer is `unknown`, which is never taken for
 nobody. A runtime of the old name is only watched: its terminals are observed and get
 nothing. `AppSocket` takes two requests. `ui.show` shows a page, and only for an
-orchestrator's own pane as the kernel names the caller. `project.open` opens a folder, for
-any process of the same user (`getpeereid`), because `orchestrator open` is run by the person.
+orchestrator's own pane as the kernel names the caller. `project.open` is still taken from
+any process of the same user (`getpeereid`), and answered with a refusal that says what
+opens a window: no window on a folder is opened by hand (see the next part).
 
-## The stage: a window on a folder
+## The stage: one window per agent, on its directory
 
-A window on a project (`StageView`) is the folder's files in an editor, with a file tree
-on one side and a rail on the other that holds the agents, small, and the conversation with
-its entry box. A window on no project is the plain conversation (`CrewView`), as before.
-`ProjectWindows` gives each folder a window, a store and a model of its own, and the
-commands of the menu act on the window in front.
+The app has one window of its own, the conversation with the orchestrator (`CrewView`).
+Every other window is an agent's (`AgentWindows`, one `AgentSite` per agent): the files of
+the directory that agent works in, in an editor, with the tree on one side and its panes
+(Preview, Tests, Progress) on the other. Nobody opens a window on a folder by hand: Open
+Folder, Open Recent, a folder dropped on the Dock icon and `orchestrator open` open none.
+
+- A window opens with the agent's first reported write inside its directory, or when the
+  agent asks (`orchestrator ide open [--dir]`, the journal's kind `ide`, also sent by
+  `task open --ide`). `AgentPlace` says which directory: the checkout the agent stands in
+  (a clone or a worktree), else the folder it stands in, never a whole home folder, and a
+  write outside it opens nothing. What an agent names with `--dir` is taken as it is.
+- A site is a `Workbench` on that directory and an `AgentPaneContext`. Only the entries of
+  its own agent are given to its bench, and in it only that agent counts as at work, so
+  another agent's write in the same folder shows as a change of nobody. The home store is
+  the one store: a site has no store, model or terminals of its own.
+- It closes when its agent's row is gone (the pane closed, which closing its task does) or
+  the agent asks. A window the person closes stays closed (`shut`, kept in the defaults by
+  pane) until he asks for it from the agent's row (`AgentWindowButton`, `show`) or the
+  agent asks by name. A report older than a minute, as read when the app starts, opens a
+  window only for an agent that still works.
+- `AgentWindows.frame` puts a window beside the conversation's window where the screen has
+  room, never over it then, and each next one a step lower. It comes in without taking the
+  keys.
+- The seam for the panes is `Stage/AgentPanes.swift`: a pane registers an `AgentPane`
+  (its kind, `claims` for the changes that are its own, `offers`, and how its view is made
+  from the context). The window owns the row of names (`AgentSide`) and what is in front:
+  a change brings the first pane that claims it, unless the person chose a pane in the last
+  `Stage.Motion.hands` seconds. The bench tells every change of its agent through
+  `Workbench.onChange`, with how it changed (wrote, made, removed, renamed).
+- `StageView` is the same view for both of its uses: with a rail (`init(model:bench:)`,
+  which only tests and the trace still use, through `AppModel.openProject`) and with an
+  agent's panes (`init(bench:agent:)`). The commands of the menu about files act on the
+  agent's window in front.
 
 - The editor is Monaco in one `WKWebView` (`EditorBridge`). The page is
   `desktop/web/editor.html`, `editor.css` and `editor.js`, and Monaco's `min/vs` from
@@ -290,8 +319,9 @@ is in `OrchestratorCore/Projects` and `Stage/AppModel+Projects.swift`.
   fixer", an absent copy faint), and `marks` counts a change in a lane on the project's own
   row of the tree. All three are kept values that change with the tabs, the lanes or a
   change on disk, never computed while drawing, because `PathKey` asks the kernel.
-- `KeptProjects` is the list of open and recent folders, and `ProjectWindows` the windows:
-  one `ProjectSite` (store, terminals, model, window) per folder.
+- No window shows a project any more, so what is said here about a window on a project
+  holds for the model's own bench, which tests and the stage trace still open
+  (`AppModel.openProject`). The runtime's projects (`project.open`, `SessionScope`) stay.
 
 ## Settings
 

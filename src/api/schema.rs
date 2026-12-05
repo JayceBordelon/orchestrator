@@ -156,6 +156,7 @@ operations::define_operations! {
     OrchestrationHistory(OrchestrationHistoryParams) => "orchestration.history", false, false;
     AgentProgress(AgentProgressParams) => "agent.progress", false, false;
     AgentRole(AgentRoleParams) => "agent.role", false, false;
+    AgentIde(AgentIdeParams) => "agent.ide", false, false;
     TaskList(EmptyParams) => "task.list", false, false;
     TaskOpen(TaskOpenParams) => "task.open", false, false;
     TaskUpdate(TaskUpdateParams) => "task.update", false, false;

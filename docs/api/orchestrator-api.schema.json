@@ -1257,6 +1257,30 @@
           ],
           "type": "object"
         },
+        "AgentIdeParams": {
+          "description": "An agent asks the app for its window on a directory, or to close it. Without\n`agent` it is the agent in whose pane the caller runs. The orchestrator, the person\nand an agent's parent may name another.",
+          "properties": {
+            "agent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "close": {
+              "default": false,
+              "description": "Close the window instead.",
+              "type": "boolean"
+            },
+            "dir": {
+              "description": "The directory to show. Without it, where the agent stands.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "AgentProgressParams": {
           "description": "An agent says how far it is. It is the agent in whose pane the caller runs, so\nno agent speaks for another.",
           "properties": {
@@ -4715,6 +4739,13 @@
             "goal": {
               "type": "string"
             },
+            "ide": {
+              "description": "The app opens the agent's window at once, on this directory (`.` for where the\nagent stands). Without it the window opens with the agent's first write.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "parent": {
               "description": "Without it, the agent that asks.",
               "type": [
@@ -6784,6 +6815,22 @@
         {
           "properties": {
             "method": {
+              "const": "agent.ide",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AgentIdeParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "task.list",
               "type": "string"
             },
@@ -8706,6 +8753,11 @@
             {
               "const": "edited",
               "description": "An agent edited a file with Edit, Write, MultiEdit or NotebookEdit. `text` is the\nabsolute path and `at_ms` the time the server took the report. Kept in memory\nonly. Since 0.9.6.",
+              "type": "string"
+            },
+            {
+              "const": "ide",
+              "description": "An agent asks for its window in the app, or to close it. `text` is the directory\nthe window shows, as the agent named it (a path, or `.` for where it stands),\nand is left out to close the window. Kept in memory only. Since 0.9.6.",
               "type": "string"
             },
             {

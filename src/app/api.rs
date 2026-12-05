@@ -1115,6 +1115,7 @@ impl App {
             Method::SessionSnapshot(_) => return self.handle_session_snapshot(request.id),
             Method::AgentAnswer(params) => return self.handle_agent_answer(request.id, params),
             Method::AgentProgress(params) => return self.handle_agent_progress(request.id, params),
+            Method::AgentIde(params) => return self.handle_agent_ide(request.id, params),
             Method::AgentRole(params) => return self.handle_agent_role(request.id, params),
             Method::ProjectOpen(params) => return self.handle_project_open(request.id, params),
             Method::TaskList(_) => return self.handle_task_list(request.id),

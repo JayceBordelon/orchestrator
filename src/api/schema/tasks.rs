@@ -45,6 +45,24 @@ pub struct AgentProgressParams {
     pub caller_pid: Option<crate::peer::Peer>,
 }
 
+/// An agent asks the app for its window on a directory, or to close it. Without
+/// `agent` it is the agent in whose pane the caller runs. The orchestrator, the person
+/// and an agent's parent may name another.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentIdeParams {
+    /// The directory to show. Without it, where the agent stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+    /// Close the window instead.
+    #[serde(default)]
+    pub close: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// The process that asks, as the kernel names it. Never from the wire.
+    #[serde(skip)]
+    pub caller_pid: Option<crate::peer::Peer>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
@@ -171,6 +189,10 @@ pub struct TaskOpenParams {
     /// Without it, the agent that asks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
+    /// The app opens the agent's window at once, on this directory (`.` for where the
+    /// agent stands). Without it the window opens with the agent's first write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ide: Option<String>,
     #[serde(skip)]
     pub caller_pid: Option<crate::peer::Peer>,
 }

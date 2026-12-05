@@ -27,6 +27,7 @@ fn opened(agent: &str, goal: &str) -> TaskOpenParams {
         done_when: None,
         brief: None,
         parent: None,
+        ide: None,
         caller_pid: None,
     }
 }

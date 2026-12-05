@@ -626,7 +626,7 @@ fn run() -> io::Result<()> {
         println!("       orchestrator task <subcommand> ...");
         println!("       orchestrator rules [agent|orchestrator]");
         println!("       orchestrator ui show settings [<page>]");
-        println!("       orchestrator open [<dir>]");
+        println!("       orchestrator ide <open|close> [--dir <dir>]");
         println!("       orchestrator skill <install|print> teardown");
         println!();
         println!("Common commands:");
@@ -790,6 +790,7 @@ fn run() -> io::Result<()> {
                 "master",
                 "ui",
                 "open",
+                "ide",
                 "session",
                 "integration",
             ]

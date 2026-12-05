@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use crate::api::schema::{
-    AgentProgressParams, AgentPromptParams, OrchestrationKind, ResponseResult, Role, TaskChange,
+    AgentIdeParams, AgentProgressParams, AgentPromptParams, OrchestrationKind, ResponseResult, Role, TaskChange,
     TaskCloseParams, TaskOpenParams, TaskUpdateParams,
 };
 use crate::app::App;
@@ -130,6 +130,53 @@ impl App {
         }
     }
 
+    /// `ide open` and `ide close`: the app shows or closes the window of an agent. An
+    /// agent asks for its own, and its parent, the orchestrator and the person for it.
+    pub(super) fn handle_agent_ide(&mut self, id: String, params: AgentIdeParams) -> String {
+        let pane = match &params.agent {
+            Some(agent) => {
+                let Some(live) = self.live_agent(agent) else {
+                    return encode_error(id, "no_such_agent", &format!("no agent {agent} runs"));
+                };
+                let mut callers = self.task_callers(&params.caller_pid).into_iter();
+                let allowed = callers.all(|caller| match caller {
+                    Caller::Orchestrator | Caller::Person => true,
+                    Caller::Agent(_, pane) => pane == live.pane_id || self.is_parent(&pane, agent),
+                    Caller::Nobody => false,
+                });
+                if !allowed {
+                    return not_yours(id, agent);
+                }
+                live.pane_id
+            }
+            None => match self.pane_of_process(&params.caller_pid) {
+                Some(pane) => pane,
+                None => {
+                    return encode_error(
+                        id,
+                        "not_an_agent",
+                        "a window is asked for from inside an agent's pane, or with --agent",
+                    )
+                }
+            },
+        };
+        let dir = match (params.close, params.dir.as_deref()) {
+            (true, _) => None,
+            (false, Some(dir)) if !dir.is_empty() => Some(dir),
+            (false, _) => Some("."),
+        };
+        self.show_ide(&pane, dir);
+        encode_success(id, ResponseResult::Ok {})
+    }
+
+    /// Tells the clients that an agent's window is asked for, or to be closed.
+    fn show_ide(&mut self, pane: &str, dir: Option<&str>) {
+        self.orchestration.record_ide(pane, dir);
+        if let Some((ws_idx, pane_id)) = self.parse_pane_id(pane) {
+            self.emit_pane_updated(ws_idx, pane_id);
+        }
+    }
+
     pub(super) fn handle_agent_role(
         &mut self,
         id: String,
@@ -217,8 +264,14 @@ impl App {
             Some(Caller::Nobody) | None => return not_yours(id, &params.agent),
         };
         let pane = live.map(|live| live.pane_id);
-        match self.tasks.open_task(params, parent, pane, now_ms()) {
-            Ok(task) => encode_success(id, ResponseResult::TaskInfo { task }),
+        let ide = params.ide.take();
+        match self.tasks.open_task(params, parent, pane.clone(), now_ms()) {
+            Ok(task) => {
+                if let (Some(pane), Some(dir)) = (pane, ide) {
+                    self.show_ide(&pane, Some(if dir.is_empty() { "." } else { &dir }));
+                }
+                encode_success(id, ResponseResult::TaskInfo { task })
+            }
             Err(refusal) => refused(id, refusal),
         }
     }

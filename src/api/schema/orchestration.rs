@@ -28,6 +28,10 @@ pub enum OrchestrationKind {
     /// absolute path and `at_ms` the time the server took the report. Kept in memory
     /// only. Since 0.9.6.
     Edited,
+    /// An agent asks for its window in the app, or to close it. `text` is the directory
+    /// the window shows, as the agent named it (a path, or `.` for where it stands),
+    /// and is left out to close the window. Kept in memory only. Since 0.9.6.
+    Ide,
     /// A kind from a newer version.
     #[serde(other)]
     Other,

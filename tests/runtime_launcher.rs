@@ -4318,3 +4318,68 @@ fn a_page_is_asked_of_the_app_and_without_one_it_says_so() {
         "params": { "view": "settings", "page": "memories", "name": "a b" } })
     );
 }
+
+/// `ide open` from an agent's pane asks the app for that agent's window, the
+/// orchestrator's side may ask for it by the agent's name, a task can ask for it as it
+/// opens, and nobody outside a pane gets one without a name.
+#[test]
+fn an_agent_asks_for_its_window_and_the_journal_says_so() {
+    let mut home = Home::new();
+    let _server = home.start_server(None);
+    let panes = panes(&home, 1);
+    fs::write(
+        home.file("claude.pl"),
+        FAKE_CLAUDE
+            .replace("/master\"", "/pid-$ENV{WHO}\"")
+            .replace("/heard\"", "/heard-$ENV{WHO}\""),
+    )
+    .unwrap();
+    fake_claude_command(&home);
+    for (pane, who) in panes.iter().zip(["master", "scout"]) {
+        start_agent(&home, pane, who);
+    }
+    let asked = || {
+        home.api(None, "orchestration.history", json!({}))["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["kind"] == "ide")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    // The agent itself, with a directory.
+    home.api_in(&panes[1], "agent.ide", json!({ "dir": "/code/shop-lane" }));
+    let said = asked();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0]["pane_id"], panes[1].as_str());
+    assert_eq!(said[0]["text"], "/code/shop-lane");
+    // Without one it is where the agent stands.
+    home.api_in(&panes[1], "agent.ide", json!({}));
+    assert_eq!(asked()[1]["text"], ".");
+    // Closing names no directory.
+    home.api_in(&panes[1], "agent.ide", json!({ "close": true }));
+    assert!(asked()[2].get("text").is_none_or(Value::is_null));
+    // The orchestrator asks for the agent's window by its name.
+    home.api_in(
+        &panes[0],
+        "agent.ide",
+        json!({ "agent": "scout", "dir": "/code/shop" }),
+    );
+    let said = asked();
+    assert_eq!(said[3]["pane_id"], panes[1].as_str());
+    assert_eq!(said[3]["text"], "/code/shop");
+    // A task that opens with it.
+    home.api_in(
+        &panes[0],
+        "task.open",
+        json!({ "agent": "scout", "goal": "g", "ide": "." }),
+    );
+    let said = asked();
+    assert_eq!(said.len(), 5, "{said:?}");
+    assert_eq!(said[4]["pane_id"], panes[1].as_str());
+    assert_eq!(said[4]["text"], ".");
+    // An agent that nobody runs.
+    let request = json!({ "id": "t", "method": "agent.ide", "params": { "agent": "nobody" } });
+    let refused = relay::as_pane(&home.socket(None), &panes[0], &request.to_string());
+    assert_eq!(refused["error"]["code"], "no_such_agent", "{refused}");
+}
