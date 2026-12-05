@@ -542,6 +542,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         case #selector(nextWaiting(_:)): !store.waiting.isEmpty
         case #selector(keysToTerminal(_:)): { item.state = model.wantsTerminal ? .on : .off; return true }()
         case #selector(toggleAgents(_:)): {
+            // In an agent's window it is its panes that stand beside the editor.
+            if let site = agents?.key {
+                item.title = site.bench.railShown ? "Hide Preview, Tests and Progress" : "Show Preview, Tests and Progress"
+                return true
+            }
             item.title = (bench?.railShown ?? model.sidebarShown) ? "Hide Agents" : "Show Agents"
             return true
         }()

@@ -47,6 +47,13 @@ workspace with `project_root` whose first pane is a master of its own, and the f
 workspace stays the home master. `src/app/api/masters.rs` is the one place that says
 who a master is and which master answers for a pane (`is_master`, `master_of`). Use
 it, never the position. Design: `kept/ide/PROJECTS-DESIGN.md` in the work folder.
+Projects are internal: the app opens no window on a folder by hand, and `open` is not
+in the help.
+
+The app's windows beside the conversation are the agents': one per agent, on the
+directory it works in, opened by its first reported write there or by
+`orchestrator ide open [--dir]` (`agent.ide`, the journal's kind `ide`, also sent by
+`task open --ide`). See `desktop/ARCHITECTURE.md`.
 
 The Mac app (`desktop/ARCHITECTURE.md`) is the only view. It speaks the
 JSON API and, for the terminals it shows, the client socket: the wire enums in

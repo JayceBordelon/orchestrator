@@ -63,10 +63,15 @@ final class StageRig {
     let story: Story
     let window: NSWindow
     let view: NSView
-    var bench: Workbench { model.workbench! }
+    var bench: Workbench { site?.bench ?? model.workbench! }
+    /// Set where the window is an agent's: the windows it came from, and its site.
+    private(set) var agents: AgentWindows?
+    private(set) var site: AgentSite?
 
+    /// With `agent` the window is that agent's own, on the project as its directory:
+    /// the pane id of one of `rows`.
     init(_ story: Story, project: URL, size: NSSize = NSSize(width: 1440, height: 900), dark: Bool = false, scale: CGFloat = 1, rows: [AgentRow] = [],
-         conversation: Conversation = Conversation(), state: AgentState = .idle, page: Bool = true, visible: Bool = false) {
+         conversation: Conversation = Conversation(), state: AgentState = .idle, page: Bool = true, visible: Bool = false, agent: String? = nil) {
         self.story = story
         Probes.on = true
         Probes.last = []
@@ -88,9 +93,21 @@ final class StageRig {
                 unsafeBitCast(method_getImplementation(method), to: Setter.self)(bridge.view, selector, false)
             }
         }
-        model.openProject(project, bridge: bridge)
+        if let agent {
+            var rows = rows
+            if let index = rows.firstIndex(where: { $0.id == agent }) { rows[index].cwd = project.path }
+            let shown = rows
+            let made = AgentWindows(parts: AgentWindowParts(
+                makeBridge: { bridge }, makeWindow: { _, _ in nil }, rows: { shown },
+                defaults: UserDefaults(suiteName: "stage-agents-\(UUID().uuidString)")!))
+            made.show(agent)
+            agents = made
+            site = made.site(pane: agent)
+        } else {
+            model.openProject(project, bridge: bridge)
+        }
         // A page made later, when the editor renews its own, is taken as seen too.
-        model.workbench?.makeBridge = {
+        bench.makeBridge = {
             let made = EditorBridge()
             let selector = Selector(("_setWindowOcclusionDetectionEnabled:"))
             if let method = class_getInstanceMethod(WKWebView.self, selector) {
@@ -99,7 +116,11 @@ final class StageRig {
             }
             return made
         }
-        view = NSHostingView(rootView: MainView(model: model, now: CrewShotsTests.now, scale: scale))
+        if let site {
+            view = NSHostingView(rootView: AgentWindowView(site: site, scale: scale))
+        } else {
+            view = NSHostingView(rootView: MainView(model: model, now: CrewShotsTests.now, scale: scale))
+        }
         view.frame = NSRect(origin: .zero, size: size)
         // In front on the display only for the runs that measure frames as they are seen,
         // and only while nobody is at the Mac. Otherwise where nobody sees it.
