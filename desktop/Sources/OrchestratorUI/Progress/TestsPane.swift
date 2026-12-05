@@ -264,8 +264,8 @@ struct FileGroup: View {
                 Spacer(minLength: 8)
                 let failed = tests.filter { $0.state == .failed }.count
                 let passed = tests.filter { $0.state == .passed }.count
-                if failed > 0 { Text("\(failed) failed").font(Crew.font(11, scale, .medium)).foregroundStyle(TestInk.bad) }
-                if passed > 0 { Text("\(passed) passed").font(Crew.font(11, scale, .medium)).foregroundStyle(Theme.muted) }
+                if failed > 0 { Text("\(failed) failed").font(Crew.font(11, scale, .medium)).foregroundStyle(TestInk.bad).fixedSize() }
+                if passed > 0 { Text("\(passed) passed").font(Crew.font(11, scale, .medium)).foregroundStyle(Theme.muted).fixedSize() }
             }
             .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 6)
             ForEach(tests) { test in

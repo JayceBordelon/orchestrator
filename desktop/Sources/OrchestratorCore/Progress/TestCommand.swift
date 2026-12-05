@@ -14,9 +14,15 @@ public struct TestCommand: Equatable, Sendable {
 
     /// As a person would type it, for the log and the pane.
     public var line: String {
-        ([executable == "/usr/bin/env" ? nil : (executable as NSString).lastPathComponent].compactMap { $0 } + arguments.map { argument in
-            argument.contains(" ") || argument.isEmpty ? "'\(argument)'" : (argument.hasPrefix("/") && argument.contains("/orch-tests-") ? (argument as NSString).lastPathComponent : argument)
-        }).joined(separator: " ")
+        let words = [executable == "/usr/bin/env" ? nil : executable].compactMap { $0 } + arguments
+        return words.enumerated().map { index, word in
+            // The tool by its name, and the run's own files by theirs.
+            var said = index == 0 && word.hasPrefix("/") ? (word as NSString).lastPathComponent : word
+            if let equals = said.firstIndex(of: "="), said[said.index(after: equals)...].hasPrefix("/"), said.contains("/orch-tests-") {
+                said = String(said[...equals]) + (String(said[said.index(after: equals)...]) as NSString).lastPathComponent
+            }
+            return said.contains(" ") || said.isEmpty ? "'\(said)'" : said
+        }.joined(separator: " ")
     }
 
     /// Builds the command of a step. `folder` is the run's own, where its reporter, its
