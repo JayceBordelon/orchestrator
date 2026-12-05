@@ -209,7 +209,7 @@ struct ResultPicture: View {
         }
         .frame(width: side, height: side)
         .clipShape(RoundedRectangle(cornerRadius: side * 0.24, style: .continuous))
-        .animation(.easeOut(duration: 0.2), value: image != nil)
+        .eased(Stage.Motion.quick, value: image != nil)
         .accessibilityHidden(true)
     }
 }
