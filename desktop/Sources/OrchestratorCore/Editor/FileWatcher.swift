@@ -12,6 +12,10 @@ public struct FileEvent: Equatable, Sendable {
     }
 
     public var isFolder: Bool { flags & UInt32(kFSEventStreamEventFlagItemIsDir) != 0 }
+    /// Made, and not moved into its place: a save through a temporary file is a rename.
+    public var isCreated: Bool {
+        flags & UInt32(kFSEventStreamEventFlagItemCreated) != 0 && flags & UInt32(kFSEventStreamEventFlagItemRenamed) == 0
+    }
     /// Something came, went or was renamed: what a folder holds is different now.
     public var changesFolder: Bool {
         flags & UInt32(kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed) != 0
@@ -182,6 +186,8 @@ public struct DiskBatch: Equatable, Sendable {
     public var changes: [DiskChange] = []
     /// The folders whose entries are different now, for one update of the tree.
     public var folders: Set<String> = []
+    /// The files that are new: made just now, not put in the place of one that was there.
+    public var created: Set<String> = []
     /// What was passed over, and why, for the log.
     public var skipped: [String] = []
     /// When the first of it was heard.
@@ -297,6 +303,13 @@ public final class ProjectWatcher: @unchecked Sendable {
 
     /// One batch of what the system said, as what changed. Each file is looked at
     /// once, however often it was named.
+    /// Whether a file was born in the last seconds. The system keeps saying "created"
+    /// for a file for a while, so its own birth time is asked too.
+    static func isYoung(_ path: String, now: Date) -> Bool {
+        guard let born = (try? FileManager.default.attributesOfItem(atPath: path))?[.creationDate] as? Date else { return false }
+        return abs(now.timeIntervalSince(born)) < 5
+    }
+
     public func process(_ events: [FileEvent], now: Date = Date()) -> DiskBatch {
         var batch = DiskBatch()
         batch.heard = now
@@ -319,6 +332,7 @@ public final class ProjectWatcher: @unchecked Sendable {
                 if let found, (found.relative as NSString).lastPathComponent == ".gitignore" { found.rules.forget() }
                 guard seen.insert(path).inserted else { continue }
                 files.append(path)
+                if event.isCreated, Self.isYoung(path, now: now) { batch.created.insert(path) }
                 if let found { inLanes[ObjectIdentifier(found.rules), default: (found.rules, [])].files.append(path) }
                 continue
             }
@@ -335,6 +349,7 @@ public final class ProjectWatcher: @unchecked Sendable {
             if event.isFolder { continue }
             guard event.changesContent else { continue }
             if seen.insert(path).inserted { files.append(path) }
+            if event.isCreated, Self.isYoung(path, now: now) { batch.created.insert(path) }
         }
         if rescan {
             // Every file whose text is known is looked at again.

@@ -65,8 +65,8 @@ final class StageRig {
     let view: NSView
     var bench: Workbench { site?.bench ?? model.workbench! }
     /// Set where the window is an agent's: the windows it came from, and its site.
-    private(set) var agents: AgentWindows?
-    private(set) var site: AgentSite?
+    let agents: AgentWindows?
+    let site: AgentSite?
 
     /// With `agent` the window is that agent's own, on the project as its directory:
     /// the pane id of one of `rows`.
@@ -93,6 +93,8 @@ final class StageRig {
                 unsafeBitCast(method_getImplementation(method), to: Setter.self)(bridge.view, selector, false)
             }
         }
+        var madeAgents: AgentWindows?
+        var madeSite: AgentSite?
         if let agent {
             var rows = rows
             if let index = rows.firstIndex(where: { $0.id == agent }) { rows[index].cwd = project.path }
@@ -101,13 +103,13 @@ final class StageRig {
                 makeBridge: { bridge }, makeWindow: { _, _ in nil }, rows: { shown },
                 defaults: UserDefaults(suiteName: "stage-agents-\(UUID().uuidString)")!))
             made.show(agent)
-            agents = made
-            site = made.site(pane: agent)
+            madeAgents = made
+            madeSite = made.site(pane: agent)
         } else {
             model.openProject(project, bridge: bridge)
         }
         // A page made later, when the editor renews its own, is taken as seen too.
-        bench.makeBridge = {
+        (madeSite?.bench ?? model.workbench)?.makeBridge = {
             let made = EditorBridge()
             let selector = Selector(("_setWindowOcclusionDetectionEnabled:"))
             if let method = class_getInstanceMethod(WKWebView.self, selector) {
@@ -116,8 +118,10 @@ final class StageRig {
             }
             return made
         }
-        if let site {
-            view = NSHostingView(rootView: AgentWindowView(site: site, scale: scale))
+        agents = madeAgents
+        site = madeSite
+        if let madeSite {
+            view = NSHostingView(rootView: AgentWindowView(site: madeSite, scale: scale))
         } else {
             view = NSHostingView(rootView: MainView(model: model, now: CrewShotsTests.now, scale: scale))
         }

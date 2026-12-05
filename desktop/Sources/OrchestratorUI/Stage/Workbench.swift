@@ -1195,6 +1195,9 @@ final class Workbench: ObservableObject {
     /// One batch of what changed on disk. What is open is put into the editor in
     /// hunks, at once. The tree is read again once, a moment later.
     func take(_ batch: DiskBatch) {
+        // Kept for a moment: who made a new file may be said only after it was seen.
+        born = born.filter { batch.heard.timeIntervalSince($0.value) < Stage.Motion.hands }
+        for path in batch.created { born[path] = batch.heard }
         for line in batch.skipped { Log.shared.info("not watched: \(line)") }
         if !batch.folders.isEmpty {
             staleFolders.formUnion(batch.folders)
@@ -1398,6 +1401,9 @@ final class Workbench: ObservableObject {
         send(path, .diskChanged(text: text, agent: agent))
     }
 
+    /// The files that were made in the last seconds, and when that was seen.
+    private var born: [String: Date] = [:]
+
     /// For the tests of smoothness: a change is on screen, so long after it was heard.
     nonisolated(unsafe) static var onScreen: ((String, TimeInterval) -> Void)?
 
@@ -1407,7 +1413,7 @@ final class Workbench: ObservableObject {
     private func wrote(_ pane: String, _ edit: Edit, before: String? = nil) {
         lastEdit[pane] = edit
         writer[edit.path] = pane
-        let isNew = live.git[edit.path] == .untracked || live.git[edit.path] == .added
+        let isNew = born[edit.path] != nil || live.git[edit.path] == .untracked || live.git[edit.path] == .added
         record(pane, edit.path, isNew ? .made : .wrote, before: before ?? beforeUnclaimed[edit.path]?.text, at: edit.at)
         let name = called(pane)
         trace?.note("wrote", ["path": edit.path, "agent": name])
