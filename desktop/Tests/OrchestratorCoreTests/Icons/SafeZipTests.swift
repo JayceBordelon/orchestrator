@@ -25,6 +25,26 @@ final class SafeZipTests: XCTestCase {
         XCTAssertEqual(mode, 0o644, "never a file that can be run")
     }
 
+    /// UX-12, UX-45: /private/tmp names itself /tmp once it exists, and the entries were
+    /// compared before they existed, so every install under /private was refused.
+    func testAFolderUnderPrivateOrALinkedFolderUnpacks() throws {
+        var zip = ZipMaker()
+        zip.add("extension/package.json", "{}")
+        zip.add("extension/icons/a.svg", "<svg/>")
+        let base = URL(fileURLWithPath: "/private/tmp").appendingPathComponent("safe-zip-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let names = try SafeZip.extract(zip.make(), to: base.appendingPathComponent("out")) { _ in true }
+        XCTAssertEqual(names, ["extension/package.json", "extension/icons/a.svg"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: "/tmp/\(base.lastPathComponent)/out/extension/icons/a.svg"))
+        // The same through a link of its own, and through /private of the temporary folder.
+        let real = folder.appendingPathComponent("real"), link = folder.appendingPathComponent("link")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        XCTAssertEqual(try SafeZip.extract(zip.make(), to: link.appendingPathComponent("out")) { _ in true }.count, 2)
+        let privateTemp = URL(fileURLWithPath: "/private" + folder.resolvingSymlinksInPath().path.replacingOccurrences(of: "/private", with: ""))
+        XCTAssertEqual(try SafeZip.extract(zip.make(), to: privateTemp.appendingPathComponent("out2")) { _ in true }.count, 2)
+    }
+
     func testOnlyWhatTheFilterTakesIsWritten() throws {
         var zip = ZipMaker()
         zip.add("extension/package.json", "{}")
