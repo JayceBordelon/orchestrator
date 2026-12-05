@@ -311,10 +311,10 @@ final class RunReaderTests: XCTestCase {
         let api = try TestCommand.make(steps[1], root: scratch.root, folder: folder, events: folder.appendingPathComponent("e"), port: 1)
         XCTAssertTrue(api.arguments.contains("--project"))
         let installed: [(version: [Int], bin: String)] = [([20, 19, 3], "/n/20"), ([24, 6, 0], "/n/24.6"), ([24, 14, 0], "/n/24.14"), ([22, 22, 0], "/n/22")]
-        XCTAssertEqual(NodeVersion.bin(from: scratch.root + "/apps/api", root: scratch.root, installed: installed), "/n/24.14")
+        XCTAssertEqual(TestNode.bin(from: scratch.root + "/apps/api", root: scratch.root, installed: installed), "/n/24.14")
         scratch.write(".nvmrc", "v22.22\n")
-        XCTAssertEqual(NodeVersion.bin(from: scratch.root, root: scratch.root, installed: installed), "/n/22")
+        XCTAssertEqual(TestNode.bin(from: scratch.root, root: scratch.root, installed: installed), "/n/22")
         scratch.write(".nvmrc", "lts/*\n")
-        XCTAssertNil(NodeVersion.bin(from: scratch.root, root: scratch.root, installed: installed))
+        XCTAssertNil(TestNode.bin(from: scratch.root, root: scratch.root, installed: installed))
     }
 }

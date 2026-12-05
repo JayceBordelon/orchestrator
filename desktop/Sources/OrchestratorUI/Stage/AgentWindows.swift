@@ -62,6 +62,8 @@ final class AgentWindows: ObservableObject {
     private(set) var shut: Set<String>
     /// The windows changed, for the menu and the rail.
     var onChange: () -> Void = {}
+    /// An agent's window is gone, by its pane: what ran for it ends.
+    var onEnd: (String) -> Void = { _ in }
 
     static let shutKey = "agentWindowsShut"
     /// A report older than this is one of before: it opens a window only for an agent
@@ -268,6 +270,7 @@ final class AgentWindows: ObservableObject {
             window?.close()
         }
         Log.shared.info("closed the window of \(site.context.agent), \(sites.count) open")
+        onEnd(site.pane)
         onChange()
     }
 
@@ -282,6 +285,7 @@ final class AgentWindows: ObservableObject {
             parts.defaults.set(Array(shut).sorted(), forKey: Self.shutKey)
         }
         Log.shared.info("the window of \(site.context.agent) was closed, \(sites.count) open")
+        onEnd(site.pane)
         onChange()
         return true
     }

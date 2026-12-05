@@ -15,8 +15,13 @@ struct PreviewPane: View {
     @State private var dismissed: [LiveProblem] = []
     @State private var handled = 0
 
+    /// Brings a file and a line of the directory into the editor, where the pane stands
+    /// in an agent's window.
+    var jump: ((String, Int?) -> Void)?
+
     /// `bridge` is the page's, made here where none is given.
-    init(session: LiveSession, bridge: PreviewBridge? = nil) {
+    init(session: LiveSession, bridge: PreviewBridge? = nil, jump: ((String, Int?) -> Void)? = nil) {
+        self.jump = jump
         self.session = session
         _bridge = StateObject(wrappedValue: bridge ?? PreviewBridge())
     }
@@ -71,7 +76,7 @@ struct PreviewPane: View {
         .overlay(alignment: .bottom) {
             let shown = session.problems.filter { !dismissed.contains($0) }
             if !shown.isEmpty, session.url != nil {
-                ProblemCard(problems: shown, showLog: { showsLog = true }) { dismissed = session.problems }
+                ProblemCard(problems: shown, showLog: { showsLog = true }, show: place(of: shown[0])) { dismissed = session.problems }
                     .padding(Theme.gap * 1.4)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -342,10 +347,22 @@ struct PreviewStatus: View {
     }
 }
 
+extension PreviewPane {
+    /// Where a problem's file is: in the app's own folder, else in the directory.
+    func place(of problem: LiveProblem) -> (() -> Void)? {
+        guard let jump, let file = problem.file else { return nil }
+        let places = file.hasPrefix("/") ? [file] : [session.stack?.root, session.folder].compactMap { $0?.appendingPathComponent(file).path }
+        guard let found = places.first(where: { FileManager.default.fileExists(atPath: $0) }) else { return nil }
+        return { jump(found, problem.line) }
+    }
+}
+
 /// What is wrong, over the foot of the page, never over all of it.
 struct ProblemCard: View {
     let problems: [LiveProblem]
     let showLog: () -> Void
+    /// Shows the file the problem is in, at its line. Nil where it names none.
+    var show: (() -> Void)?
     let dismiss: () -> Void
     @State private var open = false
     @Environment(\.textScale) private var scale
@@ -361,6 +378,10 @@ struct ProblemCard: View {
                     SwiftUI.Text(subtitle(first)).font(Stage.tiny(scale)).foregroundStyle(Theme.muted)
                 }
                 Spacer(minLength: Theme.unit)
+                if let show {
+                    Button("Open", action: show).buttonStyle(.plain).font(Stage.tiny(scale)).foregroundStyle(Theme.accent)
+                        .help("Show the line in the editor").accessibilityLabel("Show the line in the editor")
+                }
                 Button(open ? "Less" : "Details") { open.toggle() }.buttonStyle(.plain).font(Stage.tiny(scale)).foregroundStyle(Theme.accent)
                 if first.source == .build { Button("Log", action: showLog).buttonStyle(.plain).font(Stage.tiny(scale)).foregroundStyle(Theme.muted) }
                 Button(action: dismiss) { Image(systemName: "xmark").font(Stage.icon(scale)).foregroundStyle(Theme.muted) }

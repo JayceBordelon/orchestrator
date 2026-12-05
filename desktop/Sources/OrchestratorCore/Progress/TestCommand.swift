@@ -92,14 +92,14 @@ public struct TestCommand: Equatable, Sendable {
             command.reading = .cargoLines
             command.environment["CARGO_TARGET_DIR"] = nil
         }
-        command.pathFirst = NodeVersion.bin(from: directory, root: root).map { [$0] } ?? []
+        command.pathFirst = TestNode.bin(from: directory, root: root).map { [$0] } ?? []
         return command
     }
 }
 
 /// The Node a project asks for in `.nvmrc` or `.node-version`, among those nvm, fnm or
 /// Homebrew installed. Nil where it names none or that one is not there.
-public enum NodeVersion {
+public enum TestNode {
     public static func wanted(from directory: String, root: String) -> String? {
         var place = directory
         while true {

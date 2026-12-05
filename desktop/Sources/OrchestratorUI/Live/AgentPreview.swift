@@ -92,11 +92,14 @@ final class LiveKeeper: ObservableObject {
 struct AgentPreview: View {
     @StateObject private var keeper: LiveKeeper
 
+    private weak var context: AgentPaneContext?
+
     init(context: AgentPaneContext) {
+        self.context = context
         _keeper = StateObject(wrappedValue: LiveKeeper(context: context))
     }
 
     var body: some View {
-        PreviewPane(session: keeper.session)
+        PreviewPane(session: keeper.session, jump: { [weak context] path, line in context?.jump(to: path, line: line) })
     }
 }

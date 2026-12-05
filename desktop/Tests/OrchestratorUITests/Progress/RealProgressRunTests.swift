@@ -95,7 +95,7 @@ final class RealProgressRunTests: XCTestCase {
         let context = AgentPaneContext(agent: "cadence-api", pane: "w1:p3", directory: root)
         let session = ProgressSession(context: context, place: nil, environment: TestEngineTestsEnvironment.login)
         var timings: [String: Any] = [:]
-        story.given("Cadence, runners \(session.tests.runners.map { "\($0.kind.title) \($0.projects) \($0.script ?? "")" }), node \(NodeVersion.bin(from: project, root: project) ?? "none")")
+        story.given("Cadence, runners \(session.tests.runners.map { "\($0.kind.title) \($0.projects) \($0.script ?? "")" }), node \(TestNode.bin(from: project, root: project) ?? "none")")
         session.take(AgentProgress(done: 1, total: 3, now: "Changing how a task is made"))
         story.when("the agent makes POST /api/tasks answer 200")
         try good.replacingOccurrences(of: "c.json(createTask(db, input), 201)", with: "c.json(createTask(db, input), 200)").write(to: route, atomically: true, encoding: .utf8)
