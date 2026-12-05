@@ -36,6 +36,17 @@ extension AppModel {
         let bench = Workbench(project: project, bridge: bridge, watches: bridge != nil || Self.watchesProjects)
         bench.onKey = { [weak self] key, reference in self?.editorKey(key, reference) }
         bench.nameOf = { [weak self] pane in self?.store.rows.first { $0.id == pane }?.shownName }
+        bench.isWorking = { [weak self] pane in
+            guard let store = self?.store else { return false }
+            if store.master?.paneID == pane { return store.masterState == .working }
+            return store.rows.first { $0.id == pane }?.state == .working
+        }
+        bench.workers = { [weak self] in
+            guard let store = self?.store else { return [] }
+            var panes = store.rows.filter { $0.state == .working }.map(\.id)
+            if store.masterState == .working, let master = store.master?.paneID { panes.append(master) }
+            return panes
+        }
         let key = Self.tabsKey + ":" + project.root.path
         bench.onTabs = { [weak self] tabs, active in
             self?.defaults.set(["tabs": tabs, "active": active ?? ""], forKey: key)

@@ -80,13 +80,15 @@ final class StageLiveTests: XCTestCase {
         story.given("types.ts and cart.ts open, cart.ts in front, README.md not open, and nobody followed")
         rig.bench.toggleFollow()
         story.expect(rig.bench.follow, .off, "following is off")
-        story.when("types.ts and README.md change on disk")
+        story.when("an agent writes types.ts and README.md")
+        rig.bench.heard([Self.edited(1, "w1:p2", types), Self.edited(2, "w1:p2", readme)])
         try write(types, "export type Item = { name: string; price: number; qty: number; taxed: boolean };\n")
         try write(readme, "# checkout-web\n\nNow with tax.\n")
         story.wait(for: "both changes to be marked", seconds: 5) { rig.bench.unseen[types] == 1 && rig.bench.unseen[readme] == 1 }
         story.expect(rig.bench.active ?? "", cart, "the editor stays on cart.ts")
         story.expect(text(rig, types), "export type Item = { name: string; price: number; qty: number };\n", "the page is not given the change yet: nobody looks at that file, so its writes are not put in one by one")
         story.when("types.ts changes a second time")
+        rig.bench.heard([Self.edited(3, "w1:p2", types)])
         try write(types, "export type Item = { name: string; price: number; qty: number; taxed: boolean };\n// more\n")
         story.wait(for: "the second change to be counted", seconds: 5) { rig.bench.unseen[types] == 2 }
         rig.turn(0.3)

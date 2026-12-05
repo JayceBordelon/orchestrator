@@ -487,6 +487,9 @@ enum Stage {
     static func least(_ scale: CGFloat) -> CGSize { CGSize(width: 640, height: Crew.least(scale).height) }
     /// After so many changes of agents the editor's page is renewed, once he has not
     /// touched it for `renewRest` seconds. Tests set it lower.
+    /// How many of the agents' files wait in line for the front. More than these are
+    /// not shown one after another.
+    static let lineMost = 3
     nonisolated(unsafe) static var renewAfter = 2000
     nonisolated(unsafe) static var renewRest = 60.0
 
@@ -506,7 +509,10 @@ enum Stage {
         static let autosave = 1.0
         /// Following stays with one file at least this long, so that several agents
         /// writing at once do not make the editor jump between their files.
-        static let stay = 1.0
+        static let stay = 2.5
+        /// An agent's file in front waits at most this long for its agent's next write
+        /// before the editor goes back to his own file.
+        static let patience = 20.0
         /// A tab that an agent's write opened stays this long after the last write to it.
         static let linger = 3.0
         /// After his key, click or wheel in the editor, following does not take it to

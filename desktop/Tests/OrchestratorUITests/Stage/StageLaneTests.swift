@@ -85,9 +85,9 @@ final class StageLaneTests: XCTestCase {
         story.when("scout writes src/cart.ts in its worktree, and the runtime's journal says so")
         let after = before.replacingOccurrences(of: "  return subtotal(items);\n", with: "  const sub = subtotal(items);\n  return sub + Math.round(sub * 0.0825 * 100) / 100;\n")
         try write(theirs, after)
-        story.wait(for: "the change in scout's copy to be heard", seconds: 5) { rig.bench.unseen[theirs] == 1 }
-        story.expect(rig.bench.marks[mine], 1, "the tree marks the project's own src/cart.ts: it changed in a lane")
-        story.expect(rig.bench.active, mine, "nothing moved yet, as nobody is known to have written")
+        rig.turn(0.8)
+        story.expect(rig.bench.unseen[theirs], nil, "a change nobody has said to be theirs is not marked as an agent's")
+        story.expect(rig.bench.active, mine, "and nothing moved yet, as nobody is known to have written")
         rig.bench.heard([StageLiveTests.edited(1, "w1:p2", theirs)])
         story.wait(for: "the editor to follow scout into its copy", seconds: 10) { rig.bench.active == theirs && rig.bench.tabs.first { $0.id == theirs }?.body == .text }
         rig.turn(0.4)
@@ -148,6 +148,7 @@ final class StageLaneTests: XCTestCase {
         story.expect(rig.bench.copies.map(\.label), ["Your checkout", "scout", "fixer"], "three copies, his own first and the lanes in the order of the agents")
         story.when("fixer deletes its copy of the file, and scout makes a new file src/tax.ts")
         try FileManager.default.removeItem(atPath: fixer + "/src/format.ts")
+        rig.bench.heard([StageLiveTests.edited(1, "w1:p2", scout + "/src/tax.ts")])
         try write(scout + "/src/tax.ts", "export const rate = 0.0825;\n")
         story.wait(for: "scout's new file to be marked", seconds: 5) { rig.bench.marks[root.path + "/src/tax.ts"] == 1 }
         story.expect(rig.bench.marks[root.path + "/src/tax.ts"], 1, "it is marked at the project's path, where it would be")

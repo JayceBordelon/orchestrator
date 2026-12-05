@@ -23,6 +23,10 @@ final class StageArrivalTests: XCTestCase {
         rig.ready()
         // The system needs a moment before it listens to a new folder.
         rig.turn(0.6)
+        // No agent counts as still at work, unless a test says so: a tab leaves a
+        // moment after its last write, and nobody is presumed to have written.
+        rig.bench.isWorking = { _ in false }
+        rig.bench.workers = { [] }
         return (rig, root)
     }
 
@@ -143,13 +147,163 @@ final class StageArrivalTests: XCTestCase {
         story.wait(for: "checkout.ts to get its tab", seconds: 5) { self.isTab(rig, checkout) }
         story.expect(rig.bench.active ?? "", format, "the editor stays on the file he types in: his next key must not land in another file")
         story.expect(rig.bench.unseen[checkout] != nil, "the agent's file waits behind with its mark")
-        story.when("more than the moment passes")
+        story.when("more than the moment of a tab passes")
+        let typed = Date()
         rig.turn(Stage.Motion.linger + 1.0)
         story.expect(isTab(rig, types), "the tab he clicked is still there")
         story.expect(isTab(rig, format), "the tab he typed in is still there")
-        story.expect(!isTab(rig, checkout), "the agent's tab he did not touch has left")
+        story.expect(isTab(rig, checkout), "the agent's tab is still there too: it was never in front, so it has not been seen and is not dropped (UX-3)")
+        story.expect(rig.bench.waiting, [checkout], "it waits in line for the front")
         let saved = try String(contentsOfFile: format, encoding: .utf8)
         story.expect(saved.contains("// mine"), "and his text was saved to disk meanwhile", actual: saved)
+        story.when("his hands have been off the editor for \(Stage.Motion.hands) s")
+        story.wait(for: "checkout.ts to come to the front by itself", seconds: Stage.Motion.hands + 3) { rig.bench.active == checkout }
+        let came = Date().timeIntervalSince(typed)
+        story.expect(came >= Stage.Motion.hands - 0.3, "it came once he had been hands off for the rule's time, not sooner", actual: String(format: "%.2f s after his last key", came))
+        let front = Date()
+        rig.turn(0.4)
+        story.expect(text(rig, checkout).contains("// guarded"), "and it shows what the agent wrote", actual: text(rig, checkout))
+        story.wait(for: "it to leave again", seconds: Stage.Motion.linger + 3) { !self.isTab(rig, checkout) }
+        let stayed = Date().timeIntervalSince(front)
+        story.expect(stayed >= Stage.Motion.linger - 0.2, "its moment counted from when it was in front, not from the write", actual: String(format: "%.2f s in front", stayed))
+        story.expect(rig.bench.active ?? "", format, "and the editor is back on the file he typed in")
+    }
+
+    /// UX-4: two agents that write at the same time do not make the editor ping pong.
+    func testTwoAgentsWritingAtOnceAreShownInTurnsOfAFewSecondsEach() throws {
+        let story = Story()
+        let (rig, root) = try rig(story)
+        defer { rig.close() }
+        let cart = root.appendingPathComponent("src/cart.ts").path, test = root.appendingPathComponent("tests/cart.test.ts").path
+        rig.open("README.md")
+        story.given("README.md open by him, and two agents that each write their own file every 0.8 s for 8 s")
+        var fronts: [(String, Double)] = []
+        let began = Date()
+        var seq: UInt64 = 0
+        var last = rig.bench.active
+        var marked = false
+        for round in 1...10 {
+            seq += 1
+            try agentWrites(rig, seq, "w1:p5", cart, "// scout \(round)\n" + StageFixture.files["src/cart.ts"]!)
+            seq += 1
+            try agentWrites(rig, seq, "w1:p2", test, "// fixer \(round)\n" + StageFixture.files["tests/cart.test.ts"]!)
+            let until = Date().addingTimeInterval(0.8)
+            while Date() < until {
+                rig.turn(0.05)
+                if let front = rig.bench.active, front == cart || front == test, rig.bench.unseen[front == cart ? test : cart] != nil { marked = true }
+                if rig.bench.active != last {
+                    last = rig.bench.active
+                    fronts.append(((last.map { ($0 as NSString).lastPathComponent }) ?? "none", Date().timeIntervalSince(began)))
+                }
+            }
+        }
+        story.note("the front went: " + fronts.map { "\($0.0) at \(String(format: "%.1f", $0.1)) s" }.joined(separator: ", "))
+        let gaps = zip(fronts.dropFirst(), fronts).map { $0.0.1 - $0.1.1 }
+        story.expect(gaps.allSatisfy { $0 >= Stage.Motion.stay - 0.2 }, "the front never changed sooner than \(Stage.Motion.stay) s after the change before", actual: "\(gaps.map { String(format: "%.2f", $0) })")
+        story.expect(fronts.count >= 3 && fronts.count <= 4, "in 8 s it changed three or four times, where it changed seven times before", actual: "\(fronts.count)")
+        story.expect(fronts.allSatisfy { $0.0 != "README.md" && $0.0 != "none" }, "and it never went back to his file or to nothing in between", actual: "\(fronts.map(\.0))")
+        story.expect(marked, "the file that waits shows its mark on its tab meanwhile")
+        story.wait(for: "the page to have the newest text of the file in front", seconds: 5) { self.text(rig, rig.bench.active ?? "").contains("10") }
+    }
+
+    /// UX-9: between two files of one agent the editor does not flip back to his file.
+    func testBetweenTwoFilesOfAnAgentThatStillWorksTheEditorDoesNotGoBackToHisFile() throws {
+        let story = Story()
+        let (rig, root) = try rig(story)
+        defer { rig.close() }
+        let cart = root.appendingPathComponent("src/cart.ts").path, checkout = root.appendingPathComponent("src/api/checkout.ts").path
+        let readme = root.appendingPathComponent("README.md").path
+        rig.open("README.md")
+        var working = true
+        rig.bench.isWorking = { pane in pane == "w1:p5" && working }
+        var fronts: [String] = []
+        func watch(_ seconds: Double) {
+            let until = Date().addingTimeInterval(seconds)
+            while Date() < until {
+                rig.turn(0.03)
+                let now = rig.bench.active.map { ($0 as NSString).lastPathComponent } ?? "none"
+                if fronts.last != now { fronts.append(now) }
+            }
+        }
+        story.given("README.md open by him, and an agent in the middle of its turn")
+        story.when("it writes cart.ts, and checkout.ts \(Stage.Motion.linger + 0.5) s later, after cart.ts's moment is over")
+        try agentWrites(rig, 1, "w1:p5", cart, "// one\n" + StageFixture.files["src/cart.ts"]!)
+        watch(Stage.Motion.linger + 0.5)
+        try agentWrites(rig, 2, "w1:p5", checkout, "// two\n" + StageFixture.files["src/api/checkout.ts"]!)
+        watch(1.5)
+        story.expect(fronts.filter { $0 != "README.md" || fronts.first == $0 }.count == fronts.count && fronts.dropFirst().allSatisfy { $0 != "README.md" && $0 != "none" },
+                     "the front went from his file to cart.ts and straight on to checkout.ts", actual: "\(fronts)")
+        story.expect(rig.bench.active ?? "", checkout, "checkout.ts is in front")
+        story.wait(for: "cart.ts to leave, now that another file is in front", seconds: Stage.Motion.linger + 2) { !self.isTab(rig, cart) }
+        story.when("the agent's turn ends")
+        working = false
+        story.wait(for: "checkout.ts to leave a moment after", seconds: Stage.Motion.linger + 3) { !self.isTab(rig, checkout) }
+        story.expect(rig.bench.active ?? "", readme, "and the editor is back on his file")
+    }
+
+    /// UX-7: an agent that removes or renames a file it opened leaves no question behind.
+    func testAnAgentsTabGoesQuietlyWithItsFileAndFollowsARename() throws {
+        let story = Story()
+        let (rig, root) = try rig(story)
+        defer { rig.close() }
+        let format = root.appendingPathComponent("src/format.ts").path, types = root.appendingPathComponent("src/types.ts").path
+        let model = root.appendingPathComponent("src/model.ts").path, cart = root.appendingPathComponent("src/cart.ts").path
+        rig.open("README.md")
+        story.given("README.md open by him")
+        story.when("an agent writes format.ts and then removes it")
+        try agentWrites(rig, 1, "w1:p5", format, "export const money = (n: number) => `${n} EUR`;\n")
+        story.wait(for: "format.ts to open in front", seconds: 5) { rig.bench.active == format && rig.bench.tabs.first { $0.id == format }?.body == .text }
+        try FileManager.default.removeItem(atPath: format)
+        story.wait(for: "its tab to go", seconds: 5) { !self.isTab(rig, format) }
+        story.expect(rig.bench.conflicts[format] == nil, "no question is asked about a file he never touched", actual: "\(String(describing: rig.bench.conflicts[format]))")
+        story.expect(rig.frames("choice").count, 0, "no bar is drawn")
+        story.when("it writes types.ts and then renames it to model.ts")
+        rig.turn(Stage.Motion.stay)
+        let text = "export type Item = { name: string; price: number };\n"
+        try agentWrites(rig, 2, "w1:p5", types, text)
+        story.wait(for: "types.ts to open in front", seconds: 6) { rig.bench.active == types && rig.bench.tabs.first { $0.id == types }?.body == .text }
+        try FileManager.default.moveItem(atPath: types, toPath: model)
+        story.wait(for: "the tab to move to model.ts", seconds: 5) { self.isTab(rig, model) && !self.isTab(rig, types) }
+        story.expect(rig.bench.active ?? "", model, "model.ts is in front in its place")
+        story.expect(rig.bench.arrived.contains(model), "it is still the agent's tab, and leaves by itself")
+        story.expect(rig.bench.conflicts.isEmpty, "and no question is asked", actual: "\(rig.bench.conflicts)")
+        story.wait(for: "the page to show it", seconds: 5) { self.text(rig, model) == text }
+        story.when("a tab he opened himself loses its file")
+        rig.bench.open(cart, focus: false)
+        story.wait(for: "cart.ts to be open", seconds: 5) { rig.bench.tabs.first { $0.id == cart }?.body == .text }
+        try FileManager.default.removeItem(atPath: cart)
+        story.wait(for: "the question about his own tab", seconds: 5) { rig.bench.conflicts[cart]?.gone == true }
+        story.expect(rig.bench.tabs.first { $0.id == cart }?.gone, true, "his tab stays, is marked as gone (UX-26), and the bar asks what to do")
+    }
+
+    /// UX-16, UX-17, UX-6: one agent at work is taken to have written at once, and a
+    /// checkout of many files is nobody's.
+    func testTheOnlyAgentAtWorkIsNamedAtOnceAndManyFilesAtOnceAreNobodys() throws {
+        let story = Story()
+        let (rig, root) = try rig(story)
+        defer { rig.close() }
+        let types = root.appendingPathComponent("src/types.ts").path
+        rig.open("README.md")
+        rig.bench.workers = { ["w1:p2"] }
+        story.given("README.md open by him, one agent at work (desktop), and its report of an edit not there yet")
+        let began = Date()
+        try write(types, "export type Item = { name: string };\n")
+        story.wait(for: "types.ts to open in front from the change on disk alone", seconds: 5) { rig.bench.active == types }
+        story.note("in front \(Int(Date().timeIntervalSince(began) * 1000)) ms after the write, with no report")
+        story.wait(for: "the page to have it", seconds: 5) { rig.bench.tabs.first { $0.id == types }?.body == .text }
+        rig.turn(0.5)
+        let flag = rig.ask(.state(id: types)).values["flag"] as? [String: Any]
+        story.expect(flag?["name"] as? String, "desktop", "the change carries the agent's name at once")
+        story.when("the report comes a moment later")
+        rig.bench.heard([StageLiveTests.edited(1, "w1:p2", types)])
+        story.expect(rig.bench.lastEdit["w1:p2"]?.path, types, "it confirms what was taken")
+        story.when("twelve files change at once, as a checkout does")
+        rig.bench.workers = { ["w1:p2"] }
+        let tabs = rig.bench.tabs.count
+        for index in 1...12 { try write(root.appendingPathComponent("docs/page\(index).md").path.replacingOccurrences(of: "docs/", with: "") , "page \(index)\n") }
+        rig.turn(1.5)
+        story.expect(rig.bench.tabs.count, tabs, "no tab opens")
+        story.expect(rig.bench.unseen.filter { $0.key.hasSuffix(".md") && $0.key.contains("page") }.count, 0, "and no file is marked as written by an agent")
     }
 
     func testTheEditorGoesToTheLinesAsTheyLandAlsoInAFileThatWasClosedAgain() throws {

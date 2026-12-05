@@ -216,8 +216,10 @@ final class StageEditTests: XCTestCase {
         rig.open("src/cart.ts")
         story.when("an agent changes types.ts twice while he is elsewhere")
         rig.bench.toggleFollow()
+        rig.bench.heard([StageLiveTests.edited(1, "w1:p2", path)])
         try write(path, Self.original + "// first\n")
         story.wait(for: "the first change", seconds: 5) { rig.bench.unseen[path] == 1 }
+        rig.bench.heard([StageLiveTests.edited(2, "w1:p2", path)])
         try write(path, Self.original + "// first\n// second\n")
         story.wait(for: "the second change", seconds: 5) { rig.bench.unseen[path] == 2 }
         story.when("he comes back to types.ts and presses Command D")

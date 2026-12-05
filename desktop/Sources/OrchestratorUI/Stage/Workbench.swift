@@ -15,6 +15,8 @@ struct StageTab: Equatable, Identifiable {
     var id: String
     var name: String
     var body: Body = .loading
+    /// The file is not on disk any more.
+    var gone = false
 }
 
 /// The tree's rows, apart from the rest so that a change of a tab does not draw the
@@ -396,13 +398,17 @@ final class Workbench: ObservableObject {
         tabs.append(StageTab(id: path, name: (path as NSString).lastPathComponent))
         if let arrival {
             arrived.insert(path)
-            lingers(path, since: arrival.heard)
+            writtenAt[path] = arrival.heard
         }
         if front {
             look(path)
             // Where he was, to go back to when the agent's tab leaves.
             if arrival != nil, let active, !arrived.contains(active) { cameFrom = active }
             active = path
+            if let arrival {
+                shown.insert(path)
+                lingers(path, since: arrival.heard)
+            }
         }
         tabsChanged()
         let given = arrival?.before
@@ -434,6 +440,8 @@ final class Workbench: ObservableObject {
                     let ms = Int(Date().timeIntervalSince(began) * 1000)
                     Log.shared.info("opened \(self.project.relative(path)), \(reply.int("lines") ?? 0) lines in \(ms) ms")
                 }
+                // What it changed is not known: the file still says who wrote it.
+                if let arrival, first == text { self.bridge?.tell(.flag(id: path, line: line ?? 1, name: arrival.agent)) }
                 guard let arrival, first != text else { return }
                 if shows {
                     self.put(path, text, LineDiff.edits(from: first, to: text), agent: arrival.agent, follow: true, heard: arrival.heard)
@@ -453,6 +461,12 @@ final class Workbench: ObservableObject {
         if changed, !his, let active, !arrived.contains(active), arrived.contains(id) { cameFrom = active }
         active = id
         look(id)
+        waiting.removeAll { $0 == id }
+        if changed, arrived.contains(id) {
+            // Its moment after the last write counts from when it is seen.
+            shown.insert(id)
+            lingers(id)
+        }
         if changed { tabsChanged() }
         if tab.body == .text {
             // Shown first, so what it missed comes in before his eyes.
@@ -471,6 +485,8 @@ final class Workbench: ObservableObject {
         leaving[id]?.cancel()
         leaving[id] = nil
         writtenAt[id] = nil
+        shown.remove(id)
+        waiting.removeAll { $0 == id }
         if cameFrom == id { cameFrom = nil }
         let wasText = tabs[at].body == .text
         tabs.remove(at: at)
@@ -492,7 +508,7 @@ final class Workbench: ObservableObject {
             active = nil
             let chosen = next.flatMap { want in tabs.first { $0.id == want } }
             // Going on to the next file is not his opening of it.
-            if let next = chosen ?? (tabs.indices.contains(at) ? tabs[at] : tabs.last) { select(next.id, focus: !keeping, his: false) }
+            if let next = chosen ?? (tabs.indices.contains(at) ? tabs[at] : tabs.last) { select(next.id, focus: !keeping, his: false, follow: keeping) }
         }
         tabsChanged()
     }
@@ -520,19 +536,37 @@ final class Workbench: ObservableObject {
     /// The text before a change that no agent has claimed yet, and when.
     private var beforeUnclaimed: [String: (text: String, at: Date)] = [:]
 
+    /// The agents' tabs that have been in front. Only those leave by themselves: one
+    /// that never came to the front waits for its turn.
+    private var shown: Set<String> = []
+    /// The agents' files that wait to come to the front, the oldest first.
+    private(set) var waiting: [String] = []
+    /// The pane that wrote each file last.
+    private var writer: [String: String] = [:]
+    /// Whether the agent of a pane works now. An agent's file in front stays while its
+    /// agent is still at work, so the editor does not go back to his file between two
+    /// of its writes.
+    var isWorking: (String) -> Bool = { _ in false }
+    /// The agents that work now and could write in this project, by their panes.
+    var workers: () -> [String] = { [] }
+
     /// He opened it, clicked its tab, moved in it or typed in it: the tab is his now and stays.
     private func his(_ path: String) {
+        waiting.removeAll { $0 == path }
         guard arrived.remove(path) != nil else { return }
+        shown.remove(path)
         leaving[path]?.cancel()
         leaving[path] = nil
         writtenAt[path] = nil
         tabsChanged()
     }
 
-    /// An agent's tab was written to: it stays a moment longer from now.
-    private func lingers(_ path: String, since: Date = Date()) {
+    /// An agent's tab was written to, or came to the front: it stays a moment longer
+    /// from now. One that has not been in front yet does not count its moment.
+    private func lingers(_ path: String, since: Date? = nil) {
         guard arrived.contains(path) else { return }
-        writtenAt[path] = since
+        if let since { writtenAt[path] = since }
+        guard shown.contains(path) else { return }
         leaving[path]?.cancel()
         leaving[path] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Stage.Motion.linger))
@@ -541,16 +575,37 @@ final class Workbench: ObservableObject {
         }
     }
 
-    /// The moment after the last write is over. The tab goes, and the editor with it
-    /// to the agents' file written last, or back to where he was.
+    /// The moment after the last write is over. The tab goes. Where it was in front
+    /// the editor goes straight to the agents' file that waits, and only back to where
+    /// he was when no agent is at work on it any more.
     private func leaves(_ path: String) {
         leaving[path] = nil
         guard arrived.contains(path) else { return }
         // With his text in it, or looked at side by side, it is his.
         guard !dirty.contains(path), conflicts[path] == nil, comparing != path else { return his(path) }
-        var next: String?
-        if active == path {
-            next = arrived.filter { $0 != path }.max { (writtenAt[$0] ?? .distantPast) < (writtenAt[$1] ?? .distantPast) } ?? cameFrom
+        guard active == path else {
+            trace?.note("left", ["path": path])
+            return close(path, keeping: true)
+        }
+        waiting.removeAll { queued in !tabs.contains { $0.id == queued } }
+        var next = waiting.first
+        if next == nil {
+            let last = writtenAt[path] ?? .distantPast
+            if let pane = writer[path], isWorking(pane), Date().timeIntervalSince(last) < Stage.Motion.patience {
+                // Its agent is still at work: its next write is likely here or in the
+                // next file, and his own file in between would only flash.
+                leaving[path] = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(Stage.Motion.rest / 2))
+                    guard let self, !Task.isCancelled else { return }
+                    self.leaves(path)
+                }
+                return
+            }
+            next = cameFrom
+        } else {
+            waiting.removeFirst()
+            followedAt = Date()
+            trace?.note("followed", ["path": next ?? "", "later": true, "handover": true])
         }
         trace?.note("left", ["path": path])
         close(path, keeping: true, next: next)
@@ -607,7 +662,7 @@ final class Workbench: ObservableObject {
             }
         }
         // A page that is gone has no text to give. Nothing waits on it for long.
-        Task { [weak self] in
+        Task {
             try? await Task.sleep(for: .seconds(Stage.Motion.rest))
             if !answered { Log.shared.error("the editor did not give its unsaved text in time: \(wanted.sorted())") }
             finish(true)
@@ -817,39 +872,65 @@ final class Workbench: ObservableObject {
     /// When following last took the editor to another file.
     private var followedAt = Date.distantPast
 
-    /// Whether following may take the editor to this file now. It stays with one file
-    /// for a moment, so several agents that write at once do not make it jump.
-    private func mayGo(to path: String, at: Date) -> Bool {
-        if path == active { return true }
+    /// Whether nothing holds the front: he is not at work in the file in front, and
+    /// the editor has stayed its moment with a file it followed to.
+    private func frontIsFree(_ at: Date) -> Bool {
         // Never away from a file he is at work in: his next key would land elsewhere.
-        if let active, dirty.contains(active) || at.timeIntervalSince(handAt) < Stage.Motion.hands { return false }
-        let since = at.timeIntervalSince(followedAt)
-        guard since >= Stage.Motion.stay else {
-            // It comes to the front as soon as the editor may leave the file it is with.
-            comesNext(path, in: Stage.Motion.stay - since)
-            return false
-        }
-        followedAt = at
-        next?.cancel()
-        next = nil
-        return true
+        if let active, dirty.contains(active) { return false }
+        if at.timeIntervalSince(handAt) < Stage.Motion.hands { return false }
+        return at.timeIntervalSince(followedAt) >= Stage.Motion.stay
     }
 
-    /// The file that waits to come to the front, the newest one that had to wait.
-    private var next: Task<Void, Never>?
-
-    private func comesNext(_ path: String, in seconds: Double) {
-        next?.cancel()
-        next = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(max(0.01, seconds)))
-            guard let self, !Task.isCancelled else { return }
-            self.next = nil
-            guard self.follow != .off, !self.followPaused, self.active != path, self.tabs.contains(where: { $0.id == path }) else { return }
-            if let active = self.active, self.dirty.contains(active) || Date().timeIntervalSince(self.handAt) < Stage.Motion.hands { return }
-            self.followedAt = Date()
-            self.select(path, focus: false, his: false, follow: true)
-            self.trace?.note("followed", ["path": path, "later": true])
+    /// Whether following may take the editor to this file now. It stays with one file
+    /// for a moment, so several agents that write at once can be read. A file that can
+    /// not come now waits in line and comes when its turn is, never dropped.
+    private func mayGo(to path: String, at: Date) -> Bool {
+        if path == active { return true }
+        if waiting.isEmpty, frontIsFree(at) {
+            followedAt = at
+            return true
         }
+        if !waiting.contains(path) {
+            waiting.append(path)
+            // A burst of many files is not paraded one by one: the newest few are shown,
+            // the others count as passed and leave like tabs that were seen.
+            while waiting.count > Stage.lineMost {
+                let passed = waiting.removeFirst()
+                shown.insert(passed)
+                lingers(passed)
+            }
+        }
+        wake()
+        return false
+    }
+
+    /// Wakes when the front may be free again.
+    private var turn: Task<Void, Never>?
+
+    private func wake() {
+        guard turn == nil else { return }
+        let now = Date()
+        let free = max(handAt.addingTimeInterval(Stage.Motion.hands), followedAt.addingTimeInterval(Stage.Motion.stay))
+        let wait = max(Stage.Motion.quick, free.timeIntervalSince(now))
+        turn = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard let self, !Task.isCancelled else { return }
+            self.turn = nil
+            self.advance()
+        }
+    }
+
+    /// The next file in line comes to the front, where the front is free now.
+    private func advance() {
+        waiting.removeAll { queued in queued == active || !tabs.contains { $0.id == queued } }
+        guard let path = waiting.first else { return }
+        guard follow != .off, !followPaused else { return }
+        guard frontIsFree(Date()) else { return wake() }
+        waiting.removeFirst()
+        followedAt = Date()
+        select(path, focus: false, his: false, follow: true)
+        trace?.note("followed", ["path": path, "later": true])
+        if !waiting.isEmpty { wake() }
     }
 
     /// Whether the editor goes to where this pane wrote.
@@ -868,6 +949,7 @@ final class Workbench: ObservableObject {
             if follow == .off { follow = .any }
             followPaused = false
             bridge?.tell(.follow(true))
+            advance()
         } else {
             follow = .off
             bridge?.tell(.follow(false))
@@ -911,34 +993,107 @@ final class Workbench: ObservableObject {
                 }
             }
         }
-        for change in batch.changes { take(change) }
+        let moved = renamed(in: batch)
+        // One or two files at once are an agent's write. Many at once are a checkout
+        // or a formatter, which nobody is presumed to have written.
+        let few = batch.changes.count <= 2
+        for change in batch.changes where moved[change.path] == nil && !moved.values.contains(change.path) { take(change, few: few) }
         lanesHeard(batch)
     }
 
-    private func take(_ change: DiskChange) {
+    /// A file that went and one that came with the same text in the same moment: it
+    /// was renamed. Its tab moves to the new name, with no question. Old path to new.
+    private func renamed(in batch: DiskBatch) -> [String: String] {
+        let gone = batch.changes.filter { change in
+            change.kind == .gone && !dirty.contains(change.path) && tabs.contains { $0.id == change.path && $0.body == .text }
+        }
+        guard !gone.isEmpty else { return [:] }
+        var moved: [String: String] = [:]
+        let came = batch.changes.filter { change in change.kind == .touched && !tabs.contains { $0.id == change.path } }
+        for old in gone {
+            guard let text = pageText[old.path] ?? watcher?.knownText(old.path) else { continue }
+            guard let new = came.first(where: { change in
+                !moved.values.contains(change.path) && { if case let .text(found) = FileText.read(change.path) { return found == text } else { return false } }()
+            }) else { continue }
+            moved[old.path] = new.path
+            let wasFront = active == old.path, agents = arrived.contains(old.path), pane = writer[old.path]
+            let at = tabs.firstIndex { $0.id == old.path }
+            trace?.note("renamed", ["path": old.path, "to": new.path])
+            close(old.path, next: wasFront ? nil : active)
+            if agents, let pane {
+                _ = who.changed(new.path, at: new.at)
+                open(new.path, line: nil, focus: false, arrival: Arrival(agent: called(pane), before: text, heard: new.at), front: wasFront)
+                writer[new.path] = pane
+            } else {
+                open(new.path, line: nil, focus: false, arrival: nil, front: wasFront)
+            }
+            // It stands where the old name stood.
+            if let at, let now = tabs.firstIndex(where: { $0.id == new.path }), at < tabs.count, now != at {
+                tabs.insert(tabs.remove(at: now), at: at)
+            }
+            if unseen[old.path] != nil { unseen[old.path] = nil }
+        }
+        return moved
+    }
+
+    /// The agent that is taken to have written a change before its report is there:
+    /// the only one that works now. Its report confirms it a moment later, or names
+    /// another.
+    private func presumed(_ few: Bool) -> String? {
+        guard few else { return nil }
+        let at = workers()
+        return at.count == 1 ? at[0] : nil
+    }
+    /// Changes that were taken as an agent's before its report came: which pane, and where.
+    private var presumedEdits: [Int: (pane: String, edit: Edit)] = [:]
+
+    private func take(_ change: DiskChange, few: Bool = false) {
         let path = change.path
         let isOpen = tabs.contains { $0.id == path && $0.body == .text }
         switch change.kind {
         case .gone:
-            if isOpen { send(path, .diskDeleted) }
             if unseen[path] != nil { unseen[path] = nil }
+            if let at = tabs.firstIndex(where: { $0.id == path }) {
+                // A tab the agents opened goes quietly with its file. The question is
+                // only for a tab of his own, or one with his text in it.
+                if arrived.contains(path), !dirty.contains(path), conflicts[path] == nil {
+                    trace?.note("left", ["path": path, "gone": true])
+                    var next: String?
+                    if active == path { next = waiting.first ?? cameFrom }
+                    return close(path, next: next)
+                }
+                tabs[at].gone = true
+            }
+            if isOpen { send(path, .diskDeleted) }
         case let .refused(why):
             if isOpen, path == active { notice = "\((path as NSString).lastPathComponent) changed on disk and can not be shown any more. \(why)" }
         case .touched:
             let found = who.changed(path, at: change.at)
             let edit = Edit(path: path, line: 1, at: change.at)
-            if path != active { unseen[path, default: 0] += 1 }
             remember(path, watcher?.knownText(path))
-            if let pane = found.pane { wrote(pane, edit) } else { unclaimed[found.id] = edit }
+            let pane = found.pane ?? presumed(few)
+            if found.pane == nil, let pane { presumedEdits[found.id] = (pane, edit) }
+            if let pane {
+                if path != active { unseen[path, default: 0] += 1 }
+                wrote(pane, edit)
+            } else {
+                unclaimed[found.id] = edit
+            }
         case let .text(new, diff):
-            let found = who.changed(path, at: change.at)
+            if let at = tabs.firstIndex(where: { $0.id == path }), tabs[at].gone { tabs[at].gone = false }
+            var found = who.changed(path, at: change.at)
             let edit = Edit(path: path, line: diff.lastLine ?? 1, at: change.at)
+            if found.pane == nil, let pane = presumed(few) {
+                presumedEdits[found.id] = (pane, edit)
+                found.pane = pane
+            }
             let name = found.pane.map { called($0) }
             if found.pane == nil { unclaimed[found.id] = edit }
+            if let pane = found.pane { writer[path] = pane }
             guard isOpen else {
                 let before = offText[path]
                 remember(path, new)
-                if path != active { unseen[path, default: 0] += 1 }
+                if path != active, found.pane != nil { unseen[path, default: 0] += 1 }
                 if let pane = found.pane {
                     wrote(pane, edit, before: before)
                 } else if let before, beforeUnclaimed[path].map({ change.at.timeIntervalSince($0.at) > Attributor.window }) ?? true {
@@ -950,7 +1105,7 @@ final class Workbench: ObservableObject {
             let follows = follows(found.pane) && mayGo(to: path, at: change.at)
             if follows, active != path { select(path, focus: false, his: false) }
             if follows { trace?.note("followed", ["path": path, "agent": name ?? "", "line": edit.line, "ms": Date().timeIntervalSince(change.at) * 1000]) }
-            if path != active { unseen[path, default: 0] += 1 }
+            if path != active, found.pane != nil { unseen[path, default: 0] += 1 }
             if let pane = found.pane { lastEdit[pane] = edit }
             // Over his unsaved text nothing is written: the change waits, and the bar is up.
             var state = conflicts[path] ?? FileConflict()
@@ -973,6 +1128,7 @@ final class Workbench: ObservableObject {
             }
         }
         if unclaimed.count > 200 { unclaimed = unclaimed.filter { change.at.timeIntervalSince($0.value.at) < Attributor.window } }
+        if presumedEdits.count > 200 { presumedEdits = presumedEdits.filter { change.at.timeIntervalSince($0.value.edit.at) < Attributor.window } }
     }
 
     /// Puts a change into the editor's text. His unsaved text is never written over:
@@ -1021,6 +1177,7 @@ final class Workbench: ObservableObject {
     /// where the editor may go there now, else behind what is in front.
     private func wrote(_ pane: String, _ edit: Edit, before: String? = nil) {
         lastEdit[pane] = edit
+        writer[edit.path] = pane
         let name = called(pane)
         trace?.note("wrote", ["path": edit.path, "agent": name])
         let waited = beforeUnclaimed.removeValue(forKey: edit.path)
@@ -1041,7 +1198,19 @@ final class Workbench: ObservableObject {
     func heard(_ entries: [JournalEntry]) {
         for entry in entries { if let name = entry.name, !name.isEmpty { names[entry.paneID] = name } }
         for claim in who.take(entries) {
+            if let taken = presumedEdits.removeValue(forKey: claim.change) {
+                // The report names the agent that was presumed, or another one.
+                guard taken.pane != claim.pane else { continue }
+                writer[taken.edit.path] = claim.pane
+                lastEdit[claim.pane] = taken.edit
+                bridge?.tell(.flag(id: taken.edit.path, line: taken.edit.line, name: called(claim.pane)))
+                trace?.note("named", ["path": taken.edit.path, "agent": called(claim.pane), "line": taken.edit.line, "renamed": true])
+                continue
+            }
             guard let edit = unclaimed.removeValue(forKey: claim.change) else { continue }
+            writer[edit.path] = claim.pane
+            // It is an agent's change now, and counts as one he has not looked at.
+            if edit.path != active { unseen[edit.path, default: 0] += 1 }
             let isOpen = tabs.contains { $0.id == edit.path && $0.body == .text }
             let follows = follows(claim.pane) && (!isOpen || mayGo(to: edit.path, at: edit.at))
             if isOpen {

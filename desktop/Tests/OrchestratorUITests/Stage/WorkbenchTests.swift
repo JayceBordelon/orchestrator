@@ -208,9 +208,15 @@ final class WorkbenchTests: XCTestCase {
         story.expect(bench.active ?? "", path("src/cart.ts"), "the editor stays with cart.ts: it does not jump between files several times a second")
         story.expect(bench.unseen[path("src/types.ts")], 1, "the file it did not go to is marked as changed instead")
         story.expect(bench.lastEdit["fixer"]?.path ?? "", path("src/types.ts"), "and the agent's row still knows where it wrote")
-        story.when("fixer writes README.md \(Stage.Motion.stay + 0.1) s after the editor last moved")
-        writes("fixer", "README.md", at: Stage.Motion.stay + 0.1, seq: 4)
-        story.expect(bench.active ?? "", path("README.md"), "now the editor goes on to that file")
+        story.expect(bench.waiting, [path("src/types.ts"), path("src/format.ts")], "both files wait in line for the front, the one written first before the other")
+        story.when("\(Stage.Motion.stay) s have passed since the editor last moved")
+        story.wait(for: "the first file in line to come to the front", seconds: Stage.Motion.stay + 2) { bench.active == path("src/types.ts") }
+        let came = Date().timeIntervalSince(start)
+        story.expect(came >= Stage.Motion.stay - 0.1, "it came after the editor had stayed \(Stage.Motion.stay) s with cart.ts, not sooner", actual: String(format: "%.2f s", came))
+        story.wait(for: "the second file in line to come after it", seconds: Stage.Motion.stay + 2) { bench.active == path("src/format.ts") }
+        let second = Date().timeIntervalSince(start)
+        story.expect(second - came >= Stage.Motion.stay - 0.1, "and that one after another \(Stage.Motion.stay) s", actual: String(format: "%.2f s after the first", second - came))
+        story.expect(bench.waiting, [], "nobody waits any more")
     }
 
     func testATextIsFoundInTheProjectsFilesAndItsLineOpens() throws {
