@@ -187,7 +187,7 @@ enum TestFiles {
 }
 
 /// The HTTP routes a server file declares, as paths without their parameters.
-enum Routes {
+enum ServerRoutes {
     static let declared = try! NSRegularExpression(
         pattern: "\\.(?:get|post|put|patch|delete|all|route|use|options|head)\\s*\\(\\s*['\"`](/[^'\"`]*)['\"`]|@(?:app|router|api|bp|blueprint)\\.(?:get|post|put|patch|delete|route|api_route)\\(\\s*['\"](/[^'\"]*)['\"]|(?:HandleFunc|Handle|GET|POST|PUT|PATCH|DELETE)\\(\\s*\"(?:[A-Z]+ )?(/[^\"]*)\"")
     static let mounted = try! NSRegularExpression(pattern: "basePath\\(\\s*['\"`](/[^'\"`]*)['\"`]")
