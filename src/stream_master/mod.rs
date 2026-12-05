@@ -119,6 +119,7 @@ pub(crate) fn run(args: &[String]) -> io::Result<i32> {
         title: String::new(),
         next_request: 0,
         reported: None,
+        reset: None,
         args: args.to_vec(),
         stdin_open: true,
     };
@@ -253,6 +254,9 @@ struct Host {
     title: String,
     next_request: u64,
     reported: Option<String>,
+    /// Why the next session starts: Claude Code's `conversation_reset` trigger, as
+    /// "clear" after /clear. The runtime takes a new session for the pane only so.
+    reset: Option<String>,
     args: Vec<String>,
     stdin_open: bool,
 }
@@ -285,10 +289,14 @@ impl Host {
         // Again at the end of each turn, so an app that opened on the end of a long
         // file learns that this master has a host and what waits.
         self.publish(started_anew || value["type"] == "result");
+        if value["type"] == "conversation_reset" {
+            self.reset = Some(value["trigger"].as_str().unwrap_or("clear").to_string());
+        }
         if let Some(session) = self.turn.session_id.clone() {
             if self.reported.as_deref() != Some(session.as_str()) {
+                let start = if self.reported.is_none() { None } else { self.reset.take() };
                 self.reported = Some(session.clone());
-                report_session(&session, resume_argv(&self.args, &session));
+                report_session(&session, resume_argv(&self.args, &session), start);
             }
         }
     }
@@ -506,7 +514,7 @@ fn project_of_this_pane() -> Option<String> {
 }
 
 /// Tells the runtime this pane holds the session, and how to start it again.
-fn report_session(session: &str, resume: Vec<String>) {
+fn report_session(session: &str, resume: Vec<String>, start: Option<String>) {
     let (Some(pane), Some(socket)) = (
         std::env::var("ORCHESTRATOR_RT_PANE_ID").ok(),
         std::env::var_os("ORCHESTRATOR_RT_SOCKET_PATH").map(PathBuf::from),
@@ -529,6 +537,7 @@ fn report_session(session: &str, resume: Vec<String>) {
                 "seq": seq,
                 "agent_session_id": session,
                 "resume_argv": resume,
+                "session_start_source": start,
             });
             match crate::runtime_teardown::request(&socket, "pane.report_agent_session", params) {
                 Ok(_) => return log(&format!("session {session} reported")),

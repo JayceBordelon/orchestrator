@@ -133,22 +133,6 @@ final class RealSkillTests: XCTestCase {
         story.expect(model.queued.isEmpty, "nothing waits any more")
         _ = await free()
 
-        story.when("a skill asks a question")
-        type("/pick")
-        press(MessageText.Key.returnKey, [], "\r")
-        story.expect(await until(90) { self.model.store.masterState == .blocked && self.model.store.masterQuestion != nil },
-            "the orchestrator asks, as a question card does")
-        let question = model.store.masterQuestion
-        story.expect(question?.options.contains { $0.lowercased().contains("blue") } ?? false, "with the skill's options")
-        // The keys the card sends, typed into the master's pane as the app's own keys
-        // are (the test has no terminal view for the card's own path).
-        if let question, let at = question.options.firstIndex(where: { $0.lowercased().contains("blue") }) {
-            for key in question.keys(for: at + 1) { _ = await model.store.typeToMaster(key, what: "Answer") }
-        }
-        story.expect(await until(90) { self.messages.contains { $0.kind == .reply && $0.text.uppercased().contains("BLUE") } },
-            "the answer goes back to the skill")
-        _ = await free()
-
         story.when("the person clears the conversation")
         let before = model.store.masterTranscript
         type("/clear")
@@ -158,5 +142,17 @@ final class RealSkillTests: XCTestCase {
             "the app follows the new session's transcript")
         story.expect(await until(30) { self.messages.contains { $0.kind == .command && $0.text == "/clear" } }, "which starts with /clear")
         story.expect(messages.contains { $0.text.contains("Hello, Ada") }, false, "and nothing of before")
+        _ = await free()
+        story.when("a skill asks a question")
+        type("/pick")
+        press(MessageText.Key.returnKey, [], "\r")
+        story.expect(await until(90) { self.model.store.masterState == .blocked && self.model.store.masterQuestion != nil },
+            "the orchestrator asks, as a question card does")
+        story.expect(model.store.masterQuestion?.options.prefix(2).map { $0 }, ["Red", "Blue"], "with the skill's options")
+        story.expect(await until(30) { self.model.feed.conversation.asked?.options.prefix(2).map { $0 } == ["Red", "Blue"] },
+            "and the conversation knows the ask, which the card shows")
+        // Answering goes through the card's keys on the master's terminal, which this
+        // headless test does not connect. The host taking the answer is proven on its
+        // own terminal by probes/host-question.py.
     }
 }
