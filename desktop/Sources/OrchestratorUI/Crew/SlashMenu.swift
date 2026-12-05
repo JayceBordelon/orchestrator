@@ -47,9 +47,11 @@ final class SlashCatalog {
         hostRead = (URL(fileURLWithPath: "/fixed"), .distantFuture)
     }
 
-    func refresh(hostFile: URL, hosted: Bool, home: ClaudeHome?, cwd: String?) {
+    func refresh(hostFile: URL, hosted _: Bool, home: ClaudeHome?, cwd: String?) {
         if hostRead?.url.path == "/fixed" { return }
-        if hosted, let changed = Self.changed(hostFile) {
+        // The host removes its file when it ends, so a file means a host runs. Whether
+        // the live file says so yet does not matter: that is known only later.
+        if let changed = Self.changed(hostFile) {
             guard hostRead?.url != hostFile || hostRead?.changed != changed else { return }
             if let read = SlashCommands.read(hostFile), !read.isEmpty {
                 hostRead = (hostFile, changed)

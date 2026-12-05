@@ -147,6 +147,8 @@ pub(crate) fn run(args: &[String]) -> io::Result<i32> {
             false,
         );
     }
+    // The app offers what this file lists only while a host is there to run it.
+    let _ = std::fs::remove_file(&host.commands_path);
     let status = child.wait()?;
     log(&format!("claude ended: {status}"));
     drop(terminal);
