@@ -138,6 +138,17 @@ final class MessageText: NSTextView {
         // An input method has its own use for Enter and the arrows.
         guard !hasMarkedText(), let model else { return super.keyDown(with: event) }
         let flags = event.modifierFlags.intersection([.shift, .command, .option, .control])
+        // The `/` menu takes the arrows, Tab, Return and Escape while it is open.
+        if model.slash.open, chord == nil {
+            switch event.keyCode {
+            case Key.up where flags.isEmpty, Key.p where flags == .control: return model.moveSlash(-1)
+            case Key.down where flags.isEmpty, Key.n where flags == .control: return model.moveSlash(1)
+            case Key.tab where flags.isEmpty: return model.acceptSlash(run: false)
+            case Key.returnKey where flags.isEmpty, Key.enter where flags.isEmpty: return model.acceptSlash(run: true)
+            case Key.escape where flags.isEmpty: return model.closeSlash()
+            default: break
+            }
+        }
         if let armed = chord {
             chord = nil
             if Date().timeIntervalSince(armed) < Self.chordTime {
@@ -171,7 +182,7 @@ final class MessageText: NSTextView {
     enum Key {
         static let returnKey: UInt16 = 36, enter: UInt16 = 76, escape: UInt16 = 53, tab: UInt16 = 48
         static let up: UInt16 = 126, down: UInt16 = 125
-        static let s: UInt16 = 1, x: UInt16 = 7, c: UInt16 = 8, j: UInt16 = 38
+        static let s: UInt16 = 1, x: UInt16 = 7, c: UInt16 = 8, j: UInt16 = 38, n: UInt16 = 45, p: UInt16 = 35
     }
 
     /// The insertion point is on the first line, with nothing selected.
@@ -203,8 +214,21 @@ final class MessageText: NSTextView {
         setSelectedRange(NSRange(location: 0, length: 0))
     }
 
+    /// After "/name " the command's argument hint, dimmed, until an argument is written.
+    private func drawArgumentHint() {
+        guard let hint = model?.slash.hint, let font, let manager = layoutManager, let container = textContainer else { return }
+        let length = (string as NSString).length
+        guard length > 0 else { return }
+        let glyphs = manager.glyphRange(forCharacterRange: NSRange(location: length - 1, length: 1), actualCharacterRange: nil)
+        let box = manager.boundingRect(forGlyphRange: glyphs, in: container)
+        let line = manager.lineFragmentRect(forGlyphAt: max(glyphs.location, 0), effectiveRange: nil)
+        let origin = NSPoint(x: box.maxX + textContainerInset.width, y: line.minY + lift + textContainerInset.height)
+        (hint as NSString).draw(at: origin, withAttributes: [.font: font, .foregroundColor: Theme.mutedNS])
+    }
+
     override func draw(_ rect: NSRect) {
         super.draw(rect)
+        drawArgumentHint()
         guard string.isEmpty, let font else { return }
         (placeholder as NSString).draw(
             at: NSPoint(x: 0, y: lift), withAttributes: [.font: font, .foregroundColor: Theme.mutedNS])

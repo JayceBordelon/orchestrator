@@ -153,6 +153,7 @@ extension AppModel {
         let message = Outgoing(files: attachments, text: typed)
         guard !message.isEmpty else { return }
         let text = message.encoded
+        noteCommandSent(text)
         store.dismissAnswerProblem()
         // A note about what was before is old once the person says something new.
         if notice != nil { notice = nil }
