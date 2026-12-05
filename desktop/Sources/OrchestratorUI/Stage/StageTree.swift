@@ -267,7 +267,7 @@ struct FileRowView: View, Equatable {
                         // A ring where the change is in an agent's copy and his own file is as it was.
                         ZStack {
                             Circle().fill(Theme.accent).opacity(inLane ? 0 : 1)
-                            Circle().strokeBorder(Theme.accent, lineWidth: 1.5).opacity(inLane ? 1 : 0)
+                            Circle().strokeBorder(Theme.accent, lineWidth: Theme.Stroke.light).opacity(inLane ? 1 : 0)
                         }
                         .frame(width: Self.dot, height: Self.dot)
                         .transition(.opacity)

@@ -34,6 +34,14 @@ const CLIENT_MESSAGE_ENDPOINT_CONTROL: u32 = 20;
 pub fn isolate_orchestrator_test_process(command: &mut CommandBuilder) {
     command.env_remove("ORCHESTRATOR_RT_STARTUP_CWD");
     command.env_remove("ORCHESTRATOR_RT_SESSION");
+    // A test started from a pane of a runtime inherits the pane's variables under the
+    // old names too. The server adopts an old name where the new one is missing, so a
+    // test that removes the new socket path would start its server on the live one.
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("BUILD_RT_") {
+            command.env_remove(name);
+        }
+    }
     // A server ends with its test, also with one that is killed.
     command.env("ORCHESTRATOR_RT_TEST_OWNER", std::process::id().to_string());
     // What this test does itself counts as done by the person.
